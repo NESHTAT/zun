@@ -144,11 +144,13 @@ of 8 and epsilon of 1e-6. With `ZUN_INKLING_FILE`, the `top_eight` test
 compares real router weights on synthetic inputs for layers 0 and 5
 (direct) and 20 and 23 (signed Hadamard input).
 
-For layer 0 the same test reads back the eight Metal router IDs, maps
-only the selected NVFP4 matrix slices and runs both projections, capped
+For layers 0, 20 and 23 the same test reads back the eight Metal router IDs,
+maps only the selected matrix slices and runs both projections, capped
 SiLU gating and weighted reduction in a second command buffer. The CPU
 reference selects its own IDs. The test compares each expert's output
-and the final 2,304 channels on a synthetic input.
+and the final 2,304 channels on a synthetic input. Layer 0 uses NVFP4.
+Layers 20 and 23 exercise affine INT4 with BF16 scales per 64 columns,
+packed zero points per row pair and signed H32 input and output transforms.
 
 `inkling_qkvg` also checks five consecutive positions of layer 0 from
 synthetic FP32 residual inputs. Each backend normalizes its input and passes its
@@ -161,7 +163,7 @@ passes the attention buffer directly to the residual stage and MoE.
 The host reads the selected IDs before binding expert slices. A per-file
 cache retains up to 256 MiB of mapped views for repeated projections.
 This checks arithmetic agreement, not generation quality. Later
-residual blocks and affine 4-bit experts in layers 20–23 are pending.
+residual blocks and a full model forward pass are pending.
 
 `zun_core::kv` tracks the live slots of one layer and sequence. A full
 cache stops at the context limit; a sliding window reuses the oldest slot.

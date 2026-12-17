@@ -1,6 +1,33 @@
 #include <metal_stdlib>
 using namespace metal;
 
+// Same dispatch as int8_gemv, one packed column pair per lane per group.
+kernel void int4_gemv(
+    device const uchar *codes [[buffer(0)]],
+    device const float *input [[buffer(1)]],
+    device float *output [[buffer(2)]],
+    constant uint &width [[buffer(3)]],
+    constant uint &rows [[buffer(4)]],
+    device const ushort *scales [[buffer(5)]],
+    device const uchar *zeros [[buffer(6)]],
+    uint tid [[thread_position_in_grid]],
+    uint lane [[thread_index_in_simdgroup]])
+{
+    const uint row = tid / 32;
+    if (row >= rows) return;
+    float sum = 0;
+    for (uint g = 0; g < width / 64; ++g) {
+        const uint k = g * rows + row;
+        const uint col = 64 * g + 2 * lane;
+        const uint b = codes[(size_t(row) * width + col) / 2];
+        const float z = float((zeros[k / 2] >> (4 * (row & 1))) & 15);
+        const float2 w = float2(b & 15, b >> 4) - z;
+        sum = fma(as_type<float>(uint(scales[k]) << 16), dot(w, float2(input[col], input[col+1])), sum);
+    }
+    const float value = simd_sum(sum);
+    if (!lane) output[row] = value;
+}
+
 inline float walsh32(float v, uint lane) {
     for (ushort bit = 1; bit < 32; bit <<= 1) {
         const float other = simd_shuffle_xor(v, bit);

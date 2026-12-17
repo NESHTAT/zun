@@ -6,13 +6,15 @@ struct SelectedExperts {
     struct Projection: Decodable {
         let packed: Int
         let scales: Int
-        let global: Int
+        let global: Int?
+        let zeros, inputSigns, outputSigns: Int?
     }
     struct Layer: Decodable {
         let up: Projection
         let down: Projection
     }
     let gemv: MTLComputePipelineState
+    let integer: Int8Projection
     let activate: MTLComputePipelineState
     let mix: MTLComputePipelineState
 
@@ -25,6 +27,7 @@ struct SelectedExperts {
             return p
         }
         gemv = try pipeline("nvfp4_gemv")
+        integer = try Int8Projection(device: library.device, library: library)
         activate = try pipeline("inkling_activate")
         mix = try pipeline("inkling_mix")
     }
@@ -47,7 +50,23 @@ struct SelectedExperts {
                 guard start >= 0, start <= Int.max - index * bytes else { throw Failure.invalidLayout }
                 return try file.cachedView(start: start + index * bytes, count: bytes)
             }
-            let globals = try view(projection.global, 0, 128 * 4)
+            guard let global = projection.global else {
+                guard let zeros = projection.zeros, let ins = projection.inputSigns,
+                      let outs = projection.outputSigns else { throw Failure.invalidLayout }
+                let signs = try view(ins, 0, width * 4)
+                for (rank, id) in ids.enumerated() {
+                    let expert = Int(id)
+                    _ = try integer.encode(command: command, input: src, rows: 2304,
+                        codes: view(projection.packed, expert, 2304 * width / 2),
+                        scales: view(projection.scales, expert, 2304 * width / 32),
+                        signs: signs, outputSigns: view(outs, expert, 2304 * 4),
+                        zeros: view(zeros, expert, 2304 * width / 128),
+                        inputOffset: width == 2304 ? 0 : rank * width * 4,
+                        destination: dst, outputOffset: rank * 2304 * 4)
+                }
+                return
+            }
+            let globals = try view(global, 0, 128 * 4)
             guard let e = command.makeComputeCommandEncoder() else { throw Failure.allocation }
             defer { e.endEncoding() }
             e.setComputePipelineState(gemv)

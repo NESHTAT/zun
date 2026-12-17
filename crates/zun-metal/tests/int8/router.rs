@@ -17,15 +17,68 @@ fn expert_projection(
             .unwrap(),
     )
     .unwrap();
-    assert_eq!(
-        spec,
-        json!({"type":"MicrofloatSpec","bits":4,"group_size":16,"scale_mode":"nvfp4","layout":"output_input"})
-    );
     let tensor = |suffix: &str, dtype: &str, shape: &[usize], bytes: usize| {
         let (data, offset) = file.read(&format!("{name}.{suffix}"), dtype, shape, id * bytes, bytes);
         (data, offset - (id * bytes) as u64)
     };
     let width = input.len();
+    if spec["type"] == "HybridSpec" {
+        use zun_core::backend::cpu::{hadamard32, int4_gemv, inverse_hadamard32};
+        assert_eq!(
+            spec,
+            json!({"type":"HybridSpec","quantization_spec":{"type":"IntSpec","bits":4,"group_size":64,"is_symmetric":false,"layout":"output_input"},"adapter_spec":null,"incoherence_spec":{"type":"HadamardSpec","block_size":32,"processing_mode":"input_output"}})
+        );
+        let (codes, w) = tensor(
+            "quantized.weights",
+            "U8",
+            &[128, 2304, width / 2],
+            2304 * width / 2,
+        );
+        let (bits, s) = tensor(
+            "quantized.scales",
+            "BF16",
+            &[128, width / 64, 2304],
+            2304 * width / 32,
+        );
+        let (zeros, z) = tensor(
+            "quantized.zero_points",
+            "U8",
+            &[128, width / 64, 1152],
+            2304 * width / 128,
+        );
+        let (ins, i) = file.read(
+            &format!("{name}.incoherence_signs.input_signs"),
+            "I32",
+            &[width],
+            0,
+            width * 4,
+        );
+        let (outs, o) = tensor("incoherence_signs.output_signs", "I32", &[128, 2304], 2304 * 4);
+        let signs = |bytes: &[u8]| {
+            bytes
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .map(|&b| i32::from_le_bytes(b))
+                .collect::<Vec<_>>()
+        };
+        let scales = bits
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|&b| u16::from_le_bytes(b))
+            .collect::<Vec<_>>();
+        let mut rotated = vec![0.; width];
+        let mut raw = [0.; 2304];
+        hadamard32(input, &signs(&ins), &mut rotated).unwrap();
+        int4_gemv(&codes, &scales, &zeros, &rotated, &mut raw).unwrap();
+        inverse_hadamard32(&raw, &signs(&outs), output).unwrap();
+        return json!({"packed":w,"scales":s,"zeros":z,"inputSigns":i,"outputSigns":o});
+    }
+    assert_eq!(
+        spec,
+        json!({"type":"MicrofloatSpec","bits":4,"group_size":16,"scale_mode":"nvfp4","layout":"output_input"})
+    );
     let (codes, w) = tensor("weights", "U8", &[128, 2304, width / 2], 2304 * width / 2);
     let (scales, s) = tensor("scales", "F8_E4M3", &[128, 2304, width / 16], 2304 * width / 16);
     let (global, g) = tensor("global_scale", "F32", &[128], 4);
@@ -221,7 +274,7 @@ pub(super) fn check_layer(expected: &[LayerReference], actual: &[Vec<f32>]) {
 fn top_eight() {
     let mut cases = Vec::new();
     let mut expected = Vec::new();
-    let mut reference = None;
+    let mut references = std::collections::BTreeMap::new();
     if let Some(file) = checkpoint::Checkpoint::open("ZUN_INKLING_FILE") {
         for layer in [0, 5, 20, 23] {
             let prefix = format!("decoder.transformer.layers.{layer}.mlp.body");
@@ -281,9 +334,11 @@ fn top_eight() {
                 .collect::<Vec<_>>();
             let routes = route_inkling(&input, &weights, &shifts, signs.as_deref()).unwrap();
             println!("layer {layer}: {:?}", routes.each_ref().map(|r| r.expert));
-            let experts = (layer == 0).then(|| {
+            let experts = (layer == 0 || layer >= 20).then(|| {
                 let (layout, values) = mixture(&file, &prefix, &input, &routes);
-                reference = Some(values);
+                assert_eq!(layout["up"]["zeros"].is_number(), layer >= 20);
+                assert_eq!(layout["down"]["zeros"].is_number(), layer >= 20);
+                references.insert(cases.len(), (layer, values));
                 layout
             });
             expected.push(routes);
@@ -306,7 +361,7 @@ fn top_eight() {
     assert_eq!(actual.len(), expected.len());
     let mut peak = 0f32;
     for (index, (row, routes)) in actual.iter().zip(expected).enumerate() {
-        if let Some(values) = reference.as_ref().filter(|_| index == 0) {
+        if let Some((layer, values)) = references.get(&index) {
             assert_eq!(row.len(), 16 + values.len());
             let mut errors = [0f32; 2];
             for (i, (&gpu, &cpu)) in row[16..].iter().zip(values).enumerate() {
@@ -316,7 +371,7 @@ fn top_eight() {
                 errors[part] = errors[part].max(diff);
             }
             println!(
-                "18432 expert outputs: {:e}, 2304 mixed outputs: {:e}",
+                "layer {layer}: 18432 expert outputs: {:e}, 2304 mixed outputs: {:e}",
                 errors[0], errors[1]
             );
         } else {
