@@ -265,6 +265,23 @@ four greedy tokens. On the local Inkling Mini ZUN Q4 fixture the resulting
 text was `Столица Франции — Париж — является`. This test checks the input
 round trip and generation path, not CPU parity on the four generated tokens.
 
+### Session resources
+
+For repeated layers the Metal adapter maps the read-only checkpoint once
+and binds page-aligned slices on demand. Each buffer keeps its mapping
+alive through completion. If reserving the virtual range fails, the
+adapter falls back to individual mappings. The 256 MiB view cache gives
+priority to projections shared across visits. A separate cache reuses
+compute pipelines by kernel name within one Metal library and serial
+session. KV and convolution histories remain private to each visit.
+
+On M5 Max, `inkling_cached_pair` with Inkling Mini ZUN Q4 used one mapping
+(14,966,226,944 virtual bytes). The sum of new Metal weight buffer lengths
+fell from 6,932,152,320 to 5,764,399,104 bytes (−16.85%). The cache retained
+268,140,544 bytes. The first position created 20 compute pipelines; all
+1,171 lookups on the second were hits. These counters do not measure
+physical memory, throughput or energy.
+
 ### Direct chat
 
 `tokenize <folder> --chat <text>` constructs a text-only turn without

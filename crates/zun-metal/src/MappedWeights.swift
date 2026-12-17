@@ -18,11 +18,33 @@ final class MappedWeights {
         let count: Int
     }
 
+    // Own the mapping independently of the view cache. In-flight command
+    // buffers can outlive the session and must keep the bytes accessible.
+    private final class Region {
+        let address: UnsafeMutableRawPointer
+        let length: Int
+
+        init(fd: Int32, start: Int, length: Int) throws {
+            guard let base = mmap(nil, length, PROT_READ, MAP_PRIVATE, fd, off_t(start)),
+                  base != MAP_FAILED else { throw Failure.mapping }
+            self.address = base
+            self.length = length
+        }
+
+        deinit { munmap(address, length) }
+    }
+
     private let fd: Int32
+    private let region: Region?
+    private let preferred: Set<Int>
     private let length: Int
     private let device: MTLDevice
     private var retained: [Int: View] = [:]
-    private var retainedBytes = 0
+    private(set) var retainedBytes = 0
+    private(set) var mappingCount = 0
+    private(set) var bufferCount = 0
+    private(set) var bufferBytes = 0
+    private(set) var hits = 0
     private(set) var mappedBytes = 0
     private(set) var reusedBytes = 0
 
@@ -31,31 +53,48 @@ final class MappedWeights {
     func cachedView(start: Int, count: Int) throws -> View {
         if let hit = retained[start] {
             guard hit.count == count else { throw Failure.invalidRange }
+            hits += 1
             reusedBytes += hit.buffer.length
             return hit
         }
         let result = try view(start: start, count: count)
-        if result.buffer.length <= (256 << 20) - retainedBytes {
+        if (preferred.isEmpty || preferred.contains(start)),
+           result.buffer.length <= (256 << 20) - retainedBytes {
             retained[start] = result
             retainedBytes += result.buffer.length
         }
         return result
     }
 
-    init(path: String, expected: Identity, device: MTLDevice) throws {
+    init(path: String, expected: Identity, device: MTLDevice,
+         sessionMapping: Bool = false, preferred: Set<Int> = []) throws {
         guard device.hasUnifiedMemory else { throw Failure.notShared }
         let descriptor = open(path, O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK)
         guard descriptor >= 0 else { throw Failure.fileMismatch }
         var info = stat()
         guard fstat(descriptor, &info) == 0, info.st_mode & S_IFMT == S_IFREG,
               UInt64(UInt32(bitPattern: info.st_dev)) == expected.device,
-              info.st_ino == expected.inode, info.st_size == expected.length else {
+              info.st_ino == expected.inode, info.st_size == expected.length, expected.length > 0 else {
             close(descriptor)
             throw Failure.fileMismatch
         }
+        // Reserve virtual addresses, not a Metal buffer for the whole file.
+        // Small standalone checks retain the original slice-only behaviour.
+        let page = Int(getpagesize())
+        if sessionMapping && expected.length <= Int.max - page {
+            let span = ((expected.length + page - 1) / page) * page
+            region = try? Region(fd: descriptor, start: 0, length: span)
+        } else {
+            region = nil
+        }
+        self.preferred = preferred
         self.fd = descriptor
         self.length = expected.length
         self.device = device
+        if let region {
+            mappingCount = 1
+            mappedBytes = region.length
+        }
     }
 
     deinit { close(fd) }
@@ -67,17 +106,24 @@ final class MappedWeights {
         let offset = start % page
         let span = ((offset + count + page - 1) / page) * page
         guard span <= device.maxBufferLength else { throw Failure.invalidRange }
-        guard let address = mmap(nil, span, PROT_READ, MAP_PRIVATE, fd, off_t(start - offset)),
-              address != MAP_FAILED else { throw Failure.mapping }
-        // Metal owns the mapping until the last command referencing it completes.
-        guard let buffer = device.makeBuffer(bytesNoCopy: address, length: span,
-                                            options: .storageModeShared,
-                                            deallocator: { ptr, size in munmap(ptr, size) }) else {
-            munmap(address, span)
-            throw Failure.buffer
+        let owner: Region
+        let address: UnsafeMutableRawPointer
+        if let region {
+            owner = region
+            address = region.address.advanced(by: start - offset)
+        } else {
+            owner = try Region(fd: fd, start: start - offset, length: span)
+            address = owner.address
+            mappingCount += 1
+            mappedBytes += span
         }
+        guard let buffer = device.makeBuffer(bytesNoCopy: address, length: span,
+                                             options: .storageModeShared,
+                                             deallocator: { [owner] _, _ in withExtendedLifetime(owner) {} })
+        else { throw Failure.buffer }
         guard buffer.contents() == address else { throw Failure.notShared }
-        mappedBytes += span
+        bufferCount += 1
+        bufferBytes += span
         return View(buffer: buffer, offset: offset, count: count)
     }
 }

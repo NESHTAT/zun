@@ -8,15 +8,11 @@ struct Int8Projection {
     let projection: MTLComputePipelineState
     let affine: MTLComputePipelineState
 
-    init(device: MTLDevice, library: MTLLibrary) throws {
-        guard let h = library.makeFunction(name: "hadamard32"),
-              let w = library.makeFunction(name: "hadamard128_input"),
-              let a = library.makeFunction(name: "int4_gemv"),
-              let p = library.makeFunction(name: "int8_gemv") else { throw Failure.unsupported }
-        affine = try device.makeComputePipelineState(function: a)
-        transform = try device.makeComputePipelineState(function: h)
-        wide = try device.makeComputePipelineState(function: w)
-        projection = try device.makeComputePipelineState(function: p)
+    init(library: PipelineCache) throws {
+        affine = try library.pipeline("int4_gemv")
+        transform = try library.pipeline("hadamard32")
+        wide = try library.pipeline("hadamard128_input")
+        projection = try library.pipeline("int8_gemv")
         guard wide.threadExecutionWidth == 32, transform.threadExecutionWidth == 32, projection.threadExecutionWidth == 32,
                affine.threadExecutionWidth == 32, affine.maxTotalThreadsPerThreadgroup >= 128,
                projection.maxTotalThreadsPerThreadgroup >= 128 else { throw Failure.unsupported }

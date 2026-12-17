@@ -18,16 +18,15 @@ struct SelectedExperts {
     let activate: MTLComputePipelineState
     let mix: MTLComputePipelineState
 
-    init(library: MTLLibrary) throws {
+    init(library: PipelineCache) throws {
         func pipeline(_ name: String) throws -> MTLComputePipelineState {
-            guard let fn = library.makeFunction(name: name) else { throw Failure.unsupported }
-            let p = try library.device.makeComputePipelineState(function: fn)
+            let p = try library.pipeline(name)
             guard p.threadExecutionWidth == 32, p.maxTotalThreadsPerThreadgroup >= 128
             else { throw Failure.unsupported }
             return p
         }
         gemv = try pipeline("nvfp4_gemv")
-        integer = try Int8Projection(device: library.device, library: library)
+        integer = try Int8Projection(library: library)
         activate = try pipeline("inkling_activate")
         mix = try pipeline("inkling_mix")
     }

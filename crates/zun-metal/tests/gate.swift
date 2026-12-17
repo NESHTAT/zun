@@ -5,7 +5,7 @@ struct GateFixture: Decodable {
     let input, left, right: [Float]
     let layout: GateLayout
 
-    func encode(_ weights: MappedWeights, _ library: MTLLibrary, _ command: MTLCommandBuffer) throws -> MTLBuffer {
+    func encode(_ weights: MappedWeights, _ library: PipelineCache, _ command: MTLCommandBuffer) throws -> MTLBuffer {
         let device = command.device
         func upload(_ row: [Float]) throws -> MTLBuffer {
             guard row.count == 2304, let b = device.makeBuffer(bytes: row, length: 9216, options: .storageModeShared)
@@ -19,7 +19,7 @@ struct GateFixture: Decodable {
 struct GateLayout: Decodable {
     let query, hidden, message, coefficients: Int
 
-    func encode(_ weights: MappedWeights, _ library: MTLLibrary, _ command: MTLCommandBuffer,
+    func encode(_ weights: MappedWeights, _ library: PipelineCache, _ command: MTLCommandBuffer,
                 input x: MTLBuffer, previous: [MTLBuffer]) throws -> MTLBuffer {
         guard previous.count == 2, previous.allSatisfy({ $0.length == 9216 }), x.length == 9216
         else { throw CheckError.invalidDispatch }

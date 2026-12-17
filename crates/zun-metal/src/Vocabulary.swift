@@ -4,7 +4,7 @@ struct Vocabulary: Decodable {
     let positions, signs8, codes8, scales8, signs4, codes4, scales4, zeros4: Int
 
     func encode(input: MTLBuffer, file: MappedWeights, projection: Int8Projection,
-                library: MTLLibrary, command: MTLCommandBuffer) throws -> (MTLBuffer, MTLBuffer) {
+                library: PipelineCache, command: MTLCommandBuffer) throws -> (MTLBuffer, MTLBuffer) {
         let count = 200058
         let device = command.device
         guard input.length == 9216,
@@ -22,8 +22,7 @@ struct Vocabulary: Decodable {
             signs: file.cachedView(start: signs4, count: 9216), outputSigns: nil,
             zeros: file.cachedView(start: zeros4, count: 36 * 95038), scaleStride: 190076)
         func dispatch(_ name: String, _ groups: Int, _ buffers: [(MTLBuffer, Int)]) throws {
-            guard let fn = library.makeFunction(name: name) else { throw Int8Projection.Failure.unsupported }
-            let pipeline = try device.makeComputePipelineState(function: fn)
+            let pipeline = try library.pipeline(name)
             guard pipeline.threadExecutionWidth == 32, pipeline.maxTotalThreadsPerThreadgroup >= 256,
                   let pass = command.makeComputeCommandEncoder() else { throw Int8Projection.Failure.unsupported }
             pass.setComputePipelineState(pipeline)

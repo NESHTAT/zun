@@ -13,10 +13,9 @@ struct FirstLayerParameters: Decodable {
     let mlpFilter: [Float]
 }
 
-func layerPass(_ name: String, _ library: MTLLibrary, _ command: MTLCommandBuffer,
+func layerPass(_ name: String, _ library: PipelineCache, _ command: MTLCommandBuffer,
                _ buffers: [MTLBuffer]) throws -> MTLComputeCommandEncoder {
-    guard let fn = library.makeFunction(name: name) else { throw CheckError.invalidDispatch }
-    let pipeline = try library.device.makeComputePipelineState(function: fn)
+    let pipeline = try library.pipeline(name)
     guard pipeline.threadExecutionWidth == 32, let e = command.makeComputeCommandEncoder()
     else { throw CheckError.invalidDispatch }
     e.setComputePipelineState(pipeline)
@@ -30,7 +29,7 @@ func layerRow(_ device: MTLDevice) throws -> MTLBuffer {
     return b
 }
 
-func layerNorm(_ input: MTLBuffer, scale: MTLBuffer?, library: MTLLibrary,
+func layerNorm(_ input: MTLBuffer, scale: MTLBuffer?, library: PipelineCache,
                command: MTLCommandBuffer) throws -> MTLBuffer {
     guard input.length == 9216, (scale?.length ?? 9216) == 9216 else { throw CheckError.invalidDispatch }
     let dst = try layerRow(command.device)
@@ -59,7 +58,7 @@ final class OutputConv {
         history = ring
     }
 
-    func step(_ input: MTLBuffer, at position: Int, library: MTLLibrary,
+    func step(_ input: MTLBuffer, at position: Int, library: PipelineCache,
               command: MTLCommandBuffer) throws -> MTLBuffer {
         guard input.length == 9216, position == Int(next), next < UInt32.max
         else { throw CheckError.invalidDispatch }
@@ -100,7 +99,7 @@ struct FirstLayerState {
     let position: Int
 
     init(_ sequence: FirstLayerSequence, position: Int, original: MTLBuffer,
-         attention: MTLBuffer, library: MTLLibrary, command: MTLCommandBuffer) throws {
+         attention: MTLBuffer, library: PipelineCache, command: MTLCommandBuffer) throws {
         self.position = position
         mlp = sequence.mlp
         running = try sequence.mixer.step(attention, at: position, library: library, command: command)
@@ -114,7 +113,7 @@ struct FirstLayerState {
         normalized = try layerNorm(mixed, scale: sequence.scale, library: library, command: command)
     }
 
-    func finish(_ mixture: MTLBuffer, library: MTLLibrary, command: MTLCommandBuffer) throws -> MTLBuffer {
+    func finish(_ mixture: MTLBuffer, library: PipelineCache, command: MTLCommandBuffer) throws -> MTLBuffer {
         let dst = try layerRow(command.device)
         let update = try mlp.step(mixture, at: position, library: library, command: command)
         let e = try layerPass("inkling_first_write", library, command, [running, update, dst])

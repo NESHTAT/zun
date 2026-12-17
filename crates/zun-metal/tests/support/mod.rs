@@ -8,6 +8,8 @@ pub fn run(kernel: &str, source: &str, cases: Vec<Value>) -> Vec<Vec<f32>> {
             "swift",
             "-e",
             concat!(
+                include_str!("../../src/PipelineCache.swift"),
+                "\n",
                 include_str!("../../src/MappedWeights.swift"),
                 "\n",
                 include_str!("../../src/InputEmbedding.swift"),

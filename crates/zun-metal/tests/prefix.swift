@@ -20,16 +20,33 @@ private struct VisitState {
     let mixer, mlp: OutputConv
 }
 
-func inklingPrefix(_ cases: [Request.Sample], library: MTLLibrary,
+func inklingPrefix(_ cases: [Request.Sample], library: PipelineCache,
                    queue: MTLCommandQueue) throws -> [[Float]] {
     let device = queue.device
     guard [6, 18, 30, 42, 48].contains(cases.count), let identity = cases.first?.mapped?.file,
           let path = ProcessInfo.processInfo.environment["ZUN_INKLING_FILE"],
-          var token = cases.first?.embedding, let fn = library.makeFunction(name: "inkling_embedding")
+          var token = cases.first?.embedding
     else { throw CheckError.invalidDispatch }
-    let file = try MappedWeights(path: path, expected: identity, device: device)
+    // Prioritize projections shared by multiple visits over one-off expert
+    // slices. No prefetch: a view is created only on its first actual use.
+    var seen = Set<Int>()
+    var preferred = Set<Int>()
+    for sample in cases {
+        guard let layer = sample.prefix, let output = sample.mapped, let router = sample.router
+        else { throw CheckError.invalidDispatch }
+        for p in layer.inputs + [output] where !seen.insert(p.packed).inserted {
+            preferred.insert(p.packed)
+            preferred.insert(p.scales)
+            if let signs = p.signs { preferred.insert(signs) }
+            if let signs = p.outputSigns { preferred.insert(signs) }
+            preferred.insert(router.matrix)
+            preferred.insert(router.bias)
+        }
+    }
+    let file = try MappedWeights(path: path, expected: identity, device: device,
+                                 sessionMapping: !preferred.isEmpty, preferred: preferred)
     let experts = try SelectedExperts(library: library)
-    let embedding = try device.makeComputePipelineState(function: fn)
+    let embedding = try library.pipeline("inkling_embedding")
     let prompt = cases.last?.prefix?.prompt ?? [token.token]
     let limit = cases.last?.prefix?.decodeSteps ?? 1
     let eos = cases.last?.prefix?.chatEOS
@@ -52,6 +69,8 @@ func inklingPrefix(_ cases: [Request.Sample], library: MTLLibrary,
     var states: [VisitState] = []
     var rows: [[Float]] = []
     var position = 0
+    var firstPipelines = 0
+    var firstHits = 0
     func turn(_ input: [Int]) throws -> [Float] {
         var ids: [Float] = []
         for offset in 0..<(input.count - 1 + limit) {
@@ -64,6 +83,10 @@ func inklingPrefix(_ cases: [Request.Sample], library: MTLLibrary,
                                 position: position, capacity: steps, check: check, prefill: prefill)
             }
             position += 1
+            if position == 1 {
+                firstPipelines = library.count
+                firstHits = library.hits
+            }
             rows.append(contentsOf: checks)
             if prefill { continue }
             guard let next else { break }
@@ -88,11 +111,17 @@ func inklingPrefix(_ cases: [Request.Sample], library: MTLLibrary,
         rows.append(reply)
         rows.append([Float(position)])
     }
-    FileHandle.standardError.write(Data("Prefix bytesNoCopy: \(file.mappedBytes) page-aligned bytes\n".utf8))
+    guard file.retainedBytes <= 256 << 20 else { throw CheckError.invalidDispatch }
+    let stats = "pipelines first=\(firstPipelines) additional=\(library.count - firstPipelines) " +
+        "pipeline hits first=\(firstHits) later=\(library.hits - firstHits)\n" +
+        "mmap calls=\(file.mappingCount) virtual bytes=\(file.mappedBytes) " +
+        "Metal buffers=\(file.bufferCount) cumulative bytes=\(file.bufferBytes) " +
+        "hits=\(file.hits) reused bytes=\(file.reusedBytes) retained bytes=\(file.retainedBytes)\n"
+    FileHandle.standardError.write(Data(stats.utf8))
     return rows
 }
 
-private func runPosition(_ cases: [Request.Sample], library: MTLLibrary, queue: MTLCommandQueue,
+private func runPosition(_ cases: [Request.Sample], library: PipelineCache, queue: MTLCommandQueue,
                          file: MappedWeights, experts: SelectedExperts, embedding: MTLComputePipelineState,
                          token: InputEmbedding, states: inout [VisitState], position: Int,
                          capacity: Int, check: Bool, prefill: Bool) throws -> ([[Float]], UInt32?) {

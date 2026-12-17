@@ -7,7 +7,6 @@ final class SequenceState {
     let filters: [MTLBuffer]
     let profiles: MTLBuffer
     var position: UInt32 = 0
-    var pipelines: [String: MTLComputePipelineState] = [:]
 
     init(_ block: Request.Block, device: MTLDevice) throws {
         guard let k = block.keyFilter, k.count == 4096,
@@ -34,7 +33,7 @@ final class SequenceState {
 }
 
 func sequenceAttention(_ block: Request.Block, state: SequenceState, results: [(MTLBuffer, Int)],
-                    library: MTLLibrary, command: MTLCommandBuffer) throws -> (MTLBuffer, MTLBuffer) {
+                    library: PipelineCache, command: MTLCommandBuffer) throws -> (MTLBuffer, MTLBuffer) {
     let device = command.device
     let index = block.stack
     guard results.indices.contains(index), block.position == state.position, block.position < UInt32.max
@@ -46,15 +45,7 @@ func sequenceAttention(_ block: Request.Block, state: SequenceState, results: [(
     else { throw CheckError.invalidDispatch }
 
     func pass(_ name: String) throws -> MTLComputeCommandEncoder {
-        if state.pipelines[name] == nil {
-            guard let fn = library.makeFunction(name: name) else { throw CheckError.invalidDispatch }
-            state.pipelines[name] = try device.makeComputePipelineState(function: fn)
-        }
-        guard let pipeline = state.pipelines[name], pipeline.threadExecutionWidth == 32,
-              let e = command.makeComputeCommandEncoder()
-        else { throw CheckError.invalidDispatch }
-        e.setComputePipelineState(pipeline)
-        return e
+        try layerPass(name, library, command, [])
     }
     func finish(_ e: MTLComputeCommandEncoder, _ groups: Int) {
         e.dispatchThreadgroups(MTLSize(width: groups, height: 1, depth: 1),

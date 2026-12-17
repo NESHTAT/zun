@@ -68,13 +68,12 @@ func run(_ request: Request) throws -> [[Float]] {
     guard let device = MTLCreateSystemDefaultDevice(),
           let queue = device.makeCommandQueue(),
           let command = queue.makeCommandBuffer() else { throw CheckError.noDevice }
-    let library = try device.makeLibrary(source: request.source, options: nil)
+    let library = PipelineCache(try device.makeLibrary(source: request.source, options: nil))
     if request.kernel == "inkling_prefix" {
         return try inklingPrefix(request.cases, library: library, queue: queue)
     }
-    guard let kernel = library.makeFunction(name: request.kernel) else { throw CheckError.invalidDispatch }
-    let int8 = request.kernel == "int8_gemv" ? try Int8Projection(device: device, library: library) : nil
-    let pipeline = try int8?.projection ?? device.makeComputePipelineState(function: kernel)
+    let int8 = request.kernel == "int8_gemv" ? try Int8Projection(library: library) : nil
+    let pipeline = try int8?.projection ?? library.pipeline(request.kernel)
     let lanes = pipeline.threadExecutionWidth
     let groups = 4
     let threads = groups * lanes
@@ -83,10 +82,8 @@ func run(_ request: Request) throws -> [[Float]] {
     var results: [(MTLBuffer, Int)] = []
     var routeIDs: [Int: MTLBuffer] = [:]
     var originals: [MTLBuffer] = []
-    var embeddingPipeline: MTLComputePipelineState?
     var embeddings: [MTLBuffer] = []
     var firstSequence: FirstLayerSequence?
-    var routerPipeline: MTLComputePipelineState? = request.kernel == "inkling_router" ? pipeline : nil
     var layers: [Int: FirstLayerState] = [:]
     var updates: [Int: MTLBuffer] = [:]
     var pending: [(Int, SelectedExperts.Layer, MTLBuffer)] = []
@@ -104,11 +101,8 @@ func run(_ request: Request) throws -> [[Float]] {
             continue
         }
         if request.kernel == "inkling_router" || sample.firstLayer != nil {
-            if routerPipeline == nil {
-                guard let fn = library.makeFunction(name: "inkling_router") else { throw CheckError.invalidDispatch }
-                routerPipeline = try device.makeComputePipelineState(function: fn)
-            }
-            guard let routerPipeline, routerPipeline.threadExecutionWidth == 32,
+            let routerPipeline = try library.pipeline("inkling_router")
+            guard routerPipeline.threadExecutionWidth == 32,
                   routerPipeline.maxTotalThreadsPerThreadgroup >= 128, width == 2304,
                   let ids = device.makeBuffer(length: 32, options: .storageModeShared),
                   let weights = device.makeBuffer(length: 32, options: .storageModeShared)
@@ -195,10 +189,8 @@ func run(_ request: Request) throws -> [[Float]] {
                       let path = ProcessInfo.processInfo.environment["ZUN_INKLING_FILE"]
                 else { throw CheckError.invalidDispatch }
                 if file == nil { file = try MappedWeights(path: path, expected: m.file, device: device) }
-                if embeddingPipeline == nil, let fn = library.makeFunction(name: "inkling_embedding") {
-                    embeddingPipeline = try device.makeComputePipelineState(function: fn)
-                }
-                guard let file, let embeddingPipeline else { throw CheckError.invalidDispatch }
+                let embeddingPipeline = try library.pipeline("inkling_embedding")
+                guard let file else { throw CheckError.invalidDispatch }
                 let b = try embedding.encode(file: file, pipeline: embeddingPipeline, command: command)
                 originals.append(b)
                 embeddings.append(b)
