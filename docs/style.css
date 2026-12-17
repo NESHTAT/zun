@@ -1,0 +1,105 @@
+:root {
+  color-scheme: light dark;
+  --paper: light-dark(#fcfbf7, #111b1e);
+  --ink: light-dark(#142e32, #f8f6ee);
+  --secondary: light-dark(#506166, #b6c6c7);
+  --accent: light-dark(#b7481b, #ffae79);
+  --line: light-dark(#daddd7, #334346);
+  --card: light-dark(#fff, #1c292d);
+  --pine: light-dark(#226b62, #8cdbb8);
+  --orange: #e48a52;
+  --stone: light-dark(#bfcfcb, #617579);
+  color: var(--ink);
+  background: var(--paper);
+  font: 17px/1.55 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  scroll-behavior: smooth;
+}
+* { box-sizing: border-box }
+html[lang=ru] [lang=en], html[lang=en] [lang=ru], [hidden] { display: none }
+body, pre { margin: 0 }
+.wrap { width: min(91%, 1000px); margin-inline: auto }
+a { text-decoration: none; color: inherit }
+a:hover, summary:hover { color: var(--accent) }
+:focus-visible { outline: 3px solid var(--orange); outline-offset: 5px }
+header, footer, nav, .links, .brand, .actions, .row, .scale, .toolbar {
+  display: flex; align-items: center; gap: 1.65rem;
+}
+header.wrap, footer { width: min(91%, 1150px); padding: 22px 0; font-size: .89rem; font-weight: 550 }
+.brand { gap: .55rem; font-size: 1.35rem; font-weight: 750; letter-spacing: -.05em; margin-right: auto }
+.links { gap: 1.2rem }
+.links > a[hreflang] { color: var(--secondary); border-left: 1px solid var(--line); padding-left: 1.45rem }
+.github { border: 1px solid var(--line); padding: .48rem 1rem; border-radius: 2rem }
+.hero { text-align: center; padding-top: clamp(52px, 6vw, 100px); overflow: hidden }
+.eyebrow, .toolbar, code { font: 500 .81rem/1.6 ui-monospace, Menlo, monospace }
+.eyebrow { color: var(--accent); letter-spacing: .07em; text-transform: uppercase }
+i { display: inline-block; vertical-align: middle; width: 4px; height: 4px; border-radius: 50%; background: currentColor; margin: 0 .45rem }
+h1, h2, h3 { margin: .28em auto; letter-spacing: -.055em; font-weight: 640; line-height: 1.04; text-wrap: balance }
+h1 { font-size: clamp(52px, 7.3vw, 104px) }
+h1 em { font: italic 1.05em/.97 Georgia, "Times New Roman", serif; letter-spacing: -.059em }
+html[lang=ru] h1 { font-size: clamp(43px, 6.7vw, 94px) }
+p { color: var(--secondary); max-width: 670px; margin: 1rem 0 }
+.hero p { font-size: clamp(1.05rem, 1.55vw, 1.25rem); max-width: 560px; margin: 1.35rem auto; text-wrap: balance }
+.actions { justify-content: center; margin: 1.9rem 0 0; font-weight: 560; font-size: .96rem }
+.button { background: var(--ink); color: var(--paper); border-radius: 2rem; padding: .88rem 1.45rem; transition: transform .18s }
+.button:hover { color: var(--paper); transform: translateY(-2px) }
+.landscape { display: block; position: relative; width: 100%; min-width: 900px; left: 50%; transform: translateX(-50%); pointer-events: none; margin-top: -1vw }
+section { padding: clamp(60px, 7vw, 110px) 0 }
+section + section, footer { border-top: 1px solid var(--line) }
+h2 { font-size: clamp(2.15rem, 4.1vw, 3.6rem); margin: .35em 0; max-width: 900px }
+h3 { font-size: 1.55rem; margin-top: 2.2rem; letter-spacing: -.035em }
+.planner { display: grid; grid-template-columns: 1fr 1fr; gap: 8%; padding: 5%; background: var(--card); border: 1px solid var(--line); border-radius: 24px; margin-top: 2rem; font-variant-numeric: tabular-nums }
+.number { font-size: 2.6rem; font-weight: 600; letter-spacing: -.055em; margin-bottom: .5rem }
+input { accent-color: var(--pine); cursor: pointer; margin: 0; width: 100%; height: 24px }
+.row, .scale, .toolbar { justify-content: space-between; gap: .5rem }
+small, .scale { color: var(--secondary); font-size: .84rem }
+small { display: block; margin-top: 1rem }
+#result { color: var(--pine); font-weight: 600; margin-bottom: 0 }
+#result.short { color: var(--accent) }
+.bar { display: flex; height: 16px; border-radius: 10px; overflow: hidden; gap: 2px; margin: 1.45rem 0 }
+.bar b:nth-child(1) { flex: 14966223860; background: var(--pine) }
+.bar b:nth-child(2) { flex: 566132736; background: var(--orange) }
+.bar b:nth-child(3) { flex: 3221225472; background: var(--stone) }
+.row:not(:first-child) { font-size: .93rem; padding: .45rem 0 }
+.row:not(:first-child)::before { content: ""; width: 10px; height: 10px; border-radius: 3px; background: var(--pine) }
+.row:nth-child(4)::before { background: var(--orange) }
+.row:nth-child(5)::before { background: var(--stone) }
+html[lang=en] .row span[lang=en]:first-child, html[lang=ru] .row span[lang=ru]:nth-child(2) { margin-right: auto }
+p a { text-decoration: underline; text-underline-offset: .2em }
+.terminal { background: #14292d; color: #f5f6ed; border-radius: 18px; margin-top: 1.6rem; padding: 1rem 1.5rem 1.45rem }
+.toolbar { color: #9ebdb9; margin-bottom: .85rem }
+button { font: inherit; color: #eff8f5; border: 1px solid #4d6566; border-radius: 8px; padding: .28rem .7rem; background: transparent; cursor: pointer }
+button:hover { background: #304447 }
+pre { overflow-x: auto }
+code { font-size: .88em }
+pre code { line-height: 1.9 }
+p code { overflow-wrap: anywhere }
+details { border-bottom: 1px solid var(--line); padding: 1.25rem 0 }
+details:last-child { border-bottom: 0 }
+summary { cursor: pointer; list-style: none; display: flex; justify-content: space-between; gap: 1rem; font-weight: 550 }
+summary::-webkit-details-marker { display: none }
+summary::after { content: "+"; font-size: 1.35rem; line-height: 1 }
+details[open] summary::after { content: "−" }
+@media (max-width: 740px) {
+  :root { font-size: 16px }
+  nav { display: none }
+  .links > a[hreflang] { border: 0; padding: 0 }
+  .planner { grid-template-columns: 1fr; gap: 2rem; padding: 7% }
+  .breakdown { border-top: 1px solid var(--line); padding-top: 1.5rem }
+  .landscape { margin-top: 1rem; min-width: 780px }
+  .hero p { max-width: 420px }
+  .terminal { padding-inline: 1rem }
+  footer { gap: 1rem }
+}
+@media (max-width: 490px) {
+  h1 { font-size: 12.3vw }
+  html[lang=ru] h1 { font-size: 10.1vw }
+  .actions { flex-direction: column; gap: 1.15rem }
+  .hero p { font-size: 1rem; margin-top: 1.1rem }
+  .hero { padding-top: 35px }
+  .eyebrow { font-size: .73rem }
+  .github { padding-inline: .75rem }
+}
+@media (prefers-reduced-motion: reduce) {
+  :root { scroll-behavior: auto }
+  .button { transition: none }
+}

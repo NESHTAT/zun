@@ -1,0 +1,120 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>ZUN — Local AI tools for Apple Silicon</title>
+  <meta name="description" content="Inspect local model files and estimate unified memory for Inkling on Apple Silicon. Try the interactive example or build ZUN from source.">
+  <meta name="color-scheme" content="light dark">
+  <link rel="icon" href="fox.svg">
+  <link rel="stylesheet" href="style.css">
+  <script src="site.js" defer></script>
+</head>
+<body id="top">
+  <header class="wrap">
+    <a class="brand" href="#top"><img src="fox.svg" width="38" height="38" alt="">ZUN</a>
+    <nav>
+      <a href="#memory"><span lang="en">Memory</span><span lang="ru">Память</span></a>
+      <a href="#start"><span lang="en">Quick start</span><span lang="ru">Начало работы</span></a>
+      <a href="#faq">FAQ</a>
+    </nav>
+    <div class="links">
+      <a href="?lang=ru" lang="en" hreflang="ru" aria-label="Русский">RU</a>
+      <a href="?lang=en" lang="ru" hreflang="en" aria-label="English">EN</a>
+      <a class="github" href="https://github.com/NESHTAT/zun">GitHub ↗</a>
+    </div>
+  </header>
+  <main>
+    <div class="hero">
+      <div class="wrap">
+        <div class="eyebrow">ZUN CLI <i></i> Apple Silicon</div>
+        <h1 lang="en">Will the model fit<br>on <em>your Mac?</em></h1>
+        <h1 lang="ru">Хватит ли памяти<br>на <em>вашем Mac?</em></h1>
+        <p lang="en">Check local model files and estimate how much memory you’ll need before loading the weights.</p>
+        <p lang="ru">Проверьте файлы модели и оцените, сколько памяти потребуется, ещё до загрузки весов.</p>
+        <div class="actions">
+          <a class="button" href="#memory"><span lang="en">Try the calculator</span><span lang="ru">Рассчитать память</span> ↓</a>
+          <a href="#start"><span lang="en">Build from source</span><span lang="ru">Собрать из исходников</span> →</a>
+        </div>
+      </div>
+      <img class="landscape" src="ridge.svg" alt="" fetchpriority="high">
+    </div>
+    <section class="wrap" id="memory">
+      <div class="eyebrow">01 / Inkling 2 Mini · ZUN Q4 · 4K</div>
+      <h2 lang="en">A closer look at memory.</h2>
+      <h2 lang="ru">Из чего складывается расход памяти</h2>
+      <p lang="en">Set the memory available to the model after macOS and your apps take their share. This example uses a real ZUN plan for a 4,096-token context.</p>
+      <p lang="ru">Укажите, сколько памяти осталось после запуска macOS и ваших приложений. В примере использован расчёт ZUN для контекста в 4 096 токенов.</p>
+      <div class="planner">
+        <div>
+          <label for="available"><span lang="en">Available memory</span><span lang="ru">Доступная память</span></label>
+          <div class="number"><output for="available" id="amount">20</output> <span lang="en">GiB</span><span lang="ru">ГиБ</span></div>
+          <input type="range" min="8" max="64" step="1" value="20" id="available" disabled>
+          <div class="scale"><span>8</span><span>64</span></div>
+          <p id="result" role="status"></p>
+          <noscript>Enable JavaScript to adjust the example.</noscript>
+        </div>
+        <div class="breakdown">
+          <div class="row"><strong lang="en">Estimated budget</strong><strong lang="ru">Расчётный бюджет</strong><strong lang="en">17.47 GiB</strong><strong lang="ru">17,47 ГиБ</strong></div>
+          <div class="bar" aria-hidden="true"><b></b><b></b><b></b></div>
+          <div class="row"><span lang="en">Model weights</span><span lang="ru">Веса модели</span><span lang="en">13.94 GiB</span><span lang="ru">13,94 ГиБ</span></div>
+          <div class="row"><span lang="en">KV cache &amp; history</span><span lang="ru">KV-кеш и история</span><span lang="en">0.53 GiB</span><span lang="ru">0,53 ГиБ</span></div>
+          <div class="row"><span lang="en">Reserve</span><span lang="ru">Резерв</span><span lang="en">3.00 GiB</span><span lang="ru">3,00 ГиБ</span></div>
+        </div>
+      </div>
+      <small lang="en">An estimate, not a live reading. This page can’t see your Mac’s memory or files.</small>
+      <small lang="ru">Это оценка, а не замер. Сайт не считывает данные о памяти или файлах вашего Mac.</small>
+    </section>
+    <section class="wrap" id="start">
+      <div class="eyebrow">02 / Terminal</div>
+      <h2 lang="en">Try ZUN on your Mac.</h2>
+      <h2 lang="ru">Попробуйте ZUN на Mac</h2>
+      <p lang="en">Install <a href="https://rustup.rs/">stable Rust</a> and Git. Run these commands in Terminal to build the CLI and check your paths. No model needed.</p>
+      <p lang="ru">Установите <a href="https://rustup.rs/">стабильную версию Rust</a> и Git. Выполните команды в Терминале, чтобы собрать CLI и проверить пути. Модель для этого не нужна.</p>
+      <div class="terminal">
+        <div class="toolbar"><span>zsh</span><button hidden type="button" data-copy="build"><span lang="ru">Скопировать</span><span lang="en">Copy</span></button></div>
+        <pre><code id="build">git clone https://github.com/NESHTAT/zun.git
+cd zun
+cargo build --locked
+./target/debug/zun paths</code></pre>
+      </div>
+      <h3 lang="en">Already have a model?</h3><h3 lang="ru">Модель уже на диске?</h3>
+      <p lang="en">Use <code>ls</code> to list folders in <code>~/Models</code>. Replace <code>Model Folder</code> with the folder name. The last command requires the Inkling 4K layout.</p>
+      <p lang="ru">Команда <code>ls</code> покажет каталоги в <code>~/Models</code>. Вместо <code>Model Folder</code> укажите имя папки. Для последней команды нужна конфигурация Inkling 4K.</p>
+      <div class="terminal">
+        <div class="toolbar"><span>zsh</span><button hidden type="button" data-copy="inspect"><span lang="ru">Скопировать</span><span lang="en">Copy</span></button></div>
+        <pre><code id="inspect">./target/debug/zun ls
+./target/debug/zun inspect "Model Folder"
+./target/debug/zun plan "Model Folder" --available-bytes <span id="bytes">21474836480</span></code></pre>
+      </div>
+      <small lang="en">The last argument follows the slider above, in bytes.</small>
+      <small lang="ru">Значение в байтах в последней строке меняется вместе с ползунком выше.</small>
+    </section>
+    <section class="wrap" id="faq">
+      <div class="eyebrow">03 / FAQ</div>
+      <h2 lang="en">Common questions.</h2><h2 lang="ru">Частые вопросы</h2>
+      <details>
+        <summary><span lang="en">Can I chat with a model?</span><span lang="ru">Можно ли уже общаться с моделью?</span></summary>
+        <p lang="en">Not yet. The public CLI checks local files and plans memory. It doesn’t run inference, host an API or include a macOS installer.</p>
+        <p lang="ru">Пока нет. Публичная версия CLI проверяет локальные файлы и рассчитывает память. Генерации, API и установщика macOS в этой версии пока нет.</p>
+      </details>
+      <details>
+        <summary><span lang="en">Which files does ZUN check?</span><span lang="ru">Какие файлы проверяет ZUN?</span></summary>
+        <p lang="en">ZUN expects one <code>model.safetensors</code> alongside <code>config.json</code>, <code>tokenizer.json</code> and <code>encoding.json</code>. It checks the tensor index and byte ranges, not the weight contents.</p>
+        <p lang="ru">В каталоге нужны один файл <code>model.safetensors</code>, а также <code>config.json</code>, <code>tokenizer.json</code> и <code>encoding.json</code>. ZUN проверяет индекс и границы тензоров, но не содержимое весов.</p>
+      </details>
+      <details>
+        <summary><span lang="en">Can I use an external SSD?</span><span lang="ru">Можно ли хранить модели на внешнем SSD?</span></summary>
+        <p lang="en">Yes. Set <code>ZUN_MODELS</code> to the absolute path of your model directory in the same terminal session.</p>
+        <p lang="ru">Да. В том же окне Терминала задайте переменной <code>ZUN_MODELS</code> абсолютный путь к каталогу с моделями.</p>
+        <pre><code>export ZUN_MODELS="/Volumes/SSD/Models"</code></pre>
+      </details>
+    </section>
+  </main>
+  <footer class="wrap">
+    <a class="brand" href="#top"><img src="fox.svg" width="32" height="32" alt="">ZUN</a>
+    <a href="https://github.com/NESHTAT/zun#readme"><span lang="en">Docs</span><span lang="ru">Документация</span></a>
+    <a href="https://github.com/NESHTAT/zun/issues">Issues ↗</a>
+  </footer>
+</body>
+</html>
