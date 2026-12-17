@@ -17,6 +17,7 @@ pub const INT8: &str = include_str!("../kernels/int8.metal");
 
 /// Row-local INT8/INT4 decode and inverse H128, compiled with INT8.
 pub const EMBEDDING: &str = include_str!("../kernels/embedding.metal");
+pub const VOCABULARY: &str = include_str!("../kernels/vocabulary.metal");
 
 /// Four-tap, channel-local causal convolution over a chronological input.
 pub const CONV4: &str = include_str!("../kernels/conv4.metal");

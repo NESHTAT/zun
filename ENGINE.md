@@ -74,7 +74,7 @@ commands or Studio. On a Mac with Metal and Swift command
 line tools, use:
 
 ```sh
-cargo test --locked -p zun-metal --tests -- --ignored --nocapture --test-threads=1
+cargo test --locked -p zun-metal --tests -- --ignored --nocapture --test-threads=1 --skip prefix::
 ```
 
 The Swift test adapter compiles the embedded shader at runtime. It submits
@@ -206,6 +206,29 @@ sources. It covers one position, before vocabulary projection and sampling.
 ```sh
 cargo test -p zun-metal --test int8 --config 'profile.test.package.zun-core.opt-level=2' -- inkling_transformer --ignored --nocapture --test-threads=1
 ```
+
+### One-step prediction
+
+Set `ZUN_INKLING_FILE` to the `model.safetensors` file in a trusted, complete
+Inkling Mini bundle. The `prefix::` tests require this fixture. Run just the
+next-token test from the repository root:
+
+```sh
+cargo test --locked -p zun-metal --test int8 --config 'profile.test.package.zun-core.opt-level=2' -- inkling_next_token --ignored --nocapture --test-threads=1
+```
+
+The input is one fixed ID (32269, `Hello`), without a chat template.
+After the 48 transformer visits, the untied output head projects 9,984 INT8
+rows with H128 and 190,074 INT4 rows with H32. Metal reads the original
+190,076-row scale stride; Rust removes the two padding entries per group.
+Both restore token order and apply `30 × tanh(x / 30)`. Metal selects the
+maximum on the GPU, preferring the lower ID on ties. The test checks all
+scores against the CPU reference and decodes the result with the local
+ByteLevel vocabulary. The decoder returns bytes so UTF-8 can span tokens.
+
+On M5 Max with Inkling 2 Mini Uncensored ZUN Q4 both paths selected ID 11
+(`,`), with a maximum absolute score difference of 5.72 × 10⁻⁶. This is a
+single position, not a throughput measurement or a multi-token chat test.
 
 ### Engine design choices
 

@@ -4,17 +4,20 @@ import Metal
 struct Int8Projection {
     enum Failure: Error { case unsupported, invalidShape, allocation }
     let transform: MTLComputePipelineState
+    let wide: MTLComputePipelineState
     let projection: MTLComputePipelineState
     let affine: MTLComputePipelineState
 
     init(device: MTLDevice, library: MTLLibrary) throws {
         guard let h = library.makeFunction(name: "hadamard32"),
+              let w = library.makeFunction(name: "hadamard128_input"),
               let a = library.makeFunction(name: "int4_gemv"),
               let p = library.makeFunction(name: "int8_gemv") else { throw Failure.unsupported }
         affine = try device.makeComputePipelineState(function: a)
         transform = try device.makeComputePipelineState(function: h)
+        wide = try device.makeComputePipelineState(function: w)
         projection = try device.makeComputePipelineState(function: p)
-        guard transform.threadExecutionWidth == 32, projection.threadExecutionWidth == 32,
+        guard wide.threadExecutionWidth == 32, transform.threadExecutionWidth == 32, projection.threadExecutionWidth == 32,
                affine.threadExecutionWidth == 32, affine.maxTotalThreadsPerThreadgroup >= 128,
                projection.maxTotalThreadsPerThreadgroup >= 128 else { throw Failure.unsupported }
     }
@@ -24,16 +27,20 @@ struct Int8Projection {
                 signs: MappedWeights.View, outputSigns: MappedWeights.View?,
                 zeros: MappedWeights.View? = nil, inputOffset: Int = 0,
                 destination: MTLBuffer? = nil, outputOffset: Int = 0,
-                localKV: (MTLBuffer, MTLBuffer)? = nil) throws -> MTLBuffer {
+                localKV: (MTLBuffer, MTLBuffer)? = nil, wideInput: Bool = false,
+                scaleStride: Int? = nil) throws -> MTLBuffer {
+        let stride = scaleStride ?? rows
         guard signs.count > 0, signs.count % (64 * 4) == 0,
               inputOffset >= 0, inputOffset % 4 == 0, inputOffset <= input.length - signs.count,
               var width = UInt32(exactly: signs.count / 4),
               var count = UInt32(exactly: rows), count > 0,
               rows <= Int.max / Int(width),
               codes.count == rows * Int(width) / (zeros == nil ? 1 : 2),
-              scales.count == rows * Int(width) / 32
+              stride >= rows, stride <= Int.max / Int(width), var pitch = UInt32(exactly: stride),
+              (zeros != nil || stride == rows), scales.count == stride * Int(width) / 32,
+              !wideInput || (width % 128 == 0 && localKV == nil)
         else { throw Failure.invalidShape }
-        if let zeros, rows % 2 != 0 || zeros.count != scales.count / 4 { throw Failure.invalidShape }
+        if let zeros, stride % 2 != 0 || zeros.count != scales.count / 4 { throw Failure.invalidShape }
         if let destination {
             guard outputSigns != nil, outputOffset >= 0, outputOffset % 4 == 0,
                   outputOffset <= destination.length - rows * 4 else { throw Failure.invalidShape }
@@ -44,12 +51,13 @@ struct Int8Projection {
             guard let result = (inverse ? destination : nil) ?? command.device.makeBuffer(length: polarity.count,
                     options: inverse ? .storageModeShared : .storageModePrivate),
                   let pass = command.makeComputeCommandEncoder() else { throw Failure.allocation }
-            pass.setComputePipelineState(transform)
+            let useWide = wideInput && !inverse
+            pass.setComputePipelineState(useWide ? wide : transform)
             pass.setBuffer(source, offset: inverse ? 0 : inputOffset, index: 0)
             pass.setBuffer(polarity.buffer, offset: polarity.offset, index: 1)
             pass.setBuffer(result, offset: inverse ? outputOffset : 0, index: 2)
-            pass.setBytes(&mode, length: 4, index: 3)
-            pass.dispatchThreadgroups(MTLSize(width: polarity.count / 128, height: 1, depth: 1),
+            if !useWide { pass.setBytes(&mode, length: 4, index: 3) }
+            pass.dispatchThreadgroups(MTLSize(width: polarity.count / (useWide ? 512 : 128), height: 1, depth: 1),
                                       threadsPerThreadgroup: MTLSize(width: 32, height: 1, depth: 1))
             pass.endEncoding()
             return result
@@ -66,7 +74,10 @@ struct Int8Projection {
                 options: outputSigns == nil ? .storageModeShared : .storageModePrivate),
               let second = command.makeComputeCommandEncoder() else { throw Failure.allocation }
         second.setComputePipelineState(zeros == nil ? projection : affine)
-        if let zeros { second.setBuffer(zeros.buffer, offset: zeros.offset, index: 6) }
+        if let zeros {
+            second.setBuffer(zeros.buffer, offset: zeros.offset, index: 6)
+            second.setBytes(&pitch, length: 4, index: 7)
+        }
         second.setBytes(&width, length: 4, index: 3)
         second.setBytes(&count, length: 4, index: 4)
         // The three local ranges are multiples of four rows. Offset each

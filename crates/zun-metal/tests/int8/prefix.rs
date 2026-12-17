@@ -154,19 +154,29 @@ fn inkling_transformer() {
     check_visits(Stop::Output);
 }
 
+#[test]
+#[ignore = "requires Metal and ZUN_INKLING_FILE"]
+fn inkling_next_token() {
+    check_visits(Stop::Token);
+}
+
 enum Stop {
     Prefix,
     Pass(LoopPass),
     Output,
+    Token,
 }
 
 fn check_visits(stop: Stop) {
-    let Some(file) = Checkpoint::open("ZUN_INKLING_FILE") else {
-        return;
-    };
+    let file = Checkpoint::open("ZUN_INKLING_FILE").expect("set ZUN_INKLING_FILE for this test");
     let path = std::path::PathBuf::from(std::env::var_os("ZUN_INKLING_FILE").unwrap());
     assert_eq!(path.file_name().unwrap(), "model.safetensors");
     let dir = path.parent().unwrap();
+    let decoder = matches!(stop, Stop::Token).then(|| {
+        let decoder = zun_model::InklingDecoder::open(dir).unwrap();
+        assert_eq!(decoder.bytes(32269).unwrap(), b"Hello");
+        decoder
+    });
     let model =
         zun_model::Model::inspect(dir.parent().unwrap(), dir.file_name().unwrap().to_str().unwrap()).unwrap();
     let order = model.inkling_order().unwrap();
@@ -188,7 +198,7 @@ fn check_visits(stop: Stop) {
                 vec![5, n - 7, n - 1],
             )
         }
-        Stop::Output => (schedule.forward(input, &mut prefix), 48, vec![5, 35, 41, 47]),
+        Stop::Output | Stop::Token => (schedule.forward(input, &mut prefix), 48, vec![5, 35, 41, 47]),
     };
     let result = result.unwrap();
     assert_eq!(result.len(), ends.len() + 1);
@@ -208,7 +218,22 @@ fn check_visits(stop: Stop) {
         cpu::rms_norm(&read, 2304, None, 1e-6, &mut output).unwrap();
         prefix.cases[47]["prefix"]["head"] = json!(query);
     }
-    let mut actual = support::run("inkling_prefix", &sources(), prefix.cases);
+    let mut source = sources();
+    let scores = matches!(stop, Stop::Token).then(|| {
+        let config: Value = serde_json::from_slice(&std::fs::read(dir.join("config.json")).unwrap()).unwrap();
+        let embedding = &config["decoder_config"]["embedding_config"];
+        assert_eq!(embedding["logit_soft_cap"], 30.0);
+        assert!(embedding["logit_scale"].is_null());
+        let (layout, scores) = super::vocabulary::reference(&file, &output);
+        prefix.cases[47]["prefix"]["vocabulary"] = layout;
+        source.push('\n');
+        source.push_str(zun_metal::VOCABULARY);
+        scores
+    });
+    let mut actual = support::run("inkling_prefix", &source, prefix.cases);
+    if let Some(scores) = scores {
+        super::vocabulary::check(&mut actual, scores, decoder.as_ref().unwrap());
+    }
     if count == 48 {
         let gpu = actual.pop().unwrap();
         assert_eq!(gpu.len(), 2304);

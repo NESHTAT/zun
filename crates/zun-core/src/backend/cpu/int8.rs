@@ -9,16 +9,25 @@ pub enum Int8Error {
 /// Orthonormal H32 D transform. Evaluate the Walsh matrix directly so the
 /// reference does not share the SIMD butterfly implementation.
 pub fn hadamard32(input: &[f32], signs: &[i32], out: &mut [f32]) -> Result<(), Int8Error> {
-    transform(input, signs, out, false)
+    transform::<32>(input, signs, out, false)
+}
+
+pub fn hadamard128(input: &[f32], signs: &[i32], out: &mut [f32]) -> Result<(), Int8Error> {
+    transform::<128>(input, signs, out, false)
 }
 
 /// Undo the signed input basis: D H32, with signs applied after the sum.
 pub fn inverse_hadamard32(input: &[f32], signs: &[i32], out: &mut [f32]) -> Result<(), Int8Error> {
-    transform(input, signs, out, true)
+    transform::<32>(input, signs, out, true)
 }
 
-fn transform(input: &[f32], signs: &[i32], out: &mut [f32], inverse: bool) -> Result<(), Int8Error> {
-    if input.is_empty() || !input.len().is_multiple_of(32) {
+fn transform<const N: usize>(
+    input: &[f32],
+    signs: &[i32],
+    out: &mut [f32],
+    inverse: bool,
+) -> Result<(), Int8Error> {
+    if input.is_empty() || !input.len().is_multiple_of(N) {
         return Err(Int8Error::InvalidWidth);
     }
     if input.len() != signs.len() || input.len() != out.len() {
@@ -28,19 +37,19 @@ fn transform(input: &[f32], signs: &[i32], out: &mut [f32], inverse: bool) -> Re
         return Err(Int8Error::InvalidSign);
     }
     for ((x, d), y) in input
-        .as_chunks::<32>()
+        .as_chunks::<N>()
         .0
         .iter()
-        .zip(signs.as_chunks::<32>().0)
-        .zip(out.as_chunks_mut::<32>().0)
+        .zip(signs.as_chunks::<N>().0)
+        .zip(out.as_chunks_mut::<N>().0)
     {
         for (i, dst) in y.iter_mut().enumerate() {
             let mut sum = 0.;
-            for j in 0..32 {
+            for j in 0..N {
                 let v = f64::from(x[j]) * f64::from(if inverse { 1 } else { d[j] });
                 sum += if (i & j).count_ones() % 2 == 0 { v } else { -v };
             }
-            *dst = (sum * f64::from(if inverse { d[i] } else { 1 }) / 32_f64.sqrt()) as f32;
+            *dst = (sum * f64::from(if inverse { d[i] } else { 1 }) / (N as f64).sqrt()) as f32;
         }
     }
     Ok(())

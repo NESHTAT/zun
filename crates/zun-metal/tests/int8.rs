@@ -11,6 +11,8 @@ mod prefix;
 #[path = "int8/router.rs"]
 mod router;
 mod support;
+#[path = "int8/vocabulary.rs"]
+mod vocabulary;
 use serde_json::{Value, json};
 use zun_core::backend::cpu;
 

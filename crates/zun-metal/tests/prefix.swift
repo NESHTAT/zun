@@ -4,6 +4,7 @@ struct PrefixLayer: Decodable {
     let layer: Int
     let queries, filter, mlpFilter, query: [Float]
     let scale, head: [Float]?
+    let vocabulary: Vocabulary?
     let inputs: [Request.Projection]
     let gates: [GateLayout]
     let mlpGate: GateLayout?
@@ -158,6 +159,10 @@ func inklingPrefix(_ cases: [Request.Sample], library: MTLLibrary,
     let output = try cases.last?.prefix?.head.map { query in
         try layerNorm(read(query), scale: nil, library: library, command: command)
     }
+    let prediction = try cases.last?.prefix?.vocabulary.map { layout in
+        guard let output else { throw CheckError.invalidDispatch }
+        return try layout.encode(input: output, file: file, projection: int8, library: library, command: command)
+    }
     try finish(command)
     FileHandle.standardError.write(Data("Prefix bytesNoCopy: \(file.mappedBytes) page-aligned bytes\n".utf8))
     var results = checks.map { ids, weights, row in
@@ -169,6 +174,10 @@ func inklingPrefix(_ cases: [Request.Sample], library: MTLLibrary,
     }
     if let output {
         results.append(Array(UnsafeBufferPointer(start: output.contents().assumingMemoryBound(to: Float.self), count: 2304)))
+    }
+    if let (scores, token) = prediction {
+        results.append(Array(UnsafeBufferPointer(start: scores.contents().assumingMemoryBound(to: Float.self), count: 200058)))
+        results.append([Float(token.contents().load(as: UInt32.self))])
     }
     return results
 }

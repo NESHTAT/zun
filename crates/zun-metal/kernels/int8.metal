@@ -10,6 +10,7 @@ kernel void int4_gemv(
     constant uint &rows [[buffer(4)]],
     device const ushort *scales [[buffer(5)]],
     device const uchar *zeros [[buffer(6)]],
+    constant uint &stride [[buffer(7)]],
     uint tid [[thread_position_in_grid]],
     uint lane [[thread_index_in_simdgroup]])
 {
@@ -17,7 +18,7 @@ kernel void int4_gemv(
     if (row >= rows) return;
     float sum = 0;
     for (uint g = 0; g < width / 64; ++g) {
-        const uint k = g * rows + row;
+        const uint k = g * stride + row;
         const uint col = 64 * g + 2 * lane;
         const uint b = codes[(size_t(row) * width + col) / 2];
         const float z = float((zeros[k / 2] >> (4 * (row & 1))) & 15);
@@ -48,6 +49,24 @@ kernel void hadamard32(
     const float sign = float(signs[index]);
     const float v = input[index] * (inverse ? 1.0f : sign);
     output[index] = walsh32(v, lane) * (inverse ? sign : 1.0f);
+}
+
+kernel void hadamard128_input(
+    device const float *input [[buffer(0)]],
+    device const int *signs [[buffer(1)]],
+    device float *output [[buffer(2)]],
+    uint block [[threadgroup_position_in_grid]],
+    uint lane [[thread_index_in_simdgroup]])
+{
+    const uint base = block * 128 + lane;
+    float4 v;
+    for (uint j = 0; j < 4; ++j) {
+        const uint col = base + j * 32;
+        v[j] = walsh32(input[col] * float(signs[col]), lane);
+    }
+    const float2 a = v.xy + v.zw, b = v.xy - v.zw;
+    const float4 y = float4(a.x + a.y, a.x - a.y, b.x + b.y, b.x - b.y) * 0.5f;
+    for (uint j = 0; j < 4; ++j) output[base + 32 * j] = y[j];
 }
 
 kernel void int8_gemv(
