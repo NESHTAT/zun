@@ -1,4 +1,4 @@
-use std::collections::HashSet;
+use std::collections::HashMap;
 use std::fs::File;
 use std::io::{self, Read};
 
@@ -11,10 +11,14 @@ use super::invalid;
 pub struct Weights {
     pub file_bytes: u64,
     pub tensors: usize,
+    #[serde(skip)]
+    pub(crate) index: HashMap<String, Tensor>,
+    #[serde(skip)]
+    pub(crate) metadata: std::fs::Metadata,
 }
 
-#[derive(Deserialize)]
-struct Tensor {
+#[derive(Debug, Deserialize, Serialize)]
+pub(crate) struct Tensor {
     dtype: String,
     shape: Vec<u64>,
     data_offsets: [u64; 2],
@@ -38,21 +42,21 @@ impl Tensor {
 struct Index;
 
 impl<'de> Visitor<'de> for Index {
-    type Value = Vec<[u64; 2]>;
+    type Value = HashMap<String, Tensor>;
 
     fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
         f.write_str("a safetensors index")
     }
 
     fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
-        let mut names = HashSet::new();
-        let mut ranges = Vec::new();
+        let mut tensors = HashMap::new();
+        let mut metadata_seen = false;
         while let Some(name) = map.next_key::<String>()? {
-            let metadata = name == "__metadata__";
-            if !names.insert(name) {
+            if tensors.contains_key(&name) || (name == "__metadata__" && metadata_seen) {
                 return Err(A::Error::custom("duplicate index entry"));
             }
-            if metadata {
+            if name == "__metadata__" {
+                metadata_seen = true;
                 map.next_value::<IgnoredAny>()?;
                 continue;
             }
@@ -64,14 +68,15 @@ impl<'de> Visitor<'de> for Index {
             if end.checked_sub(start) != Some(size) {
                 return Err(A::Error::custom("tensor size does not match offsets"));
             }
-            ranges.push([start, end]);
+            tensors.insert(name, tensor);
         }
-        Ok(ranges)
+        Ok(tensors)
     }
 }
 
 pub(super) fn read(mut file: File) -> io::Result<Weights> {
-    let file_bytes = file.metadata()?.len();
+    let metadata = file.metadata()?;
+    let file_bytes = metadata.len();
     let mut prefix = [0; 8];
     file.read_exact(&mut prefix)?;
     let len = u64::from_le_bytes(prefix);
@@ -81,8 +86,9 @@ pub(super) fn read(mut file: File) -> io::Result<Weights> {
     let mut header = vec![0; len as usize];
     file.read_exact(&mut header)?;
     let mut parser = serde_json::Deserializer::from_slice(&header);
-    let mut ranges = parser.deserialize_map(Index)?;
+    let mut index = parser.deserialize_map(Index)?;
     parser.end()?;
+    let mut ranges: Vec<_> = index.values().map(|t| t.data_offsets).collect();
     ranges.sort_unstable();
     let mut cursor = 0;
     for &[start, end] in &ranges {
@@ -94,8 +100,16 @@ pub(super) fn read(mut file: File) -> io::Result<Weights> {
     if cursor == 0 || cursor != file_bytes - 8 - len {
         return Err(invalid("tensor payload length mismatch"));
     }
+    // Export only checked, absolute byte ranges to the Metal worker.
+    for tensor in index.values_mut() {
+        for offset in &mut tensor.data_offsets {
+            *offset += 8 + len;
+        }
+    }
     Ok(Weights {
         file_bytes,
         tensors: ranges.len(),
+        index,
+        metadata,
     })
 }

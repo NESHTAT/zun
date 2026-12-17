@@ -1,5 +1,47 @@
 //! Metal sources for the experimental compute backend.
 
+/// Trusted local worker. Only data and built-in Metal kernels travel over stdin.
+pub const CHAT_WORKER: &str = concat!(
+    include_str!("Request.swift"),
+    "\n",
+    include_str!("PipelineCache.swift"),
+    "\n",
+    include_str!("MappedWeights.swift"),
+    "\n",
+    include_str!("InputEmbedding.swift"),
+    "\n",
+    include_str!("SelectedExperts.swift"),
+    "\n",
+    include_str!("IndexedExperts.swift"),
+    "\n",
+    include_str!("MetalKV.swift"),
+    "\n",
+    include_str!("Int8Projection.swift"),
+    "\n",
+    include_str!("Vocabulary.swift"),
+    "\n",
+    include_str!("SequenceAttention.swift"),
+    "\n",
+    include_str!("Layer.swift"),
+    "\n",
+    include_str!("Gate.swift"),
+    "\n",
+    include_str!("Generation.swift"),
+    "\n",
+    include_str!("Checkpoint.swift"),
+    "\n",
+    include_str!("InferenceGuard.swift"),
+    "\n",
+    include_str!("Chat.swift")
+);
+
+pub fn inkling_kernels() -> String {
+    [
+        INT8, EMBEDDING, CONV4, ATTENTION, RMS_NORM, RESIDUAL, ROUTER, NVFP4_GEMV, EXPERTS, VOCABULARY,
+    ]
+    .join("\n")
+}
+
 /// One threadgroup per row. Use full SIMD groups, at most min(32, SIMD width) groups.
 pub const RMS_NORM: &str = include_str!("../kernels/rms_norm.metal");
 

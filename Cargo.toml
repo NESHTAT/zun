@@ -11,6 +11,7 @@ publish = false
 
 [workspace.dependencies]
 zun-core = { path = "crates/zun-core" }
+zun-metal = { path = "crates/zun-metal" }
 zun-model = { path = "crates/zun-model" }
 zun-system = { path = "crates/zun-system" }
 serde = { version = "1", features = ["derive"] }

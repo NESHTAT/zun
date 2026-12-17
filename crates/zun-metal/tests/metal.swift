@@ -3,22 +3,6 @@ import Metal
 
 // Test-only adapter for Rust-generated fixtures and opt-in local projections.
 struct Request: Decodable {
-    struct Router: Decodable {
-        let experts: SelectedExperts.Layer?
-        let file: MappedWeights.Identity
-        let matrix: Int
-        let bias: Int
-        let signs: Int?
-    }
-    struct Projection: Decodable {
-        let file: MappedWeights.Identity
-        let rows: Int
-        let packed: Int
-        let scales: Int
-        let global: Int?
-        let signs: Int?
-        let outputSigns: Int?
-    }
     struct Sample: Decodable {
         let prefix: PrefixLayer?
         let gate: GateFixture?
@@ -48,21 +32,10 @@ struct Request: Decodable {
         let global: Float?
         let scale: [Float]?
     }
-    struct Block: Decodable {
-        let stack: Int
-        let stride: Int
-        let position: UInt32
-        let step: MetalKV.Step
-        let keyFilter: [Float]?
-        let valueFilter: [Float]?
-        let profiles: [Float]?
-    }
     let kernel: String
     let source: String
     let cases: [Sample]
 }
-
-enum CheckError: Error { case noDevice, allocation, invalidDispatch, execution }
 
 func run(_ request: Request) throws -> [[Float]] {
     guard let device = MTLCreateSystemDefaultDevice(),

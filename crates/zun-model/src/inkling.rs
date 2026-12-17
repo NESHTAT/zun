@@ -30,6 +30,22 @@ impl InklingOrder {
 }
 
 impl Model {
+    #[cfg(unix)]
+    pub fn inkling_execution_index(&self) -> std::io::Result<serde_json::Value> {
+        use std::os::unix::fs::MetadataExt;
+        let order = self.inkling_order()?;
+        let embedding = &self.config["decoder_config"]["embedding_config"];
+        if embedding["logit_soft_cap"] != 30.0 || !embedding["logit_scale"].is_null() {
+            return Err(invalid("unsupported Inkling logit scaling"));
+        }
+        let meta = &self.weights.metadata;
+        Ok(serde_json::json!({
+            "file":{"device":meta.dev(),"inode":meta.ino(),"length":meta.len()},
+            "tensors":self.weights.index,
+            "layers":order.layers().as_slice(),
+        }))
+    }
+
     pub fn inkling_order(&self) -> io::Result<InklingOrder> {
         let layout = self.inkling_layout()?;
         let t = &self.config["decoder_config"]["transformer_config"];

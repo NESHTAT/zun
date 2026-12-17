@@ -247,6 +247,7 @@ dependencies = [
  "serde_json",
  "tempfile",
  "zun-core",
+ "zun-metal",
  "zun-model",
  "zun-system",
 ]

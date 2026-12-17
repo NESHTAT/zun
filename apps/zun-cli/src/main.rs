@@ -1,3 +1,4 @@
+mod chat;
 use std::{env, io, process::ExitCode};
 
 use serde_json::{Value, json};
@@ -5,7 +6,7 @@ use zun_core::memory::Estimate;
 use zun_model::Model;
 use zun_system::Paths;
 
-const USAGE: &str = "zun --version | paths | ls | inspect <folder> [--with-plan] | plan <folder> [--available-bytes N] | schedule <folder> | tokenize <folder> [--chat] <text>";
+const USAGE: &str = "zun --version | paths | ls | inspect <folder> [--with-plan] | plan <folder> [--available-bytes N] | schedule <folder> | tokenize <folder> [--chat] <text> | chat <folder> [--check] [question]";
 
 fn estimate(model: &Model) -> io::Result<Estimate> {
     let layout = model.inkling_layout()?;
@@ -17,6 +18,7 @@ fn run(args: &[String]) -> io::Result<Value> {
     let paths = Paths::current()?;
     let usage = || io::Error::new(io::ErrorKind::InvalidInput, USAGE);
     match args {
+        [cmd, folder, options @ ..] if cmd == "chat" => chat::run(&paths.models, folder, options),
         [cmd] if cmd == "paths" => Ok(serde_json::to_value(paths)?),
         [cmd] if cmd == "ls" => Ok(json!(zun_model::list(&paths.models)?)),
         [cmd, folder, flag, text] if cmd == "tokenize" && flag == "--chat" => {

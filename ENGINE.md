@@ -2,8 +2,8 @@
 
 [Overview](README.md) · [Contributing](CONTRIBUTING.md) · [License](LICENSE)
 
-The CLI inspects local files and estimates memory. The transformer and
-its reference computations are available through opt-in tests.
+The CLI inspects local files, estimates memory and includes an experimental
+one-turn Inkling worker. CPU reference computations remain in opt-in tests.
 
 ## Try it
 
@@ -37,6 +37,35 @@ to an absolute path to use a different model root. Tests use synthetic data.
   48 visits for a 4K context without executing the model. `kv_start` is in
   rows per K or V arena; `history_start` is in FP32 elements. These live
   ranges exclude the extra uncommitted block budgeted by `plan`.
+
+## Experimental CLI chat
+
+On Apple Silicon with Xcode Command Line Tools, build from source:
+
+```sh
+cargo run --locked -- chat "Model Folder" --check "Only one digit: 2+2?"
+cargo run --locked -- chat "Model Folder" "Only one digit: 2+2?"
+```
+
+Omit the question to read one line from stdin. Rust validates the bundle,
+encodes a direct turn and sends the checked absolute tensor ranges, file
+identity, visit order and token IDs to a low-priority Swift worker. The
+worker runs via `xcrun swift` using embedded project sources. It checks
+tensor shapes, both vocabulary permutations and finite FP32 constants.
+The CLI does not build CPU reference outputs or launch a server.
+
+`--check` stops before Metal initialization. It verified 787 tensors
+and 48 visits on the local Mini Q4 bundle. The English example used 24
+prompt tokens. `memory` reports the swap/pressure check independently;
+`checked` is not a readiness or generation guarantee.
+
+Generation requires a zero swap reading, normal memory pressure, room for
+the checkpoint plus 3 GiB in the recommended working set and supported
+AppleSMC sensors. Five initial readings must be below 55 °C. Between GPU
+submissions the worker samples at most once per 50 ms and stops at 80 °C
+or on missing telemetry. One invocation allows 45 input tokens including
+headers and up to 12 generated tokens including EOS. Truncation is an
+error. End-to-end CLI inference has not yet been verified.
 
 ## ZUN Studio for macOS
 
@@ -74,8 +103,8 @@ memory; aggregate chat counters are saved locally and can be reset in Status.
 
 `zun-core` implements row-wise RMSNorm with optional per-channel scale and
 matrix-vector multiplication (GEMV), both with f64 accumulators. The
-experimental FP32 Metal kernels run only in opt-in tests, not in CLI
-commands or Studio. On a Mac with Metal and Swift command
+experimental FP32 Metal kernels are shared by the opt-in tests and
+the source CLI chat worker. On a Mac with Metal and Swift command
 line tools, use:
 
 ```sh

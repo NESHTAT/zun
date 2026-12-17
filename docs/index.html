@@ -196,8 +196,8 @@
       <div class="chapter"><span>02</span><span lang="en">Model catalogue</span><span lang="ru">Каталог моделей</span></div>
       <h2 lang="en">Which files can ZUN read?</h2>
       <h2 lang="ru">Какие файлы читает ZUN?</h2>
-      <p lang="en">Three local builds. Sizes refer to weight files on disk, not memory use. Weights are not distributed with ZUN. The current CLI does not generate text, reason or call tools.</p>
-      <p lang="ru">Три локальные сборки. Здесь указан размер весов на диске, а не расход памяти. Веса в ZUN не входят. Генерация текста, рассуждения и вызов инструментов в текущем CLI пока недоступны.</p>
+      <p lang="en">Three local builds. Sizes refer to weight files on disk, not memory use. Weights are not distributed with ZUN. The experimental chat command in the source CLI targets Inkling Mini only.</p>
+      <p lang="ru">Три локальные сборки. Здесь указан размер весов на диске, а не расход памяти. Веса в ZUN не входят. Экспериментальная команда чата в исходниках CLI рассчитана только на Inkling Mini.</p>
       <div class="catalog">
         <article>
           <code>01 / ZUN Q4</code>
@@ -282,8 +282,8 @@
       <div class="chapter"><span>04</span><span lang="en">Measurements</span><span lang="ru">Измерения</span></div>
       <h2 lang="en">Model performance on Apple Silicon.</h2>
       <h2 lang="ru">Скорость моделей на Apple Silicon.</h2>
-      <p lang="en">Archived inference tests from earlier builds. The current CLI inspects models without generating text.</p>
-      <p lang="ru">Архив тестов генерации из ранних сборок. Текущая версия CLI проверяет модели, но пока не генерирует текст.</p>
+      <p lang="en">Archived inference tests from earlier builds. These results do not measure the new CLI worker.</p>
+      <p lang="ru">Архив тестов генерации из ранних сборок. Эти результаты не отражают скорость нового исполнителя CLI.</p>
       <form class="filters">
         <fieldset>
           <legend><span lang="en">Model</span><span lang="ru">Модель</span></legend>
@@ -434,7 +434,8 @@
         <li><b><span lang="ru">Проверено</span><span lang="en">Verified</span></b><span lang="ru">В одной сессии Metal Inkling ответила 4 на вопрос «2+2?» и 5 на просьбу прибавить единицу. Второй запрос добавил 15 токенов без повторной обработки первого. Каждый из 48 вызовов сохранил 44 позиции.</span><span lang="en">In one Metal session, Inkling answered 4 to “2+2?” and 5 when asked to add one. The second request added 15 tokens without replaying the first. All 48 visits retained 44 positions each.</span></li>
         <li><b><span lang="ru">Проверено</span><span lang="en">Verified</span></b><span lang="ru">В тесте двух токенов на M5 Max ZUN отобразил файл весов один раз. Суммарный размер созданных буферов весов Metal снизился с 6,46 до 5,37 ГиБ. На втором токене ZUN 1 171 раз использовал готовые конвейеры и не создал ни одного нового.</span><span lang="en">In a two-token test on M5 Max, ZUN mapped the checkpoint once. Cumulative Metal weight buffer sizes fell from 6.46 to 5.37 GiB. All 1,171 pipeline lookups on the second token were cache hits.</span></li>
         <li><b><span lang="ru">Эксперимент</span><span lang="en">Experiment</span></b><span lang="ru">При выборе экспертов на GPU число ожиданий CPU за позицию снизилось с 49 до 1. В тесте двух токенов совпали все 768 выборов экспертов, но суммарный размер буферов весов вырос с 5,37 до 27,59 ГиБ. Ускорение пока не подтверждено.</span><span lang="en">GPU-indexed experts reduced host waits from 49 to 1 per position. All 768 expert choices matched in the two-token test, but cumulative weight buffer lengths rose from 5.37 to 27.59 GiB. Speedup remains unverified.</span></li>
-        <li><b><span lang="ru">Далее</span><span lang="en">Next</span></b><span lang="ru">Сравнить скорость и энергопотребление обоих режимов и перенести генерацию в CLI.</span><span lang="en">Compare throughput and energy use in both modes and bring generation to the CLI.</span></li>
+        <li><b><span lang="ru">Проверено</span><span lang="en">Verified</span></b><span lang="ru">Команда <code>zun chat --check</code> подготовила запросы на русском и английском без запуска GPU. Проверены 787 тензоров и схема 48 вызовов Inkling Mini.</span><span lang="en">The CLI chat preflight prepared Russian and English prompts without starting the GPU. It checked 787 tensors and the 48-visit Inkling Mini schedule.</span></li>
+        <li><b><span lang="ru">Далее</span><span lang="en">Next</span></b><span lang="ru">Проверить завершённый ответ через CLI и измерить скорость и энергопотребление.</span><span lang="en">Verify a complete CLI answer and measure throughput and energy use.</span></li>
         <li><b><span lang="ru">В планах</span><span lang="en">Planned</span></b><span lang="ru">Генерация текста, замеры скорости и энергопотребления.</span><span lang="en">Text generation, speed and energy measurements.</span></li>
         <li><b><span lang="ru">В планах</span><span lang="en">Planned</span></b><span lang="ru">Локальный API, рассуждения и вызов инструментов.</span><span lang="en">Local API, reasoning and tool calling.</span></li>
         </ol>

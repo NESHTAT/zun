@@ -21,7 +21,8 @@ private struct VisitState {
 }
 
 func inklingPrefix(_ cases: [Request.Sample], library: PipelineCache,
-                   queue: MTLCommandQueue) throws -> [[Float]] {
+                   queue: MTLCommandQueue, diagnostics: Bool = true,
+                   guardStep: () throws -> Void = {}) throws -> [[Float]] {
     let device = queue.device
     guard [6, 18, 30, 42, 48].contains(cases.count), let identity = cases.first?.mapped?.file,
           let path = ProcessInfo.processInfo.environment["ZUN_INKLING_FILE"],
@@ -43,8 +44,8 @@ func inklingPrefix(_ cases: [Request.Sample], library: PipelineCache,
             preferred.insert(router.bias)
         }
     }
-    let indexed = ProcessInfo.processInfo.environment["ZUN_INDEXED_EXPERTS"] == "1"
-    let windows = ProcessInfo.processInfo.environment["ZUN_WEIGHT_WINDOWS"] == "1"
+    let indexed = diagnostics && ProcessInfo.processInfo.environment["ZUN_INDEXED_EXPERTS"] == "1"
+    let windows = diagnostics && ProcessInfo.processInfo.environment["ZUN_WEIGHT_WINDOWS"] == "1"
     guard !indexed || UInt64(identity.length) <= device.recommendedMaxWorkingSetSize
     else { throw CheckError.allocation }
     let file = try MappedWeights(path: path, expected: identity, device: device,
@@ -55,7 +56,7 @@ func inklingPrefix(_ cases: [Request.Sample], library: PipelineCache,
     let limit = cases.last?.prefix?.decodeSteps ?? 1
     let eos = cases.last?.prefix?.chatEOS
     let followUp = cases.last?.prefix?.followUp
-    let budget = eos == nil ? 12 : (followUp == nil ? 32 : 56)
+    let budget = diagnostics ? (eos == nil ? 12 : (followUp == nil ? 32 : 56)) : 56
     guard eos == nil || eos == 200006, prompt.first == token.token, prompt.count <= budget,
           (1...12).contains(limit), prompt.allSatisfy({ (0..<(eos == nil ? 199998 : 200058)).contains($0) })
     else { throw CheckError.invalidDispatch }
@@ -80,13 +81,15 @@ func inklingPrefix(_ cases: [Request.Sample], library: PipelineCache,
         for offset in 0..<(input.count - 1 + limit) {
             if offset < input.count { token.token = input[offset] }
             let prefill = offset + 1 < input.count
-            let check = position == 0 || (prompt.count == 1 && position == 1)
+            try guardStep()
+            let check = diagnostics && (position == 0 || (prompt.count == 1 && position == 1))
             let before = file.bufferCount
             let views = file.windowHits
             let (checks, next) = try autoreleasepool {
                 try runPosition(cases, library: library, queue: queue, file: file, experts: experts,
                                 useBanks: indexed, embedding: embedding, token: token, states: &states,
-                                position: position, capacity: steps, check: check, prefill: prefill)
+                                 position: position, capacity: steps, check: check, prefill: prefill,
+                                 guardStep: guardStep)
             }
             if check {
                 let info = "position=\(position) new weight buffers=\(file.bufferCount - before) window hits=\(file.windowHits - views)\n"
@@ -122,6 +125,7 @@ func inklingPrefix(_ cases: [Request.Sample], library: PipelineCache,
         rows.append([Float(position)])
     }
     guard file.retainedBytes <= 256 << 20, file.windowBytes <= 8 << 20 else { throw CheckError.invalidDispatch }
+    if !diagnostics { return rows }
     let stats = "pipelines first=\(firstPipelines) additional=\(library.count - firstPipelines) " +
         "pipeline hits first=\(firstHits) later=\(library.hits - firstHits)\n" +
         "mmap calls=\(file.mappingCount) virtual bytes=\(file.mappedBytes) " +
@@ -134,7 +138,8 @@ func inklingPrefix(_ cases: [Request.Sample], library: PipelineCache,
 private func runPosition(_ cases: [Request.Sample], library: PipelineCache, queue: MTLCommandQueue,
                          file: MappedWeights, experts: SelectedExperts, useBanks: Bool, embedding: MTLComputePipelineState,
                          token: InputEmbedding, states: inout [VisitState], position: Int,
-                         capacity: Int, check: Bool, prefill: Bool) throws -> ([[Float]], UInt32?) {
+                         capacity: Int, check: Bool, prefill: Bool,
+                         guardStep: () throws -> Void) throws -> ([[Float]], UInt32?) {
     let device = queue.device
     let int8 = experts.integer
     guard let identity = cases.first?.mapped?.file else { throw CheckError.invalidDispatch }
@@ -145,6 +150,7 @@ private func runPosition(_ cases: [Request.Sample], library: PipelineCache, queu
         return c
     }
     func finish(_ c: MTLCommandBuffer) throws {
+        try guardStep()
         c.commit()
         c.waitUntilCompleted()
         waits += 1
