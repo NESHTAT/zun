@@ -7,7 +7,10 @@ struct Request: Decodable {
         let width: UInt32
         let epsilon: Float?
         let vector: [Float]?
-        let input: [Float]
+        let input: [Float]?
+        let packed: [UInt8]?
+        let scales: [UInt8]?
+        let global: Float?
         let scale: [Float]?
     }
     let kernel: String
@@ -33,14 +36,34 @@ func run(_ request: Request) throws -> [[Float]] {
     var results: [(MTLBuffer, Int)] = []
     for sample in request.cases {
         var width = sample.width
-        let count = sample.input.count
+        let x: MTLBuffer
+        let count: Int
+        if request.kernel == "nvfp4_gemv" {
+            guard width > 0, width % 16 == 0, let packed = sample.packed, !packed.isEmpty,
+                  let scales = sample.scales, scales.count * 8 == packed.count,
+                  scales.allSatisfy({ $0 < 127 }), var global = sample.global, global.isFinite, global > 0
+            else { throw CheckError.invalidDispatch }
+            guard let bytes = device.makeBuffer(bytes: packed, length: packed.count, options: .storageModeShared),
+                  let factors = device.makeBuffer(bytes: scales, length: scales.count, options: .storageModeShared)
+            else { throw CheckError.allocation }
+            encoder.setBuffer(factors, offset: 0, index: 5)
+            encoder.setBytes(&global, length: MemoryLayout<Float>.size, index: 6)
+            x = bytes
+            count = packed.count * 2
+        } else {
+            guard let input = sample.input, !input.isEmpty else { throw CheckError.invalidDispatch }
+            count = input.count
+            guard let bytes = device.makeBuffer(bytes: input, length: count * MemoryLayout<Float>.stride,
+                                                options: .storageModeShared) else { throw CheckError.allocation }
+            x = bytes
+        }
         guard width > 0, count > 0, count % Int(width) == 0 else { throw CheckError.invalidDispatch }
         let rows = count / Int(width)
         let operand: [Float]
         let outputs: Int
         let blocks: Int
         switch request.kernel {
-        case "gemv":
+        case "gemv", "nvfp4_gemv":
             guard let vector = sample.vector, vector.count == Int(width),
                   var rowCount = UInt32(exactly: rows) else { throw CheckError.invalidDispatch }
             encoder.setBytes(&rowCount, length: MemoryLayout<UInt32>.size, index: 4)
@@ -58,9 +81,7 @@ func run(_ request: Request) throws -> [[Float]] {
             outputs = count
         default: throw CheckError.invalidDispatch
         }
-        let bytes = count * MemoryLayout<Float>.stride
-        guard let x = device.makeBuffer(bytes: sample.input, length: bytes, options: .storageModeShared),
-              let w = device.makeBuffer(bytes: operand, length: operand.count * MemoryLayout<Float>.stride, options: .storageModeShared),
+        guard let w = device.makeBuffer(bytes: operand, length: operand.count * MemoryLayout<Float>.stride, options: .storageModeShared),
               let y = device.makeBuffer(length: outputs * MemoryLayout<Float>.stride, options: .storageModeShared) else { throw CheckError.allocation }
         encoder.setBuffer(x, offset: 0, index: 0)
         encoder.setBuffer(w, offset: 0, index: 1)

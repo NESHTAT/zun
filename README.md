@@ -69,6 +69,17 @@ unit and large magnitudes) against Rust with epsilon `1e-6` and tolerance
 seven shapes including 9 × 2304 and 2304 × 9. Its tolerance is
 `1e-5 + 2e-6 * abs(reference)`. No model weights are required.
 
+NVFP4 GEMV reads packed E2M1 pairs (low nibble first), a nonnegative
+E4M3FN scale per 16 weights and one FP32 multiplier per expert. The kernel
+does not materialize a dense weight matrix. Six synthetic shapes exercise
+all 127 supported scale codes and both Inkling expert widths.
+
+Optionally set `ZUN_NVFP4_FILE` to a trusted local Inkling Mini
+`model.safetensors` when running the tests above. This reads three rows
+from one expert per projection, comparing the Rust and Metal results on
+synthetic inputs. This checks arithmetic agreement, not generation quality
+or throughput. The test adapter copies input buffers.
+
 ## Layout
 
 | Package | Responsibility |

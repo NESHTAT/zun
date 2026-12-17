@@ -5,3 +5,6 @@ pub const RMS_NORM: &str = include_str!("../kernels/rms_norm.metal");
 
 /// One SIMD group per output row. Dispatch a whole number of SIMD groups.
 pub const GEMV: &str = include_str!("../kernels/gemv.metal");
+
+/// Packed E2M1, one nonnegative E4M3FN scale per 16 columns, one expert per dispatch.
+pub const NVFP4_GEMV: &str = include_str!("../kernels/nvfp4_gemv.metal");

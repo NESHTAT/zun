@@ -1,4 +1,5 @@
 use serde_json::{Value, json};
+use std::io::Write;
 use std::process::{Command, Stdio};
 
 pub fn run(kernel: &str, source: &str, cases: Vec<Value>) -> Vec<Vec<f32>> {
@@ -10,7 +11,10 @@ pub fn run(kernel: &str, source: &str, cases: Vec<Value>) -> Vec<Vec<f32>> {
         .spawn()
         .unwrap();
     let request = json!({"kernel": kernel, "source": source, "cases": cases});
-    serde_json::to_writer(child.stdin.take().unwrap(), &request).unwrap();
+    let mut input = std::io::BufWriter::new(child.stdin.take().unwrap());
+    serde_json::to_writer(&mut input, &request).unwrap();
+    input.flush().unwrap();
+    drop(input);
     let result = child.wait_with_output().unwrap();
     assert!(result.status.success(), "Metal runner: {}", result.status);
     serde_json::from_slice(&result.stdout).unwrap()
