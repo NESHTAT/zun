@@ -142,8 +142,15 @@ It ranks sigmoid scores plus expert bias, breaking ties by lower ID, then
 normalizes the eight selected probabilities without bias using a scale
 of 8 and epsilon of 1e-6. With `ZUN_INKLING_FILE`, the `top_eight` test
 compares real router weights on synthetic inputs for layers 0 and 5
-(direct) and 20 and 23 (signed Hadamard input). Expert execution and
-mixing are not yet connected to the router.
+(direct) and 20 and 23 (signed Hadamard input).
+
+For layer 0 the same test reads back the eight Metal router IDs, maps
+only the selected NVFP4 matrix slices and runs both projections, capped
+SiLU gating and weighted reduction in a second command buffer. The CPU
+reference selects its own IDs. The test compares each expert's output
+and the final 2,304 channels on a synthetic input. This is a standalone
+MoE check; it does not yet include the attention residual connection
+or the different affine 4-bit expert layout in layers 20–23.
 
 `zun_core::kv` tracks the live slots of one layer and sequence. A full
 cache stops at the context limit; a sliding window reuses the oldest slot.

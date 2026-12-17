@@ -20,3 +20,6 @@ pub const CONV4: &str = include_str!("../kernels/conv4.metal");
 
 /// BF16 top-eight router, compiled together with the signed Walsh transform.
 pub const ROUTER: &str = include_str!("../kernels/router.metal");
+
+/// Capped expert activation and top-eight weighted reduction.
+pub const EXPERTS: &str = include_str!("../kernels/experts.metal");

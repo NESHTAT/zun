@@ -1,5 +1,42 @@
 //! Borrowed views of one token's Inkling Mini attention projections.
 
+/// Inkling Mini's fused projection stores up channels before gate channels.
+/// The gate cap applies to the multiplier, not to the sigmoid argument.
+pub fn expert_activation(projected: &[f32; 2304], hidden: &mut [f32; 1152]) {
+    let (up, gate) = projected.split_at(1152);
+    for ((dst, &u), &g) in hidden.iter_mut().zip(up).zip(gate) {
+        let g = f64::from(g);
+        let bounded = 25. * (f64::from(u) / 25.).tanh();
+        *dst = (bounded * 4. * (g / 4.).tanh() / (1. + (-g).exp())) as f32;
+    }
+}
+
+/// Rows follow router rank, not the physical expert index.
+pub fn mix_experts(rows: &[[f32; 2304]; 8], weights: &[f32; 8], output: &mut [f32; 2304]) {
+    for (i, dst) in output.iter_mut().enumerate() {
+        *dst = rows
+            .iter()
+            .zip(weights)
+            .map(|(row, &w)| f64::from(row[i]) * f64::from(w))
+            .sum::<f64>() as f32;
+    }
+}
+
+#[test]
+fn expert_caps_and_signed_mix() {
+    let mut x = [1000.; 2304];
+    x[1153] = -1000.;
+    x[1154] = 0.;
+    let mut hidden = [0.; 1152];
+    expert_activation(&x, &mut hidden);
+    assert_eq!(hidden[..3], [100., 0., 0.]);
+    let mut rows = [[0.; 2304]; 8];
+    rows[0][2303] = -2.;
+    rows[7][2303] = 3.;
+    mix_experts(&rows, &[0.5, 0., 0., 0., 0., 0., 0., 2.], &mut x);
+    assert_eq!(x[2303], 5.);
+}
+
 /// Prepare post-convolution K/V and the raw query, one 128-channel head at a time.
 pub fn normalize_heads(query: &mut [f32; 3072], key: &mut [f32; 1024], value: &mut [f32; 1024]) {
     for (data, limit) in [

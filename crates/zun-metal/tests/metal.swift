@@ -4,6 +4,7 @@ import Metal
 // Test-only adapter for Rust-generated fixtures and opt-in local projections.
 struct Request: Decodable {
     struct Router: Decodable {
+        let experts: SelectedExperts.Layer?
         let file: MappedWeights.Identity
         let matrix: Int
         let bias: Int
@@ -73,6 +74,7 @@ func run(_ request: Request) throws -> [[Float]] {
     var cache: MetalKV?
     var results: [(MTLBuffer, Int)] = []
     var routeIDs: [MTLBuffer] = []
+    var pending: [(Int, SelectedExperts.Layer, MTLBuffer)] = []
     var file: MappedWeights?
     var mappedBytes = 0
     var sequence: SequenceState?
@@ -120,6 +122,9 @@ func run(_ request: Request) throws -> [[Float]] {
             e.dispatchThreadgroups(MTLSize(width: 1, height: 1, depth: 1),
                                    threadsPerThreadgroup: MTLSize(width: 128, height: 1, depth: 1))
             e.endEncoding()
+            if let layer = sample.router?.experts {
+                pending.append((results.count, layer, input))
+            }
             routeIDs.append(ids)
             results.append((weights, 8))
             continue
@@ -358,6 +363,23 @@ func run(_ request: Request) throws -> [[Float]] {
     command.waitUntilCompleted()
     if let error = command.error { throw error }
     guard command.status == .completed else { throw CheckError.execution }
+    var mixtures: [Int: (MTLBuffer, MTLBuffer)] = [:]
+    if !pending.isEmpty {
+        guard let file, let next = queue.makeCommandBuffer() else { throw CheckError.allocation }
+        let experts = try SelectedExperts(library: library)
+        for (index, layer, input) in pending {
+            let ptr = routeIDs[index].contents().assumingMemoryBound(to: UInt32.self)
+            let ids = Array(UnsafeBufferPointer(start: ptr, count: 8))
+            let (rows, output, bytes) = try experts.encode(layer, file: file, ids: ids, input: input,
+                                                         weights: results[index].0, command: next)
+            mixtures[index] = (rows, output)
+            mappedBytes += bytes
+        }
+        next.commit()
+        next.waitUntilCompleted()
+        if let error = next.error { throw error }
+        guard next.status == .completed else { throw CheckError.execution }
+    }
     if mappedBytes > 0 {
         FileHandle.standardError.write(Data("Metal bytesNoCopy: \(mappedBytes) page-aligned bytes\n".utf8))
     }
@@ -366,7 +388,14 @@ func run(_ request: Request) throws -> [[Float]] {
         let values = Array(UnsafeBufferPointer(start: buffer.contents().assumingMemoryBound(to: Float.self), count: count))
         if routeIDs.isEmpty { return values }
         let ids = routeIDs[index].contents().assumingMemoryBound(to: UInt32.self)
-        return (0..<8).map { Float(ids[$0]) } + values
+        var result = (0..<8).map { Float(ids[$0]) } + values
+        if let (rows, output) = mixtures[index] {
+            for b in [rows, output] {
+                let p = b.contents().assumingMemoryBound(to: Float.self)
+                result.append(contentsOf: UnsafeBufferPointer(start: p, count: b.length / 4))
+            }
+        }
+        return result
     }
 }
 

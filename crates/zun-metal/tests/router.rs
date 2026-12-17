@@ -5,13 +5,88 @@ mod checkpoint;
 mod support;
 
 use serde_json::json;
-use zun_core::backend::cpu::route_inkling;
+use zun_core::backend::cpu::{Route, nvfp4_gemv, route_inkling};
+use zun_core::inkling::{expert_activation, mix_experts};
+
+fn expert_projection(
+    file: &checkpoint::Checkpoint,
+    name: &str,
+    id: usize,
+    input: &[f32],
+    output: &mut [f32; 2304],
+) -> serde_json::Value {
+    let spec: serde_json::Value = serde_json::from_str(
+        file.index["__metadata__"][format!("{name}.spec")]
+            .as_str()
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(
+        spec,
+        json!({"type":"MicrofloatSpec","bits":4,"group_size":16,"scale_mode":"nvfp4","layout":"output_input"})
+    );
+    let tensor = |suffix: &str, dtype: &str, shape: &[usize], bytes: usize| {
+        let (data, offset) = file.read(&format!("{name}.{suffix}"), dtype, shape, id * bytes, bytes);
+        (data, offset - (id * bytes) as u64)
+    };
+    let width = input.len();
+    let (codes, w) = tensor("weights", "U8", &[128, 2304, width / 2], 2304 * width / 2);
+    let (scales, s) = tensor("scales", "F8_E4M3", &[128, 2304, width / 16], 2304 * width / 16);
+    let (global, g) = tensor("global_scale", "F32", &[128], 4);
+    nvfp4_gemv(
+        &codes,
+        &scales,
+        f32::from_le_bytes(global.try_into().unwrap()),
+        input,
+        output,
+    )
+    .unwrap();
+    json!({"packed":w,"scales":s,"global":g})
+}
+
+fn mixture(
+    file: &checkpoint::Checkpoint,
+    prefix: &str,
+    input: &[f32],
+    routes: &[Route; 8],
+) -> (serde_json::Value, Vec<f32>) {
+    let mut rows = [[0.; 2304]; 8];
+    let mut layout = None;
+    for (row, route) in rows.iter_mut().zip(routes) {
+        let mut projected = [0.; 2304];
+        let mut hidden = [0.; 1152];
+        let up = expert_projection(
+            file,
+            &format!("{prefix}.routed_experts.up_projection.weights"),
+            route.expert,
+            input,
+            &mut projected,
+        );
+        expert_activation(&projected, &mut hidden);
+        let down = expert_projection(
+            file,
+            &format!("{prefix}.routed_experts.down_projection.weights"),
+            route.expert,
+            &hidden,
+            row,
+        );
+        let metadata = json!({"up":up,"down":down});
+        assert_eq!(layout.get_or_insert_with(|| metadata.clone()), &metadata);
+        assert!(row.iter().any(|v| v.abs() > 1e-5));
+    }
+    let mut mixed = [0.; 2304];
+    mix_experts(&rows, &routes.each_ref().map(|r| r.weight), &mut mixed);
+    let mut expected = rows.as_flattened().to_vec();
+    expected.extend(mixed);
+    (layout.unwrap(), expected)
+}
 
 #[test]
 #[ignore = "requires Metal; optionally set ZUN_INKLING_FILE"]
 fn top_eight() {
     let mut cases = Vec::new();
     let mut expected = Vec::new();
+    let mut reference = None;
     if let Some(file) = checkpoint::Checkpoint::open("ZUN_INKLING_FILE") {
         for layer in [0, 5, 20, 23] {
             let prefix = format!("decoder.transformer.layers.{layer}.mlp.body");
@@ -71,8 +146,13 @@ fn top_eight() {
                 .collect::<Vec<_>>();
             let routes = route_inkling(&input, &weights, &shifts, signs.as_deref()).unwrap();
             println!("layer {layer}: {:?}", routes.each_ref().map(|r| r.expert));
+            let experts = (layer == 0).then(|| {
+                let (layout, values) = mixture(&file, &prefix, &input, &routes);
+                reference = Some(values);
+                layout
+            });
             expected.push(routes);
-            cases.push(json!({"width":2304,"vector":input,"router":{"file":file.identity,"matrix":matrix,"bias":bias,"signs":offset}}));
+            cases.push(json!({"width":2304,"vector":input,"router":{"file":file.identity,"matrix":matrix,"bias":bias,"signs":offset,"experts":experts}}));
         }
     }
     let mut bias = vec![0.; 128];
@@ -80,12 +160,33 @@ fn top_eight() {
     let input = vec![1.; 2304];
     expected.push(route_inkling(&input, &vec![0; 128 * 2304], &bias, None).unwrap());
     cases.push(json!({"width":2304,"vector":input,"values":bias}));
-    let source = [zun_metal::INT8, zun_metal::ROUTER].join("\n");
+    let source = [
+        zun_metal::INT8,
+        zun_metal::ROUTER,
+        zun_metal::NVFP4_GEMV,
+        zun_metal::EXPERTS,
+    ]
+    .join("\n");
     let actual = support::run("inkling_router", &source, cases);
     assert_eq!(actual.len(), expected.len());
     let mut peak = 0f32;
-    for (row, routes) in actual.iter().zip(expected) {
-        assert_eq!(row.len(), 16);
+    for (index, (row, routes)) in actual.iter().zip(expected).enumerate() {
+        if let Some(values) = reference.as_ref().filter(|_| index == 0) {
+            assert_eq!(row.len(), 16 + values.len());
+            let mut errors = [0f32; 2];
+            for (i, (&gpu, &cpu)) in row[16..].iter().zip(values).enumerate() {
+                let diff = (gpu - cpu).abs();
+                assert!(diff <= 1e-5 + 3e-6 * cpu.abs(), "MoE {i}: Metal {gpu}, CPU {cpu}");
+                let part = usize::from(i >= 8 * 2304);
+                errors[part] = errors[part].max(diff);
+            }
+            println!(
+                "18432 expert outputs: {:e}, 2304 mixed outputs: {:e}",
+                errors[0], errors[1]
+            );
+        } else {
+            assert_eq!(row.len(), 16);
+        }
         for (i, r) in routes.iter().enumerate() {
             assert_eq!(row[i], r.expert as f32);
             let diff = (row[8 + i] - r.weight).abs();
