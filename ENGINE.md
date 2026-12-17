@@ -61,7 +61,10 @@ prompt tokens. `memory` reports the swap/pressure check independently;
 
 Generation requires a zero swap reading, normal memory pressure, room for
 the checkpoint plus 3 GiB in the recommended working set and supported
-AppleSMC sensors. Five initial readings must be below 55 °C. Between GPU
+AppleSMC sensors. Before generation the worker waits up to 60 seconds for
+five consecutive readings below 55 °C, one second apart. A reading at
+55–79.99 °C resets the streak. A reading at or above 80 °C or a failed
+memory or sensor check stops the worker immediately. Between GPU
 submissions the worker samples at most once per 50 ms and stops at 80 °C
 or on missing telemetry. One invocation allows 45 input tokens including
 headers and up to 12 generated tokens including EOS. Truncation is an

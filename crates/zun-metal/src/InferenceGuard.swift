@@ -1,10 +1,11 @@
+import Foundation
 import Darwin
 import IOKit
 
 // Read-only AppleSMC telemetry. Fail closed if this Mac does not expose
 // the expected floating-point sensors. Never change power or fan controls.
 final class InferenceGuard {
-    enum Failure: Error { case sensors, temperature, pressure, swap, memory }
+    enum Failure: Error { case sensors, temperature, cooldown, pressure, swap, memory }
     private var connection: io_connect_t = 0
     private var requests: [[UInt8]] = []
     private var nextSample: UInt64 = 0
@@ -53,26 +54,39 @@ final class InferenceGuard {
         return result
     }
 
-    private func sample(_ ceiling: Float) throws {
+    private func sample() throws -> Float {
         try Self.memory()
+        var hottest: Float = 0
         for request in requests {
             let value = try read(request).withUnsafeBytes { $0.loadUnaligned(fromByteOffset: 48, as: Float.self) }
             guard value > 0, value < 125 else { throw Failure.sensors }
-            guard value < ceiling else { throw Failure.temperature }
+            hottest = max(hottest, value)
         }
+        return hottest
+    }
+
+    // A warm reading resets the streak. Only the preflight may wait:
+    // memory, telemetry and hard temperature failures stop immediately.
+    static func awaitCool(read: () throws -> Float, wait: () -> Void) throws {
+        var consecutive = 0
+        for i in 0...60 {
+            if i != 0 { wait() }
+            let temperature = try read()
+            guard temperature < 80 else { throw Failure.temperature }
+            consecutive = temperature < 55 ? consecutive + 1 : 0
+            if consecutive == 5 { return }
+        }
+        throw Failure.cooldown
     }
 
     func start() throws {
-        for i in 0..<5 {
-            if i != 0 { Thread.sleep(forTimeInterval: 1) }
-            try sample(55)
-        }
+        try Self.awaitCool(read: sample, wait: { Thread.sleep(forTimeInterval: 1) })
     }
 
     func step() throws {
         let now = DispatchTime.now().uptimeNanoseconds
         if now >= nextSample {
-            try sample(80)
+            guard try sample() < 80 else { throw Failure.temperature }
             nextSample = now + 50_000_000
         }
     }

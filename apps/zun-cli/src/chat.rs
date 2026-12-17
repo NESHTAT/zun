@@ -78,6 +78,7 @@ pub fn run(root: &Path, folder: &str, args: &[String]) -> io::Result<Value> {
             Some("swap") => "chat stopped: swap is in use or unavailable",
             Some("pressure") => "chat stopped: memory pressure is elevated or unavailable",
             Some("temperature") => "chat stopped: temperature exceeded the limit",
+            Some("cooldown") => "chat stopped: no five consecutive readings below 55 C within 60 seconds",
             Some("sensors") => "chat stopped: required temperature sensors unavailable",
             Some("memory") => "chat stopped: model exceeds the Metal working set budget",
             _ => "Metal worker failed",
