@@ -22,7 +22,7 @@ private struct VisitState {
 
 func inklingPrefix(_ cases: [Request.Sample], library: PipelineCache,
                    queue: MTLCommandQueue, diagnostics: Bool = true,
-                   guardStep: () throws -> Void = {}) throws -> [[Float]] {
+                   guardStep: () throws -> Void = {}, sampled: () -> Void = {}) throws -> [[Float]] {
     let device = queue.device
     guard [6, 18, 30, 42, 48].contains(cases.count), let identity = cases.first?.mapped?.file,
           let path = ProcessInfo.processInfo.environment["ZUN_INKLING_FILE"],
@@ -104,6 +104,7 @@ func inklingPrefix(_ cases: [Request.Sample], library: PipelineCache,
             if prefill { continue }
             guard let next else { break }
             guard next < 200058 else { throw CheckError.execution }
+            sampled()
             ids.append(Float(next))
             if let eos {
                 if next == eos { break }

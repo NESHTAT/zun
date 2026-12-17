@@ -33,6 +33,7 @@ pub fn run(root: &Path, folder: &str, args: &[String]) -> io::Result<Value> {
     if question.len() > 4096 || question.trim().is_empty() {
         return Err(io::Error::other("expected a short nonempty question"));
     }
+    let started = std::time::Instant::now();
     let chat = InklingChat::open(&dir, &model)?;
     let prompt = chat.prompt(&[], question.trim_end_matches(['\r', '\n']));
     if prompt.len() + LIMIT - 1 > 56 {
@@ -99,5 +100,8 @@ pub fn run(root: &Path, folder: &str, args: &[String]) -> io::Result<Value> {
     if ids.len() > LIMIT || ids.last() != Some(&InklingChat::EOS) {
         return Err(io::Error::other("incomplete response: generation limit reached"));
     }
-    Ok(json!({"answer":chat.answer(&ids)?,"prompt_tokens":prompt.len(),"generated_tokens":ids.len()}))
+    let answer = chat.answer(&ids)?;
+    let mut timing = result["timing_ms"].clone();
+    timing["request"] = json!(started.elapsed().as_secs_f64() * 1000.0);
+    Ok(json!({"answer":answer,"prompt_tokens":prompt.len(),"generated_tokens":ids.len(),"timing_ms":timing}))
 }

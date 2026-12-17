@@ -70,6 +70,14 @@ or on missing telemetry. One invocation allows 45 input tokens including
 headers and up to 12 generated tokens including EOS. Truncation is an
 error. End-to-end CLI inference has not yet been verified.
 
+On success, `timing_ms` separates the guard wait (`cooldown`), Metal
+library creation (`library`), time from starting the engine to the first
+sample (`engine_first_token`) and time from the first to the last sample
+(`remaining_tokens`). The latter includes message and sampling markers.
+`request` runs from tokenizer setup through answer decoding, including the
+Swift worker startup, but excludes catalog inspection and user input. This
+is a single non-streaming response; the first sample is internal.
+
 ## ZUN Studio for macOS
 
 [ZUN Studio 0.1.0-alpha.1](https://github.com/NESHTAT/zun/releases/tag/v0.1.0-alpha.1)
