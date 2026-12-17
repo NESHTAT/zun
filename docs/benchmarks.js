@@ -34,10 +34,67 @@
     node.textContent = content;
     return node;
   };
+  // Each strand represents one observation in the aggregate, not a token rate.
+  const requests = Object.entries(series).flatMap(([name, rows]) =>
+    rows.flatMap(([mode, input, , count]) => Array.from({length: count}, () => ({name, input, mode}))));
+  document.querySelector("#run-count").textContent = requests.length;
+  document.querySelector("#model-count").textContent = Object.keys(series).length;
+  const flow = document.querySelector("#flow");
+  function svg(tag, attrs, value = "") {
+    const node = document.createElementNS("http://www.w3.org/2000/svg", tag);
+    for (const [key, val] of Object.entries(attrs)) node.setAttribute(key, val);
+    node.textContent = value;
+    flow.append(node);
+    return node;
+  }
+  function drawFlow() {
+    const width = flow.clientWidth;
+    const height = flow.clientHeight;
+    if (!width || !height) return;
+    flow.replaceChildren();
+    const pad = width < 550 ? 50 : 81;
+    const middle = width / 2;
+    const step = (height - 110) / requests.length;
+    const labels = [];
+    for (const key of ["name", "input", "mode"]) {
+      const groups = [...new Set(requests.map(item => item[key]))];
+      if (key === "input") groups.sort((a,b) => a - b);
+      const gap = 90 / (groups.length - 1);
+      let top = 10;
+      for (const group of groups) {
+        const members = requests.filter(item => item[key] === group);
+        const size = members.length * step;
+        members.forEach((item, i) => { item[`${key}Y`] = top + (i + .5) * step; });
+        const title = key === "input" ? (group % 1024 ? number(group) : `${group / 1024}K`)
+          : ({qwen4: "Qwen4", inkling: "Inkling"}[group] || group);
+        labels.push({key, title, top, size});
+        top += size + gap;
+      }
+    }
+    const a = pad, b = middle - pad / 2, c = middle + pad / 2, d = width - pad;
+    const bend = (b - a) * .5;
+    for (const item of requests) {
+      const {nameY: y, inputY: z, modeY: t} = item;
+      const active = item.name === model.value && item.input === Number(length.value);
+      svg("path", {
+        d:`M${a} ${y} C${a+bend} ${y} ${b-bend} ${z} ${b} ${z} M${c} ${z} C${c+bend} ${z} ${d-bend} ${t} ${d} ${t}`,
+        stroke: active ? "#fff" : "#626568", "stroke-width": active ? 1.65 : .8, fill:"none",
+      });
+    }
+    for (const {key, title, top, size} of labels) {
+      const x = {name:a-8, input:middle, mode:d+8}[key];
+      svg("text", {x, y:top + size/2 + 4, "text-anchor":{name:"end",input:"middle",mode:"start"}[key]}, title);
+      for (const col of {name:[a], input:[b,c], mode:[d]}[key]) {
+        svg("rect", {x:col-2, y:top, width:4, height:Math.max(size,4)});
+      }
+    }
+  }
+  new ResizeObserver(drawFlow).observe(flow);
   const heading = document.querySelector("#columns").insertRow();
   for (const column of columns) heading.append(element("th", column));
 
   function draw() {
+    drawFlow();
     const data = series[model.value];
     const rows = data.filter(row => row[1] === Number(length.value));
     const charts = document.querySelector("#charts");

@@ -5,15 +5,17 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>ZUN — Local AI tools for Apple Silicon</title>
   <meta name="description" content="Inspect local model files and estimate unified memory for Inkling on Apple Silicon. Try the interactive example or build ZUN from source.">
-  <meta name="color-scheme" content="light">
+  <meta name="color-scheme" content="dark">
+  <meta name="theme-color" content="#191a1b">
   <link rel="icon" href="fox.svg">
   <link rel="stylesheet" href="style.css">
   <script src="site.js" defer></script>
+  <script src="ascii.js" defer></script>
   <script src="benchmarks.js" defer></script>
 </head>
 <body id="top">
   <header class="wrap">
-    <a class="brand" href="#top"><img src="fox.svg" width="46" height="46" alt="">ZUN</a>
+    <a class="brand" href="#top"><img src="fox.svg" width="34" height="34" alt="">ZUN <span>/ LAB</span></a>
     <nav id="navigation">
       <a href="#benchmarks"><span lang="en">Benchmarks</span><span lang="ru">Замеры</span></a>
       <a href="#start"><span lang="en">Docs</span><span lang="ru">Документация</span></a>
@@ -27,29 +29,48 @@
       </a>
       <a href="?lang=ru" lang="en" hreflang="ru" aria-label="Русский">RU</a>
       <a href="?lang=en" lang="ru" hreflang="en" aria-label="English">EN</a>
-      <a class="pill contact" href="https://github.com/NESHTAT/zun/issues"><span lang="en">Talk to us</span><span lang="ru">Связаться</span></a>
       <a class="pill primary" href="https://github.com/NESHTAT/zun/archive/refs/heads/main.zip"><span lang="en">Source ZIP</span><span lang="ru">Скачать код</span></a>
       <button id="menu" aria-controls="navigation" aria-expanded="false" aria-label="Menu"><svg width="22" height="22" viewBox="0 0 22 22" stroke="currentColor" stroke-width="2"><path d="M2 7h18M2 15h18"/></svg></button>
     </div>
   </header>
   <main>
-    <div class="hero">
-      <div class="wrap">
-        <img class="illustration" src="workshop.svg" width="600" height="270" alt="" fetchpriority="high">
-        <h1 lang="en">ZUN for Mac.</h1>
-        <h1 lang="ru">ZUN для Mac.</h1>
-        <p lang="en">Tools for local AI on Apple Silicon. <br>Check model files and estimate memory use.</p>
-        <p lang="ru">Инструменты для локального ИИ на Apple Silicon. <br>Проверьте файлы модели и оцените расход памяти.</p>
+    <div class="hero wrap">
+      <div class="hero-index"><span>01 / ZUN CLI</span><span>Rust · Apple Silicon</span></div>
+      <canvas id="fox" width="1800" height="1200" aria-hidden="true"></canvas>
+      <div class="intro">
+        <h1>ZUN</h1>
+        <h2 lang="en">Local AI on Mac</h2>
+        <h2 lang="ru">Локальный ИИ на Mac</h2>
+        <p lang="en">Inspect model files and estimate memory use from the terminal, before loading the weights.</p>
+        <p lang="ru">Проверяйте файлы модели и рассчитывайте расход памяти в терминале до загрузки весов.</p>
         <div class="actions">
-          <a class="pill primary" href="#start"><span lang="en">Get started</span><span lang="ru">Начать</span></a>
-          <a class="pill" href="#benchmarks"><span lang="en">Benchmarks</span><span lang="ru">Замеры</span></a>
+          <a class="pill primary" href="#start"><span lang="en">Get started</span><span lang="ru">Начать</span> ↗</a>
+          <a class="pill" href="#benchmarks"><span lang="en">Benchmarks</span><span lang="ru">Замеры</span> ↓</a>
         </div>
       </div>
+      <div class="plate" aria-hidden="true">FIG. 01 &nbsp; / &nbsp; VULPES</div>
+    </div>
+    <div class="summary wrap">
+      <div><span lang="en">Test device</span><span lang="ru">Устройство</span><b>Apple M5 Max</b></div>
+      <div><span lang="en">Unified memory</span><span lang="ru">Память</span><b>36 GiB</b></div>
+      <div><span lang="en">Models</span><span lang="ru">Модели</span><b id="model-count"></b></div>
+      <div><span lang="en">Requests</span><span lang="ru">Запросы</span><b id="run-count"></b></div>
     </div>
     <section class="wrap" id="benchmarks">
+      <div class="eyebrow">02 / <span lang="en">Inference archive</span><span lang="ru">Архив генерации</span></div>
       <h2 lang="en">Model benchmarks</h2><h2 lang="ru">Производительность моделей</h2>
       <p lang="en">Archived inference runs on a MacBook Pro. The current public CLI only inspects models and estimates memory.</p>
       <p lang="ru">Архив тестов генерации на MacBook Pro. Текущая публичная версия CLI только проверяет файлы и рассчитывает память.</p>
+      <figure class="trace">
+        <figcaption>
+          <span lang="en">01 Model</span><span lang="ru">01 Модель</span>
+          <span lang="en">02 Input tokens</span><span lang="ru">02 Входные токены</span>
+          <span lang="en">03 Mode</span><span lang="ru">03 Режим</span>
+        </figcaption>
+        <svg id="flow" aria-hidden="true"></svg>
+        <small lang="en">One line per request. Bright lines match the model and input selected below.</small>
+        <small lang="ru">Одна линия — один запрос. Ярко выделены запросы с выбранной ниже моделью и длиной входа.</small>
+      </figure>
       <div class="filters">
         <label><span class="sr" lang="en">Model</span><span class="sr" lang="ru">Модель</span>
           <select id="model">
@@ -84,7 +105,7 @@
       </details>
     </section>
     <section class="wrap" id="memory">
-      <div class="eyebrow">01 / Inkling 2 Mini · ZUN Q4 · 4K</div>
+      <div class="eyebrow">03 / Inkling 2 Mini · ZUN Q4 · 4K</div>
       <h2 lang="en">A closer look at memory.</h2>
       <h2 lang="ru">Из чего складывается расход памяти</h2>
       <p lang="en">Set the memory available to the model after macOS and your apps take their share. This example uses a real ZUN plan for a 4,096-token context.</p>
@@ -110,7 +131,7 @@
       <small lang="ru">Это оценка, а не замер. Сайт не считывает данные о памяти или файлах вашего Mac.</small>
     </section>
     <section class="wrap" id="start">
-      <div class="eyebrow">02 / Terminal</div>
+      <div class="eyebrow">04 / Terminal</div>
       <h2 lang="en">Try ZUN on your Mac.</h2>
       <h2 lang="ru">Попробуйте ZUN на Mac</h2>
       <p lang="en">Install <a href="https://rustup.rs/">stable Rust</a> and Git. Run these commands in Terminal to build the CLI and check your paths. No model needed.</p>
@@ -135,7 +156,7 @@ cargo build --locked
       <small lang="ru">Значение в байтах в последней строке меняется вместе с ползунком выше.</small>
     </section>
     <section class="wrap" id="faq">
-      <div class="eyebrow">03 / FAQ</div>
+      <div class="eyebrow">05 / FAQ</div>
       <h2 lang="en">Common questions.</h2><h2 lang="ru">Частые вопросы</h2>
       <details>
         <summary><span lang="en">Can I chat with a model?</span><span lang="ru">Можно ли уже общаться с моделью?</span></summary>
