@@ -19,6 +19,10 @@ build() {
 }
 
 export MACOSX_DEPLOYMENT_TARGET=14.0
+if [ "${ZUN_PACKAGE:-0}" = 1 ]; then
+    sep=$(printf '\037')
+    export CARGO_ENCODED_RUSTFLAGS="--remap-path-prefix=${CARGO_HOME:-$HOME/.cargo}=cargo${sep}--remap-path-prefix=$PWD=project"
+fi
 build cargo +stable build -p zun-cli --release --locked -j 1 --target-dir target
 cp target/release/zun "$contents/Helpers/zun"
 sdk=$(xcrun --sdk macosx --show-sdk-path)
@@ -44,6 +48,9 @@ for side in 16 32 128 256 512; do
     done
 done
 build /usr/bin/iconutil -c icns "$icons" -o "$contents/Resources/Studio.icns"
+if [ "${ZUN_PACKAGE:-0}" = 1 ]; then
+    python3 -I apps/zun-mac/notices.py "$contents/Resources/Notices"
+fi
 codesign --force --sign - "$contents/Helpers/zun"
 codesign --force --sign - "$app"
 codesign --verify --deep --strict "$app"

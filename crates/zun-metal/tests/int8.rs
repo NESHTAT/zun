@@ -6,6 +6,56 @@ mod support;
 use serde_json::{Value, json};
 use zun_core::backend::cpu;
 
+#[test]
+#[ignore = "requires a Metal device and Swift command line tools"]
+fn causal_convolution() {
+    let mut cases = Vec::new();
+    let mut expected = Vec::new();
+    let fixture = checkpoint::Checkpoint::open("ZUN_INKLING_FILE");
+    for (width, name) in [
+        (7, ""),
+        (1024, "mixer.body.key_conv"),
+        (1024, "mixer.body.value_conv"),
+        (2304, "mixer.output_conv"),
+        (2304, "mlp.output_conv"),
+    ] {
+        let weights: Vec<f32> = if let Some(file) = fixture.as_ref().filter(|_| !name.is_empty()) {
+            let key = format!("decoder.transformer.layers.0.{name}.weights");
+            let (bytes, _) = file.read(&key, "F32", &[width, 4], 0, width * 16);
+            bytes
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .map(|&b| f32::from_le_bytes(b))
+                .collect()
+        } else {
+            (0..width * 4).map(|i| (i % 17) as f32 / 9. - 1.).collect()
+        };
+        let input: Vec<_> = (0..width * 7)
+            .map(|i| ((i * 73) % 257) as f32 / 127.9 - 1.)
+            .collect();
+        let mut out = vec![0.; input.len()];
+        cpu::conv4(&input, &weights, width, &mut out).unwrap();
+        cases.push(json!({"input":input,"vector":weights,"width":width}));
+        expected.push(out);
+    }
+    let actual = support::run("conv4", zun_metal::CONV4, cases);
+    assert_eq!(actual.len(), expected.len());
+    let mut peak = 0f32;
+    for (gpu, reference) in actual.iter().zip(expected) {
+        assert_eq!(gpu.len(), reference.len());
+        for (&a, b) in gpu.iter().zip(reference) {
+            let error = (a - b).abs();
+            assert!(error <= 1e-6 + 2e-6 * b.abs(), "Metal {a}, CPU {b}");
+            peak = peak.max(error);
+        }
+    }
+    println!(
+        "{} conv4 values, maximum absolute error {peak:e}",
+        actual.iter().map(Vec::len).sum::<usize>()
+    );
+}
+
 fn reference(codes: &[u8], scales: &[u16], signs: &[i32], input: &[f32]) -> Vec<f32> {
     let mut rotated = vec![0.; input.len()];
     cpu::hadamard32(input, signs, &mut rotated).unwrap();

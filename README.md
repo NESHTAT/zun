@@ -29,6 +29,12 @@ to an absolute path to use a different model root. Tests use synthetic data.
 
 ## ZUN Studio for macOS
 
+[ZUN Studio 0.1.0-alpha.1](https://github.com/NESHTAT/zun/releases/tag/v0.1.0-alpha.1)
+includes the catalog and memory planner. The ZIP is ad-hoc signed, not
+notarized by Apple. Verify it with `shasum -a 256 -c SHA256SUMS.txt` in
+the download directory. The CLI is inside `ZUN Studio.app/Contents/Helpers/zun`.
+No model weights or inference runtime are included.
+
 On Apple Silicon with macOS 14 or newer, stable Rust and Xcode Command Line
 Tools, build and open the locally signed app:
 
@@ -36,6 +42,10 @@ Tools, build and open the locally signed app:
 sh apps/zun-mac/build.sh
 open "target/ZUN Studio.app"
 ```
+
+Use `ZUN_PACKAGE=1 sh apps/zun-mac/build.sh` for distribution builds
+with remapped Rust paths and bundled dependency notices (requires Python 3
+and the stable Rust documentation component).
 
 The fox menu provides model selection, system graphs and server statistics.
 Use Models to select a parent directory for this session. The bundled CLI
@@ -92,6 +102,11 @@ Metal uses a SIMD butterfly and passes the transformed vector to INT8
 GEMV in a private buffer. The weight bytes are centered at 128 and each
 group of 64 columns has a BF16 scale per output row. The test compares
 raw projection outputs, before unpacking either attention layout.
+
+The four-tap causal depthwise convolution test uses synthetic seven-token
+inputs with zero left padding. With `ZUN_INKLING_FILE` set it also reads
+layer 0 key, value, mixer output and MLP output filters. The comparison
+checks CPU and Metal arithmetic with taps ordered oldest to newest.
 
 Single-token grouped-query attention uses 128 channels and a per-head
 softmax sink. The CPU reference uses a two-pass f64 sum. The Metal kernel

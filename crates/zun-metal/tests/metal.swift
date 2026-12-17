@@ -158,6 +158,13 @@ func run(_ request: Request) throws -> [[Float]] {
         let outputs: Int
         let blocks: Int
         switch request.kernel {
+        case "conv4":
+            guard let weights = sample.vector, weights.count == Int(width) * 4,
+                  var elements = UInt32(exactly: count) else { throw CheckError.invalidDispatch }
+            encoder.setBytes(&elements, length: MemoryLayout<UInt32>.size, index: 4)
+            operand = weights
+            blocks = (count + threads - 1) / threads
+            outputs = count
         case "attention":
             guard width == 128, lanes == 32, let kv = sample.groups, kv > 0,
                   var heads = UInt32(exactly: rows), heads % kv == 0,

@@ -14,3 +14,6 @@ pub const ATTENTION: &str = include_str!("../kernels/attention.metal");
 
 /// Signed H32 input transform followed by symmetric INT8 GEMV with BF16 scales.
 pub const INT8: &str = include_str!("../kernels/int8.metal");
+
+/// Four-tap, channel-local causal convolution over a chronological input.
+pub const CONV4: &str = include_str!("../kernels/conv4.metal");

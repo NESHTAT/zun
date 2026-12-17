@@ -5,7 +5,8 @@ use zun_core::memory::Estimate;
 use zun_model::Model;
 use zun_system::Paths;
 
-const USAGE: &str = "zun paths | ls | inspect <folder> [--with-plan] | plan <folder> [--available-bytes N]";
+const USAGE: &str =
+    "zun --version | paths | ls | inspect <folder> [--with-plan] | plan <folder> [--available-bytes N]";
 
 fn estimate(model: &Model) -> io::Result<Estimate> {
     let layout = model.inkling_layout()?;
@@ -53,6 +54,10 @@ fn run(args: &[String]) -> io::Result<Value> {
 
 fn main() -> ExitCode {
     let args: Vec<_> = env::args().skip(1).collect();
+    if matches!(args.as_slice(), [flag] if flag == "--version" || flag == "-V") {
+        println!("zun {}", env!("CARGO_PKG_VERSION"));
+        return ExitCode::SUCCESS;
+    }
     if args.is_empty() || matches!(args.as_slice(), [flag] if flag == "--help" || flag == "-h") {
         println!("{USAGE}");
         return ExitCode::SUCCESS;

@@ -6,6 +6,8 @@ mod attention;
 pub use attention::{Attention, AttentionError};
 mod int8;
 pub use int8::{Int8Error, hadamard32, int8_gemv};
+mod conv;
+pub use conv::{ConvError, conv4};
 
 /// Compute `output = matrix * vector` for a contiguous row-major matrix.
 /// The vector length defines the column count; the output length defines the rows.
