@@ -282,6 +282,29 @@ fell from 6,932,152,320 to 5,764,399,104 bytes (−16.85%). The cache retained
 1,171 lookups on the second were hits. These counters do not measure
 physical memory, throughput or energy.
 
+### Shared weight pages
+
+`ZUN_WEIGHT_WINDOWS=1` reserves 8 MiB **within** the 256 MiB view cache
+for small slices contained in one native page. Two different offsets on
+the same page can then use one Metal buffer. The remaining 248 MiB are
+available to exact-range views. A crossing range uses the ordinary path.
+The last partial page is checked against the actual file length, including
+on hits. This option is independent of GPU expert indexing.
+
+The following opt-in test uses an 8 MiB synthetic file plus an eight-byte
+tail, without a model. It checks offset handling, cache saturation, reads
+across a page boundary and rejection of invalid ranges.
+
+```sh
+cargo test --locked -p zun-metal --test windows -- --ignored --nocapture
+```
+
+On M5 Max the two passes read different offsets in each of 512 pages.
+With these slices excluded from the exact-range cache, the baseline
+created 1,024 buffers (16 MiB cumulative). Shared pages created 512
+buffers (8 MiB cumulative), retaining 8 MiB for 512 hits. This synthetic
+access pattern does not measure Inkling inference speed or energy.
+
 ### GPU-indexed experts
 
 Set `ZUN_INDEXED_EXPERTS=1` for the opt-in `inkling_cached_pair` test.

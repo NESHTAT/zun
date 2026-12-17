@@ -43,8 +43,12 @@ func inklingPrefix(_ cases: [Request.Sample], library: PipelineCache,
             preferred.insert(router.bias)
         }
     }
+    let indexed = ProcessInfo.processInfo.environment["ZUN_INDEXED_EXPERTS"] == "1"
+    let windows = ProcessInfo.processInfo.environment["ZUN_WEIGHT_WINDOWS"] == "1"
+    guard !indexed || UInt64(identity.length) <= device.recommendedMaxWorkingSetSize
+    else { throw CheckError.allocation }
     let file = try MappedWeights(path: path, expected: identity, device: device,
-                                 sessionMapping: !preferred.isEmpty, preferred: preferred)
+                                 sessionMapping: !preferred.isEmpty, preferred: preferred, sharedWindows: windows)
     let experts = try SelectedExperts(library: library)
     let embedding = try library.pipeline("inkling_embedding")
     let prompt = cases.last?.prefix?.prompt ?? [token.token]
@@ -77,10 +81,16 @@ func inklingPrefix(_ cases: [Request.Sample], library: PipelineCache,
             if offset < input.count { token.token = input[offset] }
             let prefill = offset + 1 < input.count
             let check = position == 0 || (prompt.count == 1 && position == 1)
+            let before = file.bufferCount
+            let views = file.windowHits
             let (checks, next) = try autoreleasepool {
                 try runPosition(cases, library: library, queue: queue, file: file, experts: experts,
-                                embedding: embedding, token: token, states: &states,
+                                useBanks: indexed, embedding: embedding, token: token, states: &states,
                                 position: position, capacity: steps, check: check, prefill: prefill)
+            }
+            if check {
+                let info = "position=\(position) new weight buffers=\(file.bufferCount - before) window hits=\(file.windowHits - views)\n"
+                FileHandle.standardError.write(Data(info.utf8))
             }
             position += 1
             if position == 1 {
@@ -111,26 +121,23 @@ func inklingPrefix(_ cases: [Request.Sample], library: PipelineCache,
         rows.append(reply)
         rows.append([Float(position)])
     }
-    guard file.retainedBytes <= 256 << 20 else { throw CheckError.invalidDispatch }
+    guard file.retainedBytes <= 256 << 20, file.windowBytes <= 8 << 20 else { throw CheckError.invalidDispatch }
     let stats = "pipelines first=\(firstPipelines) additional=\(library.count - firstPipelines) " +
         "pipeline hits first=\(firstHits) later=\(library.hits - firstHits)\n" +
         "mmap calls=\(file.mappingCount) virtual bytes=\(file.mappedBytes) " +
         "Metal buffers=\(file.bufferCount) cumulative bytes=\(file.bufferBytes) " +
-        "hits=\(file.hits) reused bytes=\(file.reusedBytes) retained bytes=\(file.retainedBytes)\n"
+        "hits=\(file.hits) reused logical bytes=\(file.reusedBytes) retained bytes=\(file.retainedBytes) window bytes=\(file.windowBytes)\n"
     FileHandle.standardError.write(Data(stats.utf8))
     return rows
 }
 
 private func runPosition(_ cases: [Request.Sample], library: PipelineCache, queue: MTLCommandQueue,
-                         file: MappedWeights, experts: SelectedExperts, embedding: MTLComputePipelineState,
+                         file: MappedWeights, experts: SelectedExperts, useBanks: Bool, embedding: MTLComputePipelineState,
                          token: InputEmbedding, states: inout [VisitState], position: Int,
                          capacity: Int, check: Bool, prefill: Bool) throws -> ([[Float]], UInt32?) {
-    guard let identity = cases.first?.mapped?.file else { throw CheckError.invalidDispatch }
     let device = queue.device
     let int8 = experts.integer
-    let useBanks = ProcessInfo.processInfo.environment["ZUN_INDEXED_EXPERTS"] == "1"
-    guard !useBanks || UInt64(identity.length) <= device.recommendedMaxWorkingSetSize
-    else { throw CheckError.allocation }
+    guard let identity = cases.first?.mapped?.file else { throw CheckError.invalidDispatch }
     let indexed = useBanks ? IndexedExperts(file: file, library: library) : nil
     var waits = 0
     func begin() throws -> MTLCommandBuffer {

@@ -431,7 +431,7 @@ func run(_ request: Request) throws -> [[Float]] {
         guard next.status == .completed else { throw CheckError.execution }
     }
     if let file {
-        FileHandle.standardError.write(Data("Metal bytesNoCopy: \(file.mappedBytes) page-aligned bytes, reused \(file.reusedBytes) bytes\n".utf8))
+        FileHandle.standardError.write(Data("Metal bytesNoCopy: \(file.mappedBytes) page-aligned bytes, reused \(file.reusedBytes) logical bytes\n".utf8))
     }
     results.append(contentsOf: embeddings.map { ($0, 2304) })
     return results.enumerated().map { index, result in
