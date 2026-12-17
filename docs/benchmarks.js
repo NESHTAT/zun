@@ -19,8 +19,19 @@
   const number = (value, decimals = 0) => value.toLocaleString(document.documentElement.lang, {
     minimumFractionDigits: decimals, maximumFractionDigits: decimals,
   });
-  const model = document.querySelector("#model");
-  const length = document.querySelector("#length");
+  const filters = document.querySelector(".filters");
+  const model = filters.elements.namedItem("model");
+  const lengths = document.querySelector("#length");
+  for (const n of new Set(series.qwen4.map(row => row[1]))) {
+    const option = document.createElement("input");
+    option.type = "radio";
+    option.name = "tokens";
+    option.value = n;
+    option.defaultChecked = n === 4096;
+    const label = document.createElement("label");
+    label.append(option, element("span", `${n / 1024}K`));
+    lengths.append(label);
+  }
   const speed = text("tok/s", "ток/с");
   const ms = text("ms", "мс");
   const columns = [
@@ -37,7 +48,7 @@
 
   function draw() {
     const data = series[model.value];
-    const rows = data.filter(row => row[1] === Number(length.value));
+    const rows = data.length === 1 ? data : data.filter(row => row[1] === Number(filters.elements.tokens.value));
     const charts = document.querySelector("#charts");
     charts.replaceChildren();
     const labels = [text("Generation", "Генерация"), text("Prompt processing", "Обработка входа"), text("Memory footprint", "Память процесса")];
@@ -72,11 +83,7 @@
   function selectModel() {
     const qwen = model.value === "qwen4";
     const data = series[model.value];
-    const inputs = new Set(data.map(row => row[1]));
-    length.replaceChildren();
-    for (const n of inputs) length.add(new Option(qwen ? `${n / 1024}K` : number(n), n));
-    length.value = qwen ? "4096" : "3870";
-    document.querySelector("#length-label").hidden = inputs.size === 1;
+    document.querySelector("#length-label").hidden = !qwen;
     document.querySelector("#method").textContent = qwen
       ? text("Uncensored · Synthetic counting task, 64 tokens out. DFlash vs. plain decoding. These rates don’t represent everyday chat.",
              "Uncensored · Задача на счёт, 64 токена на выходе. DFlash и обычная генерация (Plain). Для диалогов скорость будет другой.")
@@ -88,13 +95,13 @@
       : text("Experimental ZUN engine, 4K context. One observation only. The workload differs from the Qwen4 test.",
              "Экспериментальная сборка ZUN, контекст 4K. Только одно наблюдение. Нагрузка отличается от теста Qwen4.");
     const csv = ["model,device,ram_gib,mode,input_tokens,output_tokens,runs,decode_tps,prefill_tps,footprint_gib,ttft_ms",
-      ...data.map(row => [model.selectedOptions[0].text + " Uncensored", "MacBook Pro M5 Max 18 CPU 32 GPU", 36, ...row].join(","))];
+      ...data.map(row => [qwen ? "Qwen4 35B A3B · Mirai-M Uncensored" : "Inkling 2 Mini · ZUN Q4 Uncensored", "MacBook Pro M5 Max 18 CPU 32 GPU", 36, ...row].join(","))];
     const link = document.querySelector("#download-stats");
     link.download = `zun-${model.value}-m5-max.csv`;
     link.href = `data:text/csv;charset=utf-8,${encodeURIComponent(csv.join("\r\n"))}`;
     draw();
   }
-  model.addEventListener("change", selectModel);
-  length.addEventListener("change", draw);
+  document.querySelector("#model").addEventListener("change", selectModel);
+  lengths.addEventListener("change", draw);
   selectModel();
 }

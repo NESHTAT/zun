@@ -170,16 +170,20 @@
       <h2 lang="ru">Скорость моделей на Apple Silicon.</h2>
       <p lang="en">Archived inference tests from earlier builds. The current CLI inspects models without generating text.</p>
       <p lang="ru">Архив тестов генерации из ранних сборок. Текущая версия CLI проверяет модели, но пока не генерирует текст.</p>
-      <div class="filters">
-        <label><span lang="en">Model</span><span lang="ru">Модель</span>
-          <select id="model">
-            <option value="qwen4">Qwen4 35B A3B · Mirai-M</option>
-            <option value="inkling">Inkling 2 Mini · ZUN Q4</option>
-          </select>
-        </label>
-        <label id="length-label"><span lang="en">Input</span><span lang="ru">Вход</span> <select id="length"></select></label>
+      <form class="filters">
+        <fieldset>
+          <legend><span lang="en">Model</span><span lang="ru">Модель</span></legend>
+          <div class="segments" id="model">
+            <label><input type="radio" name="model" value="qwen4" checked><span>Qwen4 35B A3B <small>Mirai-M</small></span></label>
+            <label><input type="radio" name="model" value="inkling"><span>Inkling 2 Mini <small>ZUN Q4</small></span></label>
+          </div>
+        </fieldset>
+        <fieldset id="length-label">
+          <legend><span lang="en">Input tokens</span><span lang="ru">Токенов на входе</span></legend>
+          <div class="segments" id="length"></div>
+        </fieldset>
         <span>MacBook Pro · M5 Max · 36 <span lang="en">GiB</span><span lang="ru">ГиБ</span></span>
-      </div>
+      </form>
       <div id="charts" aria-live="polite"></div>
       <p class="note" id="latency"></p>
       <p class="note" id="method"></p>
