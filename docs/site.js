@@ -44,9 +44,13 @@ if ("IntersectionObserver" in window && !matchMedia("(prefers-reduced-motion: re
 const unit = ru ? "ГиБ" : "GiB";
 
 for (const button of document.querySelectorAll(".commands button")) {
-  if (!navigator.clipboard) continue;
   button.hidden = false;
   const code = button.parentElement.querySelector("code");
+  if (!navigator.clipboard?.writeText) {
+    button.textContent = ru ? "Выделить код" : "Select code";
+    button.addEventListener("click", () => window.getSelection().selectAllChildren(code));
+    continue;
+  }
   button.addEventListener("click", async () => {
     try {
       await navigator.clipboard.writeText(code.textContent);
