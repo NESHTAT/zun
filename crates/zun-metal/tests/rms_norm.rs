@@ -1,7 +1,7 @@
 #![cfg(target_os = "macos")]
 
 use serde_json::json;
-use std::process::{Command, Stdio};
+mod support;
 use zun_core::backend::cpu;
 
 #[test]
@@ -24,19 +24,7 @@ fn metal_matches_reference() {
         }
     }
 
-    // Compile once and submit all cases in one command buffer. No model files or server.
-    let mut child = Command::new("xcrun")
-        .args(["swift", "tests/metal.swift"])
-        .current_dir(env!("CARGO_MANIFEST_DIR"))
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .spawn()
-        .unwrap();
-    let request = json!({"source": zun_metal::RMS_NORM, "cases": cases});
-    serde_json::to_writer(child.stdin.take().unwrap(), &request).unwrap();
-    let result = child.wait_with_output().unwrap();
-    assert!(result.status.success(), "Metal runner: {}", result.status);
-    let actual: Vec<Vec<f32>> = serde_json::from_slice(&result.stdout).unwrap();
+    let actual = support::run("rms_norm", zun_metal::RMS_NORM, cases);
     assert_eq!(actual.len(), expected.len());
     let mut max_error = 0.0f32;
     let mut count = 0;

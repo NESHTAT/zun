@@ -1,4 +1,23 @@
-use super::NormError;
+use super::{GemvError, NormError};
+
+/// Compute `output = matrix * vector` for a contiguous row-major matrix.
+/// The vector length defines the column count; the output length defines the rows.
+pub fn gemv(matrix: &[f32], vector: &[f32], output: &mut [f32]) -> Result<(), GemvError> {
+    if vector.is_empty() {
+        return Err(GemvError::EmptyVector);
+    }
+    if output.len().checked_mul(vector.len()) != Some(matrix.len()) {
+        return Err(GemvError::ShapeMismatch);
+    }
+    for (row, y) in matrix.chunks_exact(vector.len()).zip(output) {
+        *y = row
+            .iter()
+            .zip(vector)
+            .map(|(&a, &x)| f64::from(a) * f64::from(x))
+            .sum::<f64>() as f32;
+    }
+    Ok(())
+}
 
 /// Normalize each row independently, optionally multiplying by a shared vector.
 /// Accumulate in f64 so that this can serve as an oracle for lower-precision kernels.
@@ -34,6 +53,21 @@ pub fn rms_norm(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn gemv_uses_rows_and_accumulates_before_rounding() {
+        let mut y = [f32::NAN; 2];
+        let matrix = [2., -3., 1., 1e8, -1., -1e8];
+        gemv(&matrix, &[1., -2., 1.], &mut y).unwrap();
+        assert_eq!(y, [9., 2.]);
+        assert_eq!(gemv(&matrix, &[], &mut y), Err(GemvError::EmptyVector));
+        assert_eq!(
+            gemv(&matrix[..5], &[1.; 3], &mut y),
+            Err(GemvError::ShapeMismatch)
+        );
+        assert_eq!(gemv(&matrix, &[1.; 2], &mut y), Err(GemvError::ShapeMismatch));
+        assert_eq!(y, [9., 2.]);
+    }
 
     #[test]
     fn independent_rows_with_and_without_scale() {

@@ -22,31 +22,52 @@ to an absolute path to use a different model root. Tests use synthetic data.
 - `ls` checks for `config.json`, `encoding.json`, `tokenizer.json` and a single
   `model.safetensors` file.
 - `inspect` checks the tensor index and byte ranges, not the weight contents.
+  Add `--with-plan` for a single-pass check with an optional memory estimate
+  (`null` for layouts without a planner).
 - `plan` currently estimates the Inkling 4K layout only. Available bytes are
   optional and supplied by the caller, not measured by the tool.
 
-## Check the first compute kernel
+## ZUN Studio for macOS
+
+On Apple Silicon with macOS 14 or newer, stable Rust and Xcode Command Line
+Tools, build and open the locally signed app:
+
+```sh
+sh apps/zun-mac/build.sh
+open "target/ZUN Studio.app"
+```
+
+The window and fox menu share the selected model and memory budget. Choose
+the parent directory of the model folders. The selection applies to this
+session. The app runs the bundled CLI on demand; the slider changes the
+budget locally. Closing the window keeps the menu available until Quit.
+
+## Check the compute kernels
 
 `zun-core` implements row-wise RMSNorm with optional per-channel scale and
-an f64 accumulator. The experimental FP32 Metal kernel runs only in an
-opt-in test, not in CLI commands. On a Mac with Metal and Swift command
+matrix-vector multiplication (GEMV), both with f64 accumulators. The
+experimental FP32 Metal kernels run only in opt-in tests, not in CLI
+commands or Studio. On a Mac with Metal and Swift command
 line tools, use:
 
 ```sh
-cargo test --locked -p zun-metal --test rms_norm -- --ignored --nocapture
+cargo test --locked -p zun-metal --tests -- --ignored --nocapture --test-threads=1
 ```
 
 The Swift test adapter compiles the embedded shader at runtime. It submits
 one command buffer for widths 1, 31, 32, 129 and 2304, with and without
 scale. The test compares four synthetic rows per case (zero, near zero,
 unit and large magnitudes) against Rust with epsilon `1e-6` and tolerance
-`2e-6 + 2e-6 * abs(reference)`. No model weights are required.
+`2e-6 + 2e-6 * abs(reference)`. GEMV uses one SIMD group per row and tests
+seven shapes including 9 × 2304 and 2304 × 9. Its tolerance is
+`1e-5 + 2e-6 * abs(reference)`. No model weights are required.
 
 ## Layout
 
 | Package | Responsibility |
 | --- | --- |
 | `apps/zun-cli` | Command line, JSON output and integration tests |
+| `apps/zun-mac` | SwiftUI window and menu bar for local inspection |
 | `crates/zun-model` | Model discovery, tensor headers and attention layout |
 | `crates/zun-core` | Memory estimates and reference CPU operations |
 | `crates/zun-metal` | Experimental Metal kernels and numerical checks |

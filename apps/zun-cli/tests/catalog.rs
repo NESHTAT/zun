@@ -132,6 +132,8 @@ fn plan_counts_repeated_layers_and_reports_shortfall() {
     let file = dir.join("config.json");
     fs::write(&file, config.to_string()).unwrap();
     let result = output(cli(p).args(["plan", "Test Model", "--available-bytes", "1"]));
+    let inspected = output(cli(p).args(["inspect", "Test Model", "--with-plan"]));
+    assert_eq!(inspected["estimate"], result["estimate"]);
     let size = dir.join("model.safetensors").metadata().unwrap().len();
     assert_eq!(result["estimate"]["total_bytes"], 3_787_358_208_u64 + size);
     assert_eq!(
@@ -140,6 +142,9 @@ fn plan_counts_repeated_layers_and_reports_shortfall() {
     );
     config["decoder_config"]["transformer_config"]["layer_order"][0] = json!(24);
     fs::write(file, config.to_string()).unwrap();
+    let unsupported = output(cli(p).args(["inspect", "Test Model", "--with-plan"]));
+    assert_eq!(unsupported.get("estimate"), Some(&json!(null)));
+    assert_eq!(unsupported["weights"]["tensors"], 1);
     assert!(
         !cli(p)
             .args(["plan", "Test Model"])

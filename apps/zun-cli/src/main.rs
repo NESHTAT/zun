@@ -5,7 +5,13 @@ use zun_core::memory::Estimate;
 use zun_model::Model;
 use zun_system::Paths;
 
-const USAGE: &str = "zun paths | ls | inspect <folder> | plan <folder> [--available-bytes N]";
+const USAGE: &str = "zun paths | ls | inspect <folder> [--with-plan] | plan <folder> [--available-bytes N]";
+
+fn estimate(model: &Model) -> io::Result<Estimate> {
+    let layout = model.inkling_layout()?;
+    Estimate::inkling_4k(&layout, model.weights.file_bytes)
+        .ok_or_else(|| io::Error::other("memory estimate overflow"))
+}
 
 fn run(args: &[String]) -> io::Result<Value> {
     let paths = Paths::current()?;
@@ -13,9 +19,22 @@ fn run(args: &[String]) -> io::Result<Value> {
     match args {
         [cmd] if cmd == "paths" => Ok(serde_json::to_value(paths)?),
         [cmd] if cmd == "ls" => Ok(json!(zun_model::list(&paths.models)?)),
-        [cmd, folder] if cmd == "inspect" => {
+        [cmd, folder, options @ ..] if cmd == "inspect" => {
+            let with_plan = match options {
+                [] => false,
+                [flag] if flag == "--with-plan" => true,
+                _ => return Err(usage()),
+            };
             let model = Model::inspect(&paths.models, folder)?;
-            Ok(json!({"name": folder, "weights": model.weights}))
+            let mut result = json!({"name": folder, "weights": model.weights});
+            if with_plan {
+                result["estimate"] = match estimate(&model) {
+                    Ok(plan) => serde_json::to_value(plan)?,
+                    Err(e) if e.kind() == io::ErrorKind::InvalidData => Value::Null,
+                    Err(e) => return Err(e),
+                };
+            }
+            Ok(result)
         }
         [cmd, folder, options @ ..] if cmd == "plan" => {
             let available = match options {
@@ -24,9 +43,7 @@ fn run(args: &[String]) -> io::Result<Value> {
                 _ => return Err(usage()),
             };
             let model = Model::inspect(&paths.models, folder)?;
-            let layout = model.inkling_layout()?;
-            let plan = Estimate::inkling_4k(&layout, model.weights.file_bytes)
-                .ok_or_else(|| io::Error::other("memory estimate overflow"))?;
+            let plan = estimate(&model)?;
             let margin = available.map(|n| plan.margin(n));
             Ok(json!({"name": folder, "estimate": plan, "margin_bytes": margin}))
         }

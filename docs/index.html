@@ -20,7 +20,7 @@
   <link rel="preload" href="serif-latin.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="preload" href="inter-latin.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="style.css?v=atlas">
-  <script src="site.js?v=atlas" defer></script>
+  <script src="site.js?v=studio" defer></script>
   <script src="geometry.js" defer></script>
 </head>
 <body id="top">
@@ -330,9 +330,11 @@
       <ol class="roadmap">
         <li><b><span lang="ru">Доступно</span><span lang="en">Available</span></b><span lang="ru">Проверка файлов и индекса, расчёт памяти Inkling 4K.</span><span lang="en">File and index checks, Inkling 4K memory planning.</span></li>
         <li><b><span lang="ru">Проверено</span><span lang="en">Verified</span></b><span lang="ru"><a href="https://github.com/NESHTAT/zun/tree/main/crates/zun-metal">RMSNorm на CPU и Metal</a> · M5 Max. На 19 976 синтетических значениях максимальная абсолютная ошибка составила 2,38 × 10⁻⁷.</span><span lang="en"><a href="https://github.com/NESHTAT/zun/tree/main/crates/zun-metal">CPU and Metal RMSNorm</a> · M5 Max. Maximum absolute error across 19,976 synthetic values: 2.38 × 10⁻⁷.</span></li>
-        <li><b><span lang="ru">Далее</span><span lang="en">Next</span></b><span lang="ru">Умножение матрицы на вектор и сравнение результатов CPU и Metal.</span><span lang="en">Matrix-vector multiplication and CPU–Metal comparisons.</span></li>
+        <li><b><span lang="ru">Проверено</span><span lang="en">Verified</span></b><span lang="ru">GEMV на CPU и Metal · M5 Max. Семь форм матриц, 2 343 скалярных произведения. Максимальная абсолютная ошибка — 5,72 × 10⁻⁶.</span><span lang="en">CPU and Metal GEMV · M5 Max. Seven matrix shapes, 2,343 dot products. Maximum absolute error: 5.72 × 10⁻⁶.</span></li>
+        <li><b><span lang="ru">Доступно</span><span lang="en">Available</span></b><span lang="ru"><a href="#studio">ZUN Studio</a> для macOS: проверка индекса и расчёт памяти в окне и строке меню.</span><span lang="en"><a href="#studio">ZUN Studio</a> for macOS: index checks and memory planning in a window and the menu bar.</span></li>
+        <li><b><span lang="ru">Далее</span><span lang="en">Next</span></b><span lang="ru">Умножение матриц с четырёхбитными весами и проверка точности.</span><span lang="en">Matrix operations with 4-bit weights and accuracy checks.</span></li>
         <li><b><span lang="ru">В планах</span><span lang="en">Planned</span></b><span lang="ru">Генерация текста, замеры скорости и энергопотребления.</span><span lang="en">Text generation, speed and energy measurements.</span></li>
-        <li><b><span lang="ru">В планах</span><span lang="en">Planned</span></b><span lang="ru">Локальный API, рассуждения, вызов инструментов и приложение для macOS.</span><span lang="en">Local API, reasoning, tool calling and a native macOS app.</span></li>
+        <li><b><span lang="ru">В планах</span><span lang="en">Planned</span></b><span lang="ru">Локальный API, рассуждения и вызов инструментов.</span><span lang="en">Local API, reasoning and tool calling.</span></li>
       </ol>
     </section>
     <section id="start">
@@ -348,6 +350,16 @@ cd zun
 cargo build --locked
 ./target/debug/zun paths</code></pre>
       </div>
+      <details id="studio">
+        <summary><span lang="en">Build ZUN Studio for macOS</span><span lang="ru">Собрать ZUN Studio для macOS</span></summary>
+        <p lang="ru">На Mac с Apple Silicon, macOS 14 или новее и Xcode Command Line Tools выполните команды из папки проекта. Приложение с локальной подписью откроет окно и добавит лису в строку меню. Выберите каталог с папками моделей. Проверка читает индекс без запуска модели.</p>
+        <p lang="en">On Apple Silicon with macOS 14 or newer and Xcode Command Line Tools, run these commands from the project directory. The locally signed app opens a window and adds a fox to the menu bar. Choose a directory of model folders to inspect their indexes without running the models.</p>
+        <div class="commands">
+          <button type="button" hidden><span lang="en">Copy</span><span lang="ru">Скопировать</span></button>
+          <pre><code>sh apps/zun-mac/build.sh
+open "target/ZUN Studio.app"</code></pre>
+        </div>
+      </details>
       <details>
         <summary><span lang="en">Check a model on disk</span><span lang="ru">Проверить модель на диске</span></summary>
         <p lang="en">Use the folder name under <code>~/Models</code> in place of <code>Model Folder</code>. For an external drive set <code>ZUN_MODELS</code> to the absolute path of the model root. The last command requires Inkling 4K.</p>

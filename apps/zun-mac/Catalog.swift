@@ -1,0 +1,164 @@
+import AppKit
+import SwiftUI
+
+private let russian = Locale.preferredLanguages.first?.hasPrefix("ru") == true
+func text(_ en: String, _ ru: String) -> String { russian ? ru : en }
+let gib: Int64 = 1 << 30
+
+func memory(_ bytes: Int64) -> String {
+    let value = (Double(bytes) / Double(gib)).formatted(.number.precision(.fractionLength(2)))
+    return value + text(" GiB", " ГиБ")
+}
+
+struct ModelFolder: Decodable, Identifiable {
+    let name: String
+    let missing: [String]
+    var id: String { name }
+}
+
+struct Weights: Decodable {
+    let fileBytes: Int64
+    let tensors: Int
+}
+
+struct Estimate: Decodable {
+    let context: Int
+    let weightsBytes, kvBytes, historyBytes, reserveBytes, totalBytes: Int64
+}
+
+struct Inspection: Decodable {
+    let weights: Weights
+    let estimate: Estimate?
+}
+
+// Keep all model parsing in the bundled Rust executable. Never invoke a shell.
+struct ModelCLI {
+    struct Failure: Decodable, LocalizedError {
+        let error: String
+        var errorDescription: String? { error }
+    }
+
+    let directory: URL?
+
+    private func run<T: Decodable>(_ args: [String]) throws -> T {
+        let process = Process()
+        process.executableURL = Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers/zun")
+        process.arguments = args
+        if let directory {
+            var environment = ProcessInfo.processInfo.environment
+            environment["ZUN_MODELS"] = directory.path
+            process.environment = environment
+        }
+        let pipe = Pipe()
+        process.standardOutput = pipe
+        process.standardError = pipe
+        process.qualityOfService = .utility
+        try process.run()
+        let data = pipe.fileHandleForReading.readDataToEndOfFile()
+        process.waitUntilExit()
+        let decoder = JSONDecoder()
+        decoder.keyDecodingStrategy = .convertFromSnakeCase
+        if process.terminationStatus != 0 {
+            throw (try? decoder.decode(Failure.self, from: data))
+                ?? Failure(error: text("ZUN command failed", "Ошибка команды ZUN"))
+        }
+        return try decoder.decode(T.self, from: data)
+    }
+
+    func root() throws -> URL {
+        struct Paths: Decodable { let models: String }
+        let paths: Paths = try run(["paths"])
+        return URL(fileURLWithPath: paths.models, isDirectory: true)
+    }
+
+    func list() throws -> [ModelFolder] { try run(["ls"]) }
+
+    func inspect(_ name: String) throws -> Inspection {
+        try run(["inspect", name, "--with-plan"])
+    }
+}
+
+@MainActor
+final class Catalog: ObservableObject {
+    @Published private(set) var root: URL?
+    @Published private(set) var models: [ModelFolder] = []
+    @Published private(set) var selection: String?
+    @Published private(set) var inspection: Inspection?
+    @Published private(set) var message: String?
+    @Published private(set) var busy = false
+    let capacity = max(1, Int(ProcessInfo.processInfo.physicalMemory / UInt64(gib)))
+    @Published var budget: Double
+    private var revision = 0
+
+    init() {
+        budget = min(20, Double(capacity))
+    }
+
+    var current: ModelFolder? { models.first { $0.name == selection } }
+
+    func chooseDirectory() {
+        let panel = NSOpenPanel()
+        panel.canChooseDirectories = true
+        panel.canChooseFiles = false
+        panel.allowsMultipleSelection = false
+        panel.directoryURL = root
+        panel.message = text("Choose the folder containing model folders.",
+                             "Выберите каталог с папками моделей.")
+        if panel.runModal() == .OK, let url = panel.url {
+            refresh(directory: url)
+        }
+    }
+
+    func refresh(directory: URL? = nil) {
+        let cli = ModelCLI(directory: directory ?? root)
+        let previous = selection
+        revision += 1
+        let id = revision
+        busy = true
+        message = nil
+        inspection = nil
+        models = []
+        selection = nil
+        Task {
+            do {
+                let path = try await Task.detached(priority: .utility) { try cli.root() }.value
+                guard id == revision else { return }
+                root = path
+                let entries = try await Task.detached(priority: .utility) { try cli.list() }.value
+                guard id == revision else { return }
+                models = entries
+                busy = false
+                let preferred = entries.first { $0.name == previous }
+                    ?? entries.first { $0.missing.isEmpty } ?? entries.first
+                if let preferred { select(preferred.name) }
+            } catch {
+                guard id == revision else { return }
+                message = error.localizedDescription
+                busy = false
+            }
+        }
+    }
+
+    func select(_ name: String) {
+        guard let entry = models.first(where: { $0.name == name }) else { return }
+        revision += 1
+        let id = revision
+        selection = name
+        inspection = nil
+        message = nil
+        busy = entry.missing.isEmpty
+        guard busy else { return }
+        let cli = ModelCLI(directory: root)
+        Task {
+            do {
+                let result = try await Task.detached(priority: .utility) { try cli.inspect(name) }.value
+                guard revision == id else { return }
+                inspection = result
+            } catch {
+                guard revision == id else { return }
+                message = error.localizedDescription
+            }
+            busy = false
+        }
+    }
+}

@@ -7,3 +7,9 @@ pub enum NormError {
     InvalidEpsilon,
     ShapeMismatch,
 }
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum GemvError {
+    EmptyVector,
+    ShapeMismatch,
+}
