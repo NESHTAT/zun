@@ -10,6 +10,7 @@
   <link rel="preload" href="inter-latin.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="style.css">
   <script src="site.js" defer></script>
+  <script src="geometry.js" defer></script>
 </head>
 <body id="top">
   <header>
@@ -30,18 +31,88 @@
   <main class="page">
     <section class="intro">
       <div class="lead">
-        <div class="label">ZUN CLI <span>/</span> Apple Silicon</div>
-        <h1 lang="en">Check your model<br>before you load it<span>.</span></h1>
-        <h1 lang="ru">Проверьте модель<br>до запуска на Mac<span>.</span></h1>
-        <p lang="en">ZUN checks the files on your Mac and estimates how much memory a model needs. The weights stay on disk.</p>
-        <p lang="ru">ZUN проверяет файлы модели и помогает понять, хватит ли памяти на Mac. Веса остаются на диске.</p>
+        <div class="label">ZUN CLI <span>/</span> Rust <span>/</span> Apple Silicon</div>
+        <h1 lang="en">Engineering<br>local AI<span>.</span></h1>
+        <h1 lang="ru">Инженерия<br>локального ИИ<span>.</span></h1>
+        <p lang="en">Inspect a model’s tensor index and estimate memory on your Mac before loading the weights.</p>
+        <p lang="ru">Проверьте индекс тензоров и рассчитайте, сколько памяти потребуется модели на Mac, ещё до загрузки весов.</p>
         <div class="actions">
           <a class="action" href="#start"><span lang="en">Get started</span><span lang="ru">Начать работу</span><span aria-hidden="true">→</span></a>
           <a href="#benchmarks"><span lang="en">View results</span><span lang="ru">К замерам</span> ↓</a>
         </div>
       </div>
-      <div class="frame">
-        <div class="landscape">
+      <figure class="frame">
+        <figcaption>
+          <span lang="en">Fig. 01 / Hyperboloid</span><span lang="ru">Рис. 01 / Гиперболоид</span>
+          <span class="equation">x² + y² − α²z² = 1</span>
+        </figcaption>
+        <svg id="surface" viewBox="0 0 640 490" aria-hidden="true">
+          <g id="projection">
+            <path d="M64 292.3L576 197.7M320 12V478M160 156.3L480 333.7" stroke="#82877f" stroke-dasharray="6 4"/>
+            <g font-family="Georgia,serif" font-size="21" font-style="italic">
+              <text x="582" y="201">x</text><text x="486" y="340">y</text><text x="330" y="22">z</text>
+            </g>
+            <g id="mesh" fill="none" stroke="currentColor"></g>
+          </g>
+        </svg>
+        <div class="controls">
+          <label for="alpha">α = <output id="coefficient" for="alpha">0.85</output></label>
+          <input id="alpha" type="range" min="0.1" max="1.2" value="0.85" step="0.01">
+          <button type="button" id="rotate" aria-pressed="false">↻ <span lang="ru">Повернуть</span><span lang="en">Rotate</span></button>
+        </div>
+      </figure>
+    </section>
+    <section id="tools">
+      <div class="chapter"><span>01</span><span lang="en">Model analysis</span><span lang="ru">Анализ модели</span></div>
+      <h2 lang="en">Three checks in your terminal.</h2>
+      <h2 lang="ru">Три проверки в терминале.</h2>
+      <div class="cards">
+        <article>
+          <code>zun ls</code>
+          <svg viewBox="0 0 280 140" aria-hidden="true">
+            <defs><path id="layer" d="M68 85l72-31 72 31-72 31z"/></defs>
+            <path class="guide" d="M68 32v65M140 1v136M212 32v65M27 67h227"/>
+            <use href="#layer"/><use href="#layer" y="-17"/><use class="focus" href="#layer" y="-34"/>
+            <path class="guide" d="M212 51l34-15"/><text x="249" y="36">F₁</text>
+          </svg>
+          <h3 lang="en">Model files</h3><h3 lang="ru">Состав файлов</h3>
+          <p lang="en">See which folders are missing weights, a configuration file or a tokenizer.</p>
+          <p lang="ru">Узнайте, в каких папках не хватает весов, конфигурации или токенизатора.</p>
+        </article>
+        <article>
+          <code>zun inspect</code>
+          <svg viewBox="0 0 280 140" aria-hidden="true">
+            <path class="guide" d="M140 0v140M29 70h222"/>
+            <path d="M86 46l54-24 54 24v54l-54 24-54-24zM86 46l54 24 54-24M140 70v54"/>
+            <path d="M104 54v54m18-46v54m36-54v54m18-62v54M86 64l54 24 54-24M86 82l54 24 54-24M104 38l54 24M122 30l54 24M104 54l54-24M122 62l54-24"/>
+            <path class="focus" d="M104 72l18 8v18l-18-8z"/><path class="guide" d="M113 85H45"/>
+            <text x="14" y="89">Tᵢⱼ</text>
+          </svg>
+          <h3 lang="en">Tensor index</h3><h3 lang="ru">Индекс тензоров</h3>
+          <p lang="en">Check the Safetensors header for incorrect tensor sizes, gaps and overlapping ranges.</p>
+          <p lang="ru">Проверьте размеры и границы тензоров в заголовке Safetensors, чтобы найти пропуски и пересечения.</p>
+        </article>
+        <article>
+          <code>zun plan</code>
+          <svg viewBox="0 0 280 140" aria-hidden="true">
+            <path class="guide" d="M42 110H248M62 123V12M96 110V58h122m-68 52V22h68"/>
+            <path d="M70 110V87h28v23M103 110V69h28v41M136 110V52h28v58M169 110V38h28v72M202 110V26h28v84"/>
+            <path class="focus" d="M70 87V76h28v11zM103 69V58h28v11zM136 52V41h28v11zM169 38V27h28v11zM202 26V15h28v11z"/>
+            <text x="37" y="24">Σ</text><text x="232" y="125">n</text>
+          </svg>
+          <h3 lang="en">Memory budget</h3><h3 lang="ru">Бюджет памяти</h3>
+          <p lang="en">Estimate the space for weights, cache, history and a reserve for Inkling with a 4K context.</p>
+          <p lang="ru">Оцените расход памяти для Inkling с контекстом 4K. В расчёт входят веса, кеш, история и резерв.</p>
+        </article>
+      </div>
+      <details>
+        <summary><span lang="en">Explore CLI output</span><span lang="ru">Посмотреть примеры команд</span></summary>
+        <div class="samples">
+          <div>
+            <h3>Inkling 2 Mini · ZUN Q4</h3>
+            <p lang="en">Choose a command to see its output. Here <code>$MODEL</code> stands for the model folder name. The last example uses <code>jq</code> to display only the estimate.</p>
+            <p lang="ru">Выберите команду, чтобы увидеть результат. Переменная <code>$MODEL</code> содержит имя папки модели. В последнем примере <code>jq</code> оставляет только расчёт памяти.</p>
+          </div>
           <div class="window">
             <div class="titlebar"><i></i>Inkling 2 Mini · ZUN Q4</div>
             <div class="examples" hidden>
@@ -80,38 +151,12 @@
             </div>
           </div>
         </div>
-      </div>
-    </section>
-    <section id="tools">
-      <h2 lang="en">Three checks in your terminal.</h2>
-      <h2 lang="ru">Три проверки в терминале.</h2>
-      <div class="cards">
-        <article>
-          <svg viewBox="0 0 32 32" aria-hidden="true"><path d="M3 25V6h10l4 4h11v5M3 25l5-11h22l-5 11H3Z"/></svg>
-          <code>zun ls</code>
-          <h3 lang="en">Find missing files</h3><h3 lang="ru">Все файлы на месте?</h3>
-          <p lang="en">See which folders are missing weights, a configuration file or a tokenizer.</p>
-          <p lang="ru">Узнайте, в каких папках не хватает весов, конфигурации или токенизатора.</p>
-        </article>
-        <article>
-          <svg viewBox="0 0 32 32" aria-hidden="true"><path d="m2 10 14-7 14 7-14 7zM2 16l14 7 14-7M2 22l14 7 14-7"/></svg>
-          <code>zun inspect</code>
-          <h3 lang="en">Inspect the index</h3><h3 lang="ru">Индекс в порядке?</h3>
-          <p lang="en">Check the Safetensors header for incorrect tensor sizes, gaps and overlapping ranges.</p>
-          <p lang="ru">Проверьте размеры и границы тензоров в заголовке Safetensors, чтобы найти пропуски и пересечения.</p>
-        </article>
-        <article>
-          <svg viewBox="0 0 32 32" aria-hidden="true"><path d="M3 8h26v15H3zM7 23v4m6-4v4m6-4v4m6-4v4M8 12v7m5-7v7m5-7v7m5-7v7"/></svg>
-          <code>zun plan</code>
-          <h3 lang="en">Plan for memory</h3><h3 lang="ru">Хватит ли памяти?</h3>
-          <p lang="en">Estimate the space for weights, cache, history and a reserve for Inkling with a 4K context.</p>
-          <p lang="ru">Оцените расход памяти для Inkling с контекстом 4K. В расчёт входят веса, кеш, история и резерв.</p>
-        </article>
-      </div>
+      </details>
       <details id="memory">
         <summary><span lang="en">Estimate memory for Inkling 2 Mini</span><span lang="ru">Рассчитать запас памяти для Inkling 2 Mini</span></summary>
         <p lang="en">The 4K estimate is 17.47 GiB: 13.94 for weights, 0.53 for cache and history, and 3 for reserve. Set the memory available after macOS and your apps.</p>
         <p lang="ru">Для 4K расчётный бюджет — 17,47 ГиБ: 13,94 на веса, 0,53 на кеш и историю, ещё 3 в резерве. Укажите, сколько памяти доступно после запуска macOS и приложений.</p>
+        <div class="equation budget">M = M<sub>weights</sub> + M<sub>KV</sub> + M<sub>history</sub> + M<sub>reserve</sub></div>
         <div class="calculator">
           <label for="available"><span lang="en">Available</span><span lang="ru">Доступно</span> <output id="amount" for="available"></output></label>
           <input type="range" min="8" max="64" value="20" id="available">
@@ -120,6 +165,7 @@
       </details>
     </section>
     <section id="benchmarks">
+      <div class="chapter"><span>02</span><span lang="en">Measurements</span><span lang="ru">Измерения</span></div>
       <h2 lang="en">Model performance on Apple Silicon.</h2>
       <h2 lang="ru">Скорость моделей на Apple Silicon.</h2>
       <p lang="en">Archived inference tests from earlier builds. The current CLI inspects models without generating text.</p>
@@ -149,6 +195,7 @@
       </details>
     </section>
     <section id="start">
+      <div class="chapter"><span>03</span><span lang="en">Installation</span><span lang="ru">Установка</span></div>
       <h2 lang="en">Get started with ZUN.</h2>
       <h2 lang="ru">Как начать работу.</h2>
       <p lang="en">Install Git and <a href="https://rustup.rs/">stable Rust</a>. Run these commands in Terminal to build ZUN and check where it looks for models. You don’t need weights for this step.</p>
