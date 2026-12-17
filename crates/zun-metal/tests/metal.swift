@@ -18,6 +18,9 @@ struct Request: Decodable {
         let window: UInt32?
         let values: [Float]?
         let sinks: [Float]?
+        let taps: [Float]?
+        let relative: [Float]?
+        let profiles: [Float]?
         let mapped: Projection?
         let width: UInt32
         let epsilon: Float?
@@ -169,6 +172,16 @@ func run(_ request: Request) throws -> [[Float]] {
             guard let weights = sample.vector, weights.count == Int(width) * 4,
                   var elements = UInt32(exactly: count) else { throw CheckError.invalidDispatch }
             encoder.setBytes(&elements, length: MemoryLayout<UInt32>.size, index: 4)
+            var dynamicFilter: UInt32 = sample.taps == nil ? 0 : 1
+            if let taps = sample.taps {
+                guard width % 128 == 0, taps.count == count / 32,
+                      let buffer = device.makeBuffer(bytes: taps, length: taps.count * 4, options: .storageModeShared)
+                else { throw CheckError.invalidDispatch }
+                encoder.setBuffer(buffer, offset: 0, index: 5)
+            } else {
+                encoder.setBuffer(x, offset: 0, index: 5)
+            }
+            encoder.setBytes(&dynamicFilter, length: 4, index: 6)
             operand = weights
             blocks = (count + threads - 1) / threads
             outputs = count
@@ -194,6 +207,20 @@ func run(_ request: Request) throws -> [[Float]] {
                                                     options: .storageModeShared) else { throw CheckError.allocation }
             encoder.setBuffer(sinkBuffer, offset: 0, index: 6)
             encoder.setBytes(&layout, length: MemoryLayout.size(ofValue: layout), index: 7)
+            var biased: UInt32 = sample.relative == nil ? 0 : 1
+            if let states = sample.relative, let profiles = sample.profiles {
+                guard states.count == rows * 16, profiles.count == 16384 else { throw CheckError.invalidDispatch }
+                for (index, data) in [(8, states), (9, profiles)] {
+                    guard let b = device.makeBuffer(bytes: data, length: data.count * 4, options: .storageModeShared)
+                    else { throw CheckError.allocation }
+                    encoder.setBuffer(b, offset: 0, index: index)
+                }
+            } else {
+                guard sample.relative == nil, sample.profiles == nil else { throw CheckError.invalidDispatch }
+                encoder.setBuffer(x, offset: 0, index: 8)
+                encoder.setBuffer(x, offset: 0, index: 9)
+            }
+            encoder.setBytes(&biased, length: 4, index: 10)
             operand = keys
             blocks = (rows + groups - 1) / groups
             outputs = count

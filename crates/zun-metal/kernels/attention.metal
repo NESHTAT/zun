@@ -11,6 +11,9 @@ kernel void attention(
     device const float4 *values [[buffer(5)]],
     device const float *sinks [[buffer(6)]],
     constant uint4 &layout [[buffer(7)]],
+    device const float *relative [[buffer(8)]],
+    device const float *profiles [[buffer(9)]],
+    constant uint &biased [[buffer(10)]],
     uint block [[threadgroup_position_in_grid]],
     uint group [[simdgroup_index_in_threadgroup]],
     uint groups [[simdgroups_per_threadgroup]],
@@ -24,12 +27,23 @@ kernel void attention(
     float peak = sinks[h];
     float normalizer = 1.0f;
     float4 sum = float4(0);
+    // One coefficient per active lane. Clip once for all distances.
+    float coefficient = 0;
+    if (biased) {
+        if (lane < 16) coefficient = relative[size_t(h) * 16 + lane];
+        const float length = sqrt(simd_sum(coefficient * coefficient));
+        coefficient *= min(1.0f, 8.0f / (length + 1e-6f));
+    }
     // layout: KV groups, oldest physical slot, live count, capacity.
     uint slot = layout.y;
     for (uint t = 0; t < layout.z; ++t) {
         const size_t index = (size_t(slot) * layout.x + kv) * 32 + lane;
         if (++slot == layout.w) slot = 0;
-        const float score = simd_sum(dot(q, keys[index]));
+        float partial = dot(q, keys[index]);
+        const uint age = layout.z - 1 - t;
+        if (biased && age < 1024 && lane < 16)
+            partial = fma(coefficient, profiles[lane * 1024 + age], partial);
+        const float score = simd_sum(partial);
         const float next = max(peak, score);
         const float keep = exp(peak - next);
         const float weight = exp(score - next);

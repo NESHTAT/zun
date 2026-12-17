@@ -12,15 +12,17 @@ fn causal_convolution() {
     let mut cases = Vec::new();
     let mut expected = Vec::new();
     let fixture = checkpoint::Checkpoint::open("ZUN_INKLING_FILE");
-    for (width, name) in [
-        (7, ""),
-        (1024, "mixer.body.key_conv"),
-        (1024, "mixer.body.value_conv"),
-        (2304, "mixer.output_conv"),
-        (2304, "mlp.output_conv"),
+    for (layer, width, name) in [
+        (0, 7, ""),
+        (0, 1024, "mixer.body.key_conv"),
+        (0, 1024, "mixer.body.value_conv"),
+        (0, 2304, "mixer.output_conv"),
+        (0, 2304, "mlp.output_conv"),
+        (5, 1024, "mixer.body.key_conv"),
+        (5, 1024, "mixer.body.value_conv"),
     ] {
         let weights: Vec<f32> = if let Some(file) = fixture.as_ref().filter(|_| !name.is_empty()) {
-            let key = format!("decoder.transformer.layers.0.{name}.weights");
+            let key = format!("decoder.transformer.layers.{layer}.{name}.weights");
             let (bytes, _) = file.read(&key, "F32", &[width, 4], 0, width * 16);
             bytes
                 .as_chunks::<4>()
@@ -35,8 +37,17 @@ fn causal_convolution() {
             .map(|i| ((i * 73) % 257) as f32 / 127.9 - 1.)
             .collect();
         let mut out = vec![0.; input.len()];
-        cpu::conv4(&input, &weights, width, &mut out).unwrap();
-        cases.push(json!({"input":input,"vector":weights,"width":width}));
+        let taps = (layer == 5).then(|| {
+            (0..input.len() / 32)
+                .map(|i| ((i * 37) % 101) as f32 / 64. - 0.75)
+                .collect::<Vec<_>>()
+        });
+        if let Some(t) = &taps {
+            cpu::conv4_dynamic(&input, &weights, width, t, &mut out).unwrap();
+        } else {
+            cpu::conv4(&input, &weights, width, &mut out).unwrap();
+        }
+        cases.push(json!({"input":input,"vector":weights,"width":width,"taps":taps}));
         expected.push(out);
     }
     let actual = support::run("conv4", zun_metal::CONV4, cases);

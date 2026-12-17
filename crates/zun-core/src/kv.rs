@@ -1,5 +1,5 @@
 //! Fixed-budget FP32 keys and values for one attention layer and sequence.
-use crate::backend::cpu::{Attention, AttentionError};
+use crate::backend::cpu::{Attention, AttentionError, RelativeBias};
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum CacheError {
@@ -128,6 +128,16 @@ impl KvCache {
     }
 
     pub fn decode(&self, query: &[f32], sinks: &[f32], output: &mut [f32]) -> Result<(), AttentionError> {
+        self.decode_with_bias(query, sinks, None, output)
+    }
+
+    pub fn decode_with_bias(
+        &self,
+        query: &[f32],
+        sinks: &[f32],
+        bias: Option<RelativeBias<'_>>,
+        output: &mut [f32],
+    ) -> Result<(), AttentionError> {
         Attention {
             width: self.width,
             groups: self.groups,
@@ -136,7 +146,7 @@ impl KvCache {
             values: &self.values,
             sinks,
         }
-        .decode_from(self.first, query, output)
+        .decode_from(self.first, query, bias, output)
     }
 
     /// Invalidate the history without reallocating the backing arrays.

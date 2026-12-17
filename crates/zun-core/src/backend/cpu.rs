@@ -3,11 +3,11 @@ use super::{GemvError, NormError};
 mod nvfp4;
 pub use nvfp4::{Nvfp4Error, nvfp4_gemv};
 mod attention;
-pub use attention::{Attention, AttentionError};
+pub use attention::{Attention, AttentionError, RelativeBias};
 mod int8;
 pub use int8::{Int8Error, hadamard32, int8_gemv, inverse_hadamard32};
 mod conv;
-pub use conv::{ConvError, conv4};
+pub use conv::{ConvError, conv4, conv4_dynamic};
 
 /// Compute `output = matrix * vector` for a contiguous row-major matrix.
 /// The vector length defines the column count; the output length defines the rows.

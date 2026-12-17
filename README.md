@@ -109,14 +109,20 @@ These checks cover projection arithmetic and layout, not a full layer.
 
 The four-tap causal depthwise convolution test uses synthetic seven-token
 inputs with zero left padding. With `ZUN_INKLING_FILE` set it also reads
-layer 0 key, value, mixer output and MLP output filters. The comparison
-checks CPU and Metal arithmetic with taps ordered oldest to newest.
+layer 0 key, value, mixer output and MLP output filters and layer 5 key
+and value filters. The latter add four synthetic coefficients per output
+token and group of 128 channels, ordered oldest to newest.
 
 Single-token grouped-query attention uses 128 channels and a per-head
 softmax sink. The CPU reference uses a two-pass f64 sum. The Metal kernel
 normalizes online in one SIMD group per head, with an optional sliding
-window. The kernel does not yet implement the complete Inkling block
-(including relative bias, convolutions, normalization and gating).
+window. Optional relative bias clips each 16-channel head vector to an
+L2 limit of 8 and applies profiles by token age, including across cache
+wraps. Distances of 1,024 or more contribute no bias. The Metal kernel
+folds this term into the dot product without a separate logits buffer.
+Tests use synthetic states and optionally layer 0 and 5 profiles from
+`ZUN_INKLING_FILE`. Long-context scaling, Q/K/V normalization, gating and
+an end-to-end attention block are still pending.
 
 `zun_core::kv` tracks the live slots of one layer and sequence. A full
 cache stops at the context limit; a sliding window reuses the oldest slot.
