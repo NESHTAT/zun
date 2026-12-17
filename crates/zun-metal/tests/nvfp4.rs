@@ -50,7 +50,7 @@ fn compare(cases: Vec<serde_json::Value>, expected: Vec<Vec<f32>>) {
 fn inkling_projection_samples() {
     use std::fs::File;
     use std::io::Read;
-    use std::os::unix::fs::FileExt;
+    use std::os::unix::fs::{FileExt, MetadataExt};
 
     let Some(path) = std::env::var_os("ZUN_NVFP4_FILE") else {
         eprintln!("Skipping local samples: ZUN_NVFP4_FILE is unset");
@@ -66,7 +66,9 @@ fn inkling_projection_samples() {
     file.read_exact(&mut header).unwrap();
     let index: serde_json::Value = serde_json::from_slice(&header).unwrap();
     let base = len as u64 + 8;
-    let payload = file.metadata().unwrap().len() - base;
+    let meta = file.metadata().unwrap();
+    let identity = json!({"device":meta.dev(),"inode":meta.ino(),"length":meta.len()});
+    let payload = meta.len() - base;
     let mut cases = Vec::new();
     let mut expected = Vec::new();
     let mut bytes = 0;
@@ -104,17 +106,17 @@ fn inkling_projection_samples() {
             assert!(end <= payload && end.checked_sub(start) == Some(span as u64));
             assert!(offset + size <= span);
             let mut data = vec![0; size];
-            file.read_exact_at(&mut data, base + start + offset as u64)
-                .unwrap();
+            let position = base + start + offset as u64;
+            file.read_exact_at(&mut data, position).unwrap();
             bytes += size;
-            data
+            (data, position)
         };
-        let global = read("global_scale", "F32", vec![128], expert * 4, 4);
+        let (global, global_offset) = read("global_scale", "F32", vec![128], expert * 4, 4);
         let global = f32::from_le_bytes(global.try_into().unwrap());
         let mut rows =
             |suffix, dtype, stride| read(suffix, dtype, vec![128, 2304, stride], row * stride, 3 * stride);
-        let packed = rows("weights", "U8", width / 2);
-        let scales = rows("scales", "F8_E4M3", width / 16);
+        let (packed, packed_offset) = rows("weights", "U8", width / 2);
+        let (scales, scale_offset) = rows("scales", "F8_E4M3", width / 16);
         let vector: Vec<_> = (0..width)
             .map(|j| ((j * 73 + i) % 257) as f32 / 127.9 - 1.)
             .collect();
@@ -122,7 +124,9 @@ fn inkling_projection_samples() {
         cpu::nvfp4_gemv(&packed, &scales, global, &vector, &mut output).unwrap();
         assert!(output.iter().any(|v| v.abs() > 1e-5));
         expected.push(output);
-        cases.push(json!({"width":width,"vector":vector,"packed":packed,"scales":scales,"global":global}));
+        cases.push(json!({"width":width,"vector":vector,"mapped":{
+            "file":identity,"rows":3,"packed":packed_offset,"scales":scale_offset,"global":global_offset
+        }}));
     }
     assert_eq!(cases.len(), 40);
     println!("{} projections, {bytes} payload bytes", cases.len());

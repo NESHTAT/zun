@@ -19,7 +19,8 @@
   <link rel="icon" type="image/svg+xml" sizes="any" href="favicon.svg">
   <link rel="preload" href="serif-latin.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="preload" href="inter-latin.woff2" as="font" type="font/woff2" crossorigin>
-  <link rel="stylesheet" href="style.css?v=projection">
+  <link rel="stylesheet" href="style.css?v=island">
+  <script src="island.js?v=1" defer></script>
   <script src="projection.js?v=auto" defer></script>
   <script src="site.js?v=commands" defer></script>
   <script src="geometry.js?v=auto" defer></script>
@@ -338,6 +339,15 @@
       </figure>
       <p lang="ru">Оранжевым выделена строка матрицы весов <i>W</i>. Ядро GEMV умножает каждый её элемент на соответствующее значение входа <i>x</i> и складывает произведения. Так получается одно число на выходе <i>y</i>. Схема показывает строки по очереди, а Metal обрабатывает их параллельно.</p>
       <p lang="en">The highlighted row of the weight matrix <i>W</i> produces one output value in <i>y</i>. The GEMV kernel multiplies each weight by the corresponding input <i>x</i> and sums the products. The illustration steps through rows that Metal processes in parallel.</p>
+      <figure id="island" hidden>
+        <figcaption>
+          <span lang="ru">Рис. 03 / Общая память</span><span lang="en">Fig. 03 / Unified memory</span>
+          <span>Apple Silicon</span>
+        </figcaption>
+        <svg viewBox="0 0 840 394" aria-hidden="true" fill="none" stroke="currentColor" stroke-linejoin="round"></svg>
+      </figure>
+      <p lang="ru">На Apple Silicon процессор и GPU используют общую память. <code>mmap</code> отображает нужные страницы файла весов в память процесса. Metal получает доступ к этим же страницам через <code>bytesNoCopy</code>. Оранжевые участки показывают обращения к данным, а не измерения нагрузки.</p>
+      <p lang="en">On Apple Silicon, the CPU and GPU share memory. <code>mmap</code> maps selected pages of the weights file into the process. Metal accesses the same pages via <code>bytesNoCopy</code>. Orange highlights illustrate data access, not measured load.</p>
       <h3 lang="ru">Как ZUN рассчитывает память</h3><h3 lang="en">How ZUN estimates memory</h3>
       <p lang="en">Follow a <code>zun plan</code> request. Select a module to see what it does and open its source.</p>
       <p lang="ru">Путь команды <code>zun plan</code> от терминала до расчёта памяти. Выберите модуль, чтобы увидеть его задачу и открыть исходный код.</p>
@@ -382,7 +392,9 @@
         <li><b><span lang="ru">Проверено</span><span lang="en">Verified</span></b><span lang="ru">GEMV на CPU и Metal · M5 Max. Семь форм матриц, 2 343 скалярных произведения. Максимальная абсолютная ошибка — 5,72 × 10⁻⁶.</span><span lang="en">CPU and Metal GEMV · M5 Max. Seven matrix shapes, 2,343 dot products. Maximum absolute error: 5.72 × 10⁻⁶.</span></li>
         <li><b><span lang="ru">Доступно</span><span lang="en">Available</span></b><span lang="ru"><a href="#studio">ZUN Studio</a> для macOS: проверка индекса и расчёт памяти в окне и строке меню.</span><span lang="en"><a href="#studio">ZUN Studio</a> for macOS: index checks and memory planning in a window and the menu bar.</span></li>
         <li><b><span lang="ru">Проверено</span><span lang="en">Verified</span></b><span lang="ru">NVFP4 на CPU и Metal · M5 Max. На 120 строках из 40 проекций Inkling с тестовыми входами максимальная абсолютная разница — 1,49 × 10⁻⁷.</span><span lang="en">CPU and Metal NVFP4 · M5 Max. Across 120 rows from 40 Inkling projections with synthetic inputs, the maximum absolute difference was 1.49 × 10⁻⁷.</span></li>
-        <li><b><span lang="ru">Далее</span><span lang="en">Next</span></b><span lang="ru">Доступ Metal к весам через общую память без промежуточного копирования.</span><span lang="en">Access weights from Metal through unified memory without an intermediate copy.</span></li>
+        <li><b><span lang="ru">Проверено</span><span lang="en">Verified</span></b><span lang="ru">На M5 Max Metal прочитал фрагменты 40 проекций Inkling и их масштабы напрямую из отображённых страниц файла.</span><span lang="en">On M5 Max, Metal read samples from 40 Inkling projections and their scales directly from mapped file pages.</span></li>
+        <li><b><span lang="ru">Проверено</span><span lang="en">Verified</span></b><span lang="ru">Групповое внимание для одного токена. На 6 528 синтетических значениях максимальная разница CPU и Metal — 4,47 × 10⁻⁷.</span><span lang="en">Single-token grouped-query attention. Maximum CPU–Metal difference across 6,528 synthetic values: 4.47 × 10⁻⁷.</span></li>
+        <li><b><span lang="ru">Далее</span><span lang="en">Next</span></b><span lang="ru">KV-кеш для локального и полного внимания, проверка последовательных шагов.</span><span lang="en">KV cache for sliding-window and full attention, verified over successive decode steps.</span></li>
         <li><b><span lang="ru">В планах</span><span lang="en">Planned</span></b><span lang="ru">Генерация текста, замеры скорости и энергопотребления.</span><span lang="en">Text generation, speed and energy measurements.</span></li>
         <li><b><span lang="ru">В планах</span><span lang="en">Planned</span></b><span lang="ru">Локальный API, рассуждения и вызов инструментов.</span><span lang="en">Local API, reasoning and tool calling.</span></li>
       </ol>

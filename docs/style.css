@@ -145,7 +145,21 @@ code { font: .9em/1.65 "SFMono-Regular", Menlo, Consolas, monospace; letter-spac
 .catalog p { margin: .7rem 0 0; font-size: .93rem }
 .catalog h3 + p { color: var(--ink); font-variant-numeric: tabular-nums; font-weight: 500; border-bottom: 1px solid var(--line); padding-bottom: 1rem }
 .catalog a { margin-top: auto; padding-top: 1.5rem; align-self: start; font-size: .9rem }
-#projection { margin: 2rem 0 1.3rem; border: 1px solid var(--line); background: #fafbf7 }
+#projection, #island { margin: 2rem 0 1.3rem; border: 1px solid var(--line); background: #fafbf7 }
+#island svg { display: block; width: 100%; max-width: 1000px; margin: auto; background: radial-gradient(#d5d9cf .8px, transparent 1px) center / 16px 16px }
+#island text { stroke: none; fill: var(--ink); font: 16px Menlo, monospace }
+#island .packet { stroke: var(--accent); stroke-width: 2; stroke-dasharray: 9 91; animation: transfer 3s linear infinite }
+#island .floating { animation: lift-page 5s ease-in-out infinite }
+#island .band rect { fill: var(--accent); stroke: none; opacity: 0; animation: scan-page 4.8s var(--delay) infinite }
+#island .core-tile { fill: #acb1a6; stroke: none; animation: chip-light 3s var(--delay) infinite }
+#island:not(.live) * { animation-play-state: paused }
+@keyframes transfer { to { stroke-dashoffset: -100 } }
+@keyframes lift-page { 50% { transform: translateY(var(--lift)) } }
+@keyframes scan-page { 0%, 25%, 100% { opacity: 0 } 12% { opacity: .8 } }
+@keyframes chip-light { 0%, 100% { fill: #acb1a6 } 45%, 60% { fill: var(--accent) } }
+@media (max-width: 600px) {
+  #island text { font-size: 24px }
+}
 .projection-body { display: grid; grid-template-columns: 35% 58%; gap: 7%; align-items: center; padding: 2% 7%; background: radial-gradient(#d5d9cf .8px, transparent 1px) center / 16px 16px }
 .weights { text-align: center; width: 100%; max-width: 310px; justify-self: center }
 .weights small { font: 12px Menlo, monospace; color: var(--gray) }

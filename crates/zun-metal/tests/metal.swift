@@ -1,9 +1,21 @@
 import Foundation
 import Metal
 
-// Test-only adapter for Rust-generated fixtures. No persistent shader cache or model I/O.
+// Test-only adapter for Rust-generated fixtures and opt-in local projections.
 struct Request: Decodable {
+    struct Projection: Decodable {
+        let file: MappedWeights.Identity
+        let rows: Int
+        let packed: Int
+        let scales: Int
+        let global: Int
+    }
     struct Sample: Decodable {
+        let groups: UInt32?
+        let window: UInt32?
+        let values: [Float]?
+        let sinks: [Float]?
+        let mapped: Projection?
         let width: UInt32
         let epsilon: Float?
         let vector: [Float]?
@@ -34,11 +46,31 @@ func run(_ request: Request) throws -> [[Float]] {
     guard lanes >= 4, threads <= pipeline.maxTotalThreadsPerThreadgroup else { throw CheckError.invalidDispatch }
     encoder.setComputePipelineState(pipeline)
     var results: [(MTLBuffer, Int)] = []
+    var file: MappedWeights?
+    var mappedBytes = 0
     for sample in request.cases {
         var width = sample.width
         let x: MTLBuffer
+        var offset = 0
         let count: Int
-        if request.kernel == "nvfp4_gemv" {
+        if let m = sample.mapped {
+            guard request.kernel == "nvfp4_gemv", width > 0, width % 16 == 0,
+                  m.rows > 0, m.rows <= Int.max / Int(width),
+                  m.file == request.cases.first?.mapped?.file,
+                  let path = ProcessInfo.processInfo.environment["ZUN_NVFP4_FILE"]
+            else { throw CheckError.invalidDispatch }
+            if file == nil { file = try MappedWeights(path: path, expected: m.file, device: device) }
+            guard let file else { throw CheckError.allocation }
+            count = m.rows * Int(width)
+            let weights = try file.view(start: m.packed, count: count / 2)
+            let scales = try file.view(start: m.scales, count: count / 16)
+            let global = try file.view(start: m.global, count: MemoryLayout<Float>.size)
+            mappedBytes += weights.buffer.length + scales.buffer.length + global.buffer.length
+            x = weights.buffer
+            offset = weights.offset
+            encoder.setBuffer(scales.buffer, offset: scales.offset, index: 5)
+            encoder.setBuffer(global.buffer, offset: global.offset, index: 6)
+        } else if request.kernel == "nvfp4_gemv" {
             guard width > 0, width % 16 == 0, let packed = sample.packed, !packed.isEmpty,
                   let scales = sample.scales, scales.count * 8 == packed.count,
                   scales.allSatisfy({ $0 < 127 }), var global = sample.global, global.isFinite, global > 0
@@ -63,6 +95,25 @@ func run(_ request: Request) throws -> [[Float]] {
         let outputs: Int
         let blocks: Int
         switch request.kernel {
+        case "attention":
+            guard width == 128, lanes == 32, let kv = sample.groups, kv > 0,
+                  var heads = UInt32(exactly: rows), heads % kv == 0,
+                  let keys = sample.vector, !keys.isEmpty, keys.count % (Int(kv) * 128) == 0,
+                  let tokens = UInt32(exactly: keys.count / (Int(kv) * 128)), sample.window != 0,
+                  let values = sample.values, values.count == keys.count,
+                  let sinks = sample.sinks, sinks.count == rows else { throw CheckError.invalidDispatch }
+            let start = tokens - min(tokens, sample.window ?? tokens)
+            var layout = SIMD4<UInt32>(kv, start, tokens, 0)
+            encoder.setBytes(&heads, length: MemoryLayout<UInt32>.size, index: 4)
+            for (index, data) in [(5, values), (6, sinks)] {
+                guard let buffer = device.makeBuffer(bytes: data, length: data.count * MemoryLayout<Float>.stride,
+                                                     options: .storageModeShared) else { throw CheckError.allocation }
+                encoder.setBuffer(buffer, offset: 0, index: index)
+            }
+            encoder.setBytes(&layout, length: MemoryLayout.size(ofValue: layout), index: 7)
+            operand = keys
+            blocks = (rows + groups - 1) / groups
+            outputs = count
         case "gemv", "nvfp4_gemv":
             guard let vector = sample.vector, vector.count == Int(width),
                   var rowCount = UInt32(exactly: rows) else { throw CheckError.invalidDispatch }
@@ -83,7 +134,7 @@ func run(_ request: Request) throws -> [[Float]] {
         }
         guard let w = device.makeBuffer(bytes: operand, length: operand.count * MemoryLayout<Float>.stride, options: .storageModeShared),
               let y = device.makeBuffer(length: outputs * MemoryLayout<Float>.stride, options: .storageModeShared) else { throw CheckError.allocation }
-        encoder.setBuffer(x, offset: 0, index: 0)
+        encoder.setBuffer(x, offset: offset, index: 0)
         encoder.setBuffer(w, offset: 0, index: 1)
         encoder.setBuffer(y, offset: 0, index: 2)
         encoder.setBytes(&width, length: MemoryLayout<UInt32>.size, index: 3)
@@ -96,6 +147,9 @@ func run(_ request: Request) throws -> [[Float]] {
     command.waitUntilCompleted()
     if let error = command.error { throw error }
     guard command.status == .completed else { throw CheckError.execution }
+    if mappedBytes > 0 {
+        FileHandle.standardError.write(Data("Metal bytesNoCopy: \(mappedBytes) page-aligned bytes\n".utf8))
+    }
     return results.map { buffer, count in
         Array(UnsafeBufferPointer(start: buffer.contents().assumingMemoryBound(to: Float.self), count: count))
     }

@@ -77,8 +77,19 @@ all 127 supported scale codes and both Inkling expert widths.
 Optionally set `ZUN_NVFP4_FILE` to a trusted local Inkling Mini
 `model.safetensors` when running the tests above. This reads three rows
 from one expert per projection, comparing the Rust and Metal results on
-synthetic inputs. This checks arithmetic agreement, not generation quality
-or throughput. The test adapter copies input buffers.
+synthetic inputs. Keep the file unchanged for the duration of the test.
+The CPU reference reads the samples independently. On Apple Silicon the
+Metal adapter maps page-aligned regions of the same file read-only, checks
+file identity and buffer addresses, and binds packed weights, group scales
+and expert multipliers with `bytesNoCopy`. Synthetic inputs are still copied.
+This checks arithmetic agreement, not generation quality or throughput.
+
+Single-token grouped-query attention uses 128 channels and a per-head
+softmax sink. The CPU reference uses a two-pass f64 sum. The Metal kernel
+normalizes online in one SIMD group per head, with an optional sliding
+window. Tests use synthetic, chronological keys and values. The kernel
+does not yet implement the complete Inkling block (including relative
+bias, convolutions, normalization and gating) or persistent KV storage.
 
 ## Layout
 

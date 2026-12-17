@@ -2,6 +2,8 @@ use super::{GemvError, NormError};
 
 mod nvfp4;
 pub use nvfp4::{Nvfp4Error, nvfp4_gemv};
+mod attention;
+pub use attention::{Attention, AttentionError};
 
 /// Compute `output = matrix * vector` for a contiguous row-major matrix.
 /// The vector length defines the column count; the output length defines the rows.

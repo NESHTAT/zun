@@ -4,7 +4,15 @@ use std::process::{Command, Stdio};
 
 pub fn run(kernel: &str, source: &str, cases: Vec<Value>) -> Vec<Vec<f32>> {
     let mut child = Command::new("xcrun")
-        .args(["swift", "tests/metal.swift"])
+        .args([
+            "swift",
+            "-e",
+            concat!(
+                include_str!("../../src/MappedWeights.swift"),
+                "\n",
+                include_str!("../metal.swift")
+            ),
+        ])
         .current_dir(env!("CARGO_MANIFEST_DIR"))
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())

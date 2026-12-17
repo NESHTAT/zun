@@ -8,3 +8,6 @@ pub const GEMV: &str = include_str!("../kernels/gemv.metal");
 
 /// Packed E2M1, one nonnegative E4M3FN scale per 16 columns, one expert per dispatch.
 pub const NVFP4_GEMV: &str = include_str!("../kernels/nvfp4_gemv.metal");
+
+/// Single-token grouped-query attention, 128 channels and 32 SIMD lanes.
+pub const ATTENTION: &str = include_str!("../kernels/attention.metal");
