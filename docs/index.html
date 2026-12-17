@@ -6,16 +6,16 @@
   <title>ZUN — Local AI tools for Apple Silicon</title>
   <meta name="description" content="Inspect local model files and estimate unified memory for Inkling on Apple Silicon. Try the interactive example or build ZUN from source.">
   <meta name="color-scheme" content="dark">
-  <meta name="theme-color" content="#191a1b">
+  <meta name="theme-color" content="#0c0e12">
   <link rel="icon" href="fox.svg">
   <link rel="stylesheet" href="style.css">
   <script src="site.js" defer></script>
-  <script src="ascii.js" defer></script>
   <script src="benchmarks.js" defer></script>
+  <script src="vulpes.js" defer></script>
 </head>
 <body id="top">
   <header class="wrap">
-    <a class="brand" href="#top"><img src="fox.svg" width="34" height="34" alt="">ZUN <span>/ LAB</span></a>
+    <a class="brand" href="#top"><img src="fox.svg" width="34" height="34" alt="">ZUN</a>
     <nav id="navigation">
       <a href="#benchmarks"><span lang="en">Benchmarks</span><span lang="ru">Замеры</span></a>
       <a href="#start"><span lang="en">Docs</span><span lang="ru">Документация</span></a>
@@ -35,20 +35,64 @@
   </header>
   <main>
     <div class="hero wrap">
-      <div class="hero-index"><span>01 / ZUN CLI</span><span>Rust · Apple Silicon</span></div>
-      <canvas id="fox" width="1800" height="1200" aria-hidden="true"></canvas>
       <div class="intro">
-        <h1>ZUN</h1>
-        <h2 lang="en">Local AI on Mac</h2>
-        <h2 lang="ru">Локальный ИИ на Mac</h2>
+        <div class="tag">ZUN CLI &nbsp; / &nbsp; Apple Silicon</div>
+        <h1 lang="en">Local AI.<br><em>On your Mac.</em></h1>
+        <h1 lang="ru">Локальный ИИ.<br><em>На вашем Mac.</em></h1>
         <p lang="en">Inspect model files and estimate memory use from the terminal, before loading the weights.</p>
         <p lang="ru">Проверяйте файлы модели и рассчитывайте расход памяти в терминале до загрузки весов.</p>
         <div class="actions">
-          <a class="pill primary" href="#start"><span lang="en">Get started</span><span lang="ru">Начать</span> ↗</a>
-          <a class="pill" href="#benchmarks"><span lang="en">Benchmarks</span><span lang="ru">Замеры</span> ↓</a>
+          <a class="pill primary" href="#start"><span lang="en">Get started</span><span lang="ru">Начать</span> <span>→</span></a>
+          <a class="pill" href="#benchmarks"><span lang="en">Benchmarks</span><span lang="ru">Замеры</span> <span>↓</span></a>
         </div>
       </div>
-      <div class="plate" aria-hidden="true">FIG. 01 &nbsp; / &nbsp; VULPES</div>
+      <figure class="vulpes">
+        <div class="scene">
+          <svg id="fox" viewBox="0 0 760 610" aria-hidden="true">
+            <defs>
+              <linearGradient id="fur" x1="0" x2="0.35" y1="0" y2="1">
+                <stop stop-color="#fff"/><stop offset=".5" stop-color="#c9e6f4"/><stop offset="1" stop-color="#697499"/>
+              </linearGradient>
+              <linearGradient id="shade" x2="0" y2="1">
+                <stop stop-color="#829ab9"/><stop offset="1" stop-color="#1b2135"/>
+              </linearGradient>
+              <linearGradient id="silk" gradientUnits="userSpaceOnUse" x1="55" x2="710" y1="380" y2="230">
+                <stop stop-color="#9a98ff"/><stop offset=".28" stop-color="#adc4ff"/><stop offset=".52" stop-color="#e4faff"/><stop offset="1" stop-color="#71dfd5"/>
+              </linearGradient>
+              <g id="half">
+                <path fill="url(#shade)" d="M380 377Q308 427 296 516L285 535Q302 528 316 516L308 543L349 534L380 555Z"/>
+                <path fill="url(#fur)" d="M380 384L327 393Q336 424 309 455L331 448L310 483L337 467Q322 501 328 533L314 557Q332 553 345 545L360 492L380 518Z"/>
+                <path fill="url(#shade)" d="M326 407L343 455L355 444L372 487L380 511L380 424Z"/>
+                <path fill="url(#fur)" d="M329 358Q291 312 287 245Q334 262 361 322Z"/>
+                <path fill="#202539" d="M329 344L301 266L350 321Z"/>
+                <path fill="#97a5ce" d="M330 349L313 292L320 314L325 306L345 337Z"/>
+                <path fill="url(#fur)" d="M381 306Q334 300 311 364L284 394L314 388L293 406Q335 406 380 441Z"/>
+                <path fill="#7084a5" d="M299 400L342 381L380 433L340 407Z"/>
+                <path fill="#edfaff" d="M306 389L332 367L352 375L380 426L380 441L342 403Z"/>
+                <path fill="#13192a" d="M322 357Q354 361 363 386L342 377Z"/>
+                <path fill="#91fff1" d="M337 366L354 377Q339 377 337 366"/>
+                <path fill="#fff" d="M330 348L356 359L371 334L362 364Z"/>
+              </g>
+            </defs>
+            <g id="tails" stroke="url(#silk)" fill="none"></g>
+            <g id="spirit">
+              <use href="#half"/><use href="#half" transform="translate(760 0) scale(-1 1)"/>
+              <path fill="#e1f4ff" d="M380 318L374 345L380 357L386 345Z"/>
+              <path fill="#151c27" d="M367 419Q380 413 393 419L380 431Z"/>
+              <path d="M291 564Q380 569 469 564" fill="none" stroke="#8596b2" stroke-width="1.5"/>
+            </g>
+          </svg>
+          <div id="sample" hidden>
+            <strong>Inkling 2 Mini · ZUN Q4</strong>
+            <small lang="en">Archived run · M5 Max</small><small lang="ru">Архивный замер · M5 Max</small>
+            <dl></dl>
+          </div>
+        </div>
+        <button id="unfold" aria-expanded="false" aria-controls="sample" hidden>
+          <svg width="20" height="16" viewBox="0 0 20 16" fill="none" stroke="currentColor" aria-hidden="true"><path d="M1 8C10 8 10 2 19 2M1 8H19M1 8C10 8 10 14 19 14"/></svg>
+          <span lang="en">Reveal metrics</span><span lang="ru">Показать метрики</span>
+        </button>
+      </figure>
     </div>
     <div class="summary wrap">
       <div><span lang="en">Test device</span><span lang="ru">Устройство</span><b>Apple M5 Max</b></div>
@@ -57,7 +101,7 @@
       <div><span lang="en">Requests</span><span lang="ru">Запросы</span><b id="run-count"></b></div>
     </div>
     <section class="wrap" id="benchmarks">
-      <div class="eyebrow">02 / <span lang="en">Inference archive</span><span lang="ru">Архив генерации</span></div>
+      <div class="eyebrow"><span lang="en">Inference archive</span><span lang="ru">Архив генерации</span></div>
       <h2 lang="en">Model benchmarks</h2><h2 lang="ru">Производительность моделей</h2>
       <p lang="en">Archived inference runs on a MacBook Pro. The current public CLI only inspects models and estimates memory.</p>
       <p lang="ru">Архив тестов генерации на MacBook Pro. Текущая публичная версия CLI только проверяет файлы и рассчитывает память.</p>
@@ -105,7 +149,7 @@
       </details>
     </section>
     <section class="wrap" id="memory">
-      <div class="eyebrow">03 / Inkling 2 Mini · ZUN Q4 · 4K</div>
+      <div class="eyebrow">Inkling 2 Mini · ZUN Q4 · 4K</div>
       <h2 lang="en">A closer look at memory.</h2>
       <h2 lang="ru">Из чего складывается расход памяти</h2>
       <p lang="en">Set the memory available to the model after macOS and your apps take their share. This example uses a real ZUN plan for a 4,096-token context.</p>
@@ -131,7 +175,7 @@
       <small lang="ru">Это оценка, а не замер. Сайт не считывает данные о памяти или файлах вашего Mac.</small>
     </section>
     <section class="wrap" id="start">
-      <div class="eyebrow">04 / Terminal</div>
+      <div class="eyebrow">Terminal</div>
       <h2 lang="en">Try ZUN on your Mac.</h2>
       <h2 lang="ru">Попробуйте ZUN на Mac</h2>
       <p lang="en">Install <a href="https://rustup.rs/">stable Rust</a> and Git. Run these commands in Terminal to build the CLI and check your paths. No model needed.</p>
@@ -156,7 +200,7 @@ cargo build --locked
       <small lang="ru">Значение в байтах в последней строке меняется вместе с ползунком выше.</small>
     </section>
     <section class="wrap" id="faq">
-      <div class="eyebrow">05 / FAQ</div>
+      <div class="eyebrow">FAQ</div>
       <h2 lang="en">Common questions.</h2><h2 lang="ru">Частые вопросы</h2>
       <details>
         <summary><span lang="en">Can I chat with a model?</span><span lang="ru">Можно ли уже общаться с моделью?</span></summary>

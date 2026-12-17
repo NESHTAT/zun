@@ -25,6 +25,27 @@
   const speed = text("tok/s", "ток/с");
   const memory = text("GiB", "ГиБ");
   const ms = text("ms", "мс");
+  const [mode, input, output, runs, decode, prefill, footprint, ttft] = series.inkling[0];
+  const sample = document.querySelector("#sample dl");
+  for (const [label, value] of [
+    [text("Mode", "Режим"), mode],
+    [text("Requests", "Запросы"), runs],
+    [text("Input", "Вход"), number(input)],
+    [text("Output", "Выход"), number(output)],
+    ["Prefill", `${number(prefill, 1)} ${speed}`],
+    ["Decode", `${number(decode, 1)} ${speed}`],
+    ["TTFT", `${number(ttft)} ${ms}`],
+    [text("Footprint", "Память"), `${number(footprint, 2)} ${memory}`],
+    [text("Context", "Контекст"), "4K"],
+  ]) {
+    const pair = document.createElement("div");
+    const term = document.createElement("dt");
+    const detail = document.createElement("dd");
+    term.textContent = label;
+    detail.textContent = value;
+    pair.append(term, detail);
+    sample.append(pair);
+  }
   const columns = [
     text("Mode", "Режим"), text("In", "Вход"), text("Out", "Выход"), text("Runs", "Запросы"),
     `Decode, ${speed}`, `Prefill, ${speed}`, `Footprint, ${memory}`, `TTFT, ${ms}`,
@@ -78,7 +99,7 @@
       const active = item.name === model.value && item.input === Number(length.value);
       svg("path", {
         d:`M${a} ${y} C${a+bend} ${y} ${b-bend} ${z} ${b} ${z} M${c} ${z} C${c+bend} ${z} ${d-bend} ${t} ${d} ${t}`,
-        stroke: active ? "#fff" : "#626568", "stroke-width": active ? 1.65 : .8, fill:"none",
+        stroke: active ? "#a5e5e3" : "#4d5364", "stroke-width": active ? 1.65 : .8, fill:"none",
       });
     }
     for (const {key, title, top, size} of labels) {
