@@ -1,0 +1,12 @@
+[package]
+name = "zun-core"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+zun-model.workspace = true
+serde.workspace = true
+
+[lints]
+workspace = true

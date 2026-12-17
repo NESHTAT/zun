@@ -1,0 +1,96 @@
+//! Read-only catalog of local, single-file model bundles.
+mod header;
+mod inkling;
+
+use std::fs::{self, File};
+use std::io::{self, ErrorKind, Read};
+use std::path::Path;
+
+pub use header::Weights;
+pub use inkling::InklingLayout;
+use serde::Serialize;
+
+fn invalid(message: &'static str) -> io::Error {
+    io::Error::new(ErrorKind::InvalidData, message)
+}
+
+fn regular(path: &Path) -> io::Result<File> {
+    if !path.symlink_metadata()?.is_file() {
+        return Err(invalid("expected regular model file"));
+    }
+    let file = File::open(path)?;
+    if file.metadata()?.len() == 0 {
+        return Err(invalid("empty model file"));
+    }
+    Ok(file)
+}
+
+#[derive(Serialize)]
+pub struct Entry {
+    pub name: String,
+    pub missing: Vec<&'static str>,
+}
+
+const REQUIRED: [&str; 4] = [
+    "config.json",
+    "model.safetensors",
+    "tokenizer.json",
+    "encoding.json",
+];
+
+pub fn list(root: &Path) -> io::Result<Vec<Entry>> {
+    let mut entries = Vec::new();
+    for item in fs::read_dir(root)? {
+        let item = item?;
+        let Ok(name) = item.file_name().into_string() else {
+            continue;
+        };
+        if name.starts_with('.') || !item.file_type()?.is_dir() {
+            continue;
+        }
+        let dir = item.path();
+        if !dir.join("model.safetensors").try_exists()? && !dir.join("config.json").try_exists()? {
+            continue;
+        }
+        let missing = REQUIRED
+            .into_iter()
+            .filter(|file| regular(&dir.join(file)).is_err())
+            .collect();
+        entries.push(Entry { name, missing });
+    }
+    entries.sort_by(|a, b| a.name.cmp(&b.name));
+    Ok(entries)
+}
+
+pub struct Model {
+    pub weights: Weights,
+    config: serde_json::Value,
+}
+
+impl Model {
+    pub fn inspect(root: &Path, name: &str) -> io::Result<Self> {
+        if name.is_empty() || name.starts_with('.') || name.contains('/') {
+            return Err(invalid("expected a model folder name, not a path"));
+        }
+        let dir = root.join(name);
+        if !dir.symlink_metadata()?.is_dir() {
+            return Err(invalid("expected model directory"));
+        }
+        regular(&dir.join("encoding.json"))?;
+        regular(&dir.join("tokenizer.json"))?;
+        let mut bytes = Vec::new();
+        const LIMIT: u64 = 4 << 20;
+        regular(&dir.join("config.json"))?
+            .take(LIMIT + 1)
+            .read_to_end(&mut bytes)?;
+        if bytes.len() as u64 > LIMIT {
+            return Err(invalid("configuration too large"));
+        }
+        let config: serde_json::Value = serde_json::from_slice(&bytes)?;
+        if !config.is_object() {
+            return Err(invalid("expected configuration object"));
+        }
+        let weights = header::read(regular(&dir.join("model.safetensors"))?)?;
+        Ok(Self { weights, config })
+    }
+}

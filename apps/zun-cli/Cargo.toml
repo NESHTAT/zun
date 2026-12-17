@@ -1,0 +1,21 @@
+[package]
+name = "zun-cli"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "zun"
+path = "src/main.rs"
+
+[dependencies]
+zun-core.workspace = true
+zun-model.workspace = true
+zun-system.workspace = true
+serde_json.workspace = true
+
+[dev-dependencies]
+tempfile = "3"
+
+[lints]
+workspace = true
