@@ -19,7 +19,7 @@
   const number = (value, decimals = 0) => value.toLocaleString(document.documentElement.lang, {
     minimumFractionDigits: decimals, maximumFractionDigits: decimals,
   });
-  const filters = document.querySelector(".filters");
+  const filters = document.querySelector("#benchmarks .filters");
   const model = filters.elements.namedItem("model");
   const lengths = document.querySelector("#length");
   for (const n of new Set(series.qwen4.map(row => row[1]))) {
@@ -104,4 +104,9 @@
   document.querySelector("#model").addEventListener("change", selectModel);
   lengths.addEventListener("change", draw);
   selectModel();
+  initPlanner(series, (name, tokens) => {
+    model.value = name;
+    if (name === "qwen4") filters.elements.tokens.value = tokens;
+    selectModel();
+  });
 }

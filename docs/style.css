@@ -43,7 +43,7 @@ body, pre, h1, h2, h3 { margin: 0 }
 a { color: inherit; text-underline-offset: .23em }
 a:hover, button:hover, summary:hover { color: #b94513 }
 :focus-visible { outline: 2px solid #bd4d21; outline-offset: 4px }
-nav, .sections, .external, footer, .filters, .calculator { display: flex; align-items: center; gap: 1.65rem }
+nav, .sections, .external, footer, .filters { display: flex; align-items: center; gap: 1.65rem }
 header { border-bottom: 1px solid var(--line) }
 nav, footer { font-size: .88rem; font-weight: 500 }
 nav { min-height: 74px }
@@ -123,7 +123,6 @@ summary { cursor: pointer; list-style: none; display: flex; justify-content: spa
 summary::-webkit-details-marker { display: none }
 summary::after { content: "+"; font-size: 1.35rem; line-height: 1; font-weight: 400 }
 details[open] summary::after { transform: rotate(45deg); color: var(--accent) }
-.calculator { flex-wrap: wrap; margin-top: 1.5rem; font-variant-numeric: tabular-nums }
 input[type=range] { accent-color: var(--accent); flex: 1; cursor: pointer; min-width: 140px }
 .filters { flex-wrap: wrap; align-items: end; margin: 2rem 0 1.3rem; font-size: .88rem; color: var(--gray) }
 .filters > span { margin-left: auto; color: var(--ink); line-height: 46px }
@@ -140,6 +139,31 @@ input[type=range] { accent-color: var(--accent); flex: 1; cursor: pointer; min-w
 .segments input:focus-visible + span { outline: 2px solid #bd4d21; outline-offset: 2px }
 #length label { flex: 1 }
 #length label span { font: 13px Menlo, monospace; padding: 0 .45rem; min-width: 48px }
+.planner { display: grid; grid-template-columns: 2fr 3fr; margin-top: 2rem; border: 1px solid var(--line) }
+#mac, .result { min-width: 0; padding: clamp(18px, 3vw, 42px) }
+#mac { display: grid; grid-template-columns: 100%; gap: 1.2rem; margin: 0; color: var(--ink) }
+#mac .segments label { flex: 1 }
+#mac .segments label > span { padding: 0 .25rem; font-size: .82rem; min-height: 40px }
+#variant { margin-top: .35rem }
+.allocation { display: flex; align-items: center; gap: .55rem }
+#ram { margin-left: auto; width: 5rem; border: 1px solid var(--line); background: white; color: inherit; padding: .5rem; font: inherit }
+#ram-error { color: #a4350c }
+#amount { float: right; font-weight: 550 }
+#available { width: 100%; margin: .85rem 0 0; display: block }
+.result { background: #f7f8f4; border-left: 1px solid var(--line); font-variant-numeric: tabular-nums }
+#machine { font: 13px Menlo, monospace; color: #aa4014; margin-bottom: 1.4rem }
+.result h3 { font-size: clamp(27px, 3vw, 40px) }
+#estimate { border-top: 1px solid var(--line); padding-top: 1.2rem; margin-top: 1.4rem; font-size: .91rem; font-weight: 550 }
+.distribution { display: flex; height: 18px; margin: 1rem 0 }
+#parts { display: grid; grid-template-columns: 1fr auto; gap: .35rem; font-size: .86rem }
+#parts dt::before { content: ""; display: inline-block; width: .68rem; height: .68rem; margin-right: .6rem; background: var(--key) }
+#parts dd { margin: 0; text-align: right }
+#reference { border-top: 1px solid var(--line); padding-top: 1rem; font-size: .87rem }
+#compare { font-size: .9rem; font-weight: 500 }
+@media (max-width: 960px) {
+  .planner { grid-template-columns: 1fr }
+  .result { border: 0; border-top: 1px solid var(--line) }
+}
 #charts { border: 1px solid var(--line); border-radius: 12px; background: white; box-shadow: 0 6px 20px #27281e05; font-variant-numeric: tabular-nums }
 #charts article { padding: clamp(17px, 2vw, 28px) }
 #charts article + article { border-left: 1px solid var(--line) }
@@ -189,7 +213,7 @@ footer .wordmark { margin-right: auto }
   .actions { padding-top: 1.3rem; font-size: .88rem }
   .action { padding-inline: 1rem }
   .cards svg { margin-bottom: 1rem }
-  .filters, .calculator { flex-direction: column; align-items: start; gap: 1rem; font-size: .85rem }
+  .filters { flex-direction: column; align-items: start; gap: 1rem; font-size: .85rem }
   input[type=range] { width: 100% }
   .filters fieldset { width: 100% }
   .filters > span { line-height: 1.5 }

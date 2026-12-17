@@ -8,8 +8,8 @@
   <link rel="icon" href="mark.svg?v=ink">
   <link rel="preload" href="serif-latin.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="preload" href="inter-latin.woff2" as="font" type="font/woff2" crossorigin>
-  <link rel="stylesheet" href="style.css?v=ink">
-  <script src="site.js" defer></script>
+  <link rel="stylesheet" href="style.css?v=mac">
+  <script src="site.js?v=mac" defer></script>
   <script src="geometry.js" defer></script>
 </head>
 <body id="top">
@@ -38,7 +38,7 @@
         <p lang="ru">Проверьте индекс тензоров и рассчитайте, сколько памяти потребуется модели на Mac, ещё до загрузки весов.</p>
         <div class="actions">
           <a class="action" href="#start"><span lang="en">Get started</span><span lang="ru">Начать работу</span><span aria-hidden="true">→</span></a>
-          <a href="#benchmarks"><span lang="en">View results</span><span lang="ru">К замерам</span> ↓</a>
+          <a href="#memory"><span lang="en">My Mac</span><span lang="ru">Мой Mac</span> ↓</a>
         </div>
       </div>
       <figure class="frame">
@@ -152,20 +152,62 @@
           </div>
         </div>
       </details>
-      <details id="memory">
-        <summary><span lang="en">Estimate memory for Inkling 2 Mini</span><span lang="ru">Рассчитать запас памяти для Inkling 2 Mini</span></summary>
-        <p lang="en">The 4K estimate is 17.47 GiB: 13.94 for weights, 0.53 for cache and history, and 3 for reserve. Set the memory available after macOS and your apps.</p>
-        <p lang="ru">Для 4K расчётный бюджет — 17,47 ГиБ: 13,94 на веса, 0,53 на кеш и историю, ещё 3 в резерве. Укажите, сколько памяти доступно после запуска macOS и приложений.</p>
-        <div class="equation budget">M = M<sub>weights</sub> + M<sub>KV</sub> + M<sub>history</sub> + M<sub>reserve</sub></div>
-        <div class="calculator">
-          <label for="available"><span lang="en">Available</span><span lang="ru">Доступно</span> <output id="amount" for="available"></output></label>
-          <input type="range" min="8" max="64" value="20" id="available">
-          <output id="margin" for="available"></output>
+    </section>
+    <section id="memory">
+      <div class="chapter"><span>02</span><span lang="en">Configuration</span><span lang="ru">Подбор модели</span></div>
+      <h2 lang="en">What can my Mac handle?</h2>
+      <h2 lang="ru">Что сможет мой Mac?</h2>
+      <p lang="ru">Чип и объём памяти указаны в меню Apple → «Об этом Mac». Ползунком задайте, сколько памяти вы готовы выделить модели после запуска macOS и приложений.</p>
+      <p lang="en">Find your chip and memory in Apple → About This Mac. Set the slider to what you can spare after macOS and your apps.</p>
+      <div class="planner">
+        <form id="mac" class="filters">
+          <fieldset>
+            <legend>Apple Silicon</legend>
+            <div class="segments" id="generation"></div>
+            <div class="segments" id="variant"></div>
+          </fieldset>
+          <div class="allocation">
+            <label for="ram"><span lang="ru">Всего памяти</span><span lang="en">Installed memory</span></label>
+            <input id="ram" type="number" min="8" max="512" value="36" required aria-describedby="ram-error">
+            <span lang="ru">ГиБ</span><span lang="en">GiB</span>
+          </div>
+          <div id="ram-error" hidden><span lang="ru">Укажите целое число от 8 до 512 ГиБ.</span><span lang="en">Enter a whole number from 8 to 512 GiB.</span></div>
+          <div>
+            <label for="available"><span lang="ru">Для модели</span><span lang="en">Model budget</span></label>
+            <output id="amount" for="available"></output>
+            <input id="available" type="range" min="1" max="36" value="20">
+          </div>
+          <fieldset>
+            <legend><span lang="ru">Контекст</span><span lang="en">Context</span></legend>
+            <div class="segments" id="context"></div>
+          </fieldset>
+          <fieldset>
+            <legend><span lang="ru">Приоритет</span><span lang="en">Priority</span></legend>
+            <div class="segments" id="priority"></div>
+          </fieldset>
+        </form>
+        <div class="result" aria-live="polite">
+          <div id="machine"></div>
+          <h3 id="recommendation"></h3>
+          <p id="reason"></p>
+          <div id="estimate"></div>
+          <div class="distribution" aria-hidden="true"></div>
+          <dl id="parts"></dl>
+          <p id="reference"></p>
+          <a href="#benchmarks" id="compare"><span lang="ru">К замерам</span><span lang="en">View measurements</span> ↓</a>
         </div>
+      </div>
+      <details>
+        <summary><span lang="ru">Как устроен расчёт</span><span lang="en">How the estimate works</span></summary>
+        <div class="equation budget">M = M<sub>weights</sub> + M<sub>KV</sub> + M<sub>history</sub> + M<sub>reserve</sub></div>
+        <p lang="ru">Для Inkling 2 Mini ZUN Q4 расчёт 4K совпадает с <code>zun plan</code>. Для 8–32K сайт экстраполирует размер кеша: 40 вызовов с окном 1 024 токена и 8 с полным контекстом, плюс место под новый блок. Поддержка этих режимов не проверена.</p>
+        <p lang="en">For Inkling 2 Mini ZUN Q4, 4K matches <code>zun plan</code>. For 8–32K the site extrapolates cache size: 40 calls with a 1,024-token window and 8 with full context, plus space for a new block. These modes are unverified.</p>
+        <p lang="ru">Для Qwen4 сравниваем бюджет с пиком памяти процесса в архивном тесте при выбранной длине входа. Это не расчёт необходимой памяти. «Баланс» отдаёт приоритет времени до первого токена, «Скорость» — генерации, «Тишина» — профилю Eco. Замеров шума нет. Сайт не считывает параметры Mac и не запускает модели.</p>
+        <p lang="en">For Qwen4 we compare the budget with archived peak process footprint at the selected input length, not a memory requirement. Balance favors time to first token, Speed favors generation rate and Quiet favors the Eco profile. Noise was not measured. This page neither detects your hardware nor runs models.</p>
       </details>
     </section>
     <section id="benchmarks">
-      <div class="chapter"><span>02</span><span lang="en">Measurements</span><span lang="ru">Измерения</span></div>
+      <div class="chapter"><span>03</span><span lang="en">Measurements</span><span lang="ru">Измерения</span></div>
       <h2 lang="en">Model performance on Apple Silicon.</h2>
       <h2 lang="ru">Скорость моделей на Apple Silicon.</h2>
       <p lang="en">Archived inference tests from earlier builds. The current CLI inspects models without generating text.</p>
@@ -199,7 +241,7 @@
       </details>
     </section>
     <section id="start">
-      <div class="chapter"><span>03</span><span lang="en">Installation</span><span lang="ru">Установка</span></div>
+      <div class="chapter"><span>04</span><span lang="en">Installation</span><span lang="ru">Установка</span></div>
       <h2 lang="en">Get started with ZUN.</h2>
       <h2 lang="ru">Как начать работу.</h2>
       <p lang="en">Install Git and <a href="https://rustup.rs/">stable Rust</a>. Run these commands in Terminal to build ZUN and check where it looks for models. You don’t need weights for this step.</p>
@@ -231,6 +273,7 @@ cargo build --locked
     <a href="https://github.com/NESHTAT/zun#readme"><span lang="en">Docs</span><span lang="ru">Документация</span></a>
     <a href="https://github.com/NESHTAT/zun/issues"><span lang="en">Feedback</span><span lang="ru">Обратная связь</span> ↗</a>
   </footer>
-  <script src="benchmarks.js" defer></script>
+  <script src="planner.js" defer></script>
+  <script src="benchmarks.js?v=mac" defer></script>
 </body>
 </html>
