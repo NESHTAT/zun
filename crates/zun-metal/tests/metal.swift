@@ -20,6 +20,7 @@ struct Request: Decodable {
         let outputSigns: Int?
     }
     struct Sample: Decodable {
+        let gate: GateFixture?
         let embedding: InputEmbedding?
         let firstLayer: FirstLayer?
         let normalizeInput: Bool?
@@ -89,6 +90,15 @@ func run(_ request: Request) throws -> [[Float]] {
     var sequence: SequenceState?
     for sample in request.cases {
         var width = sample.width
+        if request.kernel == "inkling_gate_blend" {
+            guard let gate = sample.gate, gate.file == request.cases.first?.gate?.file,
+                  let path = ProcessInfo.processInfo.environment["ZUN_INKLING_FILE"]
+            else { throw CheckError.invalidDispatch }
+            if file == nil { file = try MappedWeights(path: path, expected: gate.file, device: device) }
+            guard let file else { throw CheckError.allocation }
+            results.append((try gate.encode(file, library, command), 2304))
+            continue
+        }
         if request.kernel == "inkling_router" || sample.firstLayer != nil {
             if routerPipeline == nil {
                 guard let fn = library.makeFunction(name: "inkling_router") else { throw CheckError.invalidDispatch }

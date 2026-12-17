@@ -5,8 +5,7 @@ use zun_core::memory::Estimate;
 use zun_model::Model;
 use zun_system::Paths;
 
-const USAGE: &str =
-    "zun --version | paths | ls | inspect <folder> [--with-plan] | plan <folder> [--available-bytes N]";
+const USAGE: &str = "zun --version | paths | ls | inspect <folder> [--with-plan] | plan <folder> [--available-bytes N] | schedule <folder>";
 
 fn estimate(model: &Model) -> io::Result<Estimate> {
     let layout = model.inkling_layout()?;
@@ -20,6 +19,13 @@ fn run(args: &[String]) -> io::Result<Value> {
     match args {
         [cmd] if cmd == "paths" => Ok(serde_json::to_value(paths)?),
         [cmd] if cmd == "ls" => Ok(json!(zun_model::list(&paths.models)?)),
+        [cmd, folder] if cmd == "schedule" => {
+            let model = Model::inspect(&paths.models, folder)?;
+            let order = model.inkling_order()?;
+            let schedule = zun_core::inkling::schedule::Schedule::new(&order, 4096)
+                .map_err(|_| io::Error::other("invalid schedule"))?;
+            Ok(serde_json::to_value(schedule)?)
+        }
         [cmd, folder, options @ ..] if cmd == "inspect" => {
             let with_plan = match options {
                 [] => false,

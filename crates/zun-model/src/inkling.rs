@@ -7,7 +7,74 @@ pub struct InklingLayout {
     pub windows: [Option<u32>; 48],
 }
 
+/// Only the fixed three-pass Mini topology has an execution schedule.
+/// The memory estimator can also inspect other orderings.
+pub struct InklingOrder {
+    layers: [usize; 48],
+}
+
+impl InklingOrder {
+    pub fn layers(&self) -> &[usize; 48] {
+        &self.layers
+    }
+
+    pub fn mini() -> Self {
+        Self {
+            layers: std::array::from_fn(|i| match i {
+                0..6 => i,
+                6..42 => 6 + (i - 6) % 12,
+                _ => i - 24,
+            }),
+        }
+    }
+}
+
 impl Model {
+    pub fn inkling_order(&self) -> io::Result<InklingOrder> {
+        let layout = self.inkling_layout()?;
+        let t = &self.config["decoder_config"]["transformer_config"];
+        let order = InklingOrder::mini();
+        let unsupported = || invalid("unsupported Inkling Mini loop or residual configuration");
+        if t["residual_config"]["type"] != "BlockAttnResConfig" || t["residual_config"]["epsilon"] != 1e-6 {
+            return Err(unsupported());
+        }
+        for (i, &id) in order.layers.iter().enumerate() {
+            let layer = &t["layer_configs"][id];
+            let mixer = &layer["mixer"]["connection_config"];
+            let mlp = &layer["mlp"]["connection_config"];
+            let full = id % 6 == 5;
+            let mode = if id == 0 {
+                "partial"
+            } else if full {
+                "separate"
+            } else {
+                "shared"
+            };
+            if t["layer_order"][i] != id
+                || layout.windows[i] != (!full).then_some(1024)
+                || mixer["type"] != "AttnResQKVReadConfig"
+                || mixer["read_mode"] != mode
+                || mixer["starts_block"] != id.is_multiple_of(6)
+                || mlp["type"] != "AttnResReadConfig"
+            {
+                return Err(unsupported());
+            }
+            for name in ["mixer", "mlp"] {
+                let gate = &layer[name]["connection_config"]["message_gate_config"];
+                if layer[name]["output_conv_config"]["kernel_size"] != 4
+                    || (if (6..18).contains(&id) {
+                        gate["rank"] != 64
+                    } else {
+                        !gate.is_null()
+                    })
+                {
+                    return Err(unsupported());
+                }
+            }
+        }
+        Ok(order)
+    }
+
     pub fn inkling_layout(&self) -> io::Result<InklingLayout> {
         let transformer = &self.config["decoder_config"]["transformer_config"];
         let unsupported = || invalid("unsupported Inkling attention layout");

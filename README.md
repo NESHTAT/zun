@@ -14,6 +14,7 @@ cargo run --locked -- paths
 cargo run --locked -- ls
 cargo run --locked -- inspect "Model Folder"
 cargo run --locked -- plan "Model Folder" --available-bytes 21474836480
+cargo run --locked -- schedule "Model Folder"
 ```
 
 Replace `Model Folder` with a directory name under `~/Models`. Set `ZUN_MODELS`
@@ -26,6 +27,10 @@ to an absolute path to use a different model root. Tests use synthetic data.
   (`null` for layouts without a planner).
 - `plan` currently estimates the Inkling 4K layout only. Available bytes are
   optional and supplied by the caller, not measured by the tool.
+- `schedule` validates the fixed Inkling Mini loop configuration and prints
+  48 visits for a 4K context without executing the model. `kv_start` is in
+  rows per K or V arena; `history_start` is in FP32 elements. These live
+  ranges exclude the extra uncommitted block budgeted by `plan`.
 
 ## ZUN Studio for macOS
 
@@ -169,8 +174,16 @@ are checked against batch CPU convolutions through wraparound. Metal
 passes the attention buffer directly to the residual stage and MoE.
 The host reads the selected IDs before binding expert slices. A per-file
 cache retains up to 256 MiB of mapped views for repeated projections.
-This checks arithmetic agreement, not generation quality. Later
-residual blocks and a full model forward pass are pending.
+This checks arithmetic agreement, not generation quality.
+
+The Rust schedule visits layers 0–5, three passes of 6–17 and layers
+18–23. Each visit has its own KV range and history for four convolutions.
+The residual driver retains two messages from the preceding pass and
+starts each repeat from the same prefix. Tests use synthetic layer bodies
+to check sequencing, message lifetime and the five final residual sources.
+`repeated_pass_gates` separately checks rank-64 mixing on real layer 6,
+11 and 17 weights with synthetic inputs (`ZUN_INKLING_FILE`). Running
+all 48 visits with real attention and MLP bodies is still pending.
 
 ### Engine design choices
 

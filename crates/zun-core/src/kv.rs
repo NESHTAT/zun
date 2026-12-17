@@ -40,17 +40,21 @@ impl Cursor {
     }
 
     pub fn advance(&mut self) -> Result<Slots, CacheError> {
-        if self.position == self.context {
+        let slots = Self::at(self.context, self.capacity, self.position)?;
+        self.position += 1;
+        Ok(slots)
+    }
+
+    pub(crate) fn at(context: usize, capacity: usize, position: usize) -> Result<Slots, CacheError> {
+        if position >= context {
             return Err(CacheError::ContextFull);
         }
-        let written = self.position % self.capacity;
-        self.position += 1;
-        let count = self.position.min(self.capacity);
+        let count = (position + 1).min(capacity);
         Ok(Slots {
-            written,
-            first: (self.position - count) % self.capacity,
+            written: position % capacity,
+            first: (position + 1 - count) % capacity,
             count,
-            capacity: self.capacity,
+            capacity,
         })
     }
 

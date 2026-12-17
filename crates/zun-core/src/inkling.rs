@@ -1,6 +1,49 @@
 //! Inkling Mini token transforms and attention projection views.
 
 pub mod embedding;
+pub mod schedule;
+
+/// One rank-64 gate for a Q, K, V or MLP read on a repeated pass.
+pub struct MessageGate<'a> {
+    pub query: &'a [f32; 2304],
+    pub hidden: &'a [u16],
+    pub message: &'a [u16],
+    pub forget_gain: &'a [f32],
+}
+
+impl MessageGate<'_> {
+    pub fn blend(&self, input: &[f32; 2304], previous: &[[f32; 2304]; 2]) -> Option<[f32; 2304]> {
+        if self.hidden.len() != 64 * 2304
+            || self.message.len() != 64 * 2304
+            || self.forget_gain.len() != 2 * 2304 * 64
+        {
+            return None;
+        }
+        let message = residual_read(&[&previous[0], &previous[1]], self.query)?;
+        let mut low = [0f64; 64];
+        for (src, matrix) in [(input, self.hidden), (&message, self.message)] {
+            let mut norm = [0.; 2304];
+            crate::backend::cpu::rms_norm(src, 2304, None, 1e-6, &mut norm).ok()?;
+            for (dst, row) in low.iter_mut().zip(matrix.as_chunks::<2304>().0) {
+                for (&w, &x) in row.iter().zip(&norm) {
+                    *dst += f64::from(f32::from_bits(u32::from(w) << 16)) * f64::from(x);
+                }
+            }
+        }
+        let rows = self.forget_gain.as_chunks::<64>().0;
+        let coeff = |i: usize| {
+            rows[i]
+                .iter()
+                .zip(&low)
+                .map(|(&w, &x)| f64::from(w) * x)
+                .sum::<f64>()
+                .tanh()
+        };
+        Some(std::array::from_fn(|i| {
+            ((1. - coeff(i)) * f64::from(input[i]) + coeff(2304 + i) * f64::from(message[i])) as f32
+        }))
+    }
+}
 
 /// Read a residual stream without modifying its completed or running blocks.
 /// The checkpoint query is already scaled. Both scores and values use RMS units.

@@ -7,7 +7,7 @@ use std::io::{self, ErrorKind, Read};
 use std::path::Path;
 
 pub use header::Weights;
-pub use inkling::InklingLayout;
+pub use inkling::{InklingLayout, InklingOrder};
 use serde::Serialize;
 
 fn invalid(message: &'static str) -> io::Error {
