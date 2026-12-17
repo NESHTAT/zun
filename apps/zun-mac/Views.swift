@@ -11,7 +11,7 @@ private struct Brand: View {
     }
 }
 
-struct StudioWindow: View {
+struct LibraryView: View {
     @ObservedObject var catalog: Catalog
 
     var body: some View {
@@ -165,43 +165,5 @@ private struct MemoryPlan: View {
         }
         .monospacedDigit().padding(compact ? 0 : 20)
         .background(.secondary.opacity(compact ? 0 : 0.065), in: RoundedRectangle(cornerRadius: 12))
-    }
-}
-
-struct Panel: View {
-    @ObservedObject var catalog: Catalog
-    @Environment(\.openWindow) private var openWindow
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            HStack {
-                Brand()
-                Spacer()
-                Button { catalog.refresh() } label: { Image(systemName: "arrow.clockwise") }
-                    .disabled(catalog.busy).help(text("Refresh", "Обновить"))
-            }
-            if let current = catalog.selection {
-                Menu {
-                    ForEach(catalog.models) { entry in
-                        Button { catalog.select(entry.name) } label: {
-                            if entry.name == current { Label(entry.name, systemImage: "checkmark") }
-                            else { Text(entry.name) }
-                        }
-                    }
-                } label: {
-                    Text(current).lineLimit(1).truncationMode(.middle).frame(maxWidth: .infinity)
-                }
-            }
-            Report(catalog: catalog, compact: true)
-            Divider()
-            HStack {
-                Button(text("Open Studio", "Открыть Studio")) {
-                    openWindow(id: "studio")
-                    NSApp.activate(ignoringOtherApps: true)
-                }
-                Spacer()
-                Button(text("Quit", "Выйти")) { NSApp.terminate(nil) }
-            }
-        }.padding(18).frame(width: 350).background(Color(nsColor: .windowBackgroundColor))
     }
 }

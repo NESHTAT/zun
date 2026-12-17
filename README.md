@@ -37,10 +37,17 @@ sh apps/zun-mac/build.sh
 open "target/ZUN Studio.app"
 ```
 
-The window and fox menu share the selected model and memory budget. Choose
-the parent directory of the model folders. The selection applies to this
-session. The app runs the bundled CLI on demand; the slider changes the
-budget locally. Closing the window keeps the menu available until Quit.
+The fox menu provides model selection, system graphs and server statistics.
+Use Models to select a parent directory for this session. The bundled CLI
+inspects the index; the memory slider changes only the estimate.
+
+For local chat, select a trusted, separately installed ZUN 0.1 application
+under Server. Studio runs its helpers on manual start only, with the selected
+model and profile (Eco by default). This optional runtime serves on
+`127.0.0.1:8003`. It is not part of the standalone Rust engine.
+Closing the window keeps the menu and any running server available.
+Stop or Quit ends the server launched by Studio. Chat history stays in
+memory; aggregate chat counters are saved locally and can be reset in Status.
 
 ## Check the compute kernels
 
@@ -67,7 +74,7 @@ seven shapes including 9 × 2304 and 2304 × 9. Its tolerance is
 | Package | Responsibility |
 | --- | --- |
 | `apps/zun-cli` | Command line, JSON output and integration tests |
-| `apps/zun-mac` | SwiftUI window and menu bar for local inspection |
+| `apps/zun-mac` | AppKit menu, SwiftUI settings, inspection and optional runtime client |
 | `crates/zun-model` | Model discovery, tensor headers and attention layout |
 | `crates/zun-core` | Memory estimates and reference CPU operations |
 | `crates/zun-metal` | Experimental Metal kernels and numerical checks |
