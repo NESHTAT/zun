@@ -269,6 +269,69 @@ pub(super) fn check_layer(expected: &[LayerReference], actual: &[Vec<f32>]) {
     }
 }
 
+pub(super) fn route(
+    file: &checkpoint::Checkpoint,
+    prefix: &str,
+    input: &[f32],
+) -> ([Route; 8], serde_json::Value) {
+    let router = format!("{prefix}.router.weights");
+    let spec: serde_json::Value = serde_json::from_str(
+        file.index["__metadata__"][format!("{router}.spec")]
+            .as_str()
+            .unwrap(),
+    )
+    .unwrap();
+    let plain = json!({"type":"FullPrecisionSpec","layout":"output_input"});
+    let (suffix, signs, offset) = if spec == plain {
+        ("weights", None, None)
+    } else {
+        assert_eq!(
+            spec,
+            json!({"type":"HybridSpec","quantization_spec":plain,"adapter_spec":null,
+                    "incoherence_spec":{"type":"HadamardSpec","block_size":32,"processing_mode":"input"}})
+        );
+        let (d, off) = file.read(
+            &format!("{router}.incoherence_signs.input_signs"),
+            "I32",
+            &[2304],
+            0,
+            9216,
+        );
+        let signs = d
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .map(|&v| i32::from_le_bytes(v))
+            .collect::<Vec<_>>();
+        ("quantized.weights", Some(signs), Some(off))
+    };
+    let (w, matrix) = file.read(
+        &format!("{router}.{suffix}"),
+        "BF16",
+        &[128, 2304],
+        0,
+        128 * 2304 * 2,
+    );
+    let (b, bias) = file.read(&format!("{prefix}.expert_bias"), "F32", &[128], 0, 512);
+    let weights = w
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .map(|&v| u16::from_le_bytes(v))
+        .collect::<Vec<_>>();
+    let shifts = b
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .map(|&v| f32::from_le_bytes(v))
+        .collect::<Vec<_>>();
+    let routes = route_inkling(input, &weights, &shifts, signs.as_deref()).unwrap();
+    (
+        routes,
+        json!({"file":file.identity,"matrix":matrix,"bias":bias,"signs":offset}),
+    )
+}
+
 #[test]
 #[ignore = "requires Metal; optionally set ZUN_INKLING_FILE"]
 fn top_eight() {
@@ -278,61 +341,10 @@ fn top_eight() {
     if let Some(file) = checkpoint::Checkpoint::open("ZUN_INKLING_FILE") {
         for layer in [0, 5, 20, 23] {
             let prefix = format!("decoder.transformer.layers.{layer}.mlp.body");
-            let router = format!("{prefix}.router.weights");
-            let spec: serde_json::Value = serde_json::from_str(
-                file.index["__metadata__"][format!("{router}.spec")]
-                    .as_str()
-                    .unwrap(),
-            )
-            .unwrap();
-            let plain = json!({"type":"FullPrecisionSpec","layout":"output_input"});
-            let (suffix, signs, offset) = if spec == plain {
-                ("weights", None, None)
-            } else {
-                assert_eq!(
-                    spec,
-                    json!({"type":"HybridSpec","quantization_spec":plain,"adapter_spec":null,
-                    "incoherence_spec":{"type":"HadamardSpec","block_size":32,"processing_mode":"input"}})
-                );
-                let (d, off) = file.read(
-                    &format!("{router}.incoherence_signs.input_signs"),
-                    "I32",
-                    &[2304],
-                    0,
-                    9216,
-                );
-                let signs = d
-                    .as_chunks::<4>()
-                    .0
-                    .iter()
-                    .map(|&v| i32::from_le_bytes(v))
-                    .collect::<Vec<_>>();
-                ("quantized.weights", Some(signs), Some(off))
-            };
-            let (w, matrix) = file.read(
-                &format!("{router}.{suffix}"),
-                "BF16",
-                &[128, 2304],
-                0,
-                128 * 2304 * 2,
-            );
-            let (b, bias) = file.read(&format!("{prefix}.expert_bias"), "F32", &[128], 0, 512);
-            let weights = w
-                .as_chunks::<2>()
-                .0
-                .iter()
-                .map(|&v| u16::from_le_bytes(v))
-                .collect::<Vec<_>>();
-            let shifts = b
-                .as_chunks::<4>()
-                .0
-                .iter()
-                .map(|&v| f32::from_le_bytes(v))
-                .collect::<Vec<_>>();
             let input = (0..2304)
                 .map(|i| ((i * 73 + layer) % 257) as f32 / 128. - 1.)
                 .collect::<Vec<_>>();
-            let routes = route_inkling(&input, &weights, &shifts, signs.as_deref()).unwrap();
+            let (routes, mut layout) = route(&file, &prefix, &input);
             println!("layer {layer}: {:?}", routes.each_ref().map(|r| r.expert));
             let experts = (layer == 0 || layer >= 20).then(|| {
                 let (layout, values) = mixture(&file, &prefix, &input, &routes);
@@ -342,7 +354,8 @@ fn top_eight() {
                 layout
             });
             expected.push(routes);
-            cases.push(json!({"width":2304,"vector":input,"router":{"file":file.identity,"matrix":matrix,"bias":bias,"signs":offset,"experts":experts}}));
+            layout["experts"] = json!(experts);
+            cases.push(json!({"width":2304,"vector":input,"router":layout}));
         }
     }
     let mut bias = vec![0.; 128];

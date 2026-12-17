@@ -82,6 +82,16 @@ impl Schedule {
         self.run(&self.visits[..6], embedding, bodies)
     }
 
+    /// Stop at the end of a complete pass, before restarting or entering the tail.
+    pub fn through_pass<B: Bodies>(
+        &self,
+        embedding: Row,
+        bodies: &mut B,
+        pass: LoopPass,
+    ) -> Result<Vec<Row>, B::Error> {
+        self.run(&self.visits[..6 + 12 * pass as usize], embedding, bodies)
+    }
+
     fn run<B: Bodies>(&self, visits: &[Visit], embedding: Row, bodies: &mut B) -> Result<Vec<Row>, B::Error> {
         let mut active = Vec::with_capacity(5);
         active.push(embedding);
@@ -110,6 +120,13 @@ impl Schedule {
 }
 
 pub type Row = [f32; 2304];
+
+#[derive(Clone, Copy)]
+pub enum LoopPass {
+    First = 1,
+    Second = 2,
+    Third = 3,
+}
 
 fn add(active: &mut [Row], update: Row) {
     let running = active.last_mut().expect("embedding is always present");

@@ -42,15 +42,27 @@ pub fn nvfp4_gemv(
     if !global.is_finite() || global <= 0. || scales.iter().any(|&s| s >= 127) {
         return Err(Nvfp4Error::InvalidScale);
     }
+    // Decode the small scale alphabet once per projection rather than
+    // evaluating the same exponent for every pair of packed weights.
+    let decoded = std::array::from_fn::<_, 127, _>(|i| scale(i as u8));
     for ((row, factors), y) in packed
         .chunks_exact(width / 2)
         .zip(scales.chunks_exact(width / 16))
         .zip(output)
     {
         let mut sum = 0.;
-        for (i, &byte) in row.iter().enumerate() {
-            let pair = e2m1(byte) * f64::from(vector[2 * i]) + e2m1(byte >> 4) * f64::from(vector[2 * i + 1]);
-            sum += pair * scale(factors[i / 8]);
+        for ((group, values), &factor) in row
+            .as_chunks::<8>()
+            .0
+            .iter()
+            .zip(vector.as_chunks::<16>().0)
+            .zip(factors)
+        {
+            let multiplier = decoded[usize::from(factor)];
+            for (&byte, pair) in group.iter().zip(values.as_chunks::<2>().0) {
+                let dot = e2m1(byte) * f64::from(pair[0]) + e2m1(byte >> 4) * f64::from(pair[1]);
+                sum += dot * multiplier;
+            }
         }
         *y = (sum * f64::from(global)) as f32;
     }

@@ -4,6 +4,8 @@
 mod checkpoint;
 #[path = "int8/embedding.rs"]
 mod embedding;
+#[path = "int8/gate.rs"]
+mod gate;
 #[path = "int8/prefix.rs"]
 mod prefix;
 #[path = "int8/router.rs"]

@@ -3,7 +3,7 @@ import Metal
 struct GateFixture: Decodable {
     let file: MappedWeights.Identity
     let input, left, right: [Float]
-    let query, hidden, message, coefficients: Int
+    let layout: GateLayout
 
     func encode(_ weights: MappedWeights, _ library: MTLLibrary, _ command: MTLCommandBuffer) throws -> MTLBuffer {
         let device = command.device
@@ -12,15 +12,26 @@ struct GateFixture: Decodable {
             else { throw CheckError.invalidDispatch }
             return b
         }
+        return try layout.encode(weights, library, command, input: upload(input), previous: [upload(left), upload(right)])
+    }
+}
+
+struct GateLayout: Decodable {
+    let query, hidden, message, coefficients: Int
+
+    func encode(_ weights: MappedWeights, _ library: MTLLibrary, _ command: MTLCommandBuffer,
+                input x: MTLBuffer, previous: [MTLBuffer]) throws -> MTLBuffer {
+        guard previous.count == 2, previous.allSatisfy({ $0.length == 9216 }), x.length == 9216
+        else { throw CheckError.invalidDispatch }
+        let device = command.device
         func dispatch(_ encoder: MTLComputeCommandEncoder, rows: Int) {
             encoder.dispatchThreadgroups(MTLSize(width: rows, height: 1, depth: 1),
                                          threadsPerThreadgroup: MTLSize(width: 32, height: 1, depth: 1))
             encoder.endEncoding()
         }
-        let x = try upload(input)
         let m = try layerRow(device)
         let q = try weights.cachedView(start: query, count: 9216)
-        let read = try layerPass("inkling_first_read", library, command, [upload(left), upload(right)])
+        let read = try layerPass("inkling_first_read", library, command, previous)
         read.setBuffer(q.buffer, offset: q.offset, index: 2)
         read.setBuffer(m, offset: 0, index: 3)
         dispatch(read, rows: 1)

@@ -191,8 +191,20 @@ bodies for layers 0–5. Metal starts from the same ID, retains its own
 residual buffers and switches from a shared read to separate Q/K/V reads
 at layer 5. The host reads eight router IDs per layer to bind expert
 weights. The test compares routing order, weights and 2,304 residual
-channels at each layer. It stops before the first loop visit; it does
-not predict an output token or benchmark generation speed.
+channels at each layer.
+
+`inkling_first_pass`, `inkling_repeated_passes` and `inkling_transformer`
+extend this check to 18, 42 and 48 visits respectively. On repeated
+passes the local attention gates produce three inputs. Rust computes
+three full projections and extracts the relevant rows. Metal dispatches
+only those rows (6,552 + 1,024 + 1,024), preserving the full scale stride.
+The last four layers use INT4 experts and signed router inputs. The full
+test compares the normalized 2,304-channel output from five residual
+sources. It covers one position, before vocabulary projection and sampling.
+
+```sh
+cargo test -p zun-metal --test int8 --config 'profile.test.package.zun-core.opt-level=2' -- inkling_transformer --ignored --nocapture --test-threads=1
+```
 
 ### Engine design choices
 

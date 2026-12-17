@@ -56,6 +56,47 @@ kernel void inkling_first_read(
         mixed[i] = dot(coeff, float2(original[i], running[i]));
 }
 
+// Keep completed blocks in their own buffers, including the original embedding.
+// One SIMD group handles up to five sources without copying them into a stack.
+kernel void inkling_block_read(
+    device const float *a [[buffer(0)]],
+    device const float *b [[buffer(1)]],
+    device const float *c [[buffer(2)]],
+    device const float *d [[buffer(3)]],
+    device const float *e [[buffer(4)]],
+    device const float *query [[buffer(5)]],
+    device float *out [[buffer(6)]],
+    constant uint &count [[buffer(7)]],
+    uint lane [[thread_index_in_simdgroup]])
+{
+    const device float *sources[5] = {a, b, c, d, e};
+    float inv[5], score[5];
+    float peak = -INFINITY;
+    for (uint s = 0; s < count; ++s) {
+        float2 partial = 0;
+        for (uint i = lane; i < 2304; i += 32) {
+            const float x = sources[s][i];
+            partial = fma(float2(x), float2(x, query[i]), partial);
+        }
+        const float2 pair = simd_sum(partial);
+        inv[s] = rsqrt(pair.x / 2304.0f + 1e-6f);
+        score[s] = pair.y * inv[s];
+        peak = max(peak, score[s]);
+    }
+    float total = 0;
+    for (uint s = 0; s < count; ++s) {
+        const float w = exp(score[s] - peak);
+        total += w;
+        score[s] = w * inv[s];
+    }
+    for (uint i = lane; i < 2304; i += 32) {
+        float sum = 0;
+        for (uint s = 0; s < count; ++s)
+            sum = fma(score[s], sources[s][i], sum);
+        out[i] = sum / total;
+    }
+}
+
 kernel void inkling_first_write(
     device const float *running [[buffer(0)]],
     device const float *update [[buffer(1)]],

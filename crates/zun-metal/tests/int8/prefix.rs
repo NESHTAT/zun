@@ -2,7 +2,7 @@ use super::{checkpoint::Checkpoint, cpu, embedding, load_projection, router, seq
 use serde_json::{Value, json};
 use zun_core::inkling::{
     residual_read,
-    schedule::{Bodies, Row, Schedule, Visit},
+    schedule::{Bodies, LoopPass, Row, Schedule, Visit},
 };
 
 struct Prefix<'a> {
@@ -35,10 +35,11 @@ impl Prefix<'_> {
 impl Bodies for Prefix<'_> {
     type Error = ();
     fn attention(&mut self, v: &Visit, x: &[Row], messages: &[Row]) -> Result<Row, ()> {
-        assert!(messages.is_empty());
+        assert_eq!(messages.len(), if v.uses_messages { 2 } else { 0 });
         let layer = v.layer;
         let base = format!("decoder.transformer.layers.{layer}.mixer");
-        let full = layer == 5;
+        let full = layer % 6 == 5;
+        let sources = x.iter().collect::<Vec<_>>();
         let count = if full { 3 } else { 1 };
         let queries = if layer == 0 {
             vec![]
@@ -47,21 +48,45 @@ impl Bodies for Prefix<'_> {
         };
         let mut maps = Vec::new();
         let mut raw = Vec::new();
+        let mut gates = Vec::new();
         for i in 0..count {
             let input = if layer == 0 {
                 x[0]
             } else {
-                residual_read(&[&x[0], &x[1]], &queries.as_chunks::<2304>().0[i]).unwrap()
+                residual_read(&sources, &queries.as_chunks::<2304>().0[i]).unwrap()
             };
-            let mut norm = [0.; 2304];
-            cpu::rms_norm(&input, 2304, None, 1e-6, &mut norm).unwrap();
             let (projection, rows) = [
                 ("qkvg_projection", if full { 6552 } else { 8600 }),
                 ("key_value_projections.0", 1056),
                 ("key_value_projections.1", 1056),
             ][i];
             let matrix = load_projection(self.file, layer, projection, rows);
-            raw.push(matrix.apply(&norm));
+            let mut project = |slot| {
+                let mut norm = [0.; 2304];
+                let row = if v.uses_messages {
+                    let (row, layout) = super::gate::blend(
+                        self.file,
+                        layer,
+                        "mixer",
+                        slot,
+                        &input,
+                        messages.try_into().unwrap(),
+                    );
+                    gates.push(layout);
+                    row
+                } else {
+                    input
+                };
+                cpu::rms_norm(&row, 2304, None, 1e-6, &mut norm).unwrap();
+                matrix.apply(&norm)
+            };
+            let mut output = project(i);
+            if !full && v.uses_messages {
+                // Independent baseline: select K and V from complete projections.
+                output[6552..7576].copy_from_slice(&project(1)[6552..7576]);
+                output[7576..].copy_from_slice(&project(2)[7576..]);
+            }
+            raw.push(output);
             maps.push(matrix.layout);
         }
         let (block, _, gated) = sequence(self.file, layer, &raw, 0, 1).pop().unwrap();
@@ -69,50 +94,38 @@ impl Bodies for Prefix<'_> {
         let (filter, update) = self.filter(&base, &output.apply(&gated));
         self.cases
             .push(json!({"width":2304,"block":block,"mapped":output.layout,
-            "prefix":{"layer":layer,"queries":queries,"inputs":maps,"filter":filter}}));
+            "prefix":{"layer":layer,"queries":queries,"inputs":maps,"filter":filter,"gates":gates}}));
         Ok(update)
     }
 
     fn mlp(&mut self, v: &Visit, x: &[Row], messages: &[Row]) -> Result<Row, ()> {
-        assert!(messages.is_empty());
         let base = format!("decoder.transformer.layers.{}.mlp", v.layer);
         let query = self.floats(&format!("{base}.connection.scaled_query"), &[2304]);
-        let scale = self.floats(&format!("{base}.pre_norm.scales"), &[2304]);
-        let read = residual_read(&[&x[0], &x[1]], query.as_slice().try_into().unwrap()).unwrap();
+        let scale = (v.layer < 20).then(|| self.floats(&format!("{base}.pre_norm.scales"), &[2304]));
+        let sources = x.iter().collect::<Vec<_>>();
+        let read = residual_read(&sources, query.as_slice().try_into().unwrap()).unwrap();
+        let read = if v.uses_messages {
+            let (row, layout) =
+                super::gate::blend(self.file, v.layer, "mlp", 0, &read, messages.try_into().unwrap());
+            self.cases[v.index]["prefix"]["mlpGate"] = layout;
+            row
+        } else {
+            read
+        };
         let mut norm = [0.; 2304];
-        cpu::rms_norm(&read, 2304, Some(&scale), 1e-6, &mut norm).unwrap();
-        let (bytes, matrix) = self.file.read(
-            &format!("{base}.body.router.weights.weights"),
-            "BF16",
-            &[128, 2304],
-            0,
-            128 * 2304 * 2,
-        );
-        let weights = bytes
-            .as_chunks::<2>()
-            .0
-            .iter()
-            .map(|&b| u16::from_le_bytes(b))
-            .collect::<Vec<_>>();
-        let (bytes, bias) = self
-            .file
-            .read(&format!("{base}.body.expert_bias"), "F32", &[128], 0, 512);
-        let shifts = bytes
-            .as_chunks::<4>()
-            .0
-            .iter()
-            .map(|&b| f32::from_le_bytes(b))
-            .collect::<Vec<_>>();
-        let routes = cpu::route_inkling(&norm, &weights, &shifts, None).unwrap();
+        cpu::rms_norm(&read, 2304, scale.as_deref(), 1e-6, &mut norm).unwrap();
+        let (routes, layout) = router::route(self.file, &format!("{base}.body"), &norm);
         let (experts, values) = router::mixture(self.file, &format!("{base}.body"), &norm, &routes);
         let (filter, update) = self.filter(&base, &values[8 * 2304..]);
         let case = &mut self.cases[v.index];
-        case["router"] = json!({"file":self.file.identity,"matrix":matrix,"bias":bias,"experts":experts});
+        case["router"] = layout;
+        case["router"]["experts"] = experts;
         case["prefix"]["mlpFilter"] = json!(filter);
         case["prefix"]["query"] = json!(query);
         case["prefix"]["scale"] = json!(scale);
+        let running = x.last().unwrap();
         self.expected
-            .push((routes, std::array::from_fn(|i| x[1][i] + update[i])));
+            .push((routes, std::array::from_fn(|i| running[i] + update[i])));
         Ok(update)
     }
 }
@@ -120,6 +133,34 @@ impl Bodies for Prefix<'_> {
 #[test]
 #[ignore = "set ZUN_INKLING_FILE to a trusted Inkling Mini model.safetensors"]
 fn inkling_prefix() {
+    check_visits(Stop::Prefix);
+}
+
+#[test]
+#[ignore = "set ZUN_INKLING_FILE to a trusted Inkling Mini model.safetensors"]
+fn inkling_first_pass() {
+    check_visits(Stop::Pass(LoopPass::First));
+}
+
+#[test]
+#[ignore = "requires Metal and ZUN_INKLING_FILE"]
+fn inkling_repeated_passes() {
+    check_visits(Stop::Pass(LoopPass::Third));
+}
+
+#[test]
+#[ignore = "requires Metal and ZUN_INKLING_FILE"]
+fn inkling_transformer() {
+    check_visits(Stop::Output);
+}
+
+enum Stop {
+    Prefix,
+    Pass(LoopPass),
+    Output,
+}
+
+fn check_visits(stop: Stop) {
     let Some(file) = Checkpoint::open("ZUN_INKLING_FILE") else {
         return;
     };
@@ -128,23 +169,60 @@ fn inkling_prefix() {
     let dir = path.parent().unwrap();
     let model =
         zun_model::Model::inspect(dir.parent().unwrap(), dir.file_name().unwrap().to_str().unwrap()).unwrap();
-    let schedule = Schedule::new(&model.inkling_order().unwrap(), 1).unwrap();
+    let order = model.inkling_order().unwrap();
+    let schedule = Schedule::new(&order, 1).unwrap();
     let (layout, embedding) = embedding::rows(&file, &[32269]).remove(0);
     let mut prefix = Prefix {
         file: &file,
         cases: Vec::new(),
         expected: Vec::new(),
     };
-    let result = schedule
-        .prefix(embedding.as_slice().try_into().unwrap(), &mut prefix)
-        .unwrap();
-    assert_eq!(result.len(), 2);
+    let input = embedding.as_slice().try_into().unwrap();
+    let (result, count, ends) = match stop {
+        Stop::Prefix => (schedule.prefix(input, &mut prefix), 6, vec![5]),
+        Stop::Pass(pass) => {
+            let n = 6 + 12 * pass as usize;
+            (
+                schedule.through_pass(input, &mut prefix, pass),
+                n,
+                vec![5, n - 7, n - 1],
+            )
+        }
+        Stop::Output => (schedule.forward(input, &mut prefix), 48, vec![5, 35, 41, 47]),
+    };
+    let result = result.unwrap();
+    assert_eq!(result.len(), ends.len() + 1);
     assert_eq!(result[0].as_slice(), embedding);
-    assert_eq!(result[1], prefix.expected[5].1);
+    for (block, visit) in result[1..].iter().zip(ends) {
+        assert_eq!(*block, prefix.expected[visit].1);
+    }
     prefix.cases[0]["embedding"] = layout;
-    let actual = support::run("inkling_prefix", &sources(), prefix.cases);
-    assert_eq!(actual.len(), 6);
-    for (layer, (row, (routes, reference))) in actual.iter().zip(prefix.expected).enumerate() {
+    let mut output = [0.; 2304];
+    if count == 48 {
+        let query = prefix.floats("decoder.transformer.residual_head.scaled_output_query", &[2304]);
+        let read = residual_read(
+            &result.iter().collect::<Vec<_>>(),
+            query.as_slice().try_into().unwrap(),
+        )
+        .unwrap();
+        cpu::rms_norm(&read, 2304, None, 1e-6, &mut output).unwrap();
+        prefix.cases[47]["prefix"]["head"] = json!(query);
+    }
+    let mut actual = support::run("inkling_prefix", &sources(), prefix.cases);
+    if count == 48 {
+        let gpu = actual.pop().unwrap();
+        assert_eq!(gpu.len(), 2304);
+        let mut peak = 0f32;
+        for (a, b) in gpu.into_iter().zip(output) {
+            let err = (a - b).abs();
+            assert!(err <= 5e-5 + 1e-5 * b.abs(), "output: CPU {b} Metal {a}");
+            peak = peak.max(err);
+        }
+        println!("normalized transformer output: 2304 values, maximum error {peak:e}");
+    }
+    assert_eq!(actual.len(), count);
+    for (visit, (row, (routes, reference))) in actual.iter().zip(prefix.expected).enumerate() {
+        let layer = order.layers()[visit];
         assert_eq!(row.len(), 2320);
         let mut peak = 0f32;
         for (i, r) in routes.iter().enumerate() {
@@ -159,6 +237,8 @@ fn inkling_prefix() {
             );
             peak = peak.max(err);
         }
-        println!("layer {layer}: 8 matching experts, 2304 residual values, maximum error {peak:e}");
+        println!(
+            "visit {visit}, layer {layer}: 8 matching experts, 2304 residual values, maximum error {peak:e}"
+        );
     }
 }
