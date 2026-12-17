@@ -25,13 +25,31 @@ to an absolute path to use a different model root. Tests use synthetic data.
 - `plan` currently estimates the Inkling 4K layout only. Available bytes are
   optional and supplied by the caller, not measured by the tool.
 
+## Check the first compute kernel
+
+`zun-core` implements row-wise RMSNorm with optional per-channel scale and
+an f64 accumulator. The experimental FP32 Metal kernel runs only in an
+opt-in test, not in CLI commands. On a Mac with Metal and Swift command
+line tools, use:
+
+```sh
+cargo test --locked -p zun-metal --test rms_norm -- --ignored --nocapture
+```
+
+The Swift test adapter compiles the embedded shader at runtime. It submits
+one command buffer for widths 1, 31, 32, 129 and 2304, with and without
+scale. The test compares four synthetic rows per case (zero, near zero,
+unit and large magnitudes) against Rust with epsilon `1e-6` and tolerance
+`2e-6 + 2e-6 * abs(reference)`. No model weights are required.
+
 ## Layout
 
 | Package | Responsibility |
 | --- | --- |
 | `apps/zun-cli` | Command line, JSON output and integration tests |
 | `crates/zun-model` | Model discovery, tensor headers and attention layout |
-| `crates/zun-core` | Memory estimates |
+| `crates/zun-core` | Memory estimates and reference CPU operations |
+| `crates/zun-metal` | Experimental Metal kernels and numerical checks |
 | `crates/zun-system` | Settings and local paths |
 
 Issues and pull requests are welcome. Use small synthetic examples and remove

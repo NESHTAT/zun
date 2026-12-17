@@ -1,0 +1,67 @@
+use super::NormError;
+
+/// Normalize each row independently, optionally multiplying by a shared vector.
+/// Accumulate in f64 so that this can serve as an oracle for lower-precision kernels.
+pub fn rms_norm(
+    input: &[f32],
+    width: usize,
+    scale: Option<&[f32]>,
+    epsilon: f32,
+    output: &mut [f32],
+) -> Result<(), NormError> {
+    if width == 0 {
+        return Err(NormError::InvalidWidth);
+    }
+    if !epsilon.is_finite() || epsilon <= 0.0 {
+        return Err(NormError::InvalidEpsilon);
+    }
+    if !input.len().is_multiple_of(width)
+        || input.len() != output.len()
+        || scale.is_some_and(|s| s.len() != width)
+    {
+        return Err(NormError::ShapeMismatch);
+    }
+    for (row, dst) in input.chunks_exact(width).zip(output.chunks_exact_mut(width)) {
+        let sum: f64 = row.iter().map(|&x| f64::from(x).powi(2)).sum();
+        let inv = (sum / width as f64 + f64::from(epsilon)).sqrt().recip();
+        for (i, (&x, y)) in row.iter().zip(dst).enumerate() {
+            *y = (f64::from(x) * inv * scale.map_or(1.0, |s| f64::from(s[i]))) as f32;
+        }
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn independent_rows_with_and_without_scale() {
+        // Row denominators with epsilon=1: 1, 3, 3.
+        let x = [0., 0., 4., 0., -4., 0.];
+        let mut y = [f32::NAN; 6];
+        rms_norm(&x, 2, None, 1., &mut y).unwrap();
+        assert_eq!(y, [0., 0., 4. / 3., 0., -4. / 3., 0.]);
+        rms_norm(&[0., 0., 4., 0., 0., -4.], 2, Some(&[3., -1.5]), 1., &mut y).unwrap();
+        assert_eq!(y, [0., 0., 4., 0., 0., 2.]);
+    }
+
+    #[test]
+    fn invalid_arguments_leave_output_untouched() {
+        let mut y = [42.; 3];
+        for eps in [0., -1., f32::INFINITY, f32::NAN] {
+            assert_eq!(
+                rms_norm(&[1.; 3], 3, None, eps, &mut y),
+                Err(NormError::InvalidEpsilon)
+            );
+        }
+        assert_eq!(rms_norm(&[], 0, None, 1., &mut y), Err(NormError::InvalidWidth));
+        for (len, width, scale) in [(3, 2, None), (2, 2, None), (3, 3, Some(&[1.][..]))] {
+            assert_eq!(
+                rms_norm(&[0.; 3][..len], width, scale, 1., &mut y),
+                Err(NormError::ShapeMismatch)
+            );
+        }
+        assert_eq!(y, [42.; 3]);
+    }
+}

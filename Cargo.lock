@@ -222,6 +222,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "zun-metal"
+version = "0.1.0-dev"
+dependencies = [
+ "serde_json",
+ "zun-core",
+]
+
+[[package]]
 name = "zun-model"
 version = "0.1.0-dev"
 dependencies = [

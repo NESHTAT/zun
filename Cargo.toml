@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["apps/zun-cli", "crates/zun-core", "crates/zun-model", "crates/zun-system"]
+members = ["apps/zun-cli", "crates/zun-core", "crates/zun-metal", "crates/zun-model", "crates/zun-system"]
 
 [workspace.package]
 version = "0.1.0-dev"
