@@ -3,22 +3,9 @@ using namespace metal;
 
 constant float fp4[16] = {0, 0.5, 1, 1.5, 2, 3, 4, 6, -0.0, -0.5, -1, -1.5, -2, -3, -4, -6};
 
-kernel void nvfp4_gemv(
-    device const uchar *packed [[buffer(0)]],
-    device const float *vector [[buffer(1)]],
-    device float *output [[buffer(2)]],
-    constant uint &width [[buffer(3)]],
-    constant uint &rows [[buffer(4)]],
-    device const uchar *scales [[buffer(5)]],
-    constant float &global_scale [[buffer(6)]],
-    uint block [[threadgroup_position_in_grid]],
-    uint group [[simdgroup_index_in_threadgroup]],
-    uint groups [[simdgroups_per_threadgroup]],
-    uint lane [[thread_index_in_simdgroup]],
-    uint lanes [[threads_per_simdgroup]])
+inline float nvfp4_row(device const uchar *packed, device const float *vector,
+                       device const uchar *scales, size_t row, uint width, uint lane, uint lanes)
 {
-    const size_t row = size_t(block) * groups + group;
-    if (row >= rows) return;
     const size_t stride = width / 16;
     float sum = 0;
     for (size_t g = lane; g < stride; g += lanes) {
@@ -35,6 +22,25 @@ kernel void nvfp4_gemv(
         }
         sum = fma(dot, scale, sum);
     }
-    const float result = simd_sum(sum);
+    return simd_sum(sum);
+}
+
+kernel void nvfp4_gemv(
+    device const uchar *packed [[buffer(0)]],
+    device const float *vector [[buffer(1)]],
+    device float *output [[buffer(2)]],
+    constant uint &width [[buffer(3)]],
+    constant uint &rows [[buffer(4)]],
+    device const uchar *scales [[buffer(5)]],
+    constant float &global_scale [[buffer(6)]],
+    uint block [[threadgroup_position_in_grid]],
+    uint group [[simdgroup_index_in_threadgroup]],
+    uint groups [[simdgroups_per_threadgroup]],
+    uint lane [[thread_index_in_simdgroup]],
+    uint lanes [[threads_per_simdgroup]])
+{
+    const size_t row = size_t(block) * groups + group;
+    if (row >= rows) return;
+    const float result = nvfp4_row(packed, vector, scales, row, width, lane, lanes);
     if (lane == 0) output[row] = result * global_scale;
 }

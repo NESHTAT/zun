@@ -195,8 +195,8 @@ to check sequencing, message lifetime and the five final residual sources.
 the complete local bundle. The Rust schedule runs real attention and MLP
 bodies for layers 0–5. Metal starts from the same ID, retains its own
 residual buffers and switches from a shared read to separate Q/K/V reads
-at layer 5. The host reads eight router IDs per layer to bind expert
-weights. The test compares routing order, weights and 2,304 residual
+at layer 5. By default the host reads eight IDs per layer to bind expert
+slices. The test compares routing order, weights and 2,304 residual
 channels at each layer.
 
 `inkling_first_pass`, `inkling_repeated_passes` and `inkling_transformer`
@@ -275,12 +275,35 @@ priority to projections shared across visits. A separate cache reuses
 compute pipelines by kernel name within one Metal library and serial
 session. KV and convolution histories remain private to each visit.
 
-On M5 Max, `inkling_cached_pair` with Inkling Mini ZUN Q4 used one mapping
+Before GPU indexing, `inkling_cached_pair` on M5 Max with Inkling Mini ZUN Q4 used one mapping
 (14,966,226,944 virtual bytes). The sum of new Metal weight buffer lengths
 fell from 6,932,152,320 to 5,764,399,104 bytes (−16.85%). The cache retained
 268,140,544 bytes. The first position created 20 compute pipelines; all
 1,171 lookups on the second were hits. These counters do not measure
 physical memory, throughput or energy.
+
+### GPU-indexed experts
+
+Set `ZUN_INDEXED_EXPERTS=1` for the opt-in `inkling_cached_pair` test.
+In this mode the prefix adapter encodes the router, expert projections and weighted
+reduction in the same command buffer as attention. One grid dimension
+selects the rank, the other selects a row. Up projections share the same
+input, while down projections use rank-local activations. INT4 input
+signs are shared; output signs and quantization parameters use the
+physical expert ID. The separate sliced tests still exercise host binding.
+
+The indexed path binds all 128 experts of a projection but dispatches only
+eight. Repeated visits share these views within one position. They are
+transient and separate from the 256 MiB retained cache. The test requires
+the checkpoint to fit Metal's recommended working set. Larger binding
+ranges can increase residency costs; buffer lengths do not measure bytes
+read by GPU kernels. Diagnostic ID reads occur after command completion.
+
+On M5 Max the indexed pair matched all 768 CPU expert choices and both
+greedy IDs. Host waits fell from 49 to 1 per position. Weight buffer
+creations fell from 4,733 to 1,533, but cumulative bound lengths rose
+from 5.37 to 27.59 GiB for two positions. Keep sliced binding as the
+default pending matched throughput, residency and energy measurements.
 
 ### Direct chat
 

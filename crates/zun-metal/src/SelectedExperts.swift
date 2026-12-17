@@ -1,6 +1,6 @@
 import Metal
 
-/// Bind only the eight experts selected by a completed router dispatch.
+/// The sliced reference path and GPU-indexed path share activation and mixing.
 struct SelectedExperts {
     enum Failure: Error { case invalidLayout, allocation, unsupported }
     struct Projection: Decodable {
@@ -35,12 +35,6 @@ struct SelectedExperts {
                 weights: MTLBuffer, command: MTLCommandBuffer) throws -> (MTLBuffer, MTLBuffer) {
         guard ids.count == 8, Set(ids).count == 8, ids.allSatisfy({ $0 < 128 }),
               input.length == 2304 * 4, weights.length == 8 * 4 else { throw Failure.invalidLayout }
-        let device = command.device
-        guard let projected = device.makeBuffer(length: 8 * 2304 * 4, options: .storageModePrivate),
-              let hidden = device.makeBuffer(length: 8 * 1152 * 4, options: .storageModePrivate),
-              let rows = device.makeBuffer(length: 8 * 2304 * 4, options: .storageModeShared),
-              let output = device.makeBuffer(length: 2304 * 4, options: .storageModeShared)
-        else { throw Failure.allocation }
         let threads = MTLSize(width: 128, height: 1, depth: 1)
         func project(_ projection: Projection, _ src: MTLBuffer, _ dst: MTLBuffer, width: Int) throws {
             var columns = UInt32(width)
@@ -83,14 +77,26 @@ struct SelectedExperts {
                 e.dispatchThreadgroups(MTLSize(width: 576, height: 1, depth: 1), threadsPerThreadgroup: threads)
             }
         }
-        try project(layer.up, input, projected, width: 2304)
+        return try evaluate(layer, input, weights, command, project)
+    }
+
+    func evaluate(_ layer: Layer, _ input: MTLBuffer, _ weights: MTLBuffer, _ command: MTLCommandBuffer,
+                  _ project: (Projection, MTLBuffer, MTLBuffer, Int) throws -> Void) throws -> (MTLBuffer, MTLBuffer) {
+        let device = command.device
+        guard let projected = device.makeBuffer(length: 8 * 2304 * 4, options: .storageModePrivate),
+              let hidden = device.makeBuffer(length: 8 * 1152 * 4, options: .storageModePrivate),
+              let rows = device.makeBuffer(length: 8 * 2304 * 4, options: .storageModeShared),
+              let output = device.makeBuffer(length: 2304 * 4, options: .storageModeShared)
+        else { throw Failure.allocation }
+        let threads = MTLSize(width: 128, height: 1, depth: 1)
+        try project(layer.up, input, projected, 2304)
         guard let a = command.makeComputeCommandEncoder() else { throw Failure.allocation }
         a.setComputePipelineState(activate)
         a.setBuffer(projected, offset: 0, index: 0)
         a.setBuffer(hidden, offset: 0, index: 1)
         a.dispatchThreadgroups(MTLSize(width: 72, height: 1, depth: 1), threadsPerThreadgroup: threads)
         a.endEncoding()
-        try project(layer.down, hidden, rows, width: 1152)
+        try project(layer.down, hidden, rows, 1152)
         guard let m = command.makeComputeCommandEncoder() else { throw Failure.allocation }
         m.setComputePipelineState(mix)
         m.setBuffer(rows, offset: 0, index: 0)

@@ -1,6 +1,22 @@
 #include <metal_stdlib>
 using namespace metal;
 
+inline float int4_row(device const uchar *codes, device const float *input,
+                      device const ushort *scales, device const uchar *zeros,
+                      uint row, uint width, uint stride, uint lane)
+{
+    float sum = 0;
+    for (uint g = 0; g < width / 64; ++g) {
+        const uint k = g * stride + row;
+        const uint col = 64 * g + 2 * lane;
+        const uint b = codes[(size_t(row) * width + col) / 2];
+        const float z = float((zeros[k / 2] >> (4 * (row & 1))) & 15);
+        const float2 w = float2(b & 15, b >> 4) - z;
+        sum = fma(as_type<float>(uint(scales[k]) << 16), dot(w, float2(input[col], input[col+1])), sum);
+    }
+    return simd_sum(sum);
+}
+
 // Same dispatch as int8_gemv, one packed column pair per lane per group.
 kernel void int4_gemv(
     device const uchar *codes [[buffer(0)]],
@@ -16,16 +32,7 @@ kernel void int4_gemv(
 {
     const uint row = tid / 32;
     if (row >= rows) return;
-    float sum = 0;
-    for (uint g = 0; g < width / 64; ++g) {
-        const uint k = g * stride + row;
-        const uint col = 64 * g + 2 * lane;
-        const uint b = codes[(size_t(row) * width + col) / 2];
-        const float z = float((zeros[k / 2] >> (4 * (row & 1))) & 15);
-        const float2 w = float2(b & 15, b >> 4) - z;
-        sum = fma(as_type<float>(uint(scales[k]) << 16), dot(w, float2(input[col], input[col+1])), sum);
-    }
-    const float value = simd_sum(sum);
+    const float value = int4_row(codes, input, scales, zeros, row, width, stride, lane);
     if (!lane) output[row] = value;
 }
 

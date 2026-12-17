@@ -128,6 +128,11 @@ private func runPosition(_ cases: [Request.Sample], library: PipelineCache, queu
     guard let identity = cases.first?.mapped?.file else { throw CheckError.invalidDispatch }
     let device = queue.device
     let int8 = experts.integer
+    let useBanks = ProcessInfo.processInfo.environment["ZUN_INDEXED_EXPERTS"] == "1"
+    guard !useBanks || UInt64(identity.length) <= device.recommendedMaxWorkingSetSize
+    else { throw CheckError.allocation }
+    let indexed = useBanks ? IndexedExperts(file: file, library: library) : nil
+    var waits = 0
     func begin() throws -> MTLCommandBuffer {
         guard let c = queue.makeCommandBuffer() else { throw CheckError.allocation }
         return c
@@ -135,8 +140,18 @@ private func runPosition(_ cases: [Request.Sample], library: PipelineCache, queu
     func finish(_ c: MTLCommandBuffer) throws {
         c.commit()
         c.waitUntilCompleted()
+        waits += 1
         if let error = c.error { throw error }
         guard c.status == .completed else { throw CheckError.execution }
+    }
+    func complete(_ c: MTLCommandBuffer) throws {
+        try finish(c)
+        guard waits == (useBanks ? 1 : cases.count + 1),
+              !useBanks || indexed?.routes == cases.count else { throw CheckError.execution }
+        if check {
+            let stats = "position=\(position) GPU routes=\(indexed?.routes ?? 0) transient bank bytes=\(indexed?.bytes ?? 0) host waits=\(waits)\n"
+            FileHandle.standardError.write(Data(stats.utf8))
+        }
     }
     func upload(_ data: [Float], count: Int = 2304) throws -> MTLBuffer {
         guard data.count == count, let b = device.makeBuffer(bytes: data, length: count * 4, options: .storageModeShared)
@@ -184,7 +199,7 @@ private func runPosition(_ cases: [Request.Sample], library: PipelineCache, queu
         pass.endEncoding()
         return dst
     }
-    var checks: [([UInt32], MTLBuffer, MTLBuffer)] = []
+    var checks: [(MTLBuffer, MTLBuffer, MTLBuffer)] = []
     var previous: [MTLBuffer] = []
     for (i, sample) in cases.enumerated() {
         let id = i >= 42 ? i - 24 : (i < 18 ? i : 6 + (i - 6) % 12)
@@ -262,18 +277,24 @@ private func runPosition(_ cases: [Request.Sample], library: PipelineCache, queu
         pass.dispatchThreadgroups(MTLSize(width: 1, height: 1, depth: 1),
                                   threadsPerThreadgroup: MTLSize(width: 128, height: 1, depth: 1))
         pass.endEncoding()
-        try finish(command)
-        let selected = Array(UnsafeBufferPointer(start: ids.contents().assumingMemoryBound(to: UInt32.self), count: 8))
-        command = try begin()
-        let (_, mixture) = try experts.encode(layout, file: file, ids: selected, input: normalized,
-                                              weights: weights, command: command)
+        let mixture: MTLBuffer
+        if let indexed {
+            mixture = try indexed.encode(layout, experts: experts, ids: ids, input: normalized,
+                                         weights: weights, command: command)
+        } else {
+            try finish(command)
+            let selected = Array(UnsafeBufferPointer(start: ids.contents().assumingMemoryBound(to: UInt32.self), count: 8))
+            command = try begin()
+            mixture = try experts.encode(layout, file: file, ids: selected, input: normalized,
+                                         weights: weights, command: command).1
+        }
         let next = try update(mid, mixture, state.mlp)
-        if check { checks.append((selected, weights, next)) }
+        if check { checks.append((ids, weights, next)) }
         blocks[blocks.count - 1] = next
     }
     // Intermediate prompt positions need only the persistent histories.
     if prefill && !check {
-        try finish(command)
+        try complete(command)
         return ([], nil)
     }
     let output = try cases.last?.prefix?.head.map { query in
@@ -283,11 +304,12 @@ private func runPosition(_ cases: [Request.Sample], library: PipelineCache, queu
         guard let output else { throw CheckError.invalidDispatch }
         return try layout.encode(input: output, file: file, projection: int8, library: library, command: command)
     }
-    try finish(command)
+    try complete(command)
     let next = prediction?.1.contents().load(as: UInt32.self)
     if !check { return ([], next) }
     var results = checks.map { ids, weights, row in
-        var values = ids.map { Float($0) }
+        let selected = UnsafeBufferPointer(start: ids.contents().assumingMemoryBound(to: UInt32.self), count: 8)
+        var values = selected.map { Float($0) }
         for b in [weights, row] {
             values.append(contentsOf: UnsafeBufferPointer(start: b.contents().assumingMemoryBound(to: Float.self), count: b.length / 4))
         }
