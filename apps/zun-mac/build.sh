@@ -8,6 +8,7 @@ app="$stage/ZUN Studio.app"
 contents="$app/Contents"
 mkdir -p "$contents/MacOS" "$contents/Helpers" "$contents/Resources"
 cp apps/zun-mac/Info.plist "$contents/Info.plist"
+cp LICENSE "$contents/Resources/LICENSE"
 plutil -lint "$contents/Info.plist"
 
 build() {

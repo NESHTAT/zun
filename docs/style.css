@@ -316,7 +316,7 @@ footer .wordmark { margin-right: auto }
   .commands { flex-direction: column; padding: 1rem; font-size: .92rem }
   .commands pre { width: 100% }
   .commands button { order: 0 }
-  footer { gap: .85rem; font-size: .8rem }
+  footer { flex-wrap: wrap; gap: .85rem; font-size: .8rem }
 }
 @media (max-width: 960px) {
   figcaption { font-size: 11px; padding: .7rem; gap: .5rem }

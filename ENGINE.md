@@ -1,0 +1,244 @@
+# ZUN · Engine notes
+
+[Overview](README.md) · [Contributing](CONTRIBUTING.md) · [License](LICENSE)
+
+The CLI inspects local files and estimates memory. The transformer and
+its reference computations are available through opt-in tests.
+
+## Try it
+
+With stable Rust installed, run from the repository root:
+
+```sh
+cargo test --workspace --locked
+cargo run --locked -- paths
+cargo run --locked -- ls
+cargo run --locked -- inspect "Model Folder"
+cargo run --locked -- plan "Model Folder" --available-bytes 21474836480
+cargo run --locked -- schedule "Model Folder"
+```
+
+Replace `Model Folder` with a directory name under `~/Models`. Set `ZUN_MODELS`
+to an absolute path to use a different model root. Tests use synthetic data.
+
+- `ls` checks for `config.json`, `encoding.json`, `tokenizer.json` and a single
+  `model.safetensors` file.
+- `inspect` checks the tensor index and byte ranges, not the weight contents.
+  Add `--with-plan` for a single-pass check with an optional memory estimate
+  (`null` for layouts without a planner).
+- `plan` currently estimates the Inkling 4K layout only. Available bytes are
+  optional and supplied by the caller, not measured by the tool.
+- `schedule` validates the fixed Inkling Mini loop configuration and prints
+  48 visits for a 4K context without executing the model. `kv_start` is in
+  rows per K or V arena; `history_start` is in FP32 elements. These live
+  ranges exclude the extra uncommitted block budgeted by `plan`.
+
+## ZUN Studio for macOS
+
+[ZUN Studio 0.1.0-alpha.1](https://github.com/NESHTAT/zun/releases/tag/v0.1.0-alpha.1)
+includes the catalog and memory planner. The ZIP is ad-hoc signed, not
+notarized by Apple. Verify it with `shasum -a 256 -c SHA256SUMS.txt` in
+the download directory. The CLI is inside `ZUN Studio.app/Contents/Helpers/zun`.
+No model weights or inference runtime are included.
+
+On Apple Silicon with macOS 14 or newer, stable Rust and Xcode Command Line
+Tools, build and open the locally signed app:
+
+```sh
+sh apps/zun-mac/build.sh
+open "target/ZUN Studio.app"
+```
+
+Use `ZUN_PACKAGE=1 sh apps/zun-mac/build.sh` for distribution builds
+with remapped Rust paths and bundled dependency notices (requires Python 3
+and the stable Rust documentation component).
+
+The fox menu provides model selection, system graphs and server statistics.
+Use Models to select a parent directory for this session. The bundled CLI
+inspects the index; the memory slider changes only the estimate.
+
+For local chat, select a trusted, separately installed ZUN 0.1 application
+under Server. Studio runs its helpers on manual start only, with the selected
+model and profile (Eco by default). This optional runtime serves on
+`127.0.0.1:8003`. It is not part of the standalone Rust engine.
+Closing the window keeps the menu and any running server available.
+Stop or Quit ends the server launched by Studio. Chat history stays in
+memory; aggregate chat counters are saved locally and can be reset in Status.
+
+## Check the compute kernels
+
+`zun-core` implements row-wise RMSNorm with optional per-channel scale and
+matrix-vector multiplication (GEMV), both with f64 accumulators. The
+experimental FP32 Metal kernels run only in opt-in tests, not in CLI
+commands or Studio. On a Mac with Metal and Swift command
+line tools, use:
+
+```sh
+cargo test --locked -p zun-metal --tests -- --ignored --nocapture --test-threads=1
+```
+
+The Swift test adapter compiles the embedded shader at runtime. It submits
+one command buffer for widths 1, 31, 32, 129 and 2304, with and without
+scale. The test compares four synthetic rows per case (zero, near zero,
+unit and large magnitudes) against Rust with epsilon `1e-6` and tolerance
+`2e-6 + 2e-6 * abs(reference)`. GEMV uses one SIMD group per row and tests
+seven shapes including 9 × 2304 and 2304 × 9. Its tolerance is
+`1e-5 + 2e-6 * abs(reference)`. No model weights are required.
+
+NVFP4 GEMV reads packed E2M1 pairs (low nibble first), a nonnegative
+E4M3FN scale per 16 weights and one FP32 multiplier per expert. The kernel
+does not materialize a dense weight matrix. Six synthetic shapes exercise
+all 127 supported scale codes and both Inkling expert widths.
+
+Optionally set `ZUN_NVFP4_FILE` to a trusted local Inkling Mini
+`model.safetensors` when running the tests above. This reads three rows
+from one expert per projection, comparing the Rust and Metal results on
+synthetic inputs. Keep the file unchanged for the duration of the test.
+The CPU reference reads the samples independently. On Apple Silicon the
+Metal adapter maps page-aligned regions of the same file read-only, checks
+file identity and buffer addresses, and binds packed weights, group scales
+and expert multipliers with `bytesNoCopy`. Synthetic inputs are still copied.
+This checks arithmetic agreement, not generation quality or throughput.
+
+`inkling_tokens` uses five fixed vocabulary IDs with `ZUN_INKLING_FILE`.
+Rust and Metal independently look up the checkpoint permutation. Metal
+maps just the selected rows, decodes INT8 or affine INT4 and performs
+the signed inverse H128 in one dispatch per token. Layer 0 consumes the
+result directly. The test compares embeddings and the running block
+against Rust. It does not tokenize text or predict the next ID.
+
+For the attention input projections, set `ZUN_INKLING_FILE` to the same
+trusted checkpoint. `inkling_qkvg` checks the full 8,600 × 2,304 and
+6,552 × 2,304 matrices from layers 0 and 5 on synthetic vectors. Rust
+evaluates the signed, normalized 32-point Hadamard matrix directly;
+Metal uses a SIMD butterfly and passes the transformed vector to INT8
+GEMV in a private buffer. The weight bytes are centered at 128 and each
+group of 64 columns has a BF16 scale per output row. Layer 5 also uses
+two 1,056 × 2,304 projections with an inverse signed Hadamard transform
+after GEMV. Each produces 1,024 state values and 32 convolution taps.
+`zun_core::inkling::AttentionInput` exposes borrowed slices of the returned
+rows for local and full attention, validating all lengths before use.
+
+For each layout `inkling_qkvg` follows five consecutive positions from the
+input projection through K/V convolution, per-head Q/K clipping, V RMS
+normalization, relative attention with sinks, sigmoid gating and the
+2,304 × 3,072 output projection. Metal encodes these passes in one command
+buffer. Rust independently computes the reference from the same synthetic
+inputs. The test compares intermediate and final values after GPU completion.
+The two layers run independently. Metal retains three raw rows each for
+K and V, then appends their normalized versions to a separate KV cache.
+The CPU oracle uses chronological arrays. The test shortens the local
+window to four tokens to force eviction on step five; the full layer keeps
+all five. The model's actual local window is 1,024.
+
+The four-tap causal depthwise convolution test uses synthetic seven-token
+inputs with zero left padding. With `ZUN_INKLING_FILE` set it also reads
+layer 0 key, value, mixer output and MLP output filters and layer 5 key
+and value filters. The latter add four synthetic coefficients per output
+token and group of 128 channels, ordered oldest to newest.
+
+Single-token grouped-query attention uses 128 channels and a per-head
+softmax sink. The CPU reference uses a two-pass f64 sum. The Metal kernel
+normalizes online in one SIMD group per head, with an optional sliding
+window. Optional relative bias clips each 16-channel head vector to an
+L2 limit of 8 and applies profiles by token age, including across cache
+wraps. Distances of 1,024 or more contribute no bias. The Metal kernel
+folds this term into the dot product without a separate logits buffer.
+Tests use synthetic states and optionally layer 0 and 5 profiles from
+`ZUN_INKLING_FILE`. Full Inkling attention scales query and relative
+scores by `1 + 0.1 × ln(max(1, tokens / 8192))`, leaving sinks and local
+layers unchanged. Sparse synthetic histories test the boundary through
+16,384 tokens, not model generation at that length.
+
+The Inkling MoE router projects a 2,304-element input onto 128 BF16 rows.
+It ranks sigmoid scores plus expert bias, breaking ties by lower ID, then
+normalizes the eight selected probabilities without bias using a scale
+of 8 and epsilon of 1e-6. With `ZUN_INKLING_FILE`, the `top_eight` test
+compares real router weights on synthetic inputs for layers 0 and 5
+(direct) and 20 and 23 (signed Hadamard input).
+
+For layers 0, 20 and 23 the same test reads back the eight Metal router IDs,
+maps only the selected matrix slices and runs both projections, capped
+SiLU gating and weighted reduction in a second command buffer. The CPU
+reference selects its own IDs. The test compares each expert's output
+and the final 2,304 channels on a synthetic input. Layer 0 uses NVFP4.
+Layers 20 and 23 exercise affine INT4 with BF16 scales per 64 columns,
+packed zero points per row pair and signed H32 input and output transforms.
+
+`inkling_qkvg` also checks five consecutive positions of layer 0 from
+synthetic FP32 residual inputs. Each backend normalizes its input and passes its
+own attention result through the mixer output convolution, two-source
+AttnRes read, scaled RMSNorm, router, selected experts and MLP output
+convolution. The running block receives the MLP update; the original
+source is retained separately. Two independent three-row Metal rings
+are checked against batch CPU convolutions through wraparound. Metal
+passes the attention buffer directly to the residual stage and MoE.
+The host reads the selected IDs before binding expert slices. A per-file
+cache retains up to 256 MiB of mapped views for repeated projections.
+This checks arithmetic agreement, not generation quality.
+
+The Rust schedule visits layers 0–5, three passes of 6–17 and layers
+18–23. Each visit has its own KV range and history for four convolutions.
+The residual driver retains two messages from the preceding pass and
+starts each repeat from the same prefix. Tests use synthetic layer bodies
+to check sequencing, message lifetime and the five final residual sources.
+`repeated_pass_gates` separately checks rank-64 mixing on real layer 6,
+11 and 17 weights with synthetic inputs (`ZUN_INKLING_FILE`).
+
+`inkling_prefix` checks the first six visits on one fixed input token
+(`Hello`, ID 32269). Point `ZUN_INKLING_FILE` at `model.safetensors` in
+the complete local bundle. The Rust schedule runs real attention and MLP
+bodies for layers 0–5. Metal starts from the same ID, retains its own
+residual buffers and switches from a shared read to separate Q/K/V reads
+at layer 5. The host reads eight router IDs per layer to bind expert
+weights. The test compares routing order, weights and 2,304 residual
+channels at each layer.
+
+`inkling_first_pass`, `inkling_repeated_passes` and `inkling_transformer`
+extend this check to 18, 42 and 48 visits respectively. On repeated
+passes the local attention gates produce three inputs. Rust computes
+three full projections and extracts the relevant rows. Metal dispatches
+only those rows (6,552 + 1,024 + 1,024), preserving the full scale stride.
+The last four layers use INT4 experts and signed router inputs. The full
+test compares the normalized 2,304-channel output from five residual
+sources. It covers one position, before vocabulary projection and sampling.
+
+```sh
+cargo test -p zun-metal --test int8 --config 'profile.test.package.zun-core.opt-level=2' -- inkling_transformer --ignored --nocapture --test-threads=1
+```
+
+### Engine design choices
+
+The target is one interactive request on Apple Silicon. These are design
+references, not runtime dependencies or comparative performance results.
+
+| Decision | Reference | Acceptance check |
+| --- | --- | --- |
+| Select packed embedding rows before decoding (implemented) | [MLC-LLM fusion passes](https://github.com/mlc-ai/mlc-llm/blob/main/python/mlc_llm/compiler_pass/pipeline.py) | Both formats, remapped IDs, odd row alignment and layer 0 against CPU |
+| Bind weights by physical layer, own KV and convolution history by visit | [llama.cpp loop](https://github.com/ggml-org/llama.cpp/blob/master/src/models/inkling2-loop.cpp), [oMLX cache](https://github.com/jundot/omlx/blob/main/omlx/patches/inkling2/cache.py), [mistral.rs](https://github.com/EricLBuehler/mistral.rs/blob/master/mistralrs-core/src/vision_models/inkling2/text.rs) | Compare repeated visits and reset with fresh state, then compare logits |
+| Evaluate GPU-indexed expert selection versus mapping eight slices on the host | [MLX gather](https://github.com/ml-explore/mlx/blob/main/mlx/ops.h), [Candle Metal MoE](https://github.com/huggingface/candle/blob/main/candle-core/src/quantized/metal/moe.rs) | Same routes and mixtures; compare host waits, footprint and joules per token |
+| Reuse exact prompt prefixes only with matching model and complete state | [vLLM blocks](https://docs.vllm.ai/en/stable/design/prefix_caching/), [SGLang radix tree](https://github.com/sgl-project/sglang/blob/main/python/sglang/srt/mem_cache/radix_cache.py) | Warm and cold logits must agree across window boundaries; measure time to first token |
+| Test speculative decoding only after baseline decode works | [Splash target checks](https://github.com/incoai/splash/blob/main/dev/tests/engine/inkling2_target_test.mm), [llama.cpp speculation](https://github.com/ggml-org/llama.cpp/blob/master/docs/speculative.md) | Verify rejection rollback, greedy output, accepted tokens per joule and peak memory |
+
+`zun_core::kv` tracks the live slots of one layer and sequence. A full
+cache stops at the context limit; a sliding window reuses the oldest slot.
+Both CPU and Metal tests retain FP32 keys and values across successive
+steps. Metal appends one row pair per step into persistent private buffers
+and reads wrapped rows in chronological order. Tests compare against
+fresh CPU attention on the original synthetic sequence. Storage is
+`2 × capacity × groups × width × 4` bytes, separate from the quantized
+planning scenario in `zun plan`.
+
+## Layout
+
+| Package | Responsibility |
+| --- | --- |
+| `apps/zun-cli` | Command line, JSON output and integration tests |
+| `apps/zun-mac` | AppKit menu, SwiftUI settings, inspection and optional runtime client |
+| `crates/zun-model` | Model discovery, tensor headers and attention layout |
+| `crates/zun-core` | Memory estimates and reference CPU operations |
+| `crates/zun-metal` | Experimental Metal kernels and numerical checks |
+| `crates/zun-system` | Settings and local paths |
+
+Issues and pull requests are welcome. Use small synthetic examples and remove
+private paths, credentials and model data from reports.

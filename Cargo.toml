@@ -5,6 +5,8 @@ members = ["apps/zun-cli", "crates/zun-core", "crates/zun-metal", "crates/zun-mo
 [workspace.package]
 version = "0.1.0-alpha.1"
 edition = "2024"
+license = "Apache-2.0"
+repository = "https://github.com/NESHTAT/zun"
 publish = false
 
 [workspace.dependencies]
