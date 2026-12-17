@@ -5,40 +5,84 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>ZUN — Local AI tools for Apple Silicon</title>
   <meta name="description" content="Inspect local model files and estimate unified memory for Inkling on Apple Silicon. Try the interactive example or build ZUN from source.">
-  <meta name="color-scheme" content="light dark">
+  <meta name="color-scheme" content="light">
   <link rel="icon" href="fox.svg">
   <link rel="stylesheet" href="style.css">
   <script src="site.js" defer></script>
+  <script src="benchmarks.js" defer></script>
 </head>
 <body id="top">
   <header class="wrap">
-    <a class="brand" href="#top"><img src="fox.svg" width="38" height="38" alt="">ZUN</a>
-    <nav>
-      <a href="#memory"><span lang="en">Memory</span><span lang="ru">Память</span></a>
-      <a href="#start"><span lang="en">Quick start</span><span lang="ru">Начало работы</span></a>
+    <a class="brand" href="#top"><img src="fox.svg" width="46" height="46" alt="">ZUN</a>
+    <nav id="navigation">
+      <a href="#benchmarks"><span lang="en">Benchmarks</span><span lang="ru">Замеры</span></a>
+      <a href="#start"><span lang="en">Docs</span><span lang="ru">Документация</span></a>
+      <a href="#memory"><span lang="en">Memory calculator</span><span lang="ru">Калькулятор</span></a>
       <a href="#faq">FAQ</a>
     </nav>
     <div class="links">
+      <a class="github" href="https://github.com/NESHTAT/zun" aria-label="GitHub">
+        <svg width="20" height="20" viewBox="0 0 16 16" aria-hidden="true" fill="currentColor"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82A7.65 7.65 0 0 1 8 3.86c.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8Z"/></svg>
+        <span>GitHub</span>
+      </a>
       <a href="?lang=ru" lang="en" hreflang="ru" aria-label="Русский">RU</a>
       <a href="?lang=en" lang="ru" hreflang="en" aria-label="English">EN</a>
-      <a class="github" href="https://github.com/NESHTAT/zun">GitHub ↗</a>
+      <a class="pill contact" href="https://github.com/NESHTAT/zun/issues"><span lang="en">Talk to us</span><span lang="ru">Связаться</span></a>
+      <a class="pill primary" href="https://github.com/NESHTAT/zun/archive/refs/heads/main.zip"><span lang="en">Source ZIP</span><span lang="ru">Скачать код</span></a>
+      <button id="menu" aria-controls="navigation" aria-expanded="false" aria-label="Menu"><svg width="22" height="22" viewBox="0 0 22 22" stroke="currentColor" stroke-width="2"><path d="M2 7h18M2 15h18"/></svg></button>
     </div>
   </header>
   <main>
     <div class="hero">
       <div class="wrap">
-        <div class="eyebrow">ZUN CLI <i></i> Apple Silicon</div>
-        <h1 lang="en">Will the model fit<br>on <em>your Mac?</em></h1>
-        <h1 lang="ru">Хватит ли памяти<br>на <em>вашем Mac?</em></h1>
-        <p lang="en">Check local model files and estimate how much memory you’ll need before loading the weights.</p>
-        <p lang="ru">Проверьте файлы модели и оцените, сколько памяти потребуется, ещё до загрузки весов.</p>
+        <img class="illustration" src="workshop.svg" width="600" height="270" alt="" fetchpriority="high">
+        <h1 lang="en">ZUN for Mac.</h1>
+        <h1 lang="ru">ZUN для Mac.</h1>
+        <p lang="en">Tools for local AI on Apple Silicon. <br>Check model files and estimate memory use.</p>
+        <p lang="ru">Инструменты для локального ИИ на Apple Silicon. <br>Проверьте файлы модели и оцените расход памяти.</p>
         <div class="actions">
-          <a class="button" href="#memory"><span lang="en">Try the calculator</span><span lang="ru">Рассчитать память</span> ↓</a>
-          <a href="#start"><span lang="en">Build from source</span><span lang="ru">Собрать из исходников</span> →</a>
+          <a class="pill primary" href="#start"><span lang="en">Get started</span><span lang="ru">Начать</span></a>
+          <a class="pill" href="#benchmarks"><span lang="en">Benchmarks</span><span lang="ru">Замеры</span></a>
         </div>
       </div>
-      <img class="landscape" src="ridge.svg" alt="" fetchpriority="high">
     </div>
+    <section class="wrap" id="benchmarks">
+      <h2 lang="en">Model benchmarks</h2><h2 lang="ru">Производительность моделей</h2>
+      <p lang="en">Archived inference runs on a MacBook Pro. The current public CLI only inspects models and estimates memory.</p>
+      <p lang="ru">Архив тестов генерации на MacBook Pro. Текущая публичная версия CLI только проверяет файлы и рассчитывает память.</p>
+      <div class="filters">
+        <label><span class="sr" lang="en">Model</span><span class="sr" lang="ru">Модель</span>
+          <select id="model">
+            <option value="qwen4">Qwen4 35B A3B · Mirai-M</option>
+            <option value="inkling">Inkling 2 Mini · ZUN Q4</option>
+          </select>
+        </label>
+        <span lang="en">on</span><span lang="ru">на</span>
+        <strong>Apple M5 Max · 36 <span lang="en">GiB</span><span lang="ru">ГиБ</span></strong>
+        <label id="length-label"><span lang="en">Input</span><span lang="ru">Вход</span>
+          <select id="length"></select>
+        </label>
+      </div>
+      <div class="hardware">MacBook Pro · 18 CPU · 32 GPU · <span lang="en">Single request</span><span lang="ru">Один запрос за раз</span></div>
+      <p id="method"></p>
+      <div class="metrics" id="charts" aria-live="polite"></div>
+      <div class="stats-footer">
+        <span id="latency"></span>
+        <a id="download-stats" download><span lang="en">Download CSV</span><span lang="ru">Скачать CSV</span> ↓</a>
+      </div>
+      <details>
+        <summary><span lang="en">All measurements and methodology</span><span lang="ru">Все замеры и методика</span></summary>
+        <div class="table-wrap" tabindex="0">
+          <table>
+            <thead id="columns"></thead>
+            <tbody id="measurements"></tbody>
+          </table>
+        </div>
+        <p lang="en">Each row shows the number of sequential requests, median generation and prompt processing speeds, median time to first token (TTFT), and maximum observed process memory footprint. Footprint is not RSS or a memory budget. 1K = 1,024 tokens.</p>
+        <p lang="ru">В строке указаны число последовательных запросов, медианы скорости генерации, обработки входа и времени до первого токена (TTFT), а также максимальный наблюдаемый физический объём памяти процесса (footprint). Это не RSS и не расчётный бюджет. 1K = 1 024 токена.</p>
+        <p id="conditions"></p>
+      </details>
+    </section>
     <section class="wrap" id="memory">
       <div class="eyebrow">01 / Inkling 2 Mini · ZUN Q4 · 4K</div>
       <h2 lang="en">A closer look at memory.</h2>

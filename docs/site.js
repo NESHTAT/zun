@@ -3,6 +3,24 @@ const ru = choice === "ru" || (choice !== "en" && navigator.language.startsWith(
 document.documentElement.lang = ru ? "ru" : "en";
 if (ru) document.title = "ZUN — локальные модели на Apple Silicon";
 
+const menu = document.querySelector("#menu");
+const nav = document.querySelector("#navigation");
+menu.setAttribute("aria-label", ru ? "Меню" : "Menu");
+function setMenu(open) {
+  menu.setAttribute("aria-expanded", String(open));
+  nav.classList.toggle("open", open);
+}
+menu.addEventListener("click", () => setMenu(!nav.classList.contains("open")));
+document.addEventListener("click", event => {
+  if (!menu.contains(event.target)) setMenu(false);
+});
+document.addEventListener("keydown", event => {
+  if (event.key === "Escape" && nav.classList.contains("open")) {
+    setMenu(false);
+    menu.focus();
+  }
+});
+
 const slider = document.querySelector("#available");
 const result = document.querySelector("#result");
 const unit = ru ? "ГиБ" : "GiB";
