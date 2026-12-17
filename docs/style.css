@@ -145,7 +145,15 @@ code { font: .9em/1.65 "SFMono-Regular", Menlo, Consolas, monospace; letter-spac
 .catalog p { margin: .7rem 0 0; font-size: .93rem }
 .catalog h3 + p { color: var(--ink); font-variant-numeric: tabular-nums; font-weight: 500; border-bottom: 1px solid var(--line); padding-bottom: 1rem }
 .catalog a { margin-top: auto; padding-top: 1.5rem; align-self: start; font-size: .9rem }
-#projection, #island { margin: 2rem 0 1.3rem; border: 1px solid var(--line); background: #fafbf7 }
+#projection, #island, #kv-cache { margin: 2rem 0 1.3rem; border: 1px solid var(--line); background: #fafbf7 }
+.kv-body { padding: clamp(12px, 3vw, 36px); background: radial-gradient(#d5d9cf .8px, transparent 1px) center / 16px 16px }
+.kv-title { display: flex; justify-content: space-between; align-items: baseline; font-weight: 500; margin-bottom: .7rem }
+.kv-title code { font-size: .8rem; color: var(--gray) }
+.kv-slots { display: grid; grid-template-columns: repeat(12, minmax(0, 1fr)); gap: clamp(2px, .7vw, 10px) }
+.kv-slots + .kv-title { margin-top: 1.5rem }
+.kv-slots span { display: grid; place-items: center; border: 1px solid #aeb3a8; background: #eef0ea; height: clamp(35px, 5vw, 60px); font: clamp(11px, 1.5vw, 18px) Menlo, monospace; box-shadow: 0 3px #d4d7ce }
+.kv-slots span:empty { background: transparent; border: 1px dashed #bfc5b9; box-shadow: none }
+.kv-slots .writing { color: #962e00; background: #ffe2cf; border-color: var(--accent); box-shadow: 0 3px var(--accent) }
 #island svg { display: block; width: 100%; max-width: 1000px; margin: auto; background: radial-gradient(#d5d9cf .8px, transparent 1px) center / 16px 16px }
 #island text { stroke: none; fill: var(--ink); font: 16px Menlo, monospace }
 #island .packet { stroke: var(--accent); stroke-width: 2; stroke-dasharray: 9 91; animation: transfer 3s linear infinite }

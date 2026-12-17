@@ -40,6 +40,65 @@ fn grouped_decode_matches_reference() {
         cases.push(json!({"input":query,"vector":keys,"values":values,"sinks":sinks,
                           "width":width,"groups":groups,"window":window}));
     }
+    compare(cases, expected);
+}
+
+#[test]
+#[ignore = "requires a Metal device and Swift command line tools"]
+fn cached_decode_matches_fresh_history() {
+    use zun_core::kv::KvCache;
+
+    let (width, groups, heads, steps) = (128, 8, 24, 11);
+    let stride = width * groups;
+    let mut seed = 91u32;
+    let mut sample = |len| {
+        (0..len)
+            .map(|_| {
+                seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+                (seed >> 8) as f32 / 8388608. - 1.
+            })
+            .collect::<Vec<_>>()
+    };
+    let keys = sample(steps * stride);
+    let values = sample(steps * stride);
+    let sinks = sample(heads);
+    let queries = sample(steps * heads * width);
+    for window in [Some(4), None] {
+        let mut cache = KvCache::new(steps, window, groups, width, 1 << 20).unwrap();
+        let mut cases = Vec::new();
+        let mut expected = Vec::new();
+        for (t, query) in queries.chunks_exact(heads * width).enumerate() {
+            let end = (t + 1) * stride;
+            let key = &keys[end - stride..end];
+            let value = &values[end - stride..end];
+            let slots = cache.append(key, value).unwrap();
+            let mut reference = vec![0.; query.len()];
+            Attention {
+                width,
+                groups,
+                window,
+                keys: &keys[..end],
+                values: &values[..end],
+                sinks: &sinks,
+            }
+            .decode(query, &mut reference)
+            .unwrap();
+            let mut cached = vec![0.; query.len()];
+            cache.decode(query, &sinks, &mut cached).unwrap();
+            assert_eq!(cached, reference);
+            expected.push(reference);
+            cases.push(json!({"input":query, "vector":key, "values":value, "sinks":sinks,
+                "width":width, "groups":groups, "cache":{
+                    "capacity":slots.capacity, "written":slots.written, "count":slots.count, "first":slots.first
+                }
+            }));
+        }
+        println!("KV window {window:?}, {steps} steps");
+        compare(cases, expected);
+    }
+}
+
+fn compare(cases: Vec<serde_json::Value>, expected: Vec<Vec<f32>>) {
     let actual = support::run("attention", zun_metal::ATTENTION, cases);
     assert_eq!(actual.len(), expected.len());
     let mut peak = 0f32;

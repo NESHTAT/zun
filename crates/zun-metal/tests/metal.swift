@@ -11,6 +11,7 @@ struct Request: Decodable {
         let global: Int
     }
     struct Sample: Decodable {
+        let cache: MetalKV.Step?
         let groups: UInt32?
         let window: UInt32?
         let values: [Float]?
@@ -37,19 +38,37 @@ func run(_ request: Request) throws -> [[Float]] {
           let queue = device.makeCommandQueue(),
           let command = queue.makeCommandBuffer() else { throw CheckError.noDevice }
     let library = try device.makeLibrary(source: request.source, options: nil)
-    guard let kernel = library.makeFunction(name: request.kernel),
-          let encoder = command.makeComputeCommandEncoder() else { throw CheckError.invalidDispatch }
+    guard let kernel = library.makeFunction(name: request.kernel) else { throw CheckError.invalidDispatch }
     let pipeline = try device.makeComputePipelineState(function: kernel)
     let lanes = pipeline.threadExecutionWidth
     let groups = 4
     let threads = groups * lanes
     guard lanes >= 4, threads <= pipeline.maxTotalThreadsPerThreadgroup else { throw CheckError.invalidDispatch }
-    encoder.setComputePipelineState(pipeline)
+    var cache: MetalKV?
     var results: [(MTLBuffer, Int)] = []
     var file: MappedWeights?
     var mappedBytes = 0
     for sample in request.cases {
         var width = sample.width
+        if let step = sample.cache {
+            guard request.kernel == "attention", width == 128, sample.window == nil,
+                  let kv = sample.groups, let key = sample.vector, let value = sample.values,
+                  key.count == Int(kv) * 128, value.count == key.count, !key.isEmpty
+            else { throw CheckError.invalidDispatch }
+            if cache == nil {
+                cache = try MetalKV(device: device, groups: kv, capacity: step.capacity, budget: 16 << 20)
+            }
+            let bytes = key.count * MemoryLayout<Float>.stride
+            guard let cache, cache.groups == kv,
+                  let k = device.makeBuffer(bytes: key, length: bytes, options: .storageModeShared),
+                  let v = device.makeBuffer(bytes: value, length: bytes, options: .storageModeShared)
+            else { throw CheckError.invalidDispatch }
+            try cache.append(step, key: k, value: v, command: command)
+        } else {
+            cache = nil
+        }
+        guard let encoder = command.makeComputeCommandEncoder() else { throw CheckError.invalidDispatch }
+        encoder.setComputePipelineState(pipeline)
         let x: MTLBuffer
         var offset = 0
         let count: Int
@@ -103,13 +122,19 @@ func run(_ request: Request) throws -> [[Float]] {
                   let values = sample.values, values.count == keys.count,
                   let sinks = sample.sinks, sinks.count == rows else { throw CheckError.invalidDispatch }
             let start = tokens - min(tokens, sample.window ?? tokens)
-            var layout = SIMD4<UInt32>(kv, start, tokens, 0)
+            var layout = SIMD4<UInt32>(kv, start, tokens - start, tokens)
             encoder.setBytes(&heads, length: MemoryLayout<UInt32>.size, index: 4)
-            for (index, data) in [(5, values), (6, sinks)] {
-                guard let buffer = device.makeBuffer(bytes: data, length: data.count * MemoryLayout<Float>.stride,
-                                                     options: .storageModeShared) else { throw CheckError.allocation }
-                encoder.setBuffer(buffer, offset: 0, index: index)
+            if let step = sample.cache, let cache {
+                layout = SIMD4<UInt32>(kv, step.first, step.count, step.capacity)
+                encoder.setBuffer(cache.values, offset: 0, index: 5)
+            } else {
+                guard let buffer = device.makeBuffer(bytes: values, length: values.count * MemoryLayout<Float>.stride,
+                                                    options: .storageModeShared) else { throw CheckError.allocation }
+                encoder.setBuffer(buffer, offset: 0, index: 5)
             }
+            guard let sinkBuffer = device.makeBuffer(bytes: sinks, length: sinks.count * MemoryLayout<Float>.stride,
+                                                    options: .storageModeShared) else { throw CheckError.allocation }
+            encoder.setBuffer(sinkBuffer, offset: 0, index: 6)
             encoder.setBytes(&layout, length: MemoryLayout.size(ofValue: layout), index: 7)
             operand = keys
             blocks = (rows + groups - 1) / groups
@@ -132,7 +157,7 @@ func run(_ request: Request) throws -> [[Float]] {
             outputs = count
         default: throw CheckError.invalidDispatch
         }
-        guard let w = device.makeBuffer(bytes: operand, length: operand.count * MemoryLayout<Float>.stride, options: .storageModeShared),
+        guard let w = cache?.keys ?? device.makeBuffer(bytes: operand, length: operand.count * MemoryLayout<Float>.stride, options: .storageModeShared),
               let y = device.makeBuffer(length: outputs * MemoryLayout<Float>.stride, options: .storageModeShared) else { throw CheckError.allocation }
         encoder.setBuffer(x, offset: offset, index: 0)
         encoder.setBuffer(w, offset: 0, index: 1)
@@ -140,9 +165,9 @@ func run(_ request: Request) throws -> [[Float]] {
         encoder.setBytes(&width, length: MemoryLayout<UInt32>.size, index: 3)
         encoder.dispatchThreadgroups(MTLSize(width: blocks, height: 1, depth: 1),
                                      threadsPerThreadgroup: MTLSize(width: threads, height: 1, depth: 1))
+        encoder.endEncoding()
         results.append((y, outputs))
     }
-    encoder.endEncoding()
     command.commit()
     command.waitUntilCompleted()
     if let error = command.error { throw error }

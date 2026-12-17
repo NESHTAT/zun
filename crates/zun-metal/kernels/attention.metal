@@ -24,8 +24,11 @@ kernel void attention(
     float peak = sinks[h];
     float normalizer = 1.0f;
     float4 sum = float4(0);
-    for (uint t = layout.y; t < layout.z; ++t) {
-        const size_t index = (size_t(t) * layout.x + kv) * 32 + lane;
+    // layout: KV groups, oldest physical slot, live count, capacity.
+    uint slot = layout.y;
+    for (uint t = 0; t < layout.z; ++t) {
+        const size_t index = (size_t(slot) * layout.x + kv) * 32 + lane;
+        if (++slot == layout.w) slot = 0;
         const float score = simd_sum(dot(q, keys[index]));
         const float next = max(peak, score);
         const float keep = exp(peak - next);

@@ -10,6 +10,8 @@ pub fn run(kernel: &str, source: &str, cases: Vec<Value>) -> Vec<Vec<f32>> {
             concat!(
                 include_str!("../../src/MappedWeights.swift"),
                 "\n",
+                include_str!("../../src/MetalKV.swift"),
+                "\n",
                 include_str!("../metal.swift")
             ),
         ])

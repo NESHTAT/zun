@@ -19,7 +19,8 @@
   <link rel="icon" type="image/svg+xml" sizes="any" href="favicon.svg">
   <link rel="preload" href="serif-latin.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="preload" href="inter-latin.woff2" as="font" type="font/woff2" crossorigin>
-  <link rel="stylesheet" href="style.css?v=island">
+  <link rel="stylesheet" href="style.css?v=cache">
+  <script src="cache.js?v=1" defer></script>
   <script src="island.js?v=1" defer></script>
   <script src="projection.js?v=auto" defer></script>
   <script src="site.js?v=commands" defer></script>
@@ -348,6 +349,20 @@
       </figure>
       <p lang="ru">На Apple Silicon процессор и GPU используют общую память. <code>mmap</code> отображает нужные страницы файла весов в память процесса. Metal получает доступ к этим же страницам через <code>bytesNoCopy</code>. Оранжевые участки показывают обращения к данным, а не измерения нагрузки.</p>
       <p lang="en">On Apple Silicon, the CPU and GPU share memory. <code>mmap</code> maps selected pages of the weights file into the process. Metal accesses the same pages via <code>bytesNoCopy</code>. Orange highlights illustrate data access, not measured load.</p>
+      <figure id="kv-cache" hidden>
+        <figcaption>
+          <span lang="ru">Рис. 04 / KV-кеш</span><span lang="en">Fig. 04 / KV cache</span>
+          <span class="equation">t = <span id="kv-time"></span></span>
+        </figcaption>
+        <div class="kv-body" aria-hidden="true">
+          <div class="kv-title"><span lang="ru">Полное внимание</span><span lang="en">Full attention</span><code id="full-count"></code></div>
+          <div class="kv-slots" id="full-slots"></div>
+          <div class="kv-title"><span lang="ru">Скользящее окно</span><span lang="en">Sliding window</span><code id="local-count"></code></div>
+          <div class="kv-slots" id="local-slots"></div>
+        </div>
+      </figure>
+      <p lang="ru">KV-кеш хранит ключи и значения предыдущих токенов. Здесь каждое число обозначает номер токена. Оранжевым показана новая запись. Верхний ряд сохраняет всю историю до лимита, а в нижнем четыре ячейки используются по кругу. В локальных слоях Inkling окно вмещает 1 024 токена.</p>
+      <p lang="en">The KV cache stores keys and values for previous tokens. Numbers identify tokens and orange marks the latest write. The upper row retains the history up to the context limit. The lower row reuses four slots in a loop. Inkling’s local layers use a 1,024-token window.</p>
       <h3 lang="ru">Как ZUN рассчитывает память</h3><h3 lang="en">How ZUN estimates memory</h3>
       <p lang="en">Follow a <code>zun plan</code> request. Select a module to see what it does and open its source.</p>
       <p lang="ru">Путь команды <code>zun plan</code> от терминала до расчёта памяти. Выберите модуль, чтобы увидеть его задачу и открыть исходный код.</p>
@@ -394,7 +409,8 @@
         <li><b><span lang="ru">Проверено</span><span lang="en">Verified</span></b><span lang="ru">NVFP4 на CPU и Metal · M5 Max. На 120 строках из 40 проекций Inkling с тестовыми входами максимальная абсолютная разница — 1,49 × 10⁻⁷.</span><span lang="en">CPU and Metal NVFP4 · M5 Max. Across 120 rows from 40 Inkling projections with synthetic inputs, the maximum absolute difference was 1.49 × 10⁻⁷.</span></li>
         <li><b><span lang="ru">Проверено</span><span lang="en">Verified</span></b><span lang="ru">На M5 Max Metal прочитал фрагменты 40 проекций Inkling и их масштабы напрямую из отображённых страниц файла.</span><span lang="en">On M5 Max, Metal read samples from 40 Inkling projections and their scales directly from mapped file pages.</span></li>
         <li><b><span lang="ru">Проверено</span><span lang="en">Verified</span></b><span lang="ru">Групповое внимание для одного токена. На 6 528 синтетических значениях максимальная разница CPU и Metal — 4,47 × 10⁻⁷.</span><span lang="en">Single-token grouped-query attention. Maximum CPU–Metal difference across 6,528 synthetic values: 4.47 × 10⁻⁷.</span></li>
-        <li><b><span lang="ru">Далее</span><span lang="en">Next</span></b><span lang="ru">KV-кеш для локального и полного внимания, проверка последовательных шагов.</span><span lang="en">KV cache for sliding-window and full attention, verified over successive decode steps.</span></li>
+        <li><b><span lang="ru">Проверено</span><span lang="en">Verified</span></b><span lang="ru">KV-кеш FP32 для локального и полного внимания. На M5 Max проверено 67 584 значения за 22 синтетических шага. Максимальная разница с пересчётом на CPU — 4,18 × 10⁻⁷ или меньше.</span><span lang="en">FP32 KV cache for sliding-window and full attention. Across 22 synthetic steps on M5 Max, all 67,584 values were within 4.18 × 10⁻⁷ of fresh CPU results.</span></li>
+        <li><b><span lang="ru">Далее</span><span lang="en">Next</span></b><span lang="ru">Относительные смещения внимания и свёртки Inkling.</span><span lang="en">Inkling relative attention bias and convolutions.</span></li>
         <li><b><span lang="ru">В планах</span><span lang="en">Planned</span></b><span lang="ru">Генерация текста, замеры скорости и энергопотребления.</span><span lang="en">Text generation, speed and energy measurements.</span></li>
         <li><b><span lang="ru">В планах</span><span lang="en">Planned</span></b><span lang="ru">Локальный API, рассуждения и вызов инструментов.</span><span lang="en">Local API, reasoning and tool calling.</span></li>
       </ol>

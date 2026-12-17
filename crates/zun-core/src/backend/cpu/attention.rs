@@ -20,6 +20,15 @@ impl Attention<'_> {
     /// Scale 1.0, as used by Inkling. Input normalization and output gates
     /// are separate operations. This is the f64 reference for the inner sum.
     pub fn decode(&self, query: &[f32], output: &mut [f32]) -> Result<(), AttentionError> {
+        self.decode_from(0, query, output)
+    }
+
+    pub(crate) fn decode_from(
+        &self,
+        first: usize,
+        query: &[f32],
+        output: &mut [f32],
+    ) -> Result<(), AttentionError> {
         let heads = self.sinks.len();
         let stride = self
             .width
@@ -37,6 +46,9 @@ impl Attention<'_> {
             return Err(AttentionError::ShapeMismatch);
         }
         let tokens = self.keys.len() / stride;
+        if first >= tokens {
+            return Err(AttentionError::InvalidLayout);
+        }
         let start = tokens.saturating_sub(self.window.unwrap_or(tokens));
         let mut logits = Vec::with_capacity(tokens - start);
         let mut sum = vec![0f64; self.width];
@@ -47,7 +59,7 @@ impl Attention<'_> {
         {
             let group = h / (heads / self.groups);
             let row = |t: usize| {
-                let i = t * stride + group * self.width;
+                let i = ((first + t) % tokens) * stride + group * self.width;
                 i..i + self.width
             };
             logits.clear();

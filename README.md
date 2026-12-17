@@ -87,9 +87,17 @@ This checks arithmetic agreement, not generation quality or throughput.
 Single-token grouped-query attention uses 128 channels and a per-head
 softmax sink. The CPU reference uses a two-pass f64 sum. The Metal kernel
 normalizes online in one SIMD group per head, with an optional sliding
-window. Tests use synthetic, chronological keys and values. The kernel
-does not yet implement the complete Inkling block (including relative
-bias, convolutions, normalization and gating) or persistent KV storage.
+window. The kernel does not yet implement the complete Inkling block
+(including relative bias, convolutions, normalization and gating).
+
+`zun_core::kv` tracks the live slots of one layer and sequence. A full
+cache stops at the context limit; a sliding window reuses the oldest slot.
+Both CPU and Metal tests retain FP32 keys and values across successive
+steps. Metal appends one row pair per step into persistent private buffers
+and reads wrapped rows in chronological order. Tests compare against
+fresh CPU attention on the original synthetic sequence. Storage is
+`2 × capacity × groups × width × 4` bytes, separate from the quantized
+planning scenario in `zun plan`.
 
 ## Layout
 
