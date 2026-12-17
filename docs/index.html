@@ -20,9 +20,9 @@
   <link rel="preload" href="serif-latin.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="preload" href="inter-latin.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="style.css?v=projection">
-  <script src="projection.js?v=1" defer></script>
+  <script src="projection.js?v=auto" defer></script>
   <script src="site.js?v=commands" defer></script>
-  <script src="geometry.js?v=orbit" defer></script>
+  <script src="geometry.js?v=auto" defer></script>
 </head>
 <body id="top">
   <header>
@@ -336,8 +336,8 @@
           <button type="button" id="cycle" aria-controls="network weight-rows calculation"></button>
         </div>
       </figure>
-      <p lang="ru">Выберите строку матрицы весов <i>W</i>. Ядро GEMV умножает каждый её элемент на соответствующее значение входа <i>x</i> и складывает произведения. Так получается одно число на выходе <i>y</i>. Схема показывает строки по очереди, а Metal обрабатывает их параллельно.</p>
-      <p lang="en">Select a row of the weight matrix <i>W</i>. The GEMV kernel multiplies each weight by the corresponding input <i>x</i> and sums the products to get one output value in <i>y</i>. The illustration steps through rows that Metal processes in parallel.</p>
+      <p lang="ru">Оранжевым выделена строка матрицы весов <i>W</i>. Ядро GEMV умножает каждый её элемент на соответствующее значение входа <i>x</i> и складывает произведения. Так получается одно число на выходе <i>y</i>. Схема показывает строки по очереди, а Metal обрабатывает их параллельно.</p>
+      <p lang="en">The highlighted row of the weight matrix <i>W</i> produces one output value in <i>y</i>. The GEMV kernel multiplies each weight by the corresponding input <i>x</i> and sums the products. The illustration steps through rows that Metal processes in parallel.</p>
       <h3 lang="ru">Как ZUN рассчитывает память</h3><h3 lang="en">How ZUN estimates memory</h3>
       <p lang="en">Follow a <code>zun plan</code> request. Select a module to see what it does and open its source.</p>
       <p lang="ru">Путь команды <code>zun plan</code> от терминала до расчёта памяти. Выберите модуль, чтобы увидеть его задачу и открыть исходный код.</p>

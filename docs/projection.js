@@ -43,7 +43,7 @@
       svg(wires, "path", { d });
       svg(wires, "path", { d, class: "pulse", pathLength: 100 });
     });
-    button.addEventListener("click", () => { auto = false; select(i); sync(); });
+    button.addEventListener("click", () => { select(i); sync(); });
     return { button, wires, node: neuron(426, outputY(i), sum), sum };
   });
   let selected = 0, auto = !reduced.matches, visible = false, timer;

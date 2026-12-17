@@ -100,7 +100,9 @@
 
   function sync() {
     const active = playing && !document.hidden;
-    for (const card of cards) card.classList.toggle("running", active && visible.has(card));
+    for (const card of cards) {
+      card.classList.toggle("running", !reduced.matches && !document.hidden && visible.has(card));
+    }
     if (active && visible.has(surface) && !drag) {
       if (!frame) frame = requestAnimationFrame(tick);
     } else {
@@ -109,8 +111,8 @@
       last = null;
     }
     const russian = document.documentElement.lang === "ru";
-    const action = playing ? (russian ? "Приостановить анимации" : "Pause animations")
-      : (russian ? "Запустить анимации" : "Play animations");
+    const action = playing ? (russian ? "Остановить вращение" : "Pause rotation")
+      : (russian ? "Запустить вращение" : "Start rotation");
     byId("surface-title").textContent = action + (russian ? ". Перетащите для вращения" : ". Drag to rotate");
     surface.setAttribute("aria-label", byId("surface-title").textContent);
   }
