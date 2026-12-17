@@ -20,6 +20,8 @@ struct Request: Decodable {
         let outputSigns: Int?
     }
     struct Sample: Decodable {
+        let firstLayer: FirstLayer?
+        let normalizeInput: Bool?
         let router: Router?
         let block: Block?
         let cache: MetalKV.Step?
@@ -74,6 +76,8 @@ func run(_ request: Request) throws -> [[Float]] {
     var cache: MetalKV?
     var results: [(MTLBuffer, Int)] = []
     var routeIDs: [MTLBuffer] = []
+    var layers: [Int: FirstLayerState] = [:]
+    var updates: [Int: MTLBuffer] = [:]
     var pending: [(Int, SelectedExperts.Layer, MTLBuffer)] = []
     var file: MappedWeights?
     var mappedBytes = 0
@@ -83,10 +87,17 @@ func run(_ request: Request) throws -> [[Float]] {
         var width = sample.width
         if request.kernel == "inkling_router" {
             guard lanes == 32, width == 2304, let vector = sample.vector, vector.count == 2304,
-                  let input = device.makeBuffer(bytes: vector, length: 9216, options: .storageModeShared),
+                  var input = device.makeBuffer(bytes: vector, length: 9216, options: .storageModeShared),
                   let ids = device.makeBuffer(length: 32, options: .storageModeShared),
-                  let weights = device.makeBuffer(length: 32, options: .storageModeShared),
-                  let e = command.makeComputeCommandEncoder() else { throw CheckError.invalidDispatch }
+                  let weights = device.makeBuffer(length: 32, options: .storageModeShared)
+            else { throw CheckError.invalidDispatch }
+            if let layer = sample.firstLayer {
+                guard sample.router?.experts != nil else { throw CheckError.invalidDispatch }
+                let state = try FirstLayerState(layer, attention: input, library: library, command: command)
+                layers[results.count] = state
+                input = state.normalized
+            }
+            guard let e = command.makeComputeCommandEncoder() else { throw CheckError.invalidDispatch }
             e.setComputePipelineState(pipeline)
             e.setBuffer(input, offset: 0, index: 1)
             e.setBuffer(weights, offset: 0, index: 2)
@@ -146,7 +157,8 @@ func run(_ request: Request) throws -> [[Float]] {
                 guard let vector = sample.vector, vector.count == Int(width),
                       let b = device.makeBuffer(bytes: vector, length: vector.count * 4, options: .storageModeShared)
                 else { throw CheckError.invalidDispatch }
-                input = b
+                input = sample.normalizeInput == true
+                    ? try layerNorm(b, scale: nil, library: library, command: command) : b
             }
             let rows: Int
             let codes, scales, signs: MappedWeights.View
@@ -373,6 +385,9 @@ func run(_ request: Request) throws -> [[Float]] {
             let (rows, output, bytes) = try experts.encode(layer, file: file, ids: ids, input: input,
                                                          weights: results[index].0, command: next)
             mixtures[index] = (rows, output)
+            if let layer = layers[index] {
+                updates[index] = try layer.finish(output, library: library, command: next)
+            }
             mappedBytes += bytes
         }
         next.commit()
@@ -393,6 +408,11 @@ func run(_ request: Request) throws -> [[Float]] {
             for b in [rows, output] {
                 let p = b.contents().assumingMemoryBound(to: Float.self)
                 result.append(contentsOf: UnsafeBufferPointer(start: p, count: b.length / 4))
+            }
+        }
+        if let layer = layers[index], let update = updates[index] {
+            for b in [layer.running, layer.mixed, layer.normalized, update] {
+                result.append(contentsOf: UnsafeBufferPointer(start: b.contents().assumingMemoryBound(to: Float.self), count: 2304))
             }
         }
         return result

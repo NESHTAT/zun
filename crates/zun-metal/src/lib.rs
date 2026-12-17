@@ -23,3 +23,6 @@ pub const ROUTER: &str = include_str!("../kernels/router.metal");
 
 /// Capped expert activation and top-eight weighted reduction.
 pub const EXPERTS: &str = include_str!("../kernels/experts.metal");
+
+/// Two-source residual read and running-block update at the first position.
+pub const RESIDUAL: &str = include_str!("../kernels/residual.metal");

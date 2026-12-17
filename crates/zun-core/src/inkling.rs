@@ -1,5 +1,49 @@
 //! Borrowed views of one token's Inkling Mini attention projections.
 
+/// Read a residual stream without modifying its completed or running blocks.
+/// The checkpoint query is already scaled. Both scores and values use RMS units.
+pub fn residual_read(sources: &[&[f32; 2304]], query: &[f32; 2304]) -> Option<[f32; 2304]> {
+    if sources.is_empty() {
+        return None;
+    }
+    let mut scores = Vec::with_capacity(sources.len());
+    for &source in sources {
+        let energy = source.iter().map(|&v| f64::from(v).powi(2)).sum::<f64>();
+        let inv = (energy / 2304. + 1e-6).sqrt().recip();
+        let dot = source
+            .iter()
+            .zip(query)
+            .map(|(&x, &q)| f64::from(x) * f64::from(q))
+            .sum::<f64>();
+        if !(dot * inv).is_finite() {
+            return None;
+        }
+        scores.push((dot * inv, inv));
+    }
+    let peak = scores.iter().map(|s| s.0).fold(f64::NEG_INFINITY, f64::max);
+    let mut sum = 0.;
+    let mut mixed = [0f64; 2304];
+    for (&source, (score, inv)) in sources.iter().zip(scores) {
+        let weight = (score - peak).exp();
+        sum += weight;
+        for (dst, &v) in mixed.iter_mut().zip(source) {
+            *dst += weight * inv * f64::from(v);
+        }
+    }
+    Some(mixed.map(|v| (v / sum) as f32))
+}
+
+#[test]
+fn residual_reads_normalized_sources_and_stays_stable() {
+    let a = [2.; 2304];
+    let b = [-8.; 2304];
+    let mut q = [0.; 2304];
+    assert!(residual_read(&[], &q).is_none());
+    assert!(residual_read(&[&a, &b], &q).unwrap()[0].abs() < 1e-6);
+    q[0] = 1000.;
+    assert!((residual_read(&[&a, &b], &q).unwrap()[0] - 1.).abs() < 1e-6);
+}
+
 /// Inkling Mini's fused projection stores up channels before gate channels.
 /// The gate cap applies to the multiplier, not to the sigmoid argument.
 pub fn expert_activation(projected: &[f32; 2304], hidden: &mut [f32; 1152]) {

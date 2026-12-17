@@ -2,6 +2,8 @@
 
 #[path = "support/checkpoint.rs"]
 mod checkpoint;
+#[path = "int8/router.rs"]
+mod router;
 mod support;
 use serde_json::{Value, json};
 use zun_core::backend::cpu;
@@ -77,7 +79,13 @@ fn reference(codes: &[u8], scales: &[u16], signs: &[i32], input: &[f32]) -> Vec<
 }
 
 fn compare(cases: Vec<Value>, expected: Vec<Vec<f32>>) -> Vec<Vec<f32>> {
-    let source = [zun_metal::INT8, zun_metal::CONV4, zun_metal::ATTENTION].join("\n");
+    let source = [
+        zun_metal::INT8,
+        zun_metal::CONV4,
+        zun_metal::ATTENTION,
+        zun_metal::RMS_NORM,
+    ]
+    .join("\n");
     let actual = support::run("int8_gemv", &source, cases);
     assert_eq!(actual.len(), expected.len());
     let mut peaks = std::collections::BTreeMap::<usize, (usize, f32)>::new();
@@ -236,6 +244,8 @@ fn inkling_qkvg() {
     };
     let mut cases = Vec::new();
     let mut expected = Vec::new();
+    let mut original = Vec::new();
+    let mut first_output = None;
     for (layer, projection, rows) in [
         (0, "qkvg_projection", 8600),
         (5, "qkvg_projection", 6552),
@@ -336,7 +346,19 @@ fn inkling_qkvg() {
                     .map(|i| ((i * (73 + 2 * t) + layer + 31 * t) % 257) as f32 / 127.9 - 1.)
                     .collect()
             };
-            let raw = reference(&codes, &scales, &signs, &input);
+            let normalize = layer == 0 && projection == "qkvg_projection" && t == 0;
+            let mut normalized = vec![0.; width];
+            let x = if normalize {
+                original.clone_from(&input);
+                cpu::rms_norm(&input, width, None, 1e-6, &mut normalized).unwrap();
+                &normalized
+            } else {
+                &input
+            };
+            let raw = reference(&codes, &scales, &signs, x);
+            if layer == 0 && block.is_some() && t == 0 {
+                first_output = Some(expected.len());
+            }
             if let Some((polarity, _)) = &output_signs {
                 let mut restored = vec![0.; rows];
                 cpu::inverse_hadamard32(&raw, polarity, &mut restored).unwrap();
@@ -345,14 +367,17 @@ fn inkling_qkvg() {
                 expected.push(raw);
             }
             cases.push(json!({
-                "width":width,"vector":block.is_none().then_some(input),"block":block,
+                "width":width,"vector":block.is_none().then_some(input),"block":block,"normalizeInput":normalize,
                 "mapped":{"file":file.identity,"rows":rows,"packed":w,"scales":s,
                     "signs":d,"outputSigns":output_signs.as_ref().map(|p|p.1)}
             }));
         }
     }
     use zun_core::inkling::AttentionInput;
+    let index = first_output.unwrap();
+    let cpu_attention = expected[index].clone();
     let gpu = compare(cases, expected);
+    router::first_layer(&file, &original, &cpu_attention, &gpu[index]);
     let local = AttentionInput::local(&gpu[0]).unwrap();
     let full = AttentionInput::full(&gpu[STEPS], &gpu[2 * STEPS], &gpu[3 * STEPS]).unwrap();
     assert!(local.key.taps.is_none());

@@ -148,9 +148,17 @@ For layer 0 the same test reads back the eight Metal router IDs, maps
 only the selected NVFP4 matrix slices and runs both projections, capped
 SiLU gating and weighted reduction in a second command buffer. The CPU
 reference selects its own IDs. The test compares each expert's output
-and the final 2,304 channels on a synthetic input. This is a standalone
-MoE check; it does not yet include the attention residual connection
-or the different affine 4-bit expert layout in layers 20–23.
+and the final 2,304 channels on a synthetic input.
+
+`inkling_qkvg` also checks the first position of layer 0 from an FP32
+synthetic residual input. Each backend normalizes its input and passes its
+own attention result through the mixer output convolution, two-source
+AttnRes read, scaled RMSNorm, router, selected experts and MLP output
+convolution. The running block receives the MLP update; the original
+source is retained separately. The test adapter transfers the Metal
+attention result through the host between stages. This checks arithmetic
+agreement, not a resident GPU runtime or generation quality. Later
+residual blocks and affine 4-bit experts in layers 20–23 are pending.
 
 `zun_core::kv` tracks the live slots of one layer and sequence. A full
 cache stops at the context limit; a sliding window reuses the oldest slot.

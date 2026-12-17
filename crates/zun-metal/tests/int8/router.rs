@@ -1,8 +1,4 @@
-#![cfg(target_os = "macos")]
-
-#[path = "support/checkpoint.rs"]
-mod checkpoint;
-mod support;
+use super::{checkpoint, support};
 
 use serde_json::json;
 use zun_core::backend::cpu::{Route, nvfp4_gemv, route_inkling};
@@ -79,6 +75,110 @@ fn mixture(
     let mut expected = rows.as_flattened().to_vec();
     expected.extend(mixed);
     (layout.unwrap(), expected)
+}
+
+pub(super) fn first_layer(
+    file: &checkpoint::Checkpoint,
+    original: &[f32],
+    cpu_attention: &[f32],
+    gpu_attention: &[f32],
+) {
+    use zun_core::backend::cpu::{conv4, rms_norm};
+    use zun_core::inkling::residual_read;
+    let prefix = "decoder.transformer.layers.0";
+    let load = |name: &str, shape: &[usize]| {
+        let (data, _) = file.read(
+            &format!("{prefix}.{name}"),
+            "F32",
+            shape,
+            0,
+            shape.iter().product::<usize>() * 4,
+        );
+        data.as_chunks::<4>()
+            .0
+            .iter()
+            .map(|&b| f32::from_le_bytes(b))
+            .collect::<Vec<_>>()
+    };
+    let mixer = load("mixer.output_conv.weights", &[2304, 4]);
+    let mlp = load("mlp.output_conv.weights", &[2304, 4]);
+    let query = load("mlp.connection.scaled_query", &[2304]);
+    let scale = load("mlp.pre_norm.scales", &[2304]);
+    let mut running = [0.; 2304];
+    conv4(cpu_attention, &mixer, 2304, &mut running).unwrap();
+    let read = residual_read(
+        &[original.try_into().unwrap(), &running],
+        query.as_slice().try_into().unwrap(),
+    )
+    .unwrap();
+    let mut normalized = [0.; 2304];
+    rms_norm(&read, 2304, Some(&scale), 1e-6, &mut normalized).unwrap();
+    let body = format!("{prefix}.mlp.body");
+    let (matrix_bytes, matrix) = file.read(
+        &format!("{body}.router.weights.weights"),
+        "BF16",
+        &[128, 2304],
+        0,
+        128 * 2304 * 2,
+    );
+    let (bias_bytes, bias) = file.read(&format!("{body}.expert_bias"), "F32", &[128], 0, 512);
+    let weights = matrix_bytes
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .map(|&b| u16::from_le_bytes(b))
+        .collect::<Vec<_>>();
+    let shifts = bias_bytes
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .map(|&b| f32::from_le_bytes(b))
+        .collect::<Vec<_>>();
+    let routes = route_inkling(&normalized, &weights, &shifts, None).unwrap();
+    let (experts, values) = mixture(file, &body, &normalized, &routes);
+    let mut updated = [0.; 2304];
+    conv4(&values[8 * 2304..], &mlp, 2304, &mut updated).unwrap();
+    for (x, y) in updated.iter_mut().zip(running) {
+        *x += y;
+    }
+    let case = json!({"width":2304,"vector":gpu_attention,
+        "firstLayer":{"original":original,"mixerFilter":mixer,"mlpFilter":mlp,"query":query,"scale":scale},
+        "router":{"file":file.identity,"matrix":matrix,"bias":bias,"experts":experts}});
+    let source = [
+        zun_metal::INT8,
+        zun_metal::ROUTER,
+        zun_metal::NVFP4_GEMV,
+        zun_metal::EXPERTS,
+        zun_metal::RMS_NORM,
+        zun_metal::RESIDUAL,
+    ]
+    .join("\n");
+    let actual = support::run("inkling_router", &source, vec![case]);
+    let row = &actual[0];
+    assert_eq!(row.len(), 16 + 13 * 2304);
+    for (i, r) in routes.iter().enumerate() {
+        assert_eq!(row[i], r.expert as f32);
+        assert!((row[8 + i] - r.weight).abs() < 3e-6);
+    }
+    let mut result = &row[16..];
+    for (name, reference) in [
+        ("experts", &values[..8 * 2304]),
+        ("mixture", &values[8 * 2304..]),
+        ("mixer convolution", &running),
+        ("AttnRes", &read),
+        ("MLP input", &normalized),
+        ("layer 0 running block", &updated),
+    ] {
+        let (gpu, rest) = result.split_at(reference.len());
+        result = rest;
+        let mut peak = 0f32;
+        for (&a, &b) in gpu.iter().zip(reference) {
+            let err = (a - b).abs();
+            assert!(err <= 1e-5 + 3e-6 * b.abs(), "{name}: Metal {a}, CPU {b}");
+            peak = peak.max(err);
+        }
+        println!("{name}: {} values, maximum error {peak:e}", reference.len());
+    }
 }
 
 #[test]
