@@ -3,11 +3,17 @@ const ru = choice === "ru" || (choice !== "en" && navigator.language.startsWith(
 document.documentElement.lang = ru ? "ru" : "en";
 if (ru) document.title = "ZUN — проверка моделей на Apple Silicon";
 
-function revealStudio() {
-  if (location.hash === "#studio") document.getElementById("studio").open = true;
+function revealSection() {
+  const section = document.getElementById(location.hash.slice(1));
+  if (section instanceof HTMLDetailsElement) section.open = true;
 }
-window.addEventListener("hashchange", revealStudio);
-revealStudio();
+window.addEventListener("hashchange", revealSection);
+revealSection();
+for (const link of document.querySelectorAll('a[href="#roadmap"], a[href="#studio"]')) {
+  link.addEventListener("click", () => {
+    if (location.hash === link.hash) revealSection();
+  });
+}
 
 for (const group of document.querySelectorAll(".examples, .stages")) {
   group.hidden = false;

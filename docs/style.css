@@ -185,7 +185,7 @@ code { font: .9em/1.65 "SFMono-Regular", Menlo, Consolas, monospace; letter-spac
 @keyframes transmit { from { stroke-dashoffset: 3 } to { stroke-dashoffset: -102 } }
 .projection-result { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; padding: .85rem 1.1rem; border-top: 1px solid var(--line) }
 #cycle { min-width: 6em }
-#engine > h3:not(#roadmap) { margin-top: 2.5rem }
+#engine > h3 { margin-top: 2.5rem }
 @media (max-width: 760px) {
   .projection-body { grid-template-columns: 1fr; gap: 12px; padding: 18px 4% }
   #network { max-width: 440px; justify-self: center }
@@ -197,8 +197,10 @@ code { font: .9em/1.65 "SFMono-Regular", Menlo, Consolas, monospace; letter-spac
 .stages button[aria-pressed=true] { color: white; background: var(--ink); border-color: var(--ink); box-shadow: inset 0 -3px var(--accent) }
 .stage-info { padding: clamp(20px, 3vw, 40px); border-top: 1px solid var(--line); background: white }
 .stage-info a { font: 13px Menlo, monospace }
-#roadmap { margin-top: 3rem; scroll-margin-top: 2rem }
-.roadmap { list-style: none; padding: 0; border-top: 1px solid var(--line) }
+#roadmap { margin-top: 3rem; scroll-margin-top: 2rem; padding: 0; border-top: 1px solid var(--line) }
+#roadmap summary { padding: 1.35rem 0 }
+.roadmap { list-style: none; padding: 0; margin: 0; border-top: 1px solid var(--line) }
+.roadmap li:last-child { border-bottom: 0 }
 .roadmap li { display: grid; grid-template-columns: minmax(155px,22%) 1fr; border-bottom: 1px solid var(--line); padding: 1.2rem 0; align-items: baseline }
 .roadmap b { font: 12px Menlo, monospace; text-transform: uppercase; letter-spacing: .06em; color: var(--gray) }
 .roadmap b::before { content: ""; display: inline-block; width: 7px; height: 7px; margin-right: .65rem; border: 1px solid; border-radius: 50% }
