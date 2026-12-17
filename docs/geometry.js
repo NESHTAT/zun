@@ -1,49 +1,106 @@
 {
-  const alpha = document.querySelector("#alpha");
-  const mesh = document.querySelector("#mesh");
-  const rotate = document.querySelector("#rotate");
-  const radius = 94;
-  const height = 145;
-  const tilt = .32;
+  const byId = id => document.getElementById(id);
+  const alpha = byId("alpha"), rotate = byId("rotate"), motion = byId("motion");
+  const surface = byId("surface");
+  const cards = document.querySelectorAll(".cards svg");
+  const reduced = matchMedia("(prefers-reduced-motion: reduce)");
+  const radius = 94, height = 145, tilt = .32;
   const vertical = Math.sqrt(1 - tilt ** 2);
+  const visible = new Set();
+  let playing = !reduced.matches;
+  let elapsed = 0, last = null, frame = 0;
 
   function draw() {
     const a = alpha.valueAsNumber;
-    document.querySelector("#coefficient").value = a.toFixed(2);
+    const phase = elapsed * Math.PI / 14;
+    const z = height * .88 * Math.sin(phase * 2);
+    const paths = ["", "", ""];
     // Two families of straight lines: x + iy = exp(it) (1 ± iαz).
-    // Orthographic projection, with one unit equal to `radius` SVG units.
-    const paths = [[], [], []];
+    // The highlighted point is where one ruling meets the moving section.
     for (let i = 0; i < 48; i++) {
-      const t = i * Math.PI / 24;
+      const t = i * Math.PI / 24 + phase;
       const cos = Math.cos(t), sin = Math.sin(t);
+      const layer = i === 12 ? 2 : Number(sin >= 0);
       for (const sign of [-1, 1]) {
-        function point(z) {
-          const x = radius * cos - sign * a * z * sin;
-          const y = radius * sin + sign * a * z * cos;
-          return `${(320 + x).toFixed(2)},${(245 + y * tilt - z * vertical).toFixed(2)}`;
+        const x = 320 + radius * cos, y = 245 + radius * sin * tilt;
+        const dx = -sign * a * sin, dy = sign * a * cos * tilt - vertical;
+        const point = h => `${(x + h * dx).toFixed(2)},${(y + h * dy).toFixed(2)}`;
+        paths[layer] += `M${point(-height)}L${point(height)}`;
+        if (layer === 2 && sign === 1) {
+          byId("probe").setAttribute("cx", x + z * dx);
+          byId("probe").setAttribute("cy", y + z * dy);
         }
-        const layer = i === 12 ? 2 : Number(sin >= 0);
-        paths[layer].push(`M${point(-height)}L${point(height)}`);
       }
     }
-    function ring(z) {
-      const r = Math.hypot(radius, a * z);
-      return `<ellipse cx="320" cy="${245 - z * vertical}" rx="${r}" ry="${r * tilt}"/>`;
-    }
-    mesh.innerHTML = `
-      <path d="${paths[0].join("")}" opacity=".28"/>
-      <path d="${paths[1].join("")}" stroke-width="1.25"/>
-      <g stroke-width="1.7">${ring(height)}${ring(-height)}</g>
-      <g stroke="var(--accent)" stroke-width="2.8">
-        ${ring(0)}<path d="${paths[2].join("")}"/>
-        <circle cx="320" cy="${245 + radius * tilt}" r="5" fill="var(--accent)"/>
-      </g>`;
+    ["back", "front", "rulings"].forEach((id, i) => byId(id).setAttribute("d", paths[i]));
+    const r = Math.hypot(radius, a * z);
+    ring("slice", z, r);
+    byId("depth").textContent = (z / radius).toFixed(2).replace("-", "−");
+    byId("radius").textContent = (r / radius).toFixed(2);
+    surface.style.setProperty("--sway", `${4 * (Math.cos(phase) - 1)}deg`);
   }
-  alpha.addEventListener("input", draw);
+
+  function ring(id, z, r) {
+    const ellipse = byId(id);
+    ellipse.setAttribute("cx", 320);
+    ellipse.setAttribute("cy", 245 - z * vertical);
+    ellipse.setAttribute("rx", r);
+    ellipse.setAttribute("ry", r * tilt);
+  }
+
+  function resize() {
+    const a = alpha.valueAsNumber;
+    byId("coefficient").value = a.toFixed(2);
+    const r = Math.hypot(radius, a * height);
+    ring("upper", height, r);
+    ring("lower", -height, r);
+    draw();
+  }
+
+  function tick(now) {
+    if (last === null) last = now;
+    if (now - last >= 1000 / 30 - .5) {
+      elapsed += Math.min(now - last, 100) / 1000;
+      last = now;
+      draw();
+    }
+    frame = requestAnimationFrame(tick);
+  }
+
+  function sync() {
+    const active = playing && !document.hidden;
+    for (const card of cards) card.classList.toggle("running", active && visible.has(card));
+    if (active && visible.has(surface)) {
+      if (!frame) frame = requestAnimationFrame(tick);
+    } else {
+      cancelAnimationFrame(frame);
+      frame = 0;
+      last = null;
+    }
+    const russian = document.documentElement.lang === "ru";
+    motion.textContent = playing ? "Ⅱ" : "▶";
+    motion.title = playing ? (russian ? "Приостановить анимации" : "Pause animations")
+      : (russian ? "Запустить анимации" : "Play animations");
+    motion.setAttribute("aria-label", motion.title);
+  }
+
+  const observer = new IntersectionObserver(entries => {
+    for (const entry of entries) {
+      if (entry.isIntersecting) visible.add(entry.target);
+      else visible.delete(entry.target);
+    }
+    sync();
+  });
+  for (const graphic of [surface, ...cards]) observer.observe(graphic);
+  document.addEventListener("visibilitychange", sync);
+  reduced.addEventListener("change", () => { playing = !reduced.matches; sync(); });
+  motion.addEventListener("click", () => { playing = !playing; sync(); });
+  alpha.addEventListener("input", resize);
   rotate.addEventListener("click", () => {
     const turned = rotate.getAttribute("aria-pressed") !== "true";
     rotate.setAttribute("aria-pressed", String(turned));
-    document.querySelector("#projection").style.transform = `rotate(${turned ? -24 : 24}deg)`;
+    surface.classList.toggle("turned", turned);
   });
-  draw();
+  resize();
+  sync();
 }
