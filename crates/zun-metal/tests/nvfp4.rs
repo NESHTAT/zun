@@ -1,5 +1,7 @@
 #![cfg(target_os = "macos")]
 
+#[path = "support/checkpoint.rs"]
+mod checkpoint;
 mod support;
 use serde_json::json;
 use zun_core::backend::cpu;
@@ -48,27 +50,12 @@ fn compare(cases: Vec<serde_json::Value>, expected: Vec<Vec<f32>>) {
 #[test]
 #[ignore = "set ZUN_NVFP4_FILE to an Inkling Mini safetensors file"]
 fn inkling_projection_samples() {
-    use std::fs::File;
-    use std::io::Read;
-    use std::os::unix::fs::{FileExt, MetadataExt};
-
-    let Some(path) = std::env::var_os("ZUN_NVFP4_FILE") else {
+    let Some(file) = checkpoint::Checkpoint::open("ZUN_NVFP4_FILE") else {
         eprintln!("Skipping local samples: ZUN_NVFP4_FILE is unset");
         return;
     };
-    assert!(std::fs::symlink_metadata(&path).unwrap().is_file());
-    let mut file = File::open(path).unwrap();
-    let mut prefix = [0; 8];
-    file.read_exact(&mut prefix).unwrap();
-    let len = usize::from_le_bytes(prefix);
-    assert!((2..=8 << 20).contains(&len));
-    let mut header = vec![0; len];
-    file.read_exact(&mut header).unwrap();
-    let index: serde_json::Value = serde_json::from_slice(&header).unwrap();
-    let base = len as u64 + 8;
-    let meta = file.metadata().unwrap();
-    let identity = json!({"device":meta.dev(),"inode":meta.ino(),"length":meta.len()});
-    let payload = meta.len() - base;
+    let index = &file.index;
+    let identity = &file.identity;
     let mut cases = Vec::new();
     let mut expected = Vec::new();
     let mut bytes = 0;
@@ -97,19 +84,8 @@ fn inkling_projection_samples() {
         let expert = (17 * i) % 128;
         let row = expert * 2304 + (113 * i) % 2302;
         let mut read = |suffix: &str, dtype: &str, shape: Vec<usize>, offset: usize, size: usize| {
-            let t = &index[format!("{key}.weights.{suffix}")];
-            assert_eq!(t["dtype"], dtype);
-            assert_eq!(t["shape"], json!(shape));
-            let start = t["data_offsets"][0].as_u64().unwrap();
-            let end = t["data_offsets"][1].as_u64().unwrap();
-            let span = shape.iter().product::<usize>() * if dtype == "F32" { 4 } else { 1 };
-            assert!(end <= payload && end.checked_sub(start) == Some(span as u64));
-            assert!(offset + size <= span);
-            let mut data = vec![0; size];
-            let position = base + start + offset as u64;
-            file.read_exact_at(&mut data, position).unwrap();
             bytes += size;
-            (data, position)
+            file.read(&format!("{key}.weights.{suffix}"), dtype, &shape, offset, size)
         };
         let (global, global_offset) = read("global_scale", "F32", vec![128], expert * 4, 4);
         let global = f32::from_le_bytes(global.try_into().unwrap());

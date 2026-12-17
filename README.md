@@ -84,6 +84,15 @@ file identity and buffer addresses, and binds packed weights, group scales
 and expert multipliers with `bytesNoCopy`. Synthetic inputs are still copied.
 This checks arithmetic agreement, not generation quality or throughput.
 
+For the attention input projections, set `ZUN_INKLING_FILE` to the same
+trusted checkpoint. `inkling_qkvg` checks the full 8,600 × 2,304 and
+6,552 × 2,304 matrices from layers 0 and 5 on synthetic vectors. Rust
+evaluates the signed, normalized 32-point Hadamard matrix directly;
+Metal uses a SIMD butterfly and passes the transformed vector to INT8
+GEMV in a private buffer. The weight bytes are centered at 128 and each
+group of 64 columns has a BF16 scale per output row. The test compares
+raw projection outputs, before unpacking either attention layout.
+
 Single-token grouped-query attention uses 128 channels and a per-head
 softmax sink. The CPU reference uses a two-pass f64 sum. The Metal kernel
 normalizes online in one SIMD group per head, with an optional sliding

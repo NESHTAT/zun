@@ -15,6 +15,7 @@ final class MappedWeights {
     struct View {
         let buffer: MTLBuffer
         let offset: Int
+        let count: Int
     }
 
     private let fd: Int32
@@ -56,6 +57,6 @@ final class MappedWeights {
             throw Failure.buffer
         }
         guard buffer.contents() == address else { throw Failure.notShared }
-        return View(buffer: buffer, offset: offset)
+        return View(buffer: buffer, offset: offset, count: count)
     }
 }

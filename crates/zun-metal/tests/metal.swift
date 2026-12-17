@@ -8,7 +8,8 @@ struct Request: Decodable {
         let rows: Int
         let packed: Int
         let scales: Int
-        let global: Int
+        let global: Int?
+        let signs: Int?
     }
     struct Sample: Decodable {
         let cache: MetalKV.Step?
@@ -23,6 +24,8 @@ struct Request: Decodable {
         let input: [Float]?
         let packed: [UInt8]?
         let scales: [UInt8]?
+        let bf16: [UInt16]?
+        let signs: [Int32]?
         let global: Float?
         let scale: [Float]?
     }
@@ -39,7 +42,8 @@ func run(_ request: Request) throws -> [[Float]] {
           let command = queue.makeCommandBuffer() else { throw CheckError.noDevice }
     let library = try device.makeLibrary(source: request.source, options: nil)
     guard let kernel = library.makeFunction(name: request.kernel) else { throw CheckError.invalidDispatch }
-    let pipeline = try device.makeComputePipelineState(function: kernel)
+    let int8 = request.kernel == "int8_gemv" ? try Int8Projection(device: device, library: library) : nil
+    let pipeline = try int8?.projection ?? device.makeComputePipelineState(function: kernel)
     let lanes = pipeline.threadExecutionWidth
     let groups = 4
     let threads = groups * lanes
@@ -50,6 +54,46 @@ func run(_ request: Request) throws -> [[Float]] {
     var mappedBytes = 0
     for sample in request.cases {
         var width = sample.width
+        if let int8 {
+            guard width > 0, width % 64 == 0, let vector = sample.vector, vector.count == Int(width),
+                  let input = device.makeBuffer(bytes: vector, length: vector.count * 4, options: .storageModeShared)
+            else { throw CheckError.invalidDispatch }
+            let rows: Int
+            let codes, scales, signs: MappedWeights.View
+            if let m = sample.mapped {
+                guard let signOffset = m.signs, m.rows > 0, m.rows <= Int.max / Int(width),
+                      m.file == request.cases.first?.mapped?.file,
+                      let path = ProcessInfo.processInfo.environment["ZUN_INKLING_FILE"]
+                else { throw CheckError.invalidDispatch }
+                if file == nil { file = try MappedWeights(path: path, expected: m.file, device: device) }
+                guard let file else { throw CheckError.allocation }
+                rows = m.rows
+                codes = try file.view(start: m.packed, count: rows * Int(width))
+                scales = try file.view(start: m.scales, count: codes.count / 32)
+                signs = try file.view(start: signOffset, count: vector.count * 4)
+                mappedBytes += codes.buffer.length + scales.buffer.length + signs.buffer.length
+            } else {
+                guard let bytes = sample.packed, !bytes.isEmpty, bytes.count % vector.count == 0,
+                      let factors = sample.bf16, factors.count == bytes.count / 64,
+                      let polarity = sample.signs, polarity.count == vector.count,
+                      polarity.allSatisfy({ $0 == 1 || $0 == -1 }) else { throw CheckError.invalidDispatch }
+                rows = bytes.count / vector.count
+                func copy<T>(_ values: [T]) throws -> MappedWeights.View {
+                    let size = values.count * MemoryLayout<T>.stride
+                    guard let b = values.withUnsafeBytes({ device.makeBuffer(bytes: $0.baseAddress!, length: size,
+                                                                            options: .storageModeShared) })
+                    else { throw CheckError.allocation }
+                    return MappedWeights.View(buffer: b, offset: 0, count: size)
+                }
+                codes = try copy(bytes)
+                scales = try copy(factors)
+                signs = try copy(polarity)
+            }
+            let result = try int8.encode(command: command, input: input, rows: rows,
+                                         codes: codes, scales: scales, signs: signs)
+            results.append((result, rows))
+            continue
+        }
         if let step = sample.cache {
             guard request.kernel == "attention", width == 128, sample.window == nil,
                   let kv = sample.groups, let key = sample.vector, let value = sample.values,
@@ -74,7 +118,7 @@ func run(_ request: Request) throws -> [[Float]] {
         let count: Int
         if let m = sample.mapped {
             guard request.kernel == "nvfp4_gemv", width > 0, width % 16 == 0,
-                  m.rows > 0, m.rows <= Int.max / Int(width),
+                  m.rows > 0, m.rows <= Int.max / Int(width), let globalOffset = m.global,
                   m.file == request.cases.first?.mapped?.file,
                   let path = ProcessInfo.processInfo.environment["ZUN_NVFP4_FILE"]
             else { throw CheckError.invalidDispatch }
@@ -83,7 +127,7 @@ func run(_ request: Request) throws -> [[Float]] {
             count = m.rows * Int(width)
             let weights = try file.view(start: m.packed, count: count / 2)
             let scales = try file.view(start: m.scales, count: count / 16)
-            let global = try file.view(start: m.global, count: MemoryLayout<Float>.size)
+            let global = try file.view(start: globalOffset, count: MemoryLayout<Float>.size)
             mappedBytes += weights.buffer.length + scales.buffer.length + global.buffer.length
             x = weights.buffer
             offset = weights.offset

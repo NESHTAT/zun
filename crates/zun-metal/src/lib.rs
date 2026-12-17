@@ -11,3 +11,6 @@ pub const NVFP4_GEMV: &str = include_str!("../kernels/nvfp4_gemv.metal");
 
 /// Single-token grouped-query attention, 128 channels and 32 SIMD lanes.
 pub const ATTENTION: &str = include_str!("../kernels/attention.metal");
+
+/// Signed H32 input transform followed by symmetric INT8 GEMV with BF16 scales.
+pub const INT8: &str = include_str!("../kernels/int8.metal");
