@@ -150,14 +150,17 @@ SiLU gating and weighted reduction in a second command buffer. The CPU
 reference selects its own IDs. The test compares each expert's output
 and the final 2,304 channels on a synthetic input.
 
-`inkling_qkvg` also checks the first position of layer 0 from an FP32
-synthetic residual input. Each backend normalizes its input and passes its
+`inkling_qkvg` also checks five consecutive positions of layer 0 from
+synthetic FP32 residual inputs. Each backend normalizes its input and passes its
 own attention result through the mixer output convolution, two-source
 AttnRes read, scaled RMSNorm, router, selected experts and MLP output
 convolution. The running block receives the MLP update; the original
-source is retained separately. The test adapter transfers the Metal
-attention result through the host between stages. This checks arithmetic
-agreement, not a resident GPU runtime or generation quality. Later
+source is retained separately. Two independent three-row Metal rings
+are checked against batch CPU convolutions through wraparound. Metal
+passes the attention buffer directly to the residual stage and MoE.
+The host reads the selected IDs before binding expert slices. A per-file
+cache retains up to 256 MiB of mapped views for repeated projections.
+This checks arithmetic agreement, not generation quality. Later
 residual blocks and affine 4-bit experts in layers 20–23 are pending.
 
 `zun_core::kv` tracks the live slots of one layer and sequence. A full

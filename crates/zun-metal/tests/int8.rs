@@ -78,16 +78,21 @@ fn reference(codes: &[u8], scales: &[u16], signs: &[i32], input: &[f32]) -> Vec<
     output
 }
 
-fn compare(cases: Vec<Value>, expected: Vec<Vec<f32>>) -> Vec<Vec<f32>> {
+fn compare(cases: Vec<Value>, expected: Vec<Vec<f32>>, layer: &[router::LayerReference]) -> Vec<Vec<f32>> {
     let source = [
         zun_metal::INT8,
         zun_metal::CONV4,
         zun_metal::ATTENTION,
         zun_metal::RMS_NORM,
+        zun_metal::RESIDUAL,
+        zun_metal::ROUTER,
+        zun_metal::NVFP4_GEMV,
+        zun_metal::EXPERTS,
     ]
     .join("\n");
     let actual = support::run("int8_gemv", &source, cases);
-    assert_eq!(actual.len(), expected.len());
+    assert_eq!(actual.len(), expected.len() + layer.len());
+    router::check_layer(layer, &actual[expected.len()..]);
     let mut peaks = std::collections::BTreeMap::<usize, (usize, f32)>::new();
     for (sample, (gpu, reference)) in actual.iter().zip(expected).enumerate() {
         assert_eq!(gpu.len(), reference.len());
@@ -232,7 +237,7 @@ fn signed_projection() {
         expected.push(reference(&codes, &scales, &signs, &input));
         cases.push(json!({"width":width,"vector":input,"packed":codes,"bf16":scales,"signs":signs}));
     }
-    compare(cases, expected);
+    compare(cases, expected, &[]);
 }
 
 #[test]
@@ -245,7 +250,7 @@ fn inkling_qkvg() {
     let mut cases = Vec::new();
     let mut expected = Vec::new();
     let mut original = Vec::new();
-    let mut first_output = None;
+    let mut outputs = Vec::new();
     for (layer, projection, rows) in [
         (0, "qkvg_projection", 8600),
         (5, "qkvg_projection", 6552),
@@ -346,18 +351,18 @@ fn inkling_qkvg() {
                     .map(|i| ((i * (73 + 2 * t) + layer + 31 * t) % 257) as f32 / 127.9 - 1.)
                     .collect()
             };
-            let normalize = layer == 0 && projection == "qkvg_projection" && t == 0;
+            let normalize = layer == 0 && projection == "qkvg_projection";
             let mut normalized = vec![0.; width];
             let x = if normalize {
-                original.clone_from(&input);
+                original.push(input.clone());
                 cpu::rms_norm(&input, width, None, 1e-6, &mut normalized).unwrap();
                 &normalized
             } else {
                 &input
             };
             let raw = reference(&codes, &scales, &signs, x);
-            if layer == 0 && block.is_some() && t == 0 {
-                first_output = Some(expected.len());
+            if layer == 0 && block.is_some() {
+                outputs.push(expected.len());
             }
             if let Some((polarity, _)) = &output_signs {
                 let mut restored = vec![0.; rows];
@@ -374,10 +379,8 @@ fn inkling_qkvg() {
         }
     }
     use zun_core::inkling::AttentionInput;
-    let index = first_output.unwrap();
-    let cpu_attention = expected[index].clone();
-    let gpu = compare(cases, expected);
-    router::first_layer(&file, &original, &cpu_attention, &gpu[index]);
+    let layer = router::first_layer(&file, &original, &expected, &outputs, &mut cases);
+    let gpu = compare(cases, expected, &layer);
     let local = AttentionInput::local(&gpu[0]).unwrap();
     let full = AttentionInput::full(&gpu[STEPS], &gpu[2 * STEPS], &gpu[3 * STEPS]).unwrap();
     assert!(local.key.taps.is_none());

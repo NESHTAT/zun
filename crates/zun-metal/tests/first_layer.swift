@@ -1,7 +1,12 @@
 import Metal
 
 struct FirstLayer: Decodable {
-    let original: [Float]
+    let position: Int
+    let attention: Int
+    let parameters: FirstLayerParameters?
+}
+
+struct FirstLayerParameters: Decodable {
     let mixerFilter: [Float]
     let query: [Float]
     let scale: [Float]
@@ -42,35 +47,77 @@ func layerNorm(_ input: MTLBuffer, scale: MTLBuffer?, library: MTLLibrary,
     return dst
 }
 
-struct FirstLayerState {
-    let running: MTLBuffer
-    let mixed: MTLBuffer
-    let normalized: MTLBuffer
-    let filter: MTLBuffer
+/// Independent rings: the mixer writes before routing, the MLP after expert selection.
+final class OutputConv {
+    let filter, history: MTLBuffer
+    private var next: UInt32 = 0
 
-    init(_ layer: FirstLayer, attention: MTLBuffer, library: MTLLibrary, command: MTLCommandBuffer) throws {
-        let device = command.device
+    init(_ filter: MTLBuffer) throws {
+        guard let ring = filter.device.makeBuffer(length: 3 * 9216, options: .storageModePrivate)
+        else { throw CheckError.allocation }
+        self.filter = filter
+        history = ring
+    }
+
+    func step(_ input: MTLBuffer, at position: Int, library: MTLLibrary,
+              command: MTLCommandBuffer) throws -> MTLBuffer {
+        guard input.length == 9216, position == Int(next), next < UInt32.max
+        else { throw CheckError.invalidDispatch }
+        let dst = try layerRow(command.device)
+        let e = try layerPass("conv4_step", library, command, [input, filter, dst, history])
+        var dynamicFilter: UInt32 = 0
+        e.setBytes(&next, length: 4, index: 4)
+        e.setBuffer(input, offset: 0, index: 5)
+        e.setBytes(&dynamicFilter, length: 4, index: 6)
+        e.dispatchThreadgroups(MTLSize(width: 18, height: 1, depth: 1),
+                               threadsPerThreadgroup: MTLSize(width: 128, height: 1, depth: 1))
+        e.endEncoding()
+        next += 1
+        return dst
+    }
+}
+
+struct FirstLayerSequence {
+    let mixer, mlp: OutputConv
+    let query, scale: MTLBuffer
+
+    init(_ layer: FirstLayerParameters, device: MTLDevice) throws {
         func upload(_ data: [Float], _ count: Int) throws -> MTLBuffer {
             guard data.count == count, let b = device.makeBuffer(bytes: data, length: count * 4, options: .storageModeShared)
             else { throw CheckError.invalidDispatch }
             return b
         }
-        running = try layerRow(device)
-        mixed = try layerRow(device)
-        filter = try upload(layer.mlpFilter, 9216)
+        mixer = try OutputConv(upload(layer.mixerFilter, 9216))
+        mlp = try OutputConv(upload(layer.mlpFilter, 9216))
+        query = try upload(layer.query, 2304)
+        scale = try upload(layer.scale, 2304)
+    }
+}
+
+struct FirstLayerState {
+    let running, mixed, normalized: MTLBuffer
+    let mlp: OutputConv
+    let position: Int
+
+    init(_ sequence: FirstLayerSequence, position: Int, original: MTLBuffer,
+         attention: MTLBuffer, library: MTLLibrary, command: MTLCommandBuffer) throws {
+        self.position = position
+        mlp = sequence.mlp
+        running = try sequence.mixer.step(attention, at: position, library: library, command: command)
+        mixed = try layerRow(command.device)
         let e = try layerPass("inkling_first_read", library, command, [
-            upload(layer.original, 2304), attention, upload(layer.mixerFilter, 9216),
-            upload(layer.query, 2304), running, mixed
+            original, running, sequence.query, mixed
         ])
         e.dispatchThreadgroups(MTLSize(width: 1, height: 1, depth: 1),
                                threadsPerThreadgroup: MTLSize(width: 32, height: 1, depth: 1))
         e.endEncoding()
-        normalized = try layerNorm(mixed, scale: upload(layer.scale, 2304), library: library, command: command)
+        normalized = try layerNorm(mixed, scale: sequence.scale, library: library, command: command)
     }
 
     func finish(_ mixture: MTLBuffer, library: MTLLibrary, command: MTLCommandBuffer) throws -> MTLBuffer {
         let dst = try layerRow(command.device)
-        let e = try layerPass("inkling_first_write", library, command, [running, mixture, filter, dst])
+        let update = try mlp.step(mixture, at: position, library: library, command: command)
+        let e = try layerPass("inkling_first_write", library, command, [running, update, dst])
         e.dispatchThreadgroups(MTLSize(width: 18, height: 1, depth: 1),
                                threadsPerThreadgroup: MTLSize(width: 128, height: 1, depth: 1))
         e.endEncoding()

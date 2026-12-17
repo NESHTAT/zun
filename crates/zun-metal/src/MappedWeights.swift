@@ -21,6 +21,26 @@ final class MappedWeights {
     private let fd: Int32
     private let length: Int
     private let device: MTLDevice
+    private var retained: [Int: View] = [:]
+    private var retainedBytes = 0
+    private(set) var mappedBytes = 0
+    private(set) var reusedBytes = 0
+
+    // Single-encoder session cache. Larger working sets can still stream
+    // through view() without pinning every expert for the file's lifetime.
+    func cachedView(start: Int, count: Int) throws -> View {
+        if let hit = retained[start] {
+            guard hit.count == count else { throw Failure.invalidRange }
+            reusedBytes += hit.buffer.length
+            return hit
+        }
+        let result = try view(start: start, count: count)
+        if result.buffer.length <= (256 << 20) - retainedBytes {
+            retained[start] = result
+            retainedBytes += result.buffer.length
+        }
+        return result
+    }
 
     init(path: String, expected: Identity, device: MTLDevice) throws {
         guard device.hasUnifiedMemory else { throw Failure.notShared }
@@ -57,6 +77,7 @@ final class MappedWeights {
             throw Failure.buffer
         }
         guard buffer.contents() == address else { throw Failure.notShared }
+        mappedBytes += span
         return View(buffer: buffer, offset: offset, count: count)
     }
 }

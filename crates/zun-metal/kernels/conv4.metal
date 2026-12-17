@@ -2,7 +2,7 @@
 using namespace metal;
 
 // Each thread owns one channel of a three-row ring. Read the oldest
-// sample before replacing it; the current token supplies all four deltas.
+// sample before replacing it. Dispatch exactly one thread per channel.
 kernel void conv4_step(
     device const float *input [[buffer(0)]],
     device const float *weights [[buffer(1)]],
@@ -11,17 +11,18 @@ kernel void conv4_step(
     constant uint &position [[buffer(4)]],
     device const float *taps [[buffer(5)]],
     constant uint &dynamicFilter [[buffer(6)]],
-    uint c [[thread_position_in_grid]])
+    uint c [[thread_position_in_grid]],
+    uint width [[threads_per_grid]])
 {
     const uint slot = position % 3;
     float sum = 0;
     for (uint age = 0; age <= min(position, 3u); ++age) {
         const uint tap = 3 - age;
         const float delta = dynamicFilter ? taps[(c / 128) * 4 + tap] : 0.0f;
-        const float x = age ? history[((slot + 3 - age) % 3) * 1024 + c] : input[c];
+        const float x = age ? history[((slot + 3 - age) % 3) * width + c] : input[c];
         sum = fma(x, weights[c * 4 + tap] + delta, sum);
     }
-    history[slot * 1024 + c] = input[c];
+    history[slot * width + c] = input[c];
     output[c] = sum;
 }
 

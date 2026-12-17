@@ -30,7 +30,7 @@ struct SelectedExperts {
     }
 
     func encode(_ layer: Layer, file: MappedWeights, ids: [UInt32], input: MTLBuffer,
-                weights: MTLBuffer, command: MTLCommandBuffer) throws -> (MTLBuffer, MTLBuffer, Int) {
+                weights: MTLBuffer, command: MTLCommandBuffer) throws -> (MTLBuffer, MTLBuffer) {
         guard ids.count == 8, Set(ids).count == 8, ids.allSatisfy({ $0 < 128 }),
               input.length == 2304 * 4, weights.length == 8 * 4 else { throw Failure.invalidLayout }
         let device = command.device
@@ -40,15 +40,12 @@ struct SelectedExperts {
               let output = device.makeBuffer(length: 2304 * 4, options: .storageModeShared)
         else { throw Failure.allocation }
         let threads = MTLSize(width: 128, height: 1, depth: 1)
-        var mapped = 0
         func project(_ projection: Projection, _ src: MTLBuffer, _ dst: MTLBuffer, width: Int) throws {
             var columns = UInt32(width)
             var count: UInt32 = 2304
             func view(_ start: Int, _ index: Int, _ bytes: Int) throws -> MappedWeights.View {
                 guard start >= 0, start <= Int.max - index * bytes else { throw Failure.invalidLayout }
-                let v = try file.view(start: start + index * bytes, count: bytes)
-                mapped += v.buffer.length
-                return v
+                return try file.cachedView(start: start + index * bytes, count: bytes)
             }
             let globals = try view(projection.global, 0, 128 * 4)
             guard let e = command.makeComputeCommandEncoder() else { throw Failure.allocation }
@@ -83,6 +80,6 @@ struct SelectedExperts {
         m.setBuffer(output, offset: 0, index: 2)
         m.dispatchThreadgroups(MTLSize(width: 18, height: 1, depth: 1), threadsPerThreadgroup: threads)
         m.endEncoding()
-        return (rows, output, mapped)
+        return (rows, output)
     }
 }

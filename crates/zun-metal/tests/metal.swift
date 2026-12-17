@@ -75,43 +75,62 @@ func run(_ request: Request) throws -> [[Float]] {
     guard lanes >= 4, threads <= pipeline.maxTotalThreadsPerThreadgroup else { throw CheckError.invalidDispatch }
     var cache: MetalKV?
     var results: [(MTLBuffer, Int)] = []
-    var routeIDs: [MTLBuffer] = []
+    var routeIDs: [Int: MTLBuffer] = [:]
+    var originals: [MTLBuffer] = []
+    var firstSequence: FirstLayerSequence?
+    var routerPipeline: MTLComputePipelineState? = request.kernel == "inkling_router" ? pipeline : nil
     var layers: [Int: FirstLayerState] = [:]
     var updates: [Int: MTLBuffer] = [:]
     var pending: [(Int, SelectedExperts.Layer, MTLBuffer)] = []
     var file: MappedWeights?
-    var mappedBytes = 0
     var sequence: SequenceState?
-    var views: [Int: MappedWeights.View] = [:]
     for sample in request.cases {
         var width = sample.width
-        if request.kernel == "inkling_router" {
-            guard lanes == 32, width == 2304, let vector = sample.vector, vector.count == 2304,
-                  var input = device.makeBuffer(bytes: vector, length: 9216, options: .storageModeShared),
+        if request.kernel == "inkling_router" || sample.firstLayer != nil {
+            if routerPipeline == nil {
+                guard let fn = library.makeFunction(name: "inkling_router") else { throw CheckError.invalidDispatch }
+                routerPipeline = try device.makeComputePipelineState(function: fn)
+            }
+            guard let routerPipeline, routerPipeline.threadExecutionWidth == 32,
+                  routerPipeline.maxTotalThreadsPerThreadgroup >= 128, width == 2304,
                   let ids = device.makeBuffer(length: 32, options: .storageModeShared),
                   let weights = device.makeBuffer(length: 32, options: .storageModeShared)
             else { throw CheckError.invalidDispatch }
+            let input: MTLBuffer
             if let layer = sample.firstLayer {
-                guard sample.router?.experts != nil else { throw CheckError.invalidDispatch }
-                let state = try FirstLayerState(layer, attention: input, library: library, command: command)
+                guard sample.router?.experts != nil, sample.vector == nil,
+                      originals.indices.contains(layer.position), results.indices.contains(layer.attention),
+                      results[layer.attention].1 == 2304 else { throw CheckError.invalidDispatch }
+                if let params = layer.parameters {
+                    guard layer.position == 0, firstSequence == nil else { throw CheckError.invalidDispatch }
+                    firstSequence = try FirstLayerSequence(params, device: device)
+                }
+                guard let firstSequence else { throw CheckError.invalidDispatch }
+                let state = try FirstLayerState(firstSequence, position: layer.position,
+                                                original: originals[layer.position], attention: results[layer.attention].0,
+                                                library: library, command: command)
                 layers[results.count] = state
                 input = state.normalized
+            } else {
+                guard let vector = sample.vector, vector.count == 2304,
+                      let b = device.makeBuffer(bytes: vector, length: 9216, options: .storageModeShared)
+                else { throw CheckError.invalidDispatch }
+                input = b
             }
             guard let e = command.makeComputeCommandEncoder() else { throw CheckError.invalidDispatch }
-            e.setComputePipelineState(pipeline)
+            e.setComputePipelineState(routerPipeline)
             e.setBuffer(input, offset: 0, index: 1)
             e.setBuffer(weights, offset: 0, index: 2)
             e.setBuffer(input, offset: 0, index: 4)
             var rotate: UInt32 = 0
             if let router = sample.router {
-                guard router.file == request.cases.first?.router?.file,
+                guard router.file == (request.cases.first?.router?.file ?? request.cases.first?.mapped?.file),
                       let path = ProcessInfo.processInfo.environment["ZUN_INKLING_FILE"]
                 else { throw CheckError.invalidDispatch }
                 if file == nil { file = try MappedWeights(path: path, expected: router.file, device: device) }
                 guard let file else { throw CheckError.allocation }
                 func bind(_ start: Int, _ bytes: Int, _ index: Int) throws {
-                    let view = try file.view(start: start, count: bytes)
-                    mappedBytes += view.buffer.length
+                    let view = try file.cachedView(start: start, count: bytes)
                     e.setBuffer(view.buffer, offset: view.offset, index: index)
                 }
                 try bind(router.matrix, 128 * 2304 * 2, 0)
@@ -136,7 +155,7 @@ func run(_ request: Request) throws -> [[Float]] {
             if let layer = sample.router?.experts {
                 pending.append((results.count, layer, input))
             }
-            routeIDs.append(ids)
+            routeIDs[results.count] = ids
             results.append((weights, 8))
             continue
         }
@@ -157,8 +176,12 @@ func run(_ request: Request) throws -> [[Float]] {
                 guard let vector = sample.vector, vector.count == Int(width),
                       let b = device.makeBuffer(bytes: vector, length: vector.count * 4, options: .storageModeShared)
                 else { throw CheckError.invalidDispatch }
-                input = sample.normalizeInput == true
-                    ? try layerNorm(b, scale: nil, library: library, command: command) : b
+                if sample.normalizeInput == true {
+                    originals.append(b)
+                    input = try layerNorm(b, scale: nil, library: library, command: command)
+                } else {
+                    input = b
+                }
             }
             let rows: Int
             let codes, scales, signs: MappedWeights.View
@@ -171,21 +194,11 @@ func run(_ request: Request) throws -> [[Float]] {
                 if file == nil { file = try MappedWeights(path: path, expected: m.file, device: device) }
                 guard let file else { throw CheckError.allocation }
                 rows = m.rows
-                func mapped(_ start: Int, _ bytes: Int) throws -> MappedWeights.View {
-                    if let view = views[start] {
-                        guard view.count == bytes else { throw CheckError.invalidDispatch }
-                        return view
-                    }
-                    let view = try file.view(start: start, count: bytes)
-                    views[start] = view
-                    mappedBytes += view.buffer.length
-                    return view
-                }
-                codes = try mapped(m.packed, rows * Int(width))
-                scales = try mapped(m.scales, codes.count / 32)
-                signs = try mapped(signOffset, input.length)
+                codes = try file.cachedView(start: m.packed, count: rows * Int(width))
+                scales = try file.cachedView(start: m.scales, count: codes.count / 32)
+                signs = try file.cachedView(start: signOffset, count: input.length)
                 if let offset = m.outputSigns {
-                    outputSigns = try mapped(offset, rows * 4)
+                    outputSigns = try file.cachedView(start: offset, count: rows * 4)
                 }
             } else {
                 guard let vector = sample.vector, let bytes = sample.packed, !bytes.isEmpty, bytes.count % vector.count == 0,
@@ -243,7 +256,6 @@ func run(_ request: Request) throws -> [[Float]] {
             let weights = try file.view(start: m.packed, count: count / 2)
             let scales = try file.view(start: m.scales, count: count / 16)
             let global = try file.view(start: globalOffset, count: MemoryLayout<Float>.size)
-            mappedBytes += weights.buffer.length + scales.buffer.length + global.buffer.length
             x = weights.buffer
             offset = weights.offset
             encoder.setBuffer(scales.buffer, offset: scales.offset, index: 5)
@@ -380,29 +392,29 @@ func run(_ request: Request) throws -> [[Float]] {
         guard let file, let next = queue.makeCommandBuffer() else { throw CheckError.allocation }
         let experts = try SelectedExperts(library: library)
         for (index, layer, input) in pending {
-            let ptr = routeIDs[index].contents().assumingMemoryBound(to: UInt32.self)
+            guard let idBuffer = routeIDs[index] else { throw CheckError.invalidDispatch }
+            let ptr = idBuffer.contents().assumingMemoryBound(to: UInt32.self)
             let ids = Array(UnsafeBufferPointer(start: ptr, count: 8))
-            let (rows, output, bytes) = try experts.encode(layer, file: file, ids: ids, input: input,
+            let (rows, output) = try experts.encode(layer, file: file, ids: ids, input: input,
                                                          weights: results[index].0, command: next)
             mixtures[index] = (rows, output)
             if let layer = layers[index] {
                 updates[index] = try layer.finish(output, library: library, command: next)
             }
-            mappedBytes += bytes
         }
         next.commit()
         next.waitUntilCompleted()
         if let error = next.error { throw error }
         guard next.status == .completed else { throw CheckError.execution }
     }
-    if mappedBytes > 0 {
-        FileHandle.standardError.write(Data("Metal bytesNoCopy: \(mappedBytes) page-aligned bytes\n".utf8))
+    if let file {
+        FileHandle.standardError.write(Data("Metal bytesNoCopy: \(file.mappedBytes) page-aligned bytes, reused \(file.reusedBytes) bytes\n".utf8))
     }
     return results.enumerated().map { index, result in
         let (buffer, count) = result
         let values = Array(UnsafeBufferPointer(start: buffer.contents().assumingMemoryBound(to: Float.self), count: count))
-        if routeIDs.isEmpty { return values }
-        let ids = routeIDs[index].contents().assumingMemoryBound(to: UInt32.self)
+        guard let idBuffer = routeIDs[index] else { return values }
+        let ids = idBuffer.contents().assumingMemoryBound(to: UInt32.self)
         var result = (0..<8).map { Float(ids[$0]) } + values
         if let (rows, output) = mixtures[index] {
             for b in [rows, output] {

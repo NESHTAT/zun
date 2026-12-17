@@ -77,12 +77,22 @@ fn mixture(
     (layout.unwrap(), expected)
 }
 
+pub(super) struct LayerReference {
+    routes: [Route; 8],
+    values: Vec<f32>,
+    running: [f32; 2304],
+    read: [f32; 2304],
+    normalized: [f32; 2304],
+    updated: [f32; 2304],
+}
+
 pub(super) fn first_layer(
     file: &checkpoint::Checkpoint,
-    original: &[f32],
-    cpu_attention: &[f32],
-    gpu_attention: &[f32],
-) {
+    original: &[Vec<f32>],
+    expected: &[Vec<f32>],
+    outputs: &[usize],
+    cases: &mut Vec<serde_json::Value>,
+) -> Vec<LayerReference> {
     use zun_core::backend::cpu::{conv4, rms_norm};
     use zun_core::inkling::residual_read;
     let prefix = "decoder.transformer.layers.0";
@@ -104,15 +114,15 @@ pub(super) fn first_layer(
     let mlp = load("mlp.output_conv.weights", &[2304, 4]);
     let query = load("mlp.connection.scaled_query", &[2304]);
     let scale = load("mlp.pre_norm.scales", &[2304]);
-    let mut running = [0.; 2304];
-    conv4(cpu_attention, &mixer, 2304, &mut running).unwrap();
-    let read = residual_read(
-        &[original.try_into().unwrap(), &running],
-        query.as_slice().try_into().unwrap(),
-    )
-    .unwrap();
-    let mut normalized = [0.; 2304];
-    rms_norm(&read, 2304, Some(&scale), 1e-6, &mut normalized).unwrap();
+    assert_eq!(outputs.len(), super::STEPS);
+    assert_eq!(original.len(), outputs.len());
+    // The oracle uses batch convolutions, independent of both streaming rings.
+    let attention = outputs
+        .iter()
+        .flat_map(|&i| expected[i].iter().copied())
+        .collect::<Vec<_>>();
+    let mut filtered = vec![0.; attention.len()];
+    conv4(&attention, &mixer, 2304, &mut filtered).unwrap();
     let body = format!("{prefix}.mlp.body");
     let (matrix_bytes, matrix) = file.read(
         &format!("{body}.router.weights.weights"),
@@ -134,50 +144,75 @@ pub(super) fn first_layer(
         .iter()
         .map(|&b| f32::from_le_bytes(b))
         .collect::<Vec<_>>();
-    let routes = route_inkling(&normalized, &weights, &shifts, None).unwrap();
-    let (experts, values) = mixture(file, &body, &normalized, &routes);
-    let mut updated = [0.; 2304];
-    conv4(&values[8 * 2304..], &mlp, 2304, &mut updated).unwrap();
-    for (x, y) in updated.iter_mut().zip(running) {
-        *x += y;
+    let mut references = Vec::with_capacity(outputs.len());
+    let mut mixtures = Vec::with_capacity(filtered.len());
+    let params = json!({"mixerFilter":mixer,"mlpFilter":mlp,"query":query,"scale":scale});
+    for (t, &index) in outputs.iter().enumerate() {
+        let running = filtered.as_chunks::<2304>().0[t];
+        let read = residual_read(
+            &[original[t].as_slice().try_into().unwrap(), &running],
+            query.as_slice().try_into().unwrap(),
+        )
+        .unwrap();
+        let mut normalized = [0.; 2304];
+        rms_norm(&read, 2304, Some(&scale), 1e-6, &mut normalized).unwrap();
+        let routes = route_inkling(&normalized, &weights, &shifts, None).unwrap();
+        let (experts, values) = mixture(file, &body, &normalized, &routes);
+        mixtures.extend_from_slice(&values[8 * 2304..]);
+        cases.push(json!({"width":2304,
+            "firstLayer":{"position":t,"attention":index,"parameters":(t==0).then_some(&params)},
+            "router":{"file":file.identity,"matrix":matrix,"bias":bias,"experts":experts}}));
+        references.push(LayerReference {
+            routes,
+            values,
+            running,
+            read,
+            normalized,
+            updated: [0.; 2304],
+        });
     }
-    let case = json!({"width":2304,"vector":gpu_attention,
-        "firstLayer":{"original":original,"mixerFilter":mixer,"mlpFilter":mlp,"query":query,"scale":scale},
-        "router":{"file":file.identity,"matrix":matrix,"bias":bias,"experts":experts}});
-    let source = [
-        zun_metal::INT8,
-        zun_metal::ROUTER,
-        zun_metal::NVFP4_GEMV,
-        zun_metal::EXPERTS,
-        zun_metal::RMS_NORM,
-        zun_metal::RESIDUAL,
-    ]
-    .join("\n");
-    let actual = support::run("inkling_router", &source, vec![case]);
-    let row = &actual[0];
-    assert_eq!(row.len(), 16 + 13 * 2304);
-    for (i, r) in routes.iter().enumerate() {
-        assert_eq!(row[i], r.expert as f32);
-        assert!((row[8 + i] - r.weight).abs() < 3e-6);
+    conv4(&mixtures, &mlp, 2304, &mut filtered).unwrap();
+    for (r, update) in references.iter_mut().zip(filtered.as_chunks::<2304>().0) {
+        r.updated = std::array::from_fn(|i| r.running[i] + update[i]);
     }
-    let mut result = &row[16..];
-    for (name, reference) in [
-        ("experts", &values[..8 * 2304]),
-        ("mixture", &values[8 * 2304..]),
-        ("mixer convolution", &running),
-        ("AttnRes", &read),
-        ("MLP input", &normalized),
-        ("layer 0 running block", &updated),
-    ] {
-        let (gpu, rest) = result.split_at(reference.len());
-        result = rest;
-        let mut peak = 0f32;
-        for (&a, &b) in gpu.iter().zip(reference) {
-            let err = (a - b).abs();
-            assert!(err <= 1e-5 + 3e-6 * b.abs(), "{name}: Metal {a}, CPU {b}");
-            peak = peak.max(err);
+    references
+}
+
+pub(super) fn check_layer(expected: &[LayerReference], actual: &[Vec<f32>]) {
+    let mut peaks = std::collections::BTreeMap::<&str, (usize, f32)>::new();
+    for (t, (r, row)) in expected.iter().zip(actual).enumerate() {
+        assert_eq!(row.len(), 16 + 13 * 2304);
+        for (i, route) in r.routes.iter().enumerate() {
+            assert_eq!(row[i], route.expert as f32, "step {t}, rank {i}");
+            assert!((row[8 + i] - route.weight).abs() < 3e-6);
         }
-        println!("{name}: {} values, maximum error {peak:e}", reference.len());
+        let mut result = &row[16..];
+        for (name, reference) in [
+            ("experts", &r.values[..8 * 2304]),
+            ("mixture", &r.values[8 * 2304..]),
+            ("mixer convolution", &r.running),
+            ("AttnRes", &r.read),
+            ("MLP input", &r.normalized),
+            ("layer 0 running block", &r.updated),
+        ] {
+            let (gpu, rest) = result.split_at(reference.len());
+            result = rest;
+            let mut peak = 0f32;
+            for (&a, &b) in gpu.iter().zip(reference) {
+                let err = (a - b).abs();
+                assert!(
+                    err <= 1e-5 + 3e-6 * b.abs(),
+                    "step {t}, {name}: Metal {a}, CPU {b}"
+                );
+                peak = peak.max(err);
+            }
+            let entry = peaks.entry(name).or_default();
+            entry.0 += reference.len();
+            entry.1 = entry.1.max(peak);
+        }
+    }
+    for (name, (count, peak)) in peaks {
+        println!("{name}: {count} values, maximum error {peak:e}");
     }
 }
 
