@@ -110,7 +110,7 @@ function initPlanner(series, showResults) {
         : t("Inkling fits the budget on paper. Both Qwen4 modes exceeded it in tests.", "По расчёту памяти хватает для Inkling. Оба режима Qwen4 в тестах превысили этот бюджет.");
       if (tokens !== 4096) reason.textContent += t(" Only 4K was tested for Inkling.", " Для Inkling проверяли только 4K.");
     } else {
-      title.textContent = `Qwen4 35B A3B · ${best[0]}`;
+      title.textContent = `Qwen4 35B A3B · ZUN Q4 · ${best[0]}`;
       reason.textContent = speed
         ? t("Highest archived generation rate among Qwen4 modes within budget.", "Самая быстрая генерация среди режимов Qwen4, уложившихся в бюджет в архивном тесте.")
         : t("Shortest wait for the first token among Qwen4 modes within budget.", "Минимальное время до первого токена среди режимов Qwen4, уложившихся в бюджет в архивном тесте.");

@@ -90,12 +90,12 @@
       : text("Uncensored · One Eco run: 3,870 input and 128 output tokens. No speculative decoding.",
              "Uncensored · Один замер Eco: 3 870 токенов на входе и 128 на выходе. Без спекулятивной генерации.");
     document.querySelector("#conditions").textContent = qwen
-      ? text("ZUN bench, runtime 0.7.14. Repeated padding, then a request to count from 1 to 100. Temperature 0, reasoning off. The 32K samples span two warmed processes per mode. Incomplete 64K runs are excluded.",
-             "ZUN bench, движок 0.7.14. После повторяющегося текста — просьба считать от 1 до 100. Температура 0, рассуждения отключены. Замеры 32K объединены из двух прогретых процессов на режим. Незавершённые серии 64K исключены.")
+      ? text("Qwen4 Uncensored · ZUN Q4 uses INT4 for the routed expert projections and INT8 for some other matrices. ZUN bench, runtime 0.7.14. Repeated padding, then a request to count from 1 to 100. Temperature 0, reasoning off. The 32K samples span two warmed processes per mode. Incomplete 64K runs are excluded.",
+             "В сборке Qwen4 Uncensored · ZUN Q4 проекции экспертов используют INT4, часть других матриц — INT8. ZUN bench, движок 0.7.14. После повторяющегося текста — просьба считать от 1 до 100. Температура 0, рассуждения отключены. Замеры 32K объединены из двух прогретых процессов на режим. Незавершённые серии 64K исключены.")
       : text("Experimental ZUN engine, 4K context. One observation only. The workload differs from the Qwen4 test.",
              "Экспериментальная сборка ZUN, контекст 4K. Только одно наблюдение. Нагрузка отличается от теста Qwen4.");
     const csv = ["model,device,ram_gib,mode,input_tokens,output_tokens,runs,decode_tps,prefill_tps,footprint_gib,ttft_ms",
-      ...data.map(row => [qwen ? "Qwen4 35B A3B · Mirai-M Uncensored" : "Inkling 2 Mini · ZUN Q4 Uncensored", "MacBook Pro M5 Max 18 CPU 32 GPU", 36, ...row].join(","))];
+      ...data.map(row => [qwen ? "Qwen4 35B A3B · ZUN Q4 Uncensored" : "Inkling 2 Mini · ZUN Q4 Uncensored", "MacBook Pro M5 Max 18 CPU 32 GPU", 36, ...row].join(","))];
     const link = document.querySelector("#download-stats");
     link.download = `zun-${model.value}-m5-max.csv`;
     link.href = `data:text/csv;charset=utf-8,${encodeURIComponent(csv.join("\r\n"))}`;
