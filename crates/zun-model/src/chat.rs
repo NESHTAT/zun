@@ -55,7 +55,16 @@ impl InklingChat {
             message(&mut ids, ASSISTANT, answer);
             ids.push(Self::EOS);
         }
-        message(&mut ids, USER, question);
+        ids.extend(self.follow_up(question));
+        ids
+    }
+
+    /// Append after committing the previous sampled EOS to the cache.
+    /// Do not replay the system settings or retokenize the generated answer.
+    pub fn follow_up(&self, question: &str) -> Vec<u32> {
+        let mut ids = vec![USER, TEXT];
+        ids.extend(self.encoder.encode(question));
+        ids.push(END);
         // Zero effort alone does not guarantee a direct answer. Prefill
         // the text header, leaving the entire answer and EOS to the model.
         ids.extend([ASSISTANT, TEXT]);

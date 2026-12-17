@@ -202,11 +202,17 @@ fn inkling_prompt() {
 #[test]
 #[ignore = "requires Metal and ZUN_INKLING_FILE"]
 fn inkling_chat() {
-    check_visits(Stop::Chat);
+    check_visits(Stop::Chat(None));
+}
+
+#[test]
+#[ignore = "requires Metal and ZUN_INKLING_FILE"]
+fn inkling_follow_up() {
+    check_visits(Stop::Chat(Some("Add 1 to that. Only one digit.")));
 }
 
 enum Stop {
-    Chat,
+    Chat(Option<&'static str>),
     Prefix,
     Pass(LoopPass),
     Output,
@@ -221,9 +227,13 @@ fn check_visits(stop: Stop) {
     let dir = path.parent().unwrap();
     let model =
         zun_model::Model::inspect(dir.parent().unwrap(), dir.file_name().unwrap().to_str().unwrap()).unwrap();
-    let chat = matches!(stop, Stop::Chat).then(|| zun_model::InklingChat::open(dir, &model).unwrap());
+    let chat = matches!(stop, Stop::Chat(_)).then(|| zun_model::InklingChat::open(dir, &model).unwrap());
+    let follow_up = match stop {
+        Stop::Chat(Some(question)) => Some((question, chat.as_ref().unwrap().follow_up(question))),
+        _ => None,
+    };
     let (text, steps) = match stop {
-        Stop::Chat => ("Only one digit: 2+2?", 8),
+        Stop::Chat(_) => ("Only one digit: 2+2?", 8),
         Stop::Prompt(text, n) => (text, n),
         Stop::Tokens(n) => ("Hello", n),
         _ => ("Hello", 1),
@@ -260,7 +270,8 @@ fn check_visits(stop: Stop) {
         .as_ref()
         .or_else(|| chat.as_ref().map(|codec| codec.decoder()));
     let order = model.inkling_order().unwrap();
-    let schedule = Schedule::new(&order, steps + prompt.len() - 1).unwrap();
+    let extra = follow_up.as_ref().map_or(0, |(_, ids)| ids.len() + steps);
+    let schedule = Schedule::new(&order, steps + prompt.len() - 1 + extra).unwrap();
     let (layout, embedding) = embedding::rows(&file, &prompt[..1]).remove(0);
     let mut prefix = Prefix {
         file: &file,
@@ -279,7 +290,7 @@ fn check_visits(stop: Stop) {
                 vec![5, n - 7, n - 1],
             )
         }
-        Stop::Output | Stop::Tokens(_) | Stop::Prompt(..) | Stop::Chat => {
+        Stop::Output | Stop::Tokens(_) | Stop::Prompt(..) | Stop::Chat(_) => {
             (schedule.forward(input, &mut prefix), 48, vec![5, 35, 41, 47])
         }
     };
@@ -317,6 +328,9 @@ fn check_visits(stop: Stop) {
         prefix.cases[47]["prefix"]["prompt"] = json!(prompt);
         if chat.is_some() {
             prefix.cases[47]["prefix"]["chatEOS"] = json!(zun_model::InklingChat::EOS);
+            if let Some((_, ids)) = &follow_up {
+                prefix.cases[47]["prefix"]["followUp"] = json!(ids);
+            }
         }
         source.push('\n');
         source.push_str(zun_metal::VOCABULARY);
@@ -324,31 +338,50 @@ fn check_visits(stop: Stop) {
     });
     let mut actual = support::run("inkling_prefix", &source, std::mem::take(&mut prefix.cases));
     let second = if let Some(chat) = &chat {
-        let ids = actual.pop().unwrap();
-        assert!((1..=steps).contains(&ids.len()));
-        let ids: Vec<_> = ids
-            .into_iter()
-            .map(|id| {
-                assert!(id.fract() == 0. && (0.0..200058.).contains(&id));
-                id as u32
-            })
-            .collect();
+        let reply = follow_up.map(|(question, suffix)| {
+            let positions = actual.pop().unwrap();
+            let answer = actual.pop().unwrap();
+            (question, suffix, positions, answer)
+        });
+        let decode = |ids: Vec<f32>| {
+            assert!((1..=steps).contains(&ids.len()));
+            let ids: Vec<_> = ids
+                .into_iter()
+                .map(|id| {
+                    assert!(id.fract() == 0. && (0.0..200058.).contains(&id));
+                    id as u32
+                })
+                .collect();
+            assert_eq!(
+                ids.last(),
+                Some(&zun_model::InklingChat::EOS),
+                "generation truncated"
+            );
+            let answer = chat.answer(&ids).unwrap();
+            (ids, answer)
+        };
+        let (ids, answer) = decode(actual.pop().unwrap());
         println!(
-            "{} prompt tokens, {} sampled, last ID {:?}",
+            "question {text:?}, answer {answer:?}, {} prompt tokens, {} sampled",
             prompt.len(),
-            ids.len(),
-            ids.last()
+            ids.len()
         );
-        let controls: Vec<_> = ids.iter().copied().filter(|&id| id >= 199998).collect();
-        println!("sampled control IDs: {controls:?}");
-        assert_eq!(
-            ids.last(),
-            Some(&zun_model::InklingChat::EOS),
-            "generation truncated"
-        );
-        let answer = chat.answer(&ids).unwrap();
-        println!("question {text:?}, answer {answer:?}");
         assert_eq!(answer.trim(), "4");
+        if let Some((question, suffix, positions, reply)) = reply {
+            let (generated, result) = decode(reply);
+            let mut cached = prompt.clone();
+            cached.extend(ids);
+            cached.extend(&suffix);
+            assert_eq!(cached, chat.prompt(&[(text, &answer)], question));
+            assert_eq!(positions, [(cached.len() + generated.len() - 1) as f32]);
+            println!(
+                "follow-up {question:?}, answer {result:?}, {} new prompt tokens, {} sampled, {} cached positions per visit",
+                suffix.len(),
+                generated.len(),
+                positions[0]
+            );
+            assert_eq!(result.trim(), "5");
+        }
         None
     } else if steps > 1 || prompt.len() > 1 {
         let decoder = decoder.unwrap();

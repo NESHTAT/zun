@@ -284,6 +284,24 @@ message (200010) and end of sampling (200006). The test requires the
 answer and EOS within eight generated tokens. CPU comparisons cover the
 first input position only. The rest of the turn runs on Metal.
 
+### Follow-up question
+
+```sh
+cargo test --locked -p zun-metal --test int8 --config 'profile.test.package.zun-core.opt-level=2' -- inkling_follow_up --ignored --nocapture --test-threads=1
+```
+
+In one Metal session `Only one digit: 2+2?` produced `4`, then
+`Add 1 to that. Only one digit.` produced `5`. Each answer included end
+of message and end of sampling. The first sampled EOS had not entered
+the cache yet, so the second turn consumed it once before the 15 new
+prompt tokens. The prior answer was not supplied by the test.
+
+The test compares the incremental token sequence with the full prompt
+rebuilt in Rust and checks all 48 visit cursors. Each advanced to 44
+positions: 24 initial tokens, 3 generated, 15 follow-up tokens, then
+2 generated tokens consumed before the final EOS. The cumulative mapped
+byte count includes repeated views and is not a memory footprint.
+
 ### Engine design choices
 
 The target is one interactive request on Apple Silicon. These are design

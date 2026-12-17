@@ -8,6 +8,7 @@ struct PrefixLayer: Decodable {
     let decodeSteps: Int?
     let prompt: [Int]?
     let chatEOS: UInt32?
+    let followUp: [Int]?
     let inputs: [Request.Projection]
     let gates: [GateLayout]
     let mlpGate: GateLayout?
@@ -32,38 +33,61 @@ func inklingPrefix(_ cases: [Request.Sample], library: MTLLibrary,
     let prompt = cases.last?.prefix?.prompt ?? [token.token]
     let limit = cases.last?.prefix?.decodeSteps ?? 1
     let eos = cases.last?.prefix?.chatEOS
-    let budget = eos == nil ? 12 : 32
+    let followUp = cases.last?.prefix?.followUp
+    let budget = eos == nil ? 12 : (followUp == nil ? 32 : 56)
     guard eos == nil || eos == 200006, prompt.first == token.token, prompt.count <= budget,
           (1...12).contains(limit), prompt.allSatisfy({ (0..<(eos == nil ? 199998 : 200058)).contains($0) })
     else { throw CheckError.invalidDispatch }
-    let steps = prompt.count - 1 + limit
+    var steps = prompt.count - 1 + limit
+    if let followUp {
+        guard eos != nil, (5...24).contains(followUp.count),
+              followUp.starts(with: [200000, 200004]),
+              followUp.suffix(3).elementsEqual([200010, 200001, 200004]),
+              followUp.dropFirst(2).dropLast(3).allSatisfy({ (0..<199998).contains($0) })
+        else { throw CheckError.invalidDispatch }
+        steps += followUp.count + limit
+    }
     guard steps <= budget, steps == 1 || (cases.count == 48 && cases.last?.prefix?.vocabulary != nil)
     else { throw CheckError.invalidDispatch }
     var states: [VisitState] = []
     var rows: [[Float]] = []
-    var ids: [Float] = []
-    for position in 0..<steps {
-        let prefill = position + 1 < prompt.count
-        let check = position == 0 || (prompt.count == 1 && position == 1)
-        let (checks, next) = try autoreleasepool {
-            try runPosition(cases, library: library, queue: queue, file: file, experts: experts,
-                            embedding: embedding, token: token, states: &states,
-                            position: position, capacity: steps, check: check, prefill: prefill)
+    var position = 0
+    func turn(_ input: [Int]) throws -> [Float] {
+        var ids: [Float] = []
+        for offset in 0..<(input.count - 1 + limit) {
+            if offset < input.count { token.token = input[offset] }
+            let prefill = offset + 1 < input.count
+            let check = position == 0 || (prompt.count == 1 && position == 1)
+            let (checks, next) = try autoreleasepool {
+                try runPosition(cases, library: library, queue: queue, file: file, experts: experts,
+                                embedding: embedding, token: token, states: &states,
+                                position: position, capacity: steps, check: check, prefill: prefill)
+            }
+            position += 1
+            rows.append(contentsOf: checks)
+            if prefill { continue }
+            guard let next else { break }
+            guard next < 200058 else { throw CheckError.execution }
+            ids.append(Float(next))
+            if let eos {
+                if next == eos { break }
+            } else if next >= 199998 { break }
+            token.token = Int(next)
         }
-        rows.append(contentsOf: checks)
-        if prefill {
-            token.token = prompt[position + 1]
-            continue
-        }
-        guard let next else { break }
-        guard next < 200058 else { throw CheckError.execution }
-        ids.append(Float(next))
-        if let eos {
-            if next == eos { break }
-        } else if next >= 199998 { break }
-        token.token = Int(next)
+        return ids
     }
+    let ids = try turn(prompt)
     if steps > 1 { rows.append(ids) }
+    if let followUp, let eos {
+        guard ids.last == Float(eos) else { throw CheckError.execution }
+        // A sampled token has not yet been consumed by attention. Commit
+        // EOS once before the new user header, retaining all visit states.
+        let reply = try turn([Int(eos)] + followUp)
+        guard states.count == 48, states.allSatisfy({ Int($0.attention.position) == position })
+        else { throw CheckError.execution }
+        rows.append(reply)
+        rows.append([Float(position)])
+    }
     FileHandle.standardError.write(Data("Prefix bytesNoCopy: \(file.mappedBytes) page-aligned bytes\n".utf8))
     return rows
 }
