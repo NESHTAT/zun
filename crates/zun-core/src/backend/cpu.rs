@@ -5,7 +5,7 @@ pub use nvfp4::{Nvfp4Error, nvfp4_gemv};
 mod attention;
 pub use attention::{Attention, AttentionError};
 mod int8;
-pub use int8::{Int8Error, hadamard32, int8_gemv};
+pub use int8::{Int8Error, hadamard32, int8_gemv, inverse_hadamard32};
 mod conv;
 pub use conv::{ConvError, conv4};
 

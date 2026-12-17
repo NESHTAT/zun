@@ -100,8 +100,12 @@ trusted checkpoint. `inkling_qkvg` checks the full 8,600 × 2,304 and
 evaluates the signed, normalized 32-point Hadamard matrix directly;
 Metal uses a SIMD butterfly and passes the transformed vector to INT8
 GEMV in a private buffer. The weight bytes are centered at 128 and each
-group of 64 columns has a BF16 scale per output row. The test compares
-raw projection outputs, before unpacking either attention layout.
+group of 64 columns has a BF16 scale per output row. Layer 5 also uses
+two 1,056 × 2,304 projections with an inverse signed Hadamard transform
+after GEMV. Each produces 1,024 state values and 32 convolution taps.
+`zun_core::inkling::AttentionInput` exposes borrowed slices of the returned
+rows for local and full attention, validating all lengths before use.
+These checks cover projection arithmetic and layout, not a full layer.
 
 The four-tap causal depthwise convolution test uses synthetic seven-token
 inputs with zero left padding. With `ZUN_INKLING_FILE` set it also reads

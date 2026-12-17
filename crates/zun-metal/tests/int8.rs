@@ -65,7 +65,7 @@ fn reference(codes: &[u8], scales: &[u16], signs: &[i32], input: &[f32]) -> Vec<
     output
 }
 
-fn compare(cases: Vec<Value>, expected: Vec<Vec<f32>>) {
+fn compare(cases: Vec<Value>, expected: Vec<Vec<f32>>) -> Vec<Vec<f32>> {
     let actual = support::run("int8_gemv", zun_metal::INT8, cases);
     assert_eq!(actual.len(), expected.len());
     for (gpu, reference) in actual.iter().zip(expected) {
@@ -81,6 +81,7 @@ fn compare(cases: Vec<Value>, expected: Vec<Vec<f32>>) {
             gpu.len()
         );
     }
+    actual
 }
 
 #[test]
@@ -116,8 +117,18 @@ fn inkling_qkvg() {
     let mut cases = Vec::new();
     let mut expected = Vec::new();
     let width = 2304;
-    for (layer, rows) in [(0, 8600), (5, 6552)] {
-        let name = format!("decoder.transformer.layers.{layer}.mixer.body.qkvg_projection.weights");
+    for (layer, projection, rows) in [
+        (0, "qkvg_projection", 8600),
+        (5, "qkvg_projection", 6552),
+        (5, "key_value_projections.0", 1056),
+        (5, "key_value_projections.1", 1056),
+    ] {
+        let name = format!("decoder.transformer.layers.{layer}.mixer.body.{projection}.weights");
+        let mode = if projection == "qkvg_projection" {
+            "input"
+        } else {
+            "input_output"
+        };
         let spec: Value = serde_json::from_str(
             file.index["__metadata__"][format!("{name}.spec")]
                 .as_str()
@@ -131,7 +142,7 @@ fn inkling_qkvg() {
         );
         assert_eq!(
             spec["incoherence_spec"],
-            json!({"type":"HadamardSpec","block_size":32,"processing_mode":"input"})
+            json!({"type":"HadamardSpec","block_size":32,"processing_mode":mode})
         );
         assert!(spec["adapter_spec"].is_null());
         let (codes, w) = file.read(
@@ -170,10 +181,37 @@ fn inkling_qkvg() {
         let input: Vec<_> = (0..width)
             .map(|i| ((i * 73 + layer) % 257) as f32 / 127.9 - 1.)
             .collect();
-        expected.push(reference(&codes, &scales, &signs, &input));
+        let raw = reference(&codes, &scales, &signs, &input);
+        let mut output_offset = None;
+        if mode == "input_output" {
+            let (bytes, offset) = file.read(
+                &format!("{name}.incoherence_signs.output_signs"),
+                "I32",
+                &[rows],
+                0,
+                rows * 4,
+            );
+            let polarity: Vec<_> = bytes
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .map(|&b| i32::from_le_bytes(b))
+                .collect();
+            let mut restored = vec![0.; rows];
+            cpu::inverse_hadamard32(&raw, &polarity, &mut restored).unwrap();
+            expected.push(restored);
+            output_offset = Some(offset);
+        } else {
+            expected.push(raw);
+        }
         cases.push(json!({"width":width,"vector":input,"mapped":{
-            "file":file.identity,"rows":rows,"packed":w,"scales":s,"signs":d
+            "file":file.identity,"rows":rows,"packed":w,"scales":s,"signs":d,"outputSigns":output_offset
         }}));
     }
-    compare(cases, expected);
+    use zun_core::inkling::AttentionInput;
+    let gpu = compare(cases, expected);
+    let local = AttentionInput::local(&gpu[0]).unwrap();
+    let full = AttentionInput::full(&gpu[1], &gpu[2], &gpu[3]).unwrap();
+    assert!(local.key.taps.is_none());
+    assert_ne!(full.key.taps.unwrap(), full.value.taps.unwrap());
 }

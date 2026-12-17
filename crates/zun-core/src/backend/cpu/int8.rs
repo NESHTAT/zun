@@ -9,6 +9,15 @@ pub enum Int8Error {
 /// Orthonormal H32 D transform. Evaluate the Walsh matrix directly so the
 /// reference does not share the SIMD butterfly implementation.
 pub fn hadamard32(input: &[f32], signs: &[i32], out: &mut [f32]) -> Result<(), Int8Error> {
+    transform(input, signs, out, false)
+}
+
+/// Undo the signed input basis: D H32, with signs applied after the sum.
+pub fn inverse_hadamard32(input: &[f32], signs: &[i32], out: &mut [f32]) -> Result<(), Int8Error> {
+    transform(input, signs, out, true)
+}
+
+fn transform(input: &[f32], signs: &[i32], out: &mut [f32], inverse: bool) -> Result<(), Int8Error> {
     if input.is_empty() || !input.len().is_multiple_of(32) {
         return Err(Int8Error::InvalidWidth);
     }
@@ -28,10 +37,10 @@ pub fn hadamard32(input: &[f32], signs: &[i32], out: &mut [f32]) -> Result<(), I
         for (i, dst) in y.iter_mut().enumerate() {
             let mut sum = 0.;
             for j in 0..32 {
-                let v = f64::from(x[j]) * f64::from(d[j]);
+                let v = f64::from(x[j]) * f64::from(if inverse { 1 } else { d[j] });
                 sum += if (i & j).count_ones() % 2 == 0 { v } else { -v };
             }
-            *dst = (sum / 32_f64.sqrt()) as f32;
+            *dst = (sum * f64::from(if inverse { d[i] } else { 1 }) / 32_f64.sqrt()) as f32;
         }
     }
     Ok(())
@@ -90,6 +99,9 @@ mod tests {
             assert_eq!(y[i], if i % 2 == 0 { -a } else { a });
             assert_eq!(y[i + 32], 2. * a);
         }
+        let mut restored = [0.; 64];
+        inverse_hadamard32(&y, &signs, &mut restored).unwrap();
+        assert_eq!(restored, x);
         signs[63] = 0;
         assert_eq!(hadamard32(&x, &signs, &mut y), Err(Int8Error::InvalidSign));
     }

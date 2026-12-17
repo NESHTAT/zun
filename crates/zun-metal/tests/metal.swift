@@ -10,6 +10,7 @@ struct Request: Decodable {
         let scales: Int
         let global: Int?
         let signs: Int?
+        let outputSigns: Int?
     }
     struct Sample: Decodable {
         let cache: MetalKV.Step?
@@ -60,6 +61,7 @@ func run(_ request: Request) throws -> [[Float]] {
             else { throw CheckError.invalidDispatch }
             let rows: Int
             let codes, scales, signs: MappedWeights.View
+            var outputSigns: MappedWeights.View?
             if let m = sample.mapped {
                 guard let signOffset = m.signs, m.rows > 0, m.rows <= Int.max / Int(width),
                       m.file == request.cases.first?.mapped?.file,
@@ -72,6 +74,11 @@ func run(_ request: Request) throws -> [[Float]] {
                 scales = try file.view(start: m.scales, count: codes.count / 32)
                 signs = try file.view(start: signOffset, count: vector.count * 4)
                 mappedBytes += codes.buffer.length + scales.buffer.length + signs.buffer.length
+                if let offset = m.outputSigns {
+                    let view = try file.view(start: offset, count: rows * 4)
+                    mappedBytes += view.buffer.length
+                    outputSigns = view
+                }
             } else {
                 guard let bytes = sample.packed, !bytes.isEmpty, bytes.count % vector.count == 0,
                       let factors = sample.bf16, factors.count == bytes.count / 64,
@@ -90,7 +97,7 @@ func run(_ request: Request) throws -> [[Float]] {
                 signs = try copy(polarity)
             }
             let result = try int8.encode(command: command, input: input, rows: rows,
-                                         codes: codes, scales: scales, signs: signs)
+                                         codes: codes, scales: scales, signs: signs, outputSigns: outputSigns)
             results.append((result, rows))
             continue
         }

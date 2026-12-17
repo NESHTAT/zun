@@ -6,15 +6,17 @@ kernel void hadamard32(
     device const float *input [[buffer(0)]],
     device const int *signs [[buffer(1)]],
     device float *output [[buffer(2)]],
+    constant uint &inverse [[buffer(3)]],
     uint index [[thread_position_in_grid]],
     uint lane [[thread_index_in_simdgroup]])
 {
-    float v = input[index] * float(signs[index]);
+    const float sign = float(signs[index]);
+    float v = input[index] * (inverse ? 1.0f : sign);
     for (ushort bit = 1; bit < 32; bit <<= 1) {
         const float other = simd_shuffle_xor(v, bit);
         v = (lane & bit) ? other - v : v + other;
     }
-    output[index] = v * rsqrt(32.0f);
+    output[index] = v * rsqrt(32.0f) * (inverse ? sign : 1.0f);
 }
 
 kernel void int8_gemv(
