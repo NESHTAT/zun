@@ -1,5 +1,6 @@
 //! Read-only catalog of local, single-file model bundles.
 mod decoder;
+mod encoder;
 mod header;
 mod inkling;
 
@@ -8,6 +9,7 @@ use std::io::{self, ErrorKind, Read};
 use std::path::Path;
 
 pub use decoder::InklingDecoder;
+pub use encoder::InklingEncoder;
 pub use header::Weights;
 pub use inkling::{InklingLayout, InklingOrder};
 use serde::Serialize;

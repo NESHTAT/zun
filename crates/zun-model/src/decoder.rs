@@ -33,7 +33,7 @@ struct Added {
 
 // ByteLevel keeps printable Latin-1 bytes and assigns the remaining bytes
 // consecutive code points starting at U+0100, in byte order.
-fn alphabet() -> [Option<u8>; 324] {
+pub(super) fn alphabet() -> [Option<u8>; 324] {
     let mut table = [None; 324];
     let mut next = 256;
     for byte in 0..=u8::MAX {
@@ -52,16 +52,20 @@ fn alphabet() -> [Option<u8>; 324] {
 /// Inkling Mini output vocabulary. A token can end inside a UTF-8 character.
 pub struct InklingDecoder(Vec<Box<[u8]>>);
 
+pub(super) fn tokenizer_data(dir: &Path) -> io::Result<Vec<u8>> {
+    const LIMIT: u64 = 64 << 20;
+    let file = regular(&dir.join("tokenizer.json"))?;
+    let mut data = Vec::new();
+    file.take(LIMIT + 1).read_to_end(&mut data)?;
+    if data.len() as u64 > LIMIT {
+        return Err(invalid("tokenizer too large"));
+    }
+    Ok(data)
+}
+
 impl InklingDecoder {
     pub fn open(dir: &Path) -> io::Result<Self> {
-        const LIMIT: u64 = 64 << 20;
-        let file = regular(&dir.join("tokenizer.json"))?;
-        let mut data = Vec::new();
-        file.take(LIMIT + 1).read_to_end(&mut data)?;
-        if data.len() as u64 > LIMIT {
-            return Err(invalid("tokenizer too large"));
-        }
-        let tokenizer: Tokenizer = serde_json::from_slice(&data)?;
+        let tokenizer: Tokenizer = serde_json::from_slice(&tokenizer_data(dir)?)?;
         if tokenizer.decoder.r#type != "ByteLevel" || tokenizer.model.r#type != "BPE" {
             return Err(invalid("expected ByteLevel BPE"));
         }

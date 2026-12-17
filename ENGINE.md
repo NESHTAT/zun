@@ -16,6 +16,7 @@ cargo run --locked -- ls
 cargo run --locked -- inspect "Model Folder"
 cargo run --locked -- plan "Model Folder" --available-bytes 21474836480
 cargo run --locked -- schedule "Model Folder"
+cargo run --locked -- tokenize "Model Folder" "Привет, мир!"
 ```
 
 Replace `Model Folder` with a directory name under `~/Models`. Set `ZUN_MODELS`
@@ -26,6 +27,10 @@ to an absolute path to use a different model root. Tests use synthetic data.
 - `inspect` checks the tensor index and byte ranges, not the weight contents.
   Add `--with-plan` for a single-pass check with an optional memory estimate
   (`null` for layouts without a planner).
+- `tokenize` reads the Inkling Mini ByteLevel BPE vocabulary and merge ranks.
+  The split expression is fixed in Rust and checked against the bundle.
+  Whole vocabulary pieces take precedence over ranked pair merges. Input
+  is ordinary text: no chat template, control tokens or implicit BOS.
 - `plan` currently estimates the Inkling 4K layout only. Available bytes are
   optional and supplied by the caller, not measured by the tool.
 - `schedule` validates the fixed Inkling Mini loop configuration and prints
@@ -251,6 +256,14 @@ score errors were 5.72 × 10⁻⁶ and 6.68 × 10⁻⁶ respectively.
 `inkling_continuation` runs up to eight greedy steps, stopping on a control
 token. Only the first two positions return full diagnostic data for CPU
 comparison. This is raw text completion with fixed input, not chat.
+
+`inkling_prompt` tokenizes `Столица Франции —` into five IDs. During
+prefill the next input comes from the prompt, not the predicted ID.
+Intermediate positions skip the vocabulary projection except for the first
+position used for CPU comparison. Starting at the last input, Metal chooses
+four greedy tokens. On the local Inkling Mini ZUN Q4 fixture the resulting
+text was `Столица Франции — Париж — является`. This test checks the input
+round trip and generation path, not CPU parity on the four generated tokens.
 
 ### Engine design choices
 

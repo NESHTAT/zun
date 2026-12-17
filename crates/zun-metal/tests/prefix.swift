@@ -6,6 +6,7 @@ struct PrefixLayer: Decodable {
     let scale, head: [Float]?
     let vocabulary: Vocabulary?
     let decodeSteps: Int?
+    let prompt: [Int]?
     let inputs: [Request.Projection]
     let gates: [GateLayout]
     let mlpGate: GateLayout?
@@ -27,19 +28,29 @@ func inklingPrefix(_ cases: [Request.Sample], library: MTLLibrary,
     let file = try MappedWeights(path: path, expected: identity, device: device)
     let experts = try SelectedExperts(library: library)
     let embedding = try device.makeComputePipelineState(function: fn)
-    let steps = cases.last?.prefix?.decodeSteps ?? 1
-    guard (1...12).contains(steps), steps == 1 || (cases.count == 48 && cases.last?.prefix?.vocabulary != nil)
+    let prompt = cases.last?.prefix?.prompt ?? [token.token]
+    let limit = cases.last?.prefix?.decodeSteps ?? 1
+    guard prompt.first == token.token, prompt.count <= 12, (1...12).contains(limit),
+          prompt.allSatisfy({ (0..<199998).contains($0) }) else { throw CheckError.invalidDispatch }
+    let steps = prompt.count - 1 + limit
+    guard steps <= 12, steps == 1 || (cases.count == 48 && cases.last?.prefix?.vocabulary != nil)
     else { throw CheckError.invalidDispatch }
     var states: [VisitState] = []
     var rows: [[Float]] = []
     var ids: [Float] = []
     for position in 0..<steps {
+        let prefill = position + 1 < prompt.count
+        let check = position == 0 || (prompt.count == 1 && position == 1)
         let (checks, next) = try autoreleasepool {
             try runPosition(cases, library: library, queue: queue, file: file, experts: experts,
                             embedding: embedding, token: token, states: &states,
-                            position: position, capacity: steps)
+                            position: position, capacity: steps, check: check, prefill: prefill)
         }
         rows.append(contentsOf: checks)
+        if prefill {
+            token.token = prompt[position + 1]
+            continue
+        }
         guard let next else { break }
         guard next < 200058 else { throw CheckError.execution }
         ids.append(Float(next))
@@ -54,7 +65,7 @@ func inklingPrefix(_ cases: [Request.Sample], library: MTLLibrary,
 private func runPosition(_ cases: [Request.Sample], library: MTLLibrary, queue: MTLCommandQueue,
                          file: MappedWeights, experts: SelectedExperts, embedding: MTLComputePipelineState,
                          token: InputEmbedding, states: inout [VisitState], position: Int,
-                         capacity: Int) throws -> ([[Float]], UInt32?) {
+                         capacity: Int, check: Bool, prefill: Bool) throws -> ([[Float]], UInt32?) {
     guard let identity = cases.first?.mapped?.file else { throw CheckError.invalidDispatch }
     let device = queue.device
     let int8 = experts.integer
@@ -198,8 +209,13 @@ private func runPosition(_ cases: [Request.Sample], library: MTLLibrary, queue: 
         let (_, mixture) = try experts.encode(layout, file: file, ids: selected, input: normalized,
                                               weights: weights, command: command)
         let next = try update(mid, mixture, state.mlp)
-        if position < 2 { checks.append((selected, weights, next)) }
+        if check { checks.append((selected, weights, next)) }
         blocks[blocks.count - 1] = next
+    }
+    // Intermediate prompt positions need only the persistent histories.
+    if prefill && !check {
+        try finish(command)
+        return ([], nil)
     }
     let output = try cases.last?.prefix?.head.map { query in
         try layerNorm(read(query), scale: nil, library: library, command: command)
@@ -210,7 +226,7 @@ private func runPosition(_ cases: [Request.Sample], library: MTLLibrary, queue: 
     }
     try finish(command)
     let next = prediction?.1.contents().load(as: UInt32.self)
-    if position >= 2 { return ([], next) }
+    if !check { return ([], next) }
     var results = checks.map { ids, weights, row in
         var values = ids.map { Float($0) }
         for b in [weights, row] {

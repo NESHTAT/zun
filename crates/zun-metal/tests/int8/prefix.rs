@@ -193,11 +193,18 @@ fn inkling_continuation() {
     check_visits(Stop::Tokens(8));
 }
 
+#[test]
+#[ignore = "requires Metal and ZUN_INKLING_FILE"]
+fn inkling_prompt() {
+    check_visits(Stop::Prompt("Столица Франции —", 4));
+}
+
 enum Stop {
     Prefix,
     Pass(LoopPass),
     Output,
     Tokens(usize),
+    Prompt(&'static str, usize),
 }
 
 fn check_visits(stop: Stop) {
@@ -205,17 +212,34 @@ fn check_visits(stop: Stop) {
     let path = std::path::PathBuf::from(std::env::var_os("ZUN_INKLING_FILE").unwrap());
     assert_eq!(path.file_name().unwrap(), "model.safetensors");
     let dir = path.parent().unwrap();
-    let steps = if let Stop::Tokens(n) = stop { n } else { 1 };
-    let decoder = matches!(stop, Stop::Tokens(_)).then(|| {
+    let (text, steps) = match stop {
+        Stop::Prompt(text, n) => (text, n),
+        Stop::Tokens(n) => ("Hello", n),
+        _ => ("Hello", 1),
+    };
+    let prompt = if matches!(stop, Stop::Prompt(..)) {
+        let ids = zun_model::InklingEncoder::open(dir).unwrap().encode(text);
+        assert!(ids.len() > 1 && ids.len() + steps - 1 <= 12);
+        println!("prompt {text:?}: {ids:?}");
+        ids
+    } else {
+        vec![32269]
+    };
+    let decoder = matches!(stop, Stop::Tokens(_) | Stop::Prompt(..)).then(|| {
         let decoder = zun_model::InklingDecoder::open(dir).unwrap();
-        assert_eq!(decoder.bytes(32269).unwrap(), b"Hello");
+        let bytes: Vec<_> = prompt
+            .iter()
+            .flat_map(|&id| decoder.bytes(id).unwrap())
+            .copied()
+            .collect();
+        assert_eq!(bytes, text.as_bytes());
         decoder
     });
     let model =
         zun_model::Model::inspect(dir.parent().unwrap(), dir.file_name().unwrap().to_str().unwrap()).unwrap();
     let order = model.inkling_order().unwrap();
-    let schedule = Schedule::new(&order, steps).unwrap();
-    let (layout, embedding) = embedding::rows(&file, &[32269]).remove(0);
+    let schedule = Schedule::new(&order, steps + prompt.len() - 1).unwrap();
+    let (layout, embedding) = embedding::rows(&file, &prompt[..1]).remove(0);
     let mut prefix = Prefix {
         file: &file,
         cases: Vec::new(),
@@ -233,7 +257,9 @@ fn check_visits(stop: Stop) {
                 vec![5, n - 7, n - 1],
             )
         }
-        Stop::Output | Stop::Tokens(_) => (schedule.forward(input, &mut prefix), 48, vec![5, 35, 41, 47]),
+        Stop::Output | Stop::Tokens(_) | Stop::Prompt(..) => {
+            (schedule.forward(input, &mut prefix), 48, vec![5, 35, 41, 47])
+        }
     };
     let result = result.unwrap();
     assert_eq!(result.len(), ends.len() + 1);
@@ -258,7 +284,7 @@ fn check_visits(stop: Stop) {
     };
     let output = head(&mut prefix, &result);
     let mut source = sources();
-    let scores = matches!(stop, Stop::Tokens(_)).then(|| {
+    let scores = decoder.is_some().then(|| {
         let config: Value = serde_json::from_slice(&std::fs::read(dir.join("config.json")).unwrap()).unwrap();
         let embedding = &config["decoder_config"]["embedding_config"];
         assert_eq!(embedding["logit_soft_cap"], 30.0);
@@ -266,36 +292,41 @@ fn check_visits(stop: Stop) {
         let (layout, scores) = super::vocabulary::reference(&file, &output);
         prefix.cases[47]["prefix"]["vocabulary"] = layout;
         prefix.cases[47]["prefix"]["decodeSteps"] = json!(steps);
+        prefix.cases[47]["prefix"]["prompt"] = json!(prompt);
         source.push('\n');
         source.push_str(zun_metal::VOCABULARY);
         scores
     });
     let mut actual = support::run("inkling_prefix", &source, std::mem::take(&mut prefix.cases));
-    let second = (steps > 1).then(|| {
+    let second = if steps > 1 || prompt.len() > 1 {
         let decoder = decoder.as_ref().unwrap();
         let ids = actual.pop().unwrap();
-        assert!((2..=steps).contains(&ids.len()));
-        let rows = count + 3; // Residuals, head, vocabulary, selected ID.
-        assert_eq!(actual.len(), 2 * rows);
-        let second = actual.split_off(rows);
-        assert_eq!(actual[rows - 1], [ids[0]]);
-        assert_eq!(second[rows - 1], [ids[1]]);
-        let mut text = b"Hello".to_vec();
+        assert!((1..=steps).contains(&ids.len()));
+        let mut completion = text.as_bytes().to_vec();
         for (index, &id) in ids.iter().enumerate() {
             assert!(id.fract() == 0. && (0.0..200058.).contains(&id));
             if id >= 199998. {
                 assert_eq!(index + 1, ids.len());
                 break;
             }
-            text.extend_from_slice(decoder.bytes(id as u32).unwrap());
+            completion.extend_from_slice(decoder.bytes(id as u32).unwrap());
         }
         assert!(ids.len() == steps || *ids.last().unwrap() >= 199998.);
         println!(
             "Metal IDs {ids:?}, completion {:?}",
-            String::from_utf8_lossy(&text)
+            String::from_utf8_lossy(&completion)
         );
-        second
-    });
+        (prompt.len() == 1).then(|| {
+            let rows = count + 3; // Residuals, head, vocabulary, selected ID.
+            assert_eq!(actual.len(), 2 * rows);
+            let second = actual.split_off(rows);
+            assert_eq!(actual[rows - 1], [ids[0]]);
+            assert_eq!(second[rows - 1], [ids[1]]);
+            second
+        })
+    } else {
+        None
+    };
     let first = check_position(actual, &prefix.expected, &order, output, scores, decoder.as_ref());
     if let Some(second) = second {
         prefix.expected.clear();
