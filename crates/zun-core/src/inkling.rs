@@ -1,5 +1,51 @@
 //! Borrowed views of one token's Inkling Mini attention projections.
 
+/// Prepare post-convolution K/V and the raw query, one 128-channel head at a time.
+pub fn normalize_heads(query: &mut [f32; 3072], key: &mut [f32; 1024], value: &mut [f32; 1024]) {
+    for (data, limit) in [
+        (query.as_mut_slice(), Some(2.)),
+        (key.as_mut_slice(), Some(512_f64.sqrt())),
+        (value.as_mut_slice(), None),
+    ] {
+        for head in data.as_chunks_mut::<128>().0 {
+            let power = head.iter().map(|&v| f64::from(v).powi(2)).sum::<f64>();
+            let scale = match limit {
+                Some(cap) => (cap / (power.sqrt() + 1e-6)).min(1.),
+                None => (power / 128. + 1e-6).sqrt().recip(),
+            };
+            for x in head {
+                *x = (f64::from(*x) * scale) as f32;
+            }
+        }
+    }
+}
+
+pub fn gate_output(output: &mut [f32; 3072], gate: &[f32; 3072]) {
+    for (x, &g) in output.iter_mut().zip(gate) {
+        *x = (f64::from(*x) / (1. + (-f64::from(g)).exp())) as f32;
+    }
+}
+
+#[test]
+fn clipping_is_head_local_and_gate_saturates() {
+    let mut q = [0.; 3072];
+    q[0] = 4.;
+    q[128] = 1.;
+    let mut k = [4.; 1024];
+    let mut v = [0.; 1024];
+    v[128..256].fill(-3.);
+    normalize_heads(&mut q, &mut k, &mut v);
+    assert!((q[0] - 2.).abs() < 1e-6 && q[128] == 1.);
+    assert!((k[0] - 2.).abs() < 1e-6);
+    assert!(v[0] == 0. && (v[128] + 1.).abs() < 1e-6);
+    let mut gate = [0.; 3072];
+    gate[0] = -1000.;
+    gate[1] = 1000.;
+    q.fill(2.);
+    gate_output(&mut q, &gate);
+    assert_eq!(q[..3], [0., 2., 1.]);
+}
+
 pub struct KvInput<'a> {
     pub states: &'a [f32; 1024],
     pub taps: Option<&'a [f32; 32]>,

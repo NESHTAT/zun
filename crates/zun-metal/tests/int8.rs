@@ -77,7 +77,8 @@ fn reference(codes: &[u8], scales: &[u16], signs: &[i32], input: &[f32]) -> Vec<
 }
 
 fn compare(cases: Vec<Value>, expected: Vec<Vec<f32>>) -> Vec<Vec<f32>> {
-    let actual = support::run("int8_gemv", zun_metal::INT8, cases);
+    let source = [zun_metal::INT8, zun_metal::CONV4, zun_metal::ATTENTION].join("\n");
+    let actual = support::run("int8_gemv", &source, cases);
     assert_eq!(actual.len(), expected.len());
     for (gpu, reference) in actual.iter().zip(expected) {
         assert_eq!(gpu.len(), reference.len());
@@ -88,11 +89,70 @@ fn compare(cases: Vec<Value>, expected: Vec<Vec<f32>>) -> Vec<Vec<f32>> {
             peak = peak.max(error);
         }
         println!(
-            "{} signed H32 + INT8 outputs, maximum absolute error {peak:e}",
+            "{} projection or attention values, maximum absolute error {peak:e}",
             gpu.len()
         );
     }
     actual
+}
+
+/// Independent CPU path from projection rows through the first position.
+fn first_position(file: &checkpoint::Checkpoint, layer: usize, expected: &mut Vec<Vec<f32>>) -> Value {
+    use zun_core::inkling::{AttentionInput, KvInput, gate_output, normalize_heads};
+    let stack = if layer == 0 { 0 } else { 1 };
+    let row = if layer == 0 {
+        AttentionInput::local(&expected[0]).unwrap()
+    } else {
+        AttentionInput::full(&expected[1], &expected[2], &expected[3]).unwrap()
+    };
+    let load = |name: &str, shape: [usize; 2]| {
+        let key = format!("decoder.transformer.layers.{layer}.mixer.body.{name}");
+        let (bytes, _) = file.read(&key, "F32", &shape, 0, shape[0] * shape[1] * 4);
+        bytes
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .map(|&b| f32::from_le_bytes(b))
+            .collect::<Vec<_>>()
+    };
+    let key_filter = load("key_conv.weights", [1024, 4]);
+    let value_filter = load("value_conv.weights", [1024, 4]);
+    let profiles = load("relative_profiles", [16, 1024]);
+    let convolve = |input: &KvInput<'_>, filter: &[f32]| {
+        let mut y = [0.; 1024];
+        match input.taps {
+            Some(taps) => cpu::conv4_dynamic(input.states, filter, 1024, taps, &mut y),
+            None => cpu::conv4(input.states, filter, 1024, &mut y),
+        }
+        .unwrap();
+        y
+    };
+    let mut q = *row.query;
+    let mut k = convolve(&row.key, &key_filter);
+    let mut v = convolve(&row.value, &value_filter);
+    normalize_heads(&mut q, &mut k, &mut v);
+    let mut output = [0.; 3072];
+    cpu::Attention {
+        width: 128,
+        groups: 8,
+        window: (layer == 0).then_some(1024),
+        keys: &k,
+        values: &v,
+        sinks: row.sinks,
+    }
+    .decode_relative(
+        &q,
+        cpu::RelativeBias {
+            states: row.relative,
+            profiles: &profiles,
+        },
+        &mut output,
+    )
+    .unwrap();
+    gate_output(&mut output, row.gate);
+    expected.push([q.as_slice(), &k, &v].concat());
+    expected.push(output.to_vec());
+    json!({"stack":stack,"keyFilter":key_filter,"valueFilter":value_filter,"profiles":profiles})
 }
 
 #[test]
@@ -127,13 +187,19 @@ fn inkling_qkvg() {
     };
     let mut cases = Vec::new();
     let mut expected = Vec::new();
-    let width = 2304;
     for (layer, projection, rows) in [
         (0, "qkvg_projection", 8600),
         (5, "qkvg_projection", 6552),
         (5, "key_value_projections.0", 1056),
         (5, "key_value_projections.1", 1056),
+        (0, "out_projection", 2304),
+        (5, "out_projection", 2304),
     ] {
+        let width = if projection == "out_projection" {
+            3072
+        } else {
+            2304
+        };
         let name = format!("decoder.transformer.layers.{layer}.mixer.body.{projection}.weights");
         let mode = if projection == "qkvg_projection" {
             "input"
@@ -166,9 +232,9 @@ fn inkling_qkvg() {
         let (scales, s) = file.read(
             &format!("{name}.quantized.scales"),
             "BF16",
-            &[36, rows],
+            &[width / 64, rows],
             0,
-            rows * 72,
+            rows * width / 32,
         );
         let (signs, d) = file.read(
             &format!("{name}.incoherence_signs.input_signs"),
@@ -189,9 +255,14 @@ fn inkling_qkvg() {
             .iter()
             .map(|&b| i32::from_le_bytes(b))
             .collect();
-        let input: Vec<_> = (0..width)
-            .map(|i| ((i * 73 + layer) % 257) as f32 / 127.9 - 1.)
-            .collect();
+        let block = (projection == "out_projection").then(|| first_position(&file, layer, &mut expected));
+        let input: Vec<_> = if block.is_some() {
+            expected.last().unwrap().clone()
+        } else {
+            (0..width)
+                .map(|i| ((i * 73 + layer) % 257) as f32 / 127.9 - 1.)
+                .collect()
+        };
         let raw = reference(&codes, &scales, &signs, &input);
         let mut output_offset = None;
         if mode == "input_output" {
@@ -215,9 +286,11 @@ fn inkling_qkvg() {
         } else {
             expected.push(raw);
         }
-        cases.push(json!({"width":width,"vector":input,"mapped":{
-            "file":file.identity,"rows":rows,"packed":w,"scales":s,"signs":d,"outputSigns":output_offset
-        }}));
+        cases.push(
+            json!({"width":width,"vector":block.is_none().then_some(input),"block":block,"mapped":{
+                "file":file.identity,"rows":rows,"packed":w,"scales":s,"signs":d,"outputSigns":output_offset
+            }}),
+        );
     }
     use zun_core::inkling::AttentionInput;
     let gpu = compare(cases, expected);

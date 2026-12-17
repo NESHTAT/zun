@@ -1,6 +1,24 @@
 #include <metal_stdlib>
 using namespace metal;
 
+// One SIMD group per head: 24 queries, eight convolved keys, eight convolved values.
+kernel void inkling_heads(
+    device const float4 *query [[buffer(0)]],
+    device const float4 *key [[buffer(1)]],
+    device const float4 *value [[buffer(2)]],
+    device float4 *prepared [[buffer(3)]],
+    uint head [[threadgroup_position_in_grid]],
+    uint lane [[thread_index_in_simdgroup]])
+{
+    const uint i = head * 32 + lane;
+    const float4 x = head < 24 ? query[i] : (head < 32 ? key[i - 768] : value[i - 1024]);
+    const float energy = simd_sum(dot(x, x));
+    const float limit = head < 24 ? 2.0f : sqrt(512.0f);
+    const float factor = head < 32 ? min(1.0f, limit / (sqrt(energy) + 1e-6f))
+                                   : rsqrt(energy / 128.0f + 1e-6f);
+    prepared[i] = x * factor;
+}
+
 // Each SIMD group owns one query head. A lane retains four output channels.
 // Update the softmax normalization online; never store the attention matrix.
 kernel void attention(
@@ -14,6 +32,8 @@ kernel void attention(
     device const float *relative [[buffer(8)]],
     device const float *profiles [[buffer(9)]],
     constant uint &biased [[buffer(10)]],
+    device const float4 *gate [[buffer(11)]],
+    constant uint &gated [[buffer(12)]],
     uint block [[threadgroup_position_in_grid]],
     uint group [[simdgroup_index_in_threadgroup]],
     uint groups [[simdgroups_per_threadgroup]],
@@ -51,5 +71,7 @@ kernel void attention(
         sum = sum * keep + values[index] * weight;
         peak = next;
     }
-    output[channel] = sum / normalizer;
+    float4 result = sum / normalizer;
+    if (gated) result /= 1.0f + exp(-gate[channel]);
+    output[channel] = result;
 }

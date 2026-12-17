@@ -13,6 +13,7 @@ struct Request: Decodable {
         let outputSigns: Int?
     }
     struct Sample: Decodable {
+        let block: Block?
         let cache: MetalKV.Step?
         let groups: UInt32?
         let window: UInt32?
@@ -32,6 +33,12 @@ struct Request: Decodable {
         let signs: [Int32]?
         let global: Float?
         let scale: [Float]?
+    }
+    struct Block: Decodable {
+        let stack: Int
+        let keyFilter: [Float]
+        let valueFilter: [Float]
+        let profiles: [Float]
     }
     let kernel: String
     let source: String
@@ -59,9 +66,21 @@ func run(_ request: Request) throws -> [[Float]] {
     for sample in request.cases {
         var width = sample.width
         if let int8 {
-            guard width > 0, width % 64 == 0, let vector = sample.vector, vector.count == Int(width),
-                  let input = device.makeBuffer(bytes: vector, length: vector.count * 4, options: .storageModeShared)
-            else { throw CheckError.invalidDispatch }
+            guard width > 0, width % 64 == 0 else { throw CheckError.invalidDispatch }
+            let input: MTLBuffer
+            if let block = sample.block {
+                guard width == 3072, sample.mapped?.rows == 2304, sample.vector == nil
+                else { throw CheckError.invalidDispatch }
+                let (prepared, gated) = try firstAttention(block, results: results, library: library, command: command)
+                results.append((prepared, 5120))
+                results.append((gated, 3072))
+                input = gated
+            } else {
+                guard let vector = sample.vector, vector.count == Int(width),
+                      let b = device.makeBuffer(bytes: vector, length: vector.count * 4, options: .storageModeShared)
+                else { throw CheckError.invalidDispatch }
+                input = b
+            }
             let rows: Int
             let codes, scales, signs: MappedWeights.View
             var outputSigns: MappedWeights.View?
@@ -75,7 +94,7 @@ func run(_ request: Request) throws -> [[Float]] {
                 rows = m.rows
                 codes = try file.view(start: m.packed, count: rows * Int(width))
                 scales = try file.view(start: m.scales, count: codes.count / 32)
-                signs = try file.view(start: signOffset, count: vector.count * 4)
+                signs = try file.view(start: signOffset, count: input.length)
                 mappedBytes += codes.buffer.length + scales.buffer.length + signs.buffer.length
                 if let offset = m.outputSigns {
                     let view = try file.view(start: offset, count: rows * 4)
@@ -83,7 +102,7 @@ func run(_ request: Request) throws -> [[Float]] {
                     outputSigns = view
                 }
             } else {
-                guard let bytes = sample.packed, !bytes.isEmpty, bytes.count % vector.count == 0,
+                guard let vector = sample.vector, let bytes = sample.packed, !bytes.isEmpty, bytes.count % vector.count == 0,
                       let factors = sample.bf16, factors.count == bytes.count / 64,
                       let polarity = sample.signs, polarity.count == vector.count,
                       polarity.allSatisfy({ $0 == 1 || $0 == -1 }) else { throw CheckError.invalidDispatch }
@@ -221,6 +240,9 @@ func run(_ request: Request) throws -> [[Float]] {
                 encoder.setBuffer(x, offset: 0, index: 9)
             }
             encoder.setBytes(&biased, length: 4, index: 10)
+            var gated: UInt32 = 0
+            encoder.setBuffer(x, offset: 0, index: 11)
+            encoder.setBytes(&gated, length: 4, index: 12)
             operand = keys
             blocks = (rows + groups - 1) / groups
             outputs = count
