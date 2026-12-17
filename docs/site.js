@@ -3,6 +3,29 @@ const ru = choice === "ru" || (choice !== "en" && navigator.language.startsWith(
 document.documentElement.lang = ru ? "ru" : "en";
 if (ru) document.title = "ZUN — проверка моделей на Apple Silicon";
 
+const examples = document.querySelector(".examples");
+examples.hidden = false;
+examples.addEventListener("click", event => {
+  const selected = event.target.closest("button");
+  if (!selected) return;
+  for (const button of examples.querySelectorAll("button")) {
+    button.setAttribute("aria-pressed", String(button === selected));
+    document.getElementById(button.getAttribute("aria-controls")).hidden = button !== selected;
+  }
+});
+
+// Keep content visible without JavaScript and animate each section only once.
+if ("IntersectionObserver" in window && !matchMedia("(prefers-reduced-motion: reduce)").matches) {
+  const observer = new IntersectionObserver(entries => {
+    for (const entry of entries) {
+      if (!entry.isIntersecting) continue;
+      entry.target.classList.add("arrived");
+      observer.unobserve(entry.target);
+    }
+  }, { threshold: .08 });
+  document.querySelectorAll("h2, .cards article, #charts, #start > .commands").forEach(node => observer.observe(node));
+}
+
 const slider = document.querySelector("#available");
 const unit = ru ? "ГиБ" : "GiB";
 const format = new Intl.NumberFormat(document.documentElement.lang, {minimumFractionDigits: 2, maximumFractionDigits: 2});

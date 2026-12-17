@@ -5,6 +5,9 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>ZUN — Model inspection for Apple Silicon</title>
   <meta name="description" content="Check local model files and estimate memory on your Mac. Explore archived benchmarks for Qwen4 and Inkling on Apple M5 Max.">
+  <link rel="icon" href="mark.svg">
+  <link rel="preload" href="serif-latin.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="preload" href="inter-latin.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="style.css">
   <script src="site.js" defer></script>
 </head>
@@ -27,18 +30,35 @@
   <main class="page">
     <section class="intro">
       <div class="lead">
-        <div class="label">ZUN CLI &nbsp; / &nbsp; Apple Silicon</div>
-        <h1 lang="en">Check your model<br>before you load it.</h1>
-        <h1 lang="ru">Проверьте модель<br>до запуска на Mac.</h1>
+        <div class="label">ZUN CLI <span>/</span> Apple Silicon</div>
+        <h1 lang="en">Check your model<br>before you load it<span>.</span></h1>
+        <h1 lang="ru">Проверьте модель<br>до запуска на Mac<span>.</span></h1>
         <p lang="en">ZUN checks the files on your Mac and estimates how much memory a model needs. The weights stay on disk.</p>
         <p lang="ru">ZUN проверяет файлы модели и помогает понять, хватит ли памяти на Mac. Веса остаются на диске.</p>
-        <a class="action" href="#start"><span lang="en">Get started</span><span lang="ru">Начать работу</span><span>→</span></a>
+        <div class="actions">
+          <a class="action" href="#start"><span lang="en">Get started</span><span lang="ru">Начать работу</span><span aria-hidden="true">→</span></a>
+          <a href="#benchmarks"><span lang="en">View results</span><span lang="ru">К замерам</span> ↓</a>
+        </div>
       </div>
       <div class="frame">
         <div class="landscape">
           <div class="window">
-            <div class="titlebar"><i></i>ZUN — Terminal</div>
-            <pre><code><b>$</b> zun inspect "$MODEL"
+            <div class="titlebar"><i></i>Inkling 2 Mini · ZUN Q4</div>
+            <div class="examples" hidden>
+              <button type="button" aria-controls="list-example" aria-pressed="false">ls</button>
+              <button type="button" aria-controls="inspect-example" aria-pressed="true">inspect</button>
+              <button type="button" aria-controls="plan-example" aria-pressed="false">plan</button>
+            </div>
+            <div class="screen" aria-live="polite">
+              <pre id="list-example" hidden><code><span><b>$</b> zun ls</span>
+
+[
+  {
+    "name": "Inkling-2-Mini-Uncensored-ZUN_q4",
+    "missing": <b>[]</b>
+  }
+]</code></pre>
+              <pre id="inspect-example"><code><span><b>$</b> zun inspect "$MODEL"</span>
 
 {
   "name": "Inkling-2-Mini-Uncensored-ZUN_q4",
@@ -46,34 +66,46 @@
     "file_bytes": <b>14966223860</b>,
     "tensors": <b>787</b>
   }
-}
+}</code></pre>
+              <pre id="plan-example" hidden><code><span><b>$</b> zun plan "$MODEL" | jq .estimate</span>
 
-<b>$</b> ▏</code></pre>
+{
+  "context": <b>4096</b>,
+  "weights_bytes": 14966223860,
+  "kv_bytes": 562298880,
+  "history_bytes": 3833856,
+  "reserve_bytes": 3221225472,
+  "total_bytes": <b>18753582068</b>
+}</code></pre>
+            </div>
           </div>
         </div>
       </div>
     </section>
     <section id="tools">
-      <h2 lang="en">Three checks, right<br>in your terminal.</h2>
-      <h2 lang="ru">Три проверки<br>в терминале.</h2>
+      <h2 lang="en">Three checks in your terminal.</h2>
+      <h2 lang="ru">Три проверки в терминале.</h2>
       <div class="cards">
         <article>
           <svg viewBox="0 0 32 32" aria-hidden="true"><path d="M3 25V6h10l4 4h11v5M3 25l5-11h22l-5 11H3Z"/></svg>
-          <h3 lang="en">Find missing files</h3><h3 lang="ru">Все ли файлы на месте?</h3>
-          <p lang="en"><code>zun ls</code> lists model folders and flags missing files, so you know which downloads need attention.</p>
-          <p lang="ru"><code>zun ls</code> покажет папки моделей и подскажет, каких файлов не хватает: весов, конфигурации или токенизатора.</p>
+          <code>zun ls</code>
+          <h3 lang="en">Find missing files</h3><h3 lang="ru">Все файлы на месте?</h3>
+          <p lang="en">See which folders are missing weights, a configuration file or a tokenizer.</p>
+          <p lang="ru">Узнайте, в каких папках не хватает весов, конфигурации или токенизатора.</p>
         </article>
         <article>
           <svg viewBox="0 0 32 32" aria-hidden="true"><path d="m2 10 14-7 14 7-14 7zM2 16l14 7 14-7M2 22l14 7 14-7"/></svg>
-          <h3 lang="en">Inspect the index</h3><h3 lang="ru">В порядке ли индекс?</h3>
-          <p lang="en"><code>zun inspect</code> checks tensor sizes and offsets in the Safetensors header. It can spot gaps or overlapping ranges.</p>
-          <p lang="ru"><code>zun inspect</code> сверит размеры и границы тензоров в заголовке Safetensors. Так можно найти пропуски и пересечения.</p>
+          <code>zun inspect</code>
+          <h3 lang="en">Inspect the index</h3><h3 lang="ru">Индекс в порядке?</h3>
+          <p lang="en">Check the Safetensors header for incorrect tensor sizes, gaps and overlapping ranges.</p>
+          <p lang="ru">Проверьте размеры и границы тензоров в заголовке Safetensors, чтобы найти пропуски и пересечения.</p>
         </article>
         <article>
           <svg viewBox="0 0 32 32" aria-hidden="true"><path d="M3 8h26v15H3zM7 23v4m6-4v4m6-4v4m6-4v4M8 12v7m5-7v7m5-7v7m5-7v7"/></svg>
+          <code>zun plan</code>
           <h3 lang="en">Plan for memory</h3><h3 lang="ru">Хватит ли памяти?</h3>
-          <p lang="en"><code>zun plan</code> adds up weights, cache, history and a reserve. Memory planning currently supports Inkling with a 4K context.</p>
-          <p lang="ru"><code>zun plan</code> учтёт веса, кеш, историю и резерв. Сейчас расчёт доступен для Inkling с контекстом 4K.</p>
+          <p lang="en">Estimate the space for weights, cache, history and a reserve for Inkling with a 4K context.</p>
+          <p lang="ru">Оцените расход памяти для Inkling с контекстом 4K. В расчёт входят веса, кеш, история и резерв.</p>
         </article>
       </div>
       <details id="memory">
@@ -88,8 +120,8 @@
       </details>
     </section>
     <section id="benchmarks">
-      <h2 lang="en">Model performance<br>on Apple Silicon.</h2>
-      <h2 lang="ru">Как работали модели<br>на Apple Silicon.</h2>
+      <h2 lang="en">Model performance on Apple Silicon.</h2>
+      <h2 lang="ru">Скорость моделей на Apple Silicon.</h2>
       <p lang="en">Archived inference tests from earlier builds. The current CLI inspects models without generating text.</p>
       <p lang="ru">Архив тестов генерации из ранних сборок. Текущая версия CLI проверяет модели, но пока не генерирует текст.</p>
       <div class="filters">
