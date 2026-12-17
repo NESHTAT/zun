@@ -4,6 +4,8 @@
 mod checkpoint;
 #[path = "int8/embedding.rs"]
 mod embedding;
+#[path = "int8/prefix.rs"]
+mod prefix;
 #[path = "int8/router.rs"]
 mod router;
 mod support;
@@ -80,13 +82,8 @@ fn reference(codes: &[u8], scales: &[u16], signs: &[i32], input: &[f32]) -> Vec<
     output
 }
 
-fn compare(
-    cases: Vec<Value>,
-    expected: Vec<Vec<f32>>,
-    layer: &[router::LayerReference],
-    embeddings: &[(Value, Vec<f32>)],
-) -> Vec<Vec<f32>> {
-    let source = [
+fn sources() -> String {
+    [
         zun_metal::INT8,
         zun_metal::EMBEDDING,
         zun_metal::CONV4,
@@ -97,8 +94,16 @@ fn compare(
         zun_metal::NVFP4_GEMV,
         zun_metal::EXPERTS,
     ]
-    .join("\n");
-    let actual = support::run("int8_gemv", &source, cases);
+    .join("\n")
+}
+
+fn compare(
+    cases: Vec<Value>,
+    expected: Vec<Vec<f32>>,
+    layer: &[router::LayerReference],
+    embeddings: &[(Value, Vec<f32>)],
+) -> Vec<Vec<f32>> {
+    let actual = support::run("int8_gemv", &sources(), cases);
     let end = expected.len() + layer.len();
     assert_eq!(actual.len(), end + embeddings.len());
     router::check_layer(layer, &actual[expected.len()..end]);
@@ -146,16 +151,18 @@ fn sequence(
     file: &checkpoint::Checkpoint,
     layer: usize,
     expected: &[Vec<f32>],
+    base: usize,
+    steps: usize,
 ) -> Vec<(Value, Vec<f32>, Vec<f32>)> {
     use zun_core::inkling::{AttentionInput, gate_output, normalize_heads};
-    let base = if layer == 0 { 0 } else { STEPS };
-    let rows: Vec<_> = (0..STEPS)
+    let local = layer % 6 != 5;
+    let rows: Vec<_> = (0..steps)
         .map(|t| {
             let i = base + t;
-            if layer == 0 {
+            if local {
                 AttentionInput::local(&expected[i]).unwrap()
             } else {
-                AttentionInput::full(&expected[i], &expected[i + STEPS], &expected[i + 2 * STEPS]).unwrap()
+                AttentionInput::full(&expected[i], &expected[i + steps], &expected[i + 2 * steps]).unwrap()
             }
         })
         .collect();
@@ -183,7 +190,7 @@ fn sequence(
             }
         }
         let mut y = vec![0.; input.len()];
-        if layer == 0 {
+        if local {
             cpu::conv4(&input, filter, 1024, &mut y)
         } else {
             cpu::conv4_dynamic(&input, filter, 1024, &taps, &mut y)
@@ -194,9 +201,9 @@ fn sequence(
     let mut keys = convolve(true, &key_filter);
     let mut values = convolve(false, &value_filter);
     // Deliberately shorten the local window to force eviction on the last step.
-    let window = (layer == 0).then_some(4);
-    let mut cursor = zun_core::kv::Cursor::new(STEPS, window).unwrap();
-    let mut steps = Vec::with_capacity(STEPS);
+    let window = local.then_some(if steps == STEPS { 4 } else { 1024 });
+    let mut cursor = zun_core::kv::Cursor::new(steps, window).unwrap();
+    let mut results = Vec::with_capacity(steps);
     for (t, row) in rows.iter().enumerate() {
         let range = t * 1024..(t + 1) * 1024;
         let mut q = *row.query;
@@ -226,19 +233,19 @@ fn sequence(
         gate_output(&mut output, row.gate);
         let slots = cursor.advance().unwrap();
         let block = json!({
-            "stack":base+t,"stride":STEPS,"position":t,
+            "stack":base+t,"stride":steps,"position":t,
             "step":{"first":slots.first,"count":slots.count,"capacity":slots.capacity,"written":slots.written},
             "keyFilter":(t==0).then_some(&key_filter),
             "valueFilter":(t==0).then_some(&value_filter),
             "profiles":(t==0).then_some(&profiles)
         });
-        steps.push((
+        results.push((
             block,
             [q.as_slice(), &keys[range.clone()], &values[range]].concat(),
             output.to_vec(),
         ));
     }
-    steps
+    results
 }
 
 #[test]
@@ -298,84 +305,11 @@ fn check_sequence(tokens: bool) {
         (0, "out_projection", 2304),
         (5, "out_projection", 2304),
     ] {
-        let width = if projection == "out_projection" {
-            3072
-        } else {
-            2304
-        };
-        let name = format!("decoder.transformer.layers.{layer}.mixer.body.{projection}.weights");
-        let mode = if projection == "qkvg_projection" {
-            "input"
-        } else {
-            "input_output"
-        };
-        let spec: Value = serde_json::from_str(
-            file.index["__metadata__"][format!("{name}.spec")]
-                .as_str()
-                .unwrap(),
-        )
-        .unwrap();
-        assert_eq!(
-            spec["quantization_spec"],
-            json!({"type":"IntSpec","bits":8,"group_size":64,
-            "is_symmetric":true,"layout":"output_input"})
-        );
-        assert_eq!(
-            spec["incoherence_spec"],
-            json!({"type":"HadamardSpec","block_size":32,"processing_mode":mode})
-        );
-        assert!(spec["adapter_spec"].is_null());
-        let (codes, w) = file.read(
-            &format!("{name}.quantized.weights"),
-            "U8",
-            &[rows, width],
-            0,
-            rows * width,
-        );
-        let (scales, s) = file.read(
-            &format!("{name}.quantized.scales"),
-            "BF16",
-            &[width / 64, rows],
-            0,
-            rows * width / 32,
-        );
-        let (signs, d) = file.read(
-            &format!("{name}.incoherence_signs.input_signs"),
-            "I32",
-            &[width],
-            0,
-            width * 4,
-        );
-        let scales: Vec<_> = scales
-            .as_chunks::<2>()
-            .0
-            .iter()
-            .map(|&b| u16::from_le_bytes(b))
-            .collect();
-        let signs: Vec<_> = signs
-            .as_chunks::<4>()
-            .0
-            .iter()
-            .map(|&b| i32::from_le_bytes(b))
-            .collect();
-        let output_signs = (mode == "input_output").then(|| {
-            let (bytes, offset) = file.read(
-                &format!("{name}.incoherence_signs.output_signs"),
-                "I32",
-                &[rows],
-                0,
-                rows * 4,
-            );
-            let polarity: Vec<_> = bytes
-                .as_chunks::<4>()
-                .0
-                .iter()
-                .map(|&b| i32::from_le_bytes(b))
-                .collect();
-            (polarity, offset)
+        let matrix = load_projection(&file, layer, projection, rows);
+        let width = matrix.signs.len();
+        let mut sequence = (projection == "out_projection").then(|| {
+            sequence(&file, layer, &expected, if layer == 0 { 0 } else { STEPS }, STEPS).into_iter()
         });
-        let mut sequence =
-            (projection == "out_projection").then(|| sequence(&file, layer, &expected).into_iter());
         for t in 0..STEPS {
             let block = sequence.as_mut().map(|seq| {
                 let (block, prepared, gated) = seq.next().unwrap();
@@ -402,22 +336,14 @@ fn check_sequence(tokens: bool) {
             } else {
                 &input
             };
-            let raw = reference(&codes, &scales, &signs, x);
             if layer == 0 && block.is_some() {
                 outputs.push(expected.len());
             }
-            if let Some((polarity, _)) = &output_signs {
-                let mut restored = vec![0.; rows];
-                cpu::inverse_hadamard32(&raw, polarity, &mut restored).unwrap();
-                expected.push(restored);
-            } else {
-                expected.push(raw);
-            }
+            expected.push(matrix.apply(x));
             cases.push(json!({
                 "width":width,"vector":(block.is_none() && token.is_none()).then_some(input),"block":block,"normalizeInput":normalize,
                 "embedding":token.map(|(layout,_)|layout),
-                "mapped":{"file":file.identity,"rows":rows,"packed":w,"scales":s,
-                    "signs":d,"outputSigns":output_signs.as_ref().map(|p|p.1)}
+                "mapped":matrix.layout
             }));
         }
     }
@@ -428,4 +354,113 @@ fn check_sequence(tokens: bool) {
     let full = AttentionInput::full(&gpu[STEPS], &gpu[2 * STEPS], &gpu[3 * STEPS]).unwrap();
     assert!(local.key.taps.is_none());
     assert_ne!(full.key.taps.unwrap(), full.value.taps.unwrap());
+}
+
+struct Matrix {
+    codes: Vec<u8>,
+    scales: Vec<u16>,
+    signs: Vec<i32>,
+    output_signs: Option<Vec<i32>>,
+    layout: Value,
+}
+
+impl Matrix {
+    fn apply(&self, x: &[f32]) -> Vec<f32> {
+        let raw = reference(&self.codes, &self.scales, &self.signs, x);
+        if let Some(polarity) = &self.output_signs {
+            let mut restored = vec![0.; raw.len()];
+            cpu::inverse_hadamard32(&raw, polarity, &mut restored).unwrap();
+            restored
+        } else {
+            raw
+        }
+    }
+}
+
+fn load_projection(file: &checkpoint::Checkpoint, layer: usize, projection: &str, rows: usize) -> Matrix {
+    let width = if projection == "out_projection" {
+        3072
+    } else {
+        2304
+    };
+    let name = format!("decoder.transformer.layers.{layer}.mixer.body.{projection}.weights");
+    let mode = if projection == "qkvg_projection" {
+        "input"
+    } else {
+        "input_output"
+    };
+    let spec: Value = serde_json::from_str(
+        file.index["__metadata__"][format!("{name}.spec")]
+            .as_str()
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(
+        spec["quantization_spec"],
+        json!({"type":"IntSpec","bits":8,"group_size":64,
+            "is_symmetric":true,"layout":"output_input"})
+    );
+    assert_eq!(
+        spec["incoherence_spec"],
+        json!({"type":"HadamardSpec","block_size":32,"processing_mode":mode})
+    );
+    assert!(spec["adapter_spec"].is_null());
+    let (codes, w) = file.read(
+        &format!("{name}.quantized.weights"),
+        "U8",
+        &[rows, width],
+        0,
+        rows * width,
+    );
+    let (scales, s) = file.read(
+        &format!("{name}.quantized.scales"),
+        "BF16",
+        &[width / 64, rows],
+        0,
+        rows * width / 32,
+    );
+    let (signs, d) = file.read(
+        &format!("{name}.incoherence_signs.input_signs"),
+        "I32",
+        &[width],
+        0,
+        width * 4,
+    );
+    let scales: Vec<_> = scales
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .map(|&b| u16::from_le_bytes(b))
+        .collect();
+    let signs: Vec<_> = signs
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .map(|&b| i32::from_le_bytes(b))
+        .collect();
+    let output_signs = (mode == "input_output").then(|| {
+        let (bytes, offset) = file.read(
+            &format!("{name}.incoherence_signs.output_signs"),
+            "I32",
+            &[rows],
+            0,
+            rows * 4,
+        );
+        let polarity: Vec<_> = bytes
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .map(|&b| i32::from_le_bytes(b))
+            .collect();
+        (polarity, offset)
+    });
+    let layout = json!({"file":file.identity,"rows":rows,"packed":w,"scales":s,
+                    "signs":d,"outputSigns":output_signs.as_ref().map(|p|p.1)});
+    Matrix {
+        codes,
+        scales,
+        signs,
+        output_signs: output_signs.map(|p| p.0),
+        layout,
+    }
 }

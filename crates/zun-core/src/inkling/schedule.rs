@@ -74,10 +74,19 @@ impl Schedule {
     /// attention and MLP bodies, including learned reads, gates and convolutions.
     /// Only the two intermediate loop blocks survive a restart, as messages.
     pub fn forward<B: Bodies>(&self, embedding: Row, bodies: &mut B) -> Result<Vec<Row>, B::Error> {
+        self.run(&self.visits, embedding, bodies)
+    }
+
+    /// Stop before the first loop visit, retaining the embedding and prefix block.
+    pub fn prefix<B: Bodies>(&self, embedding: Row, bodies: &mut B) -> Result<Vec<Row>, B::Error> {
+        self.run(&self.visits[..6], embedding, bodies)
+    }
+
+    fn run<B: Bodies>(&self, visits: &[Visit], embedding: Row, bodies: &mut B) -> Result<Vec<Row>, B::Error> {
         let mut active = Vec::with_capacity(5);
         active.push(embedding);
         let mut previous = Vec::with_capacity(2);
-        for visit in &self.visits {
+        for visit in visits {
             if visit.layer == 6 && visit.uses_messages {
                 previous.clear();
                 previous.extend(active.drain(2..));

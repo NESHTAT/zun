@@ -182,8 +182,17 @@ The residual driver retains two messages from the preceding pass and
 starts each repeat from the same prefix. Tests use synthetic layer bodies
 to check sequencing, message lifetime and the five final residual sources.
 `repeated_pass_gates` separately checks rank-64 mixing on real layer 6,
-11 and 17 weights with synthetic inputs (`ZUN_INKLING_FILE`). Running
-all 48 visits with real attention and MLP bodies is still pending.
+11 and 17 weights with synthetic inputs (`ZUN_INKLING_FILE`).
+
+`inkling_prefix` checks the first six visits on one fixed input token
+(`Hello`, ID 32269). Point `ZUN_INKLING_FILE` at `model.safetensors` in
+the complete local bundle. The Rust schedule runs real attention and MLP
+bodies for layers 0–5. Metal starts from the same ID, retains its own
+residual buffers and switches from a shared read to separate Q/K/V reads
+at layer 5. The host reads eight router IDs per layer to bind expert
+weights. The test compares routing order, weights and 2,304 residual
+channels at each layer. It stops before the first loop visit; it does
+not predict an output token or benchmark generation speed.
 
 ### Engine design choices
 

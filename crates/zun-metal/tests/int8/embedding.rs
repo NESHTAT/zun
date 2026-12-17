@@ -6,6 +6,10 @@ use zun_core::inkling::embedding::{Row, decode};
 const IDS: [u32; super::STEPS] = [32269, 150770, 0, 152478, 165833];
 
 pub(super) fn fixtures(file: &Checkpoint) -> Vec<(Value, Vec<f32>)> {
+    rows(file, &IDS)
+}
+
+pub(super) fn rows(file: &Checkpoint, ids: &[u32]) -> Vec<(Value, Vec<f32>)> {
     let prefix = "decoder.embedding.input_embedding";
     let spec: Value = serde_json::from_str(
         file.index["__metadata__"][format!("{prefix}.spec")]
@@ -65,7 +69,8 @@ pub(super) fn fixtures(file: &Checkpoint) -> Vec<(Value, Vec<f32>)> {
         "codes8":read(0,"weights",2304,None).1,"scales8":read(0,"scales",36,None).1,
         "codes4":read(1,"weights",1152,None).1,"scales4":read(1,"scales",36,None).1,
         "zeros4":read(1,"zero_points",18,None).1});
-    IDS.into_iter()
+    ids.iter()
+        .copied()
         .map(|id| {
             let (part, row, width) = match Row::lookup(id, &map).unwrap() {
                 Row::Symmetric8(r) => (0, r, 2304),

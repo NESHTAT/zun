@@ -20,6 +20,7 @@ struct Request: Decodable {
         let outputSigns: Int?
     }
     struct Sample: Decodable {
+        let prefix: PrefixLayer?
         let gate: GateFixture?
         let embedding: InputEmbedding?
         let firstLayer: FirstLayer?
@@ -68,6 +69,9 @@ func run(_ request: Request) throws -> [[Float]] {
           let queue = device.makeCommandQueue(),
           let command = queue.makeCommandBuffer() else { throw CheckError.noDevice }
     let library = try device.makeLibrary(source: request.source, options: nil)
+    if request.kernel == "inkling_prefix" {
+        return try inklingPrefix(request.cases, library: library, queue: queue)
+    }
     guard let kernel = library.makeFunction(name: request.kernel) else { throw CheckError.invalidDispatch }
     let int8 = request.kernel == "int8_gemv" ? try Int8Projection(device: device, library: library) : nil
     let pipeline = try int8?.projection ?? device.makeComputePipelineState(function: kernel)

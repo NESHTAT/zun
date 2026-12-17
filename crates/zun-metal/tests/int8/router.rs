@@ -93,7 +93,7 @@ fn expert_projection(
     json!({"packed":w,"scales":s,"global":g})
 }
 
-fn mixture(
+pub(super) fn mixture(
     file: &checkpoint::Checkpoint,
     prefix: &str,
     input: &[f32],
