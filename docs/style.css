@@ -75,29 +75,21 @@ p { max-width: 705px; color: #51534d; margin: .85em 0; text-wrap: pretty }
 .actions a { text-decoration: none }
 .action { display: flex; align-items: center; justify-content: center; width: min(218px, 58%); background: var(--ink); color: white; padding: .78rem 1.25rem; border-radius: 6px }
 .action:hover { background: #33332f; color: white }
-.label, .chapter, figcaption, .controls { font: 12px/1.5 Menlo, Consolas, monospace; letter-spacing: .025em }
+.label, .chapter, figcaption { font: 12px/1.5 Menlo, Consolas, monospace; letter-spacing: .025em }
 .label, .chapter { text-transform: uppercase; letter-spacing: .09em }
 .chapter { display: flex; align-items: center; gap: 1rem; margin-bottom: 1.6rem }
 .chapter span:first-child { color: #b73f0c }
 .chapter::after { content: ""; height: 1px; background: var(--line); flex: 1 }
-.frame { margin: 0; border: 1px solid #c8cbc2; min-width: 0; display: grid; grid-template-rows: auto 1fr auto auto; background: #fafbf7 }
-figcaption, .controls { display: flex; align-items: center; justify-content: space-between; gap: .8rem; padding: .8rem 1.1rem; flex-wrap: wrap }
+.frame { margin: 0; border: 1px solid #c8cbc2; min-width: 0; display: grid; grid-template-rows: auto 1fr; background: #fafbf7 }
+figcaption { display: flex; align-items: center; justify-content: space-between; gap: .8rem; padding: .8rem 1.1rem; flex-wrap: wrap }
 figcaption { border-bottom: 1px solid var(--line); color: #565c53 }
 .equation { font: italic 21px/1.3 Georgia, serif; color: var(--ink); letter-spacing: .01em }
 .budget { margin-block: 1.4rem; font-size: clamp(17px, 3vw, 28px) }
 .budget sub { font: .6em Inter, sans-serif }
 #surface { display: block; width: 100%; align-self: center; background: linear-gradient(#3948370d 1px, transparent 1px), linear-gradient(90deg,#3948370d 1px, transparent 1px); background-size: 4% 5.2245%; background-position: center }
-#projection { transform-origin: center; transform: rotate(24deg); rotate: var(--sway, 0deg) }
-.turned #projection { transform: rotate(-16deg) }
-.section-math { border-top: 1px solid var(--line); display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .4rem; padding: .6rem 1.1rem; font: 12px Menlo, monospace }
-.section-math .equation { font-size: 18px }
-.section-math b { display: inline-block; min-width: 4ch; text-align: right; color: #b73f0c; font-weight: 500 }
-#depth { min-width: 5ch }
-#motion { min-width: 6ch; padding-inline: 5px }
-.controls { border-top: 1px solid var(--line); flex-wrap: nowrap }
-.controls input[type=range] { min-width: 0; width: 0; flex: 1 }
-.controls button { font-size: inherit; border-radius: 2px }
-.controls button[aria-pressed=true] { border-color: var(--accent); color: #a4350c }
+#surface { cursor: grab; touch-action: pan-y pinch-zoom; user-select: none }
+#surface:active { cursor: grabbing }
+#surface:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px }
 .samples { display: grid; grid-template-columns: 1fr 1fr; gap: 2rem; margin-top: 2rem }
 .window { min-width: 0; container-type: inline-size; background: white; border: 1px solid var(--line); overflow: hidden }
 .titlebar { position: relative; border-bottom: 1px solid #eee; color: #60615e; font-size: 2.3cqw; line-height: 8cqw; text-align: center; font-weight: 500 }
@@ -276,10 +268,8 @@ footer .wordmark { margin-right: auto }
   footer { gap: .85rem; font-size: .8rem }
 }
 @media (max-width: 960px) {
-  figcaption, .controls { font-size: 11px; padding: .7rem; gap: .5rem }
+  figcaption { font-size: 11px; padding: .7rem; gap: .5rem }
   figcaption .equation { font-size: 16px }
-  .section-math { padding: .6rem .7rem; font-size: 10px }
-  .section-math .equation { font-size: 15px }
   .label { font-size: 11px; gap: .5rem }
 }
 @keyframes lift { from { opacity: 0; transform: translateY(14px) } }
@@ -297,7 +287,6 @@ footer .wordmark { margin-right: auto }
   .segments label > span { transition: background-color .18s, color .18s, box-shadow .18s }
   nav .wordmark::before { transition: transform .32s var(--ease) }
   nav .wordmark:hover::before { transform: rotate(-8deg) }
-  #projection { transition: transform .75s var(--ease) }
   #mesh { animation: type 1.05s var(--ease) .2s backwards }
   .window { animation-delay: .28s }
   .screen pre { animation: lift .36s var(--ease) backwards }

@@ -19,9 +19,9 @@
   <link rel="icon" type="image/svg+xml" sizes="any" href="favicon.svg">
   <link rel="preload" href="serif-latin.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="preload" href="inter-latin.woff2" as="font" type="font/woff2" crossorigin>
-  <link rel="stylesheet" href="style.css?v=motion2">
+  <link rel="stylesheet" href="style.css?v=orbit">
   <script src="site.js?v=studio" defer></script>
-  <script src="geometry.js?v=motion2" defer></script>
+  <script src="geometry.js?v=orbit" defer></script>
 </head>
 <body id="top">
   <header>
@@ -59,11 +59,12 @@
           <span lang="en">Fig. 01 / Hyperboloid</span><span lang="ru">Рис. 01 / Гиперболоид</span>
           <span class="equation">x² + y² − α²z² = 1</span>
         </figcaption>
-        <svg id="surface" viewBox="0 0 640 490" aria-hidden="true">
-          <g id="projection">
-            <path d="M64 292.3L576 197.7M320 12V478M160 156.3L480 333.7" stroke="#82877f" stroke-dasharray="6 4"/>
-            <g font-family="Georgia,serif" font-size="21" font-style="italic">
-              <text x="582" y="201">x</text><text x="486" y="340">y</text><text x="330" y="22">z</text>
+        <svg id="surface" viewBox="0 0 640 490" role="button" tabindex="0">
+          <title id="surface-title">Hyperboloid</title>
+          <g transform="translate(320 245)">
+            <path id="axes" stroke="#82877f" stroke-dasharray="6 4"/>
+            <g id="axis-labels" font-family="Georgia,serif" font-size="21" font-style="italic" text-anchor="middle">
+              <text>x</text><text>y</text><text>z</text>
             </g>
             <g id="mesh" fill="none" stroke="currentColor">
               <path id="back" opacity=".28"/><path id="front" stroke-width="1.25"/>
@@ -75,16 +76,6 @@
             </g>
           </g>
         </svg>
-        <div class="section-math">
-          <span class="equation">r(z) = √(1 + α²z²)</span>
-          <span aria-hidden="true">z = <b id="depth">0.00</b> · r = <b id="radius">1.00</b></span>
-        </div>
-        <div class="controls">
-          <label for="alpha">α = <output id="coefficient" for="alpha">0.85</output></label>
-          <input id="alpha" type="range" min="0.1" max="1.2" value="0.85" step="0.01">
-          <button type="button" id="rotate" aria-pressed="false"><span lang="ru">Повернуть</span><span lang="en">Rotate</span></button>
-          <button type="button" id="motion" aria-controls="surface tools"></button>
-        </div>
       </figure>
     </section>
     <section id="tools">
