@@ -118,6 +118,27 @@ code { font: .9em/1.65 "SFMono-Regular", Menlo, Consolas, monospace; letter-spac
 .cards text { font: italic 15px Georgia, serif; fill: var(--ink); stroke: none }
 .cards article:hover { border-color: #d5d4cb }
 .cards p { margin-bottom: 0; font-size: .95rem }
+.catalog, .pipeline { margin-top: 2rem; border: 1px solid var(--line); background: #f7f8f4 }
+.catalog { display: grid; grid-template-columns: repeat(3, minmax(0,1fr)) }
+.catalog article { display: flex; flex-direction: column; padding: clamp(18px, 2.2vw, 32px); overflow-wrap: anywhere }
+.catalog article + article { border-left: 1px solid var(--line) }
+.catalog article > code { color: #ad3b0a; margin-bottom: 1.8rem; font-size: .8rem }
+.catalog p { margin: .7rem 0 0; font-size: .93rem }
+.catalog h3 + p { color: var(--ink); font-variant-numeric: tabular-nums; font-weight: 500; border-bottom: 1px solid var(--line); padding-bottom: 1rem }
+.catalog a { margin-top: auto; padding-top: 1.5rem; align-self: start; font-size: .9rem }
+.stages { display: flex; gap: 6%; padding: 2.5rem 5%; background: radial-gradient(#d5d9cf .8px, transparent 1px) center / 14px 14px }
+.stages button { position: relative; flex: 1; border-radius: 2px; padding: 1rem .5rem; font: 14px Menlo, monospace }
+.stages button[aria-pressed=true] { color: white; background: var(--ink); border-color: var(--ink); box-shadow: inset 0 -3px var(--accent) }
+.stages button:not(:last-child)::after { content: "→"; position: absolute; top: 50%; left: 115%; transform: translate(-50%,-50%); color: #bb4615; pointer-events: none; font-size: 22px }
+.stage-info { padding: clamp(20px, 3vw, 40px); border-top: 1px solid var(--line); background: white }
+.stage-info a { font: 13px Menlo, monospace }
+#roadmap { margin-top: 3rem; scroll-margin-top: 2rem }
+.roadmap { list-style: none; padding: 0; border-top: 1px solid var(--line) }
+.roadmap li { display: grid; grid-template-columns: minmax(155px,22%) 1fr; border-bottom: 1px solid var(--line); padding: 1.2rem 0; align-items: baseline }
+.roadmap b { font: 12px Menlo, monospace; text-transform: uppercase; letter-spacing: .06em; color: var(--gray) }
+.roadmap b::before { content: ""; display: inline-block; width: 7px; height: 7px; margin-right: .65rem; border: 1px solid; border-radius: 50% }
+.roadmap li:first-child b::before { background: var(--ink); color: var(--ink) }
+.roadmap li:nth-child(2) b::before { background: var(--accent); color: var(--accent) }
 details { border-bottom: 1px solid var(--line); padding: 1.35rem 0 }
 summary { cursor: pointer; list-style: none; display: flex; justify-content: space-between; gap: 1rem; align-items: center; font-weight: 500 }
 summary::-webkit-details-marker { display: none }
@@ -204,8 +225,12 @@ footer .wordmark { margin-right: auto }
   .page { width: 91% }
   nav { flex-wrap: wrap; gap: 0; border: none }
   nav .wordmark, .external { padding: .75rem 0; border: none }
-  .sections { order: 3; width: 100%; margin: 0; padding: .7rem 0; border-top: 1px solid var(--line); font-size: .82rem; justify-content: space-between; gap: .3rem }
-  .intro, .cards, #charts, .samples { grid-template-columns: 1fr }
+  .sections { order: 3; width: 100%; margin: 0; padding: .7rem 0; border-top: 1px solid var(--line); font-size: clamp(11px,3.3vw,14px); justify-content: space-between; gap: .3rem; flex-wrap: wrap }
+  .intro, .cards, #charts, .samples, .catalog { grid-template-columns: 1fr }
+  .catalog article + article { border: 0; border-top: 1px solid var(--line) }
+  .stages { flex-direction: column; gap: 29px; padding: 1.5rem 12% }
+  .stages button:not(:last-child)::after { content: "↓"; top: calc(100% + 15px); left: 50%; font-size: 18px }
+  .roadmap li { grid-template-columns: 1fr; gap: .55rem }
   .intro { gap: 2.2rem; margin-top: 2.5rem }
   .label { padding-bottom: 1.1rem }
   h1 { font-size: clamp(36px, 11.6vw, 68px); margin: .65em 0 .55em }
@@ -241,6 +266,7 @@ footer .wordmark { margin-right: auto }
   .lead p { animation-delay: .14s }
   .actions { animation-delay: .2s }
   .frame { animation-delay: .12s }
+  .stage-info > div { animation: lift .35s var(--ease) backwards }
   .segments label > span { transition: background-color .18s, color .18s, box-shadow .18s }
   nav .wordmark::before { transition: transform .32s var(--ease) }
   nav .wordmark:hover::before { transform: rotate(-8deg) }

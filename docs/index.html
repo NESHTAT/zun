@@ -5,11 +5,22 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>ZUN — Model inspection for Apple Silicon</title>
   <meta name="description" content="Check local model files and estimate memory on your Mac. Explore archived benchmarks for Qwen4 and Inkling on Apple M5 Max.">
+  <link rel="canonical" href="https://zun.neshtat.ru/">
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="ZUN">
+  <meta property="og:title" content="ZUN — Engineering local AI">
+  <meta property="og:description" content="Inspect model files, estimate memory and explore archived benchmarks on Apple Silicon.">
+  <meta property="og:url" content="https://zun.neshtat.ru/">
+  <meta property="og:image" content="https://zun.neshtat.ru/preview.png">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta property="og:image:alt" content="ZUN for Apple Silicon — a wireframe hyperboloid and the ZUN fox">
+  <meta name="twitter:card" content="summary_large_image">
   <link rel="icon" type="image/svg+xml" sizes="any" href="favicon.svg">
   <link rel="preload" href="serif-latin.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="preload" href="inter-latin.woff2" as="font" type="font/woff2" crossorigin>
-  <link rel="stylesheet" href="style.css?v=mac">
-  <script src="site.js?v=mac" defer></script>
+  <link rel="stylesheet" href="style.css?v=atlas">
+  <script src="site.js?v=atlas" defer></script>
   <script src="geometry.js" defer></script>
 </head>
 <body id="top">
@@ -18,8 +29,10 @@
       <a class="wordmark" href="#top">zun</a>
       <div class="sections">
         <a href="#tools"><span lang="en">Tools</span><span lang="ru">Возможности</span></a>
+        <a href="#models"><span lang="en">Models</span><span lang="ru">Модели</span></a>
         <a href="#benchmarks"><span lang="en">Benchmarks</span><span lang="ru">Замеры</span></a>
-        <a href="#start"><span lang="en">Quick start</span><span lang="ru">Начало работы</span></a>
+        <a href="#engine"><span lang="en">Core</span><span lang="ru">Ядро</span></a>
+        <a href="#start"><span lang="en">Start</span><span lang="ru">Старт</span></a>
       </div>
       <div class="external">
         <a lang="en" href="?lang=ru" hreflang="ru" aria-label="Русский">RU</a>
@@ -153,8 +166,41 @@
         </div>
       </details>
     </section>
+    <section id="models">
+      <div class="chapter"><span>02</span><span lang="en">Model catalogue</span><span lang="ru">Каталог моделей</span></div>
+      <h2 lang="en">Which files can ZUN read?</h2>
+      <h2 lang="ru">Какие файлы читает ZUN?</h2>
+      <p lang="en">Three local builds. Sizes refer to weight files on disk, not memory use. Weights are not distributed with ZUN. The current CLI does not generate text, reason or call tools.</p>
+      <p lang="ru">Три локальные сборки. Здесь указан размер весов на диске, а не расход памяти. Веса в ZUN не входят. Генерация текста, рассуждения и вызов инструментов в текущем CLI пока недоступны.</p>
+      <div class="catalog">
+        <article>
+          <code>01 / ZUN Q4</code>
+          <h3>Inkling 2 Mini</h3>
+          <p><span lang="en">13.94 GiB · 787 tensors</span><span lang="ru">13,94 ГиБ · 787 тензоров</span></p>
+          <p lang="en">Index checked. The CLI can estimate memory for a 4K context.</p>
+          <p lang="ru">Индекс проверен. Для контекста 4K можно рассчитать память командой <code>zun plan</code>.</p>
+          <a href="#memory"><span lang="en">Estimate memory</span><span lang="ru">Рассчитать память</span> ↓</a>
+        </article>
+        <article>
+          <code>02 / Mirai-M</code>
+          <h3>Qwen4 35B A3B</h3>
+          <p><span lang="en">29.25 GiB · 2,946 tensors</span><span lang="ru">29,25 ГиБ · 2 946 тензоров</span></p>
+          <p lang="en">Index checked. Compare archived DFlash and Plain runs with inputs from 1K to 32K.</p>
+          <p lang="ru">Индекс проверен. В архиве можно сравнить DFlash и Plain на входах от 1K до 32K.</p>
+          <a href="#benchmarks" id="qwen-results"><span lang="en">Compare modes</span><span lang="ru">Сравнить режимы</span> ↓</a>
+        </article>
+        <article>
+          <code>03 / OptiQ 4-bit</code>
+          <h3>Qwen3.8 27B</h3>
+          <p><span lang="en">18.09 GiB · 4 shards</span><span lang="ru">18,09 ГиБ · 4 части</span></p>
+          <p lang="en">Weights are split across four files. The inspector currently requires a single <code>model.safetensors</code>.</p>
+          <p lang="ru">Веса разделены на четыре файла. Для проверки пока нужен один файл <code>model.safetensors</code>.</p>
+          <a href="#roadmap"><span lang="en">Development status</span><span lang="ru">Планы разработки</span> ↓</a>
+        </article>
+      </div>
+    </section>
     <section id="memory">
-      <div class="chapter"><span>02</span><span lang="en">Configuration</span><span lang="ru">Подбор модели</span></div>
+      <div class="chapter"><span>03</span><span lang="en">Configuration</span><span lang="ru">Подбор модели</span></div>
       <h2 lang="en">What can my Mac handle?</h2>
       <h2 lang="ru">Что сможет мой Mac?</h2>
       <p lang="ru">Чип и объём памяти указаны в меню Apple → «Об этом Mac». Ползунком задайте, сколько памяти вы готовы выделить модели после запуска macOS и приложений.</p>
@@ -207,7 +253,7 @@
       </details>
     </section>
     <section id="benchmarks">
-      <div class="chapter"><span>03</span><span lang="en">Measurements</span><span lang="ru">Измерения</span></div>
+      <div class="chapter"><span>04</span><span lang="en">Measurements</span><span lang="ru">Измерения</span></div>
       <h2 lang="en">Model performance on Apple Silicon.</h2>
       <h2 lang="ru">Скорость моделей на Apple Silicon.</h2>
       <p lang="en">Archived inference tests from earlier builds. The current CLI inspects models without generating text.</p>
@@ -240,8 +286,56 @@
         <a id="download-stats" download><span lang="en">Download CSV</span><span lang="ru">Скачать CSV</span> ↓</a>
       </details>
     </section>
+    <section id="engine">
+      <div class="chapter"><span>05</span><span lang="en">Architecture</span><span lang="ru">Архитектура</span></div>
+      <h2 lang="en">Inside the Rust core.</h2>
+      <h2 lang="ru">Как устроено ядро на Rust.</h2>
+      <p lang="en">Follow a <code>zun plan</code> request. Select a module to see what it does and open its source.</p>
+      <p lang="ru">Путь команды <code>zun plan</code> от терминала до расчёта памяти. Выберите модуль, чтобы увидеть его задачу и открыть исходный код.</p>
+      <div class="pipeline">
+        <div class="stages">
+          <button type="button" aria-pressed="true" aria-controls="cli-step">zun-cli</button>
+          <button type="button" aria-pressed="false" aria-controls="system-step">zun-system</button>
+          <button type="button" aria-pressed="false" aria-controls="model-step">zun-model</button>
+          <button type="button" aria-pressed="false" aria-controls="core-step">zun-core</button>
+        </div>
+        <div class="stage-info" aria-live="polite">
+          <div id="cli-step">
+            <h3 lang="ru">Команда и результат</h3><h3 lang="en">Command and output</h3>
+            <p lang="ru">Принимает имя папки и доступную память в байтах. После расчёта выводит результат в JSON.</p>
+            <p lang="en">Accepts a folder name and available bytes, then prints the resulting estimate as JSON.</p>
+            <a href="https://github.com/NESHTAT/zun/tree/main/apps/zun-cli">apps/zun-cli ↗</a>
+          </div>
+          <div id="system-step" hidden>
+            <h3 lang="ru">Каталог моделей</h3><h3 lang="en">Model directory</h3>
+            <p lang="ru">Сначала смотрит переменную <code>ZUN_MODELS</code>, затем настройки ZUN. По умолчанию использует <code>~/Models</code>.</p>
+            <p lang="en">Checks <code>ZUN_MODELS</code>, then ZUN settings. Defaults to <code>~/Models</code>.</p>
+            <a href="https://github.com/NESHTAT/zun/tree/main/crates/zun-system">crates/zun-system ↗</a>
+          </div>
+          <div id="model-step" hidden>
+            <h3 lang="ru">Структура модели</h3><h3 lang="en">Model layout</h3>
+            <p lang="ru">Читает заголовок Safetensors и конфигурацию Inkling. Проверяет границы тензоров и определяет окна внимания.</p>
+            <p lang="en">Reads the Safetensors header and Inkling configuration. Validates tensor ranges and identifies attention windows.</p>
+            <a href="https://github.com/NESHTAT/zun/tree/main/crates/zun-model">crates/zun-model ↗</a>
+          </div>
+          <div id="core-step" hidden>
+            <h3 lang="ru">Расчёт памяти</h3><h3 lang="en">Memory estimate</h3>
+            <p lang="ru">Суммирует веса, KV-кеш, историю и резерв. Если указан бюджет, вычисляет остаток или дефицит.</p>
+            <p lang="en">Adds up weights, KV cache, history and reserve. If given a budget, returns the remaining memory or shortfall.</p>
+            <a href="https://github.com/NESHTAT/zun/tree/main/crates/zun-core">crates/zun-core ↗</a>
+          </div>
+        </div>
+      </div>
+      <h3 id="roadmap"><span lang="ru">Планы разработки</span><span lang="en">Roadmap</span></h3>
+      <ol class="roadmap">
+        <li><b><span lang="ru">Доступно</span><span lang="en">Available</span></b><span lang="ru">Проверка файлов и индекса, расчёт памяти Inkling 4K.</span><span lang="en">File and index checks, Inkling 4K memory planning.</span></li>
+        <li><b><span lang="ru">Далее</span><span lang="en">Next</span></b><span lang="ru">Эталонные вычисления на CPU и проверка численной точности.</span><span lang="en">Reference CPU operations and numerical accuracy tests.</span></li>
+        <li><b><span lang="ru">В планах</span><span lang="en">Planned</span></b><span lang="ru">Вычисления на Metal, генерация текста, замеры скорости и энергопотребления.</span><span lang="en">Metal kernels, text generation, speed and energy measurements.</span></li>
+        <li><b><span lang="ru">В планах</span><span lang="en">Planned</span></b><span lang="ru">Локальный API, рассуждения, вызов инструментов и приложение для macOS.</span><span lang="en">Local API, reasoning, tool calling and a native macOS app.</span></li>
+      </ol>
+    </section>
     <section id="start">
-      <div class="chapter"><span>04</span><span lang="en">Installation</span><span lang="ru">Установка</span></div>
+      <div class="chapter"><span>06</span><span lang="en">Installation</span><span lang="ru">Установка</span></div>
       <h2 lang="en">Get started with ZUN.</h2>
       <h2 lang="ru">Как начать работу.</h2>
       <p lang="en">Install Git and <a href="https://rustup.rs/">stable Rust</a>. Run these commands in Terminal to build ZUN and check where it looks for models. You don’t need weights for this step.</p>

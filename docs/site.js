@@ -3,15 +3,24 @@ const ru = choice === "ru" || (choice !== "en" && navigator.language.startsWith(
 document.documentElement.lang = ru ? "ru" : "en";
 if (ru) document.title = "ZUN — проверка моделей на Apple Silicon";
 
-const examples = document.querySelector(".examples");
-examples.hidden = false;
-examples.addEventListener("click", event => {
-  const selected = event.target.closest("button");
-  if (!selected) return;
-  for (const button of examples.querySelectorAll("button")) {
-    button.setAttribute("aria-pressed", String(button === selected));
-    document.getElementById(button.getAttribute("aria-controls")).hidden = button !== selected;
-  }
+for (const group of document.querySelectorAll(".examples, .stages")) {
+  group.hidden = false;
+  group.addEventListener("click", event => {
+    const selected = event.target.closest("button");
+    if (!selected) return;
+    for (const button of group.querySelectorAll("button")) {
+      button.setAttribute("aria-pressed", String(button === selected));
+      document.getElementById(button.getAttribute("aria-controls")).hidden = button !== selected;
+    }
+  });
+}
+
+document.querySelector("#qwen-results").addEventListener("click", () => {
+  document.querySelector('#model [value="qwen4"]').click();
+});
+document.querySelector('#models a[href="#memory"]').addEventListener("click", () => {
+  document.querySelector('#context [value="4"]').click();
+  document.querySelector('#priority [value="quiet"]').click();
 });
 
 // Keep content visible without JavaScript and animate each section only once.
@@ -23,7 +32,7 @@ if ("IntersectionObserver" in window && !matchMedia("(prefers-reduced-motion: re
       observer.unobserve(entry.target);
     }
   }, { threshold: .08 });
-  document.querySelectorAll("h2, .cards article, #charts, #start > .commands").forEach(node => observer.observe(node));
+  document.querySelectorAll("h2, .cards article, .catalog, .pipeline, #charts, #start > .commands").forEach(node => observer.observe(node));
 }
 
 const unit = ru ? "ГиБ" : "GiB";
