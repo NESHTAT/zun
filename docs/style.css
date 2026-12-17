@@ -50,7 +50,7 @@ nav { min-height: 74px }
 nav a, footer a { text-decoration: none }
 .wordmark { font: 40px/1 var(--serif); letter-spacing: -.065em; padding-bottom: .14em }
 nav .wordmark { display: flex; align-items: center }
-nav .wordmark::before { content: ""; width: 39px; height: 39px; margin: .14em .23em 0 0; background: url(mark.svg) center/contain no-repeat }
+nav .wordmark::before { content: ""; width: 36px; height: 36px; margin: .14em .23em 0 0; background: url(mark.svg?v=profile) center/contain no-repeat }
 .wordmark::after { content: "."; color: var(--accent) }
 .sections { margin-left: 2rem }
 .sections a { position: relative }
