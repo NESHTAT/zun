@@ -1,4 +1,6 @@
-//! Borrowed views of one token's Inkling Mini attention projections.
+//! Inkling Mini token transforms and attention projection views.
+
+pub mod embedding;
 
 /// Read a residual stream without modifying its completed or running blocks.
 /// The checkpoint query is already scaled. Both scores and values use RMS units.

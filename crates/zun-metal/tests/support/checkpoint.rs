@@ -50,7 +50,7 @@ impl Checkpoint {
         let start = t["data_offsets"][0].as_u64().unwrap();
         let end = t["data_offsets"][1].as_u64().unwrap();
         let unit = match dtype {
-            "F32" | "I32" => 4usize,
+            "F32" | "I32" | "U32" => 4usize,
             "BF16" => 2,
             "U8" | "F8_E4M3" => 1,
             _ => panic!("unexpected fixture dtype"),

@@ -20,6 +20,7 @@ struct Request: Decodable {
         let outputSigns: Int?
     }
     struct Sample: Decodable {
+        let embedding: InputEmbedding?
         let firstLayer: FirstLayer?
         let normalizeInput: Bool?
         let router: Router?
@@ -77,6 +78,8 @@ func run(_ request: Request) throws -> [[Float]] {
     var results: [(MTLBuffer, Int)] = []
     var routeIDs: [Int: MTLBuffer] = [:]
     var originals: [MTLBuffer] = []
+    var embeddingPipeline: MTLComputePipelineState?
+    var embeddings: [MTLBuffer] = []
     var firstSequence: FirstLayerSequence?
     var routerPipeline: MTLComputePipelineState? = request.kernel == "inkling_router" ? pipeline : nil
     var layers: [Int: FirstLayerState] = [:]
@@ -172,6 +175,20 @@ func run(_ request: Request) throws -> [[Float]] {
                 results.append((prepared, 5120))
                 results.append((gated, 3072))
                 input = gated
+            } else if let embedding = sample.embedding {
+                guard sample.vector == nil, sample.normalizeInput == true, width == 2304,
+                      let m = sample.mapped, m.file == request.cases.first?.mapped?.file,
+                      let path = ProcessInfo.processInfo.environment["ZUN_INKLING_FILE"]
+                else { throw CheckError.invalidDispatch }
+                if file == nil { file = try MappedWeights(path: path, expected: m.file, device: device) }
+                if embeddingPipeline == nil, let fn = library.makeFunction(name: "inkling_embedding") {
+                    embeddingPipeline = try device.makeComputePipelineState(function: fn)
+                }
+                guard let file, let embeddingPipeline else { throw CheckError.invalidDispatch }
+                let b = try embedding.encode(file: file, pipeline: embeddingPipeline, command: command)
+                originals.append(b)
+                embeddings.append(b)
+                input = try layerNorm(b, scale: nil, library: library, command: command)
             } else {
                 guard let vector = sample.vector, vector.count == Int(width),
                       let b = device.makeBuffer(bytes: vector, length: vector.count * 4, options: .storageModeShared)
@@ -410,6 +427,7 @@ func run(_ request: Request) throws -> [[Float]] {
     if let file {
         FileHandle.standardError.write(Data("Metal bytesNoCopy: \(file.mappedBytes) page-aligned bytes, reused \(file.reusedBytes) bytes\n".utf8))
     }
+    results.append(contentsOf: embeddings.map { ($0, 2304) })
     return results.enumerated().map { index, result in
         let (buffer, count) = result
         let values = Array(UnsafeBufferPointer(start: buffer.contents().assumingMemoryBound(to: Float.self), count: count))

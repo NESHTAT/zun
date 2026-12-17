@@ -94,6 +94,13 @@ file identity and buffer addresses, and binds packed weights, group scales
 and expert multipliers with `bytesNoCopy`. Synthetic inputs are still copied.
 This checks arithmetic agreement, not generation quality or throughput.
 
+`inkling_tokens` uses five fixed vocabulary IDs with `ZUN_INKLING_FILE`.
+Rust and Metal independently look up the checkpoint permutation. Metal
+maps just the selected rows, decodes INT8 or affine INT4 and performs
+the signed inverse H128 in one dispatch per token. Layer 0 consumes the
+result directly. The test compares embeddings and the running block
+against Rust. It does not tokenize text or predict the next ID.
+
 For the attention input projections, set `ZUN_INKLING_FILE` to the same
 trusted checkpoint. `inkling_qkvg` checks the full 8,600 × 2,304 and
 6,552 × 2,304 matrices from layers 0 and 5 on synthetic vectors. Rust
@@ -164,6 +171,19 @@ The host reads the selected IDs before binding expert slices. A per-file
 cache retains up to 256 MiB of mapped views for repeated projections.
 This checks arithmetic agreement, not generation quality. Later
 residual blocks and a full model forward pass are pending.
+
+### Engine design choices
+
+The target is one interactive request on Apple Silicon. These are design
+references, not runtime dependencies or comparative performance results.
+
+| Decision | Reference | Acceptance check |
+| --- | --- | --- |
+| Select packed embedding rows before decoding (implemented) | [MLC-LLM fusion passes](https://github.com/mlc-ai/mlc-llm/blob/main/python/mlc_llm/compiler_pass/pipeline.py) | Both formats, remapped IDs, odd row alignment and layer 0 against CPU |
+| Bind weights by physical layer, own KV and convolution history by visit | [llama.cpp loop](https://github.com/ggml-org/llama.cpp/blob/master/src/models/inkling2-loop.cpp), [oMLX cache](https://github.com/jundot/omlx/blob/main/omlx/patches/inkling2/cache.py), [mistral.rs](https://github.com/EricLBuehler/mistral.rs/blob/master/mistralrs-core/src/vision_models/inkling2/text.rs) | Compare repeated visits and reset with fresh state, then compare logits |
+| Evaluate GPU-indexed expert selection versus mapping eight slices on the host | [MLX gather](https://github.com/ml-explore/mlx/blob/main/mlx/ops.h), [Candle Metal MoE](https://github.com/huggingface/candle/blob/main/candle-core/src/quantized/metal/moe.rs) | Same routes and mixtures; compare host waits, footprint and joules per token |
+| Reuse exact prompt prefixes only with matching model and complete state | [vLLM blocks](https://docs.vllm.ai/en/stable/design/prefix_caching/), [SGLang radix tree](https://github.com/sgl-project/sglang/blob/main/python/sglang/srt/mem_cache/radix_cache.py) | Warm and cold logits must agree across window boundaries; measure time to first token |
+| Test speculative decoding only after baseline decode works | [Splash target checks](https://github.com/incoai/splash/blob/main/dev/tests/engine/inkling2_target_test.mm), [llama.cpp speculation](https://github.com/ggml-org/llama.cpp/blob/master/docs/speculative.md) | Verify rejection rollback, greedy output, accepted tokens per joule and peak memory |
 
 `zun_core::kv` tracks the live slots of one layer and sequence. A full
 cache stops at the context limit; a sliding window reuses the oldest slot.

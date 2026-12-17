@@ -2,6 +2,8 @@
 
 #[path = "support/checkpoint.rs"]
 mod checkpoint;
+#[path = "int8/embedding.rs"]
+mod embedding;
 #[path = "int8/router.rs"]
 mod router;
 mod support;
@@ -78,9 +80,15 @@ fn reference(codes: &[u8], scales: &[u16], signs: &[i32], input: &[f32]) -> Vec<
     output
 }
 
-fn compare(cases: Vec<Value>, expected: Vec<Vec<f32>>, layer: &[router::LayerReference]) -> Vec<Vec<f32>> {
+fn compare(
+    cases: Vec<Value>,
+    expected: Vec<Vec<f32>>,
+    layer: &[router::LayerReference],
+    embeddings: &[(Value, Vec<f32>)],
+) -> Vec<Vec<f32>> {
     let source = [
         zun_metal::INT8,
+        zun_metal::EMBEDDING,
         zun_metal::CONV4,
         zun_metal::ATTENTION,
         zun_metal::RMS_NORM,
@@ -91,8 +99,24 @@ fn compare(cases: Vec<Value>, expected: Vec<Vec<f32>>, layer: &[router::LayerRef
     ]
     .join("\n");
     let actual = support::run("int8_gemv", &source, cases);
-    assert_eq!(actual.len(), expected.len() + layer.len());
-    router::check_layer(layer, &actual[expected.len()..]);
+    let end = expected.len() + layer.len();
+    assert_eq!(actual.len(), end + embeddings.len());
+    router::check_layer(layer, &actual[expected.len()..end]);
+    let mut error = 0f32;
+    for (gpu, (_, cpu)) in actual[end..].iter().zip(embeddings) {
+        assert_eq!(gpu.len(), 2304);
+        for (&a, &b) in gpu.iter().zip(cpu) {
+            let diff = (a - b).abs();
+            assert!(diff <= 1e-6 + 3e-6 * b.abs(), "embedding: Metal {a}, CPU {b}");
+            error = error.max(diff);
+        }
+    }
+    if !embeddings.is_empty() {
+        println!(
+            "embeddings: {} values, maximum error {error:e}",
+            embeddings.len() * 2304
+        );
+    }
     let mut peaks = std::collections::BTreeMap::<usize, (usize, f32)>::new();
     for (sample, (gpu, reference)) in actual.iter().zip(expected).enumerate() {
         assert_eq!(gpu.len(), reference.len());
@@ -237,12 +261,22 @@ fn signed_projection() {
         expected.push(reference(&codes, &scales, &signs, &input));
         cases.push(json!({"width":width,"vector":input,"packed":codes,"bf16":scales,"signs":signs}));
     }
-    compare(cases, expected, &[]);
+    compare(cases, expected, &[], &[]);
 }
 
 #[test]
 #[ignore = "set ZUN_INKLING_FILE to a trusted Inkling Mini safetensors file"]
 fn inkling_qkvg() {
+    check_sequence(false);
+}
+
+#[test]
+#[ignore = "set ZUN_INKLING_FILE to a trusted Inkling Mini safetensors file"]
+fn inkling_tokens() {
+    check_sequence(true);
+}
+
+fn check_sequence(tokens: bool) {
     let Some(file) = checkpoint::Checkpoint::open("ZUN_INKLING_FILE") else {
         eprintln!("Skipping local projections: ZUN_INKLING_FILE is unset");
         return;
@@ -251,6 +285,11 @@ fn inkling_qkvg() {
     let mut expected = Vec::new();
     let mut original = Vec::new();
     let mut outputs = Vec::new();
+    let embeddings = if tokens {
+        embedding::fixtures(&file)
+    } else {
+        Vec::new()
+    };
     for (layer, projection, rows) in [
         (0, "qkvg_projection", 8600),
         (5, "qkvg_projection", 6552),
@@ -344,14 +383,17 @@ fn inkling_qkvg() {
                 expected.push(gated);
                 block
             });
-            let input: Vec<_> = if block.is_some() {
+            let normalize = layer == 0 && projection == "qkvg_projection";
+            let token = embeddings.get(t).filter(|_| normalize);
+            let input: Vec<_> = if let Some((_, row)) = token {
+                row.clone()
+            } else if block.is_some() {
                 expected.last().unwrap().clone()
             } else {
                 (0..width)
                     .map(|i| ((i * (73 + 2 * t) + layer + 31 * t) % 257) as f32 / 127.9 - 1.)
                     .collect()
             };
-            let normalize = layer == 0 && projection == "qkvg_projection";
             let mut normalized = vec![0.; width];
             let x = if normalize {
                 original.push(input.clone());
@@ -372,7 +414,8 @@ fn inkling_qkvg() {
                 expected.push(raw);
             }
             cases.push(json!({
-                "width":width,"vector":block.is_none().then_some(input),"block":block,"normalizeInput":normalize,
+                "width":width,"vector":(block.is_none() && token.is_none()).then_some(input),"block":block,"normalizeInput":normalize,
+                "embedding":token.map(|(layout,_)|layout),
                 "mapped":{"file":file.identity,"rows":rows,"packed":w,"scales":s,
                     "signs":d,"outputSigns":output_signs.as_ref().map(|p|p.1)}
             }));
@@ -380,7 +423,7 @@ fn inkling_qkvg() {
     }
     use zun_core::inkling::AttentionInput;
     let layer = router::first_layer(&file, &original, &expected, &outputs, &mut cases);
-    let gpu = compare(cases, expected, &layer);
+    let gpu = compare(cases, expected, &layer, &embeddings);
     let local = AttentionInput::local(&gpu[0]).unwrap();
     let full = AttentionInput::full(&gpu[STEPS], &gpu[2 * STEPS], &gpu[3 * STEPS]).unwrap();
     assert!(local.key.taps.is_none());
