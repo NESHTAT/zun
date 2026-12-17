@@ -3,227 +3,151 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>ZUN — Local AI tools for Apple Silicon</title>
-  <meta name="description" content="Inspect local model files and estimate unified memory for Inkling on Apple Silicon. Try the interactive example or build ZUN from source.">
-  <meta name="color-scheme" content="dark">
-  <meta name="theme-color" content="#0c0e12">
-  <link rel="icon" href="fox.svg">
+  <title>ZUN — Model inspection for Apple Silicon</title>
+  <meta name="description" content="Check local model files and estimate memory on your Mac. Explore archived benchmarks for Qwen4 and Inkling on Apple M5 Max.">
   <link rel="stylesheet" href="style.css">
   <script src="site.js" defer></script>
-  <script src="benchmarks.js" defer></script>
-  <script src="vulpes.js" defer></script>
 </head>
 <body id="top">
-  <header class="wrap">
-    <a class="brand" href="#top"><img src="fox.svg" width="34" height="34" alt="">ZUN</a>
-    <nav id="navigation">
-      <a href="#benchmarks"><span lang="en">Benchmarks</span><span lang="ru">Замеры</span></a>
-      <a href="#start"><span lang="en">Docs</span><span lang="ru">Документация</span></a>
-      <a href="#memory"><span lang="en">Memory calculator</span><span lang="ru">Калькулятор</span></a>
-      <a href="#faq">FAQ</a>
-    </nav>
-    <div class="links">
-      <a class="github" href="https://github.com/NESHTAT/zun" aria-label="GitHub">
-        <svg width="20" height="20" viewBox="0 0 16 16" aria-hidden="true" fill="currentColor"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82A7.65 7.65 0 0 1 8 3.86c.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8Z"/></svg>
-        <span>GitHub</span>
-      </a>
-      <a href="?lang=ru" lang="en" hreflang="ru" aria-label="Русский">RU</a>
-      <a href="?lang=en" lang="ru" hreflang="en" aria-label="English">EN</a>
-      <a class="pill primary" href="https://github.com/NESHTAT/zun/archive/refs/heads/main.zip"><span lang="en">Source ZIP</span><span lang="ru">Скачать код</span></a>
-      <button id="menu" aria-controls="navigation" aria-expanded="false" aria-label="Menu"><svg width="22" height="22" viewBox="0 0 22 22" stroke="currentColor" stroke-width="2"><path d="M2 7h18M2 15h18"/></svg></button>
-    </div>
-  </header>
-  <main>
-    <div class="hero wrap">
-      <div class="intro">
-        <div class="tag">ZUN CLI &nbsp; / &nbsp; Apple Silicon</div>
-        <h1 lang="en">Local AI.<br><em>On your Mac.</em></h1>
-        <h1 lang="ru">Локальный ИИ.<br><em>На вашем Mac.</em></h1>
-        <p lang="en">Inspect model files and estimate memory use from the terminal, before loading the weights.</p>
-        <p lang="ru">Проверяйте файлы модели и рассчитывайте расход памяти в терминале до загрузки весов.</p>
-        <div class="actions">
-          <a class="pill primary" href="#start"><span lang="en">Get started</span><span lang="ru">Начать</span> <span>→</span></a>
-          <a class="pill" href="#benchmarks"><span lang="en">Benchmarks</span><span lang="ru">Замеры</span> <span>↓</span></a>
-        </div>
+  <header>
+    <nav class="page">
+      <a class="wordmark" href="#top">zun</a>
+      <div class="sections">
+        <a href="#tools"><span lang="en">Tools</span><span lang="ru">Возможности</span></a>
+        <a href="#benchmarks"><span lang="en">Benchmarks</span><span lang="ru">Замеры</span></a>
+        <a href="#start"><span lang="en">Quick start</span><span lang="ru">Начало работы</span></a>
       </div>
-      <figure class="vulpes">
-        <div class="scene">
-          <svg id="fox" viewBox="0 0 760 610" aria-hidden="true">
-            <defs>
-              <linearGradient id="fur" x1="0" x2="0.35" y1="0" y2="1">
-                <stop stop-color="#fff"/><stop offset=".5" stop-color="#c9e6f4"/><stop offset="1" stop-color="#697499"/>
-              </linearGradient>
-              <linearGradient id="shade" x2="0" y2="1">
-                <stop stop-color="#829ab9"/><stop offset="1" stop-color="#1b2135"/>
-              </linearGradient>
-              <linearGradient id="silk" gradientUnits="userSpaceOnUse" x1="55" x2="710" y1="380" y2="230">
-                <stop stop-color="#9a98ff"/><stop offset=".28" stop-color="#adc4ff"/><stop offset=".52" stop-color="#e4faff"/><stop offset="1" stop-color="#71dfd5"/>
-              </linearGradient>
-              <g id="half">
-                <path fill="url(#shade)" d="M380 377Q308 427 296 516L285 535Q302 528 316 516L308 543L349 534L380 555Z"/>
-                <path fill="url(#fur)" d="M380 384L327 393Q336 424 309 455L331 448L310 483L337 467Q322 501 328 533L314 557Q332 553 345 545L360 492L380 518Z"/>
-                <path fill="url(#shade)" d="M326 407L343 455L355 444L372 487L380 511L380 424Z"/>
-                <path fill="url(#fur)" d="M329 358Q291 312 287 245Q334 262 361 322Z"/>
-                <path fill="#202539" d="M329 344L301 266L350 321Z"/>
-                <path fill="#97a5ce" d="M330 349L313 292L320 314L325 306L345 337Z"/>
-                <path fill="url(#fur)" d="M381 306Q334 300 311 364L284 394L314 388L293 406Q335 406 380 441Z"/>
-                <path fill="#7084a5" d="M299 400L342 381L380 433L340 407Z"/>
-                <path fill="#edfaff" d="M306 389L332 367L352 375L380 426L380 441L342 403Z"/>
-                <path fill="#13192a" d="M322 357Q354 361 363 386L342 377Z"/>
-                <path fill="#91fff1" d="M337 366L354 377Q339 377 337 366"/>
-                <path fill="#fff" d="M330 348L356 359L371 334L362 364Z"/>
-              </g>
-            </defs>
-            <g id="tails" stroke="url(#silk)" fill="none"></g>
-            <g id="spirit">
-              <use href="#half"/><use href="#half" transform="translate(760 0) scale(-1 1)"/>
-              <path fill="#e1f4ff" d="M380 318L374 345L380 357L386 345Z"/>
-              <path fill="#151c27" d="M367 419Q380 413 393 419L380 431Z"/>
-              <path d="M291 564Q380 569 469 564" fill="none" stroke="#8596b2" stroke-width="1.5"/>
-            </g>
-          </svg>
-          <div id="sample" hidden>
-            <strong>Inkling 2 Mini · ZUN Q4</strong>
-            <small lang="en">Archived run · M5 Max</small><small lang="ru">Архивный замер · M5 Max</small>
-            <dl></dl>
+      <div class="external">
+        <a lang="en" href="?lang=ru" hreflang="ru" aria-label="Русский">RU</a>
+        <a lang="ru" href="?lang=en" hreflang="en" aria-label="English">EN</a>
+        <a href="https://github.com/NESHTAT/zun">GitHub ↗</a>
+      </div>
+    </nav>
+  </header>
+  <main class="page">
+    <section class="intro">
+      <div class="lead">
+        <div class="label">ZUN CLI &nbsp; / &nbsp; Apple Silicon</div>
+        <h1 lang="en">Check your model<br>before you load it.</h1>
+        <h1 lang="ru">Проверьте модель<br>до запуска на Mac.</h1>
+        <p lang="en">ZUN checks the files on your Mac and estimates how much memory a model needs. The weights stay on disk.</p>
+        <p lang="ru">ZUN проверяет файлы модели и помогает понять, хватит ли памяти на Mac. Веса остаются на диске.</p>
+        <a class="action" href="#start"><span lang="en">Get started</span><span lang="ru">Начать работу</span><span>→</span></a>
+      </div>
+      <div class="frame">
+        <div class="landscape">
+          <div class="window">
+            <div class="titlebar"><i></i>ZUN — Terminal</div>
+            <pre><code><b>$</b> zun inspect "$MODEL"
+
+{
+  "name": "Inkling-2-Mini-Uncensored-ZUN_q4",
+  "weights": {
+    "file_bytes": <b>14966223860</b>,
+    "tensors": <b>787</b>
+  }
+}
+
+<b>$</b> ▏</code></pre>
           </div>
         </div>
-        <button id="unfold" aria-expanded="false" aria-controls="sample" hidden>
-          <svg width="20" height="16" viewBox="0 0 20 16" fill="none" stroke="currentColor" aria-hidden="true"><path d="M1 8C10 8 10 2 19 2M1 8H19M1 8C10 8 10 14 19 14"/></svg>
-          <span lang="en">Reveal metrics</span><span lang="ru">Показать метрики</span>
-        </button>
-      </figure>
-    </div>
-    <div class="summary wrap">
-      <div><span lang="en">Test device</span><span lang="ru">Устройство</span><b>Apple M5 Max</b></div>
-      <div><span lang="en">Unified memory</span><span lang="ru">Память</span><b>36 GiB</b></div>
-      <div><span lang="en">Models</span><span lang="ru">Модели</span><b id="model-count"></b></div>
-      <div><span lang="en">Requests</span><span lang="ru">Запросы</span><b id="run-count"></b></div>
-    </div>
-    <section class="wrap" id="benchmarks">
-      <div class="eyebrow"><span lang="en">Inference archive</span><span lang="ru">Архив генерации</span></div>
-      <h2 lang="en">Model benchmarks</h2><h2 lang="ru">Производительность моделей</h2>
-      <p lang="en">Archived inference runs on a MacBook Pro. The current public CLI only inspects models and estimates memory.</p>
-      <p lang="ru">Архив тестов генерации на MacBook Pro. Текущая публичная версия CLI только проверяет файлы и рассчитывает память.</p>
-      <figure class="trace">
-        <figcaption>
-          <span lang="en">01 Model</span><span lang="ru">01 Модель</span>
-          <span lang="en">02 Input tokens</span><span lang="ru">02 Входные токены</span>
-          <span lang="en">03 Mode</span><span lang="ru">03 Режим</span>
-        </figcaption>
-        <svg id="flow" aria-hidden="true"></svg>
-        <small lang="en">One line per request. Bright lines match the model and input selected below.</small>
-        <small lang="ru">Одна линия — один запрос. Ярко выделены запросы с выбранной ниже моделью и длиной входа.</small>
-      </figure>
+      </div>
+    </section>
+    <section id="tools">
+      <h2 lang="en">Three checks, right<br>in your terminal.</h2>
+      <h2 lang="ru">Три проверки<br>в терминале.</h2>
+      <div class="cards">
+        <article>
+          <svg viewBox="0 0 32 32" aria-hidden="true"><path d="M3 25V6h10l4 4h11v5M3 25l5-11h22l-5 11H3Z"/></svg>
+          <h3 lang="en">Find missing files</h3><h3 lang="ru">Все ли файлы на месте?</h3>
+          <p lang="en"><code>zun ls</code> lists model folders and flags missing files, so you know which downloads need attention.</p>
+          <p lang="ru"><code>zun ls</code> покажет папки моделей и подскажет, каких файлов не хватает: весов, конфигурации или токенизатора.</p>
+        </article>
+        <article>
+          <svg viewBox="0 0 32 32" aria-hidden="true"><path d="m2 10 14-7 14 7-14 7zM2 16l14 7 14-7M2 22l14 7 14-7"/></svg>
+          <h3 lang="en">Inspect the index</h3><h3 lang="ru">В порядке ли индекс?</h3>
+          <p lang="en"><code>zun inspect</code> checks tensor sizes and offsets in the Safetensors header. It can spot gaps or overlapping ranges.</p>
+          <p lang="ru"><code>zun inspect</code> сверит размеры и границы тензоров в заголовке Safetensors. Так можно найти пропуски и пересечения.</p>
+        </article>
+        <article>
+          <svg viewBox="0 0 32 32" aria-hidden="true"><path d="M3 8h26v15H3zM7 23v4m6-4v4m6-4v4m6-4v4M8 12v7m5-7v7m5-7v7m5-7v7"/></svg>
+          <h3 lang="en">Plan for memory</h3><h3 lang="ru">Хватит ли памяти?</h3>
+          <p lang="en"><code>zun plan</code> adds up weights, cache, history and a reserve. Memory planning currently supports Inkling with a 4K context.</p>
+          <p lang="ru"><code>zun plan</code> учтёт веса, кеш, историю и резерв. Сейчас расчёт доступен для Inkling с контекстом 4K.</p>
+        </article>
+      </div>
+      <details id="memory">
+        <summary><span lang="en">Estimate memory for Inkling 2 Mini</span><span lang="ru">Рассчитать запас памяти для Inkling 2 Mini</span></summary>
+        <p lang="en">The 4K estimate is 17.47 GiB: 13.94 for weights, 0.53 for cache and history, and 3 for reserve. Set the memory available after macOS and your apps.</p>
+        <p lang="ru">Для 4K расчётный бюджет — 17,47 ГиБ: 13,94 на веса, 0,53 на кеш и историю, ещё 3 в резерве. Укажите, сколько памяти доступно после запуска macOS и приложений.</p>
+        <div class="calculator">
+          <label for="available"><span lang="en">Available</span><span lang="ru">Доступно</span> <output id="amount" for="available"></output></label>
+          <input type="range" min="8" max="64" value="20" id="available">
+          <output id="margin" for="available"></output>
+        </div>
+      </details>
+    </section>
+    <section id="benchmarks">
+      <h2 lang="en">Model performance<br>on Apple Silicon.</h2>
+      <h2 lang="ru">Как работали модели<br>на Apple Silicon.</h2>
+      <p lang="en">Archived inference tests from earlier builds. The current CLI inspects models without generating text.</p>
+      <p lang="ru">Архив тестов генерации из ранних сборок. Текущая версия CLI проверяет модели, но пока не генерирует текст.</p>
       <div class="filters">
-        <label><span class="sr" lang="en">Model</span><span class="sr" lang="ru">Модель</span>
+        <label><span lang="en">Model</span><span lang="ru">Модель</span>
           <select id="model">
             <option value="qwen4">Qwen4 35B A3B · Mirai-M</option>
             <option value="inkling">Inkling 2 Mini · ZUN Q4</option>
           </select>
         </label>
-        <span lang="en">on</span><span lang="ru">на</span>
-        <strong>Apple M5 Max · 36 <span lang="en">GiB</span><span lang="ru">ГиБ</span></strong>
-        <label id="length-label"><span lang="en">Input</span><span lang="ru">Вход</span>
-          <select id="length"></select>
-        </label>
+        <label id="length-label"><span lang="en">Input</span><span lang="ru">Вход</span> <select id="length"></select></label>
+        <span>MacBook Pro · M5 Max · 36 <span lang="en">GiB</span><span lang="ru">ГиБ</span></span>
       </div>
-      <div class="hardware">MacBook Pro · 18 CPU · 32 GPU · <span lang="en">Single request</span><span lang="ru">Один запрос за раз</span></div>
-      <p id="method"></p>
-      <div class="metrics" id="charts" aria-live="polite"></div>
-      <div class="stats-footer">
-        <span id="latency"></span>
-        <a id="download-stats" download><span lang="en">Download CSV</span><span lang="ru">Скачать CSV</span> ↓</a>
-      </div>
+      <div id="charts" aria-live="polite"></div>
+      <p class="note" id="latency"></p>
+      <p class="note" id="method"></p>
       <details>
-        <summary><span lang="en">All measurements and methodology</span><span lang="ru">Все замеры и методика</span></summary>
-        <div class="table-wrap" tabindex="0">
-          <table>
-            <thead id="columns"></thead>
-            <tbody id="measurements"></tbody>
-          </table>
-        </div>
-        <p lang="en">Each row shows the number of sequential requests, median generation and prompt processing speeds, median time to first token (TTFT), and maximum observed process memory footprint. Footprint is not RSS or a memory budget. 1K = 1,024 tokens.</p>
-        <p lang="ru">В строке указаны число последовательных запросов, медианы скорости генерации, обработки входа и времени до первого токена (TTFT), а также максимальный наблюдаемый физический объём памяти процесса (footprint). Это не RSS и не расчётный бюджет. 1K = 1 024 токена.</p>
+        <summary><span lang="en">All results and methodology</span><span lang="ru">Все результаты и методика</span></summary>
+        <p lang="en">MacBook Pro, Apple M5 Max, 18 CPU and 32 GPU cores. One request at a time. Speeds and time to first token (TTFT) are medians. Memory is the maximum observed physical footprint, not RSS. 1K = 1,024 tokens.</p>
+        <p lang="ru">MacBook Pro, Apple M5 Max, 18 ядер CPU и 32 ядра GPU. По одному запросу за раз. Скорость и время до первого токена (TTFT) — медианы. Память — максимальный наблюдаемый физический объём процесса (footprint), не RSS. 1K = 1 024 токена.</p>
         <p id="conditions"></p>
+        <div class="table-wrap" tabindex="0">
+          <table><thead id="columns"></thead><tbody id="measurements"></tbody></table>
+        </div>
+        <a id="download-stats" download><span lang="en">Download CSV</span><span lang="ru">Скачать CSV</span> ↓</a>
       </details>
     </section>
-    <section class="wrap" id="memory">
-      <div class="eyebrow">Inkling 2 Mini · ZUN Q4 · 4K</div>
-      <h2 lang="en">A closer look at memory.</h2>
-      <h2 lang="ru">Из чего складывается расход памяти</h2>
-      <p lang="en">Set the memory available to the model after macOS and your apps take their share. This example uses a real ZUN plan for a 4,096-token context.</p>
-      <p lang="ru">Укажите, сколько памяти осталось после запуска macOS и ваших приложений. В примере использован расчёт ZUN для контекста в 4 096 токенов.</p>
-      <div class="planner">
-        <div>
-          <label for="available"><span lang="en">Available memory</span><span lang="ru">Доступная память</span></label>
-          <div class="number"><output for="available" id="amount">20</output> <span lang="en">GiB</span><span lang="ru">ГиБ</span></div>
-          <input type="range" min="8" max="64" step="1" value="20" id="available" disabled>
-          <div class="scale"><span>8</span><span>64</span></div>
-          <p id="result" role="status"></p>
-          <noscript>Enable JavaScript to adjust the example.</noscript>
-        </div>
-        <div class="breakdown">
-          <div class="row"><strong lang="en">Estimated budget</strong><strong lang="ru">Расчётный бюджет</strong><strong lang="en">17.47 GiB</strong><strong lang="ru">17,47 ГиБ</strong></div>
-          <div class="bar" aria-hidden="true"><b></b><b></b><b></b></div>
-          <div class="row"><span lang="en">Model weights</span><span lang="ru">Веса модели</span><span lang="en">13.94 GiB</span><span lang="ru">13,94 ГиБ</span></div>
-          <div class="row"><span lang="en">KV cache &amp; history</span><span lang="ru">KV-кеш и история</span><span lang="en">0.53 GiB</span><span lang="ru">0,53 ГиБ</span></div>
-          <div class="row"><span lang="en">Reserve</span><span lang="ru">Резерв</span><span lang="en">3.00 GiB</span><span lang="ru">3,00 ГиБ</span></div>
-        </div>
-      </div>
-      <small lang="en">An estimate, not a live reading. This page can’t see your Mac’s memory or files.</small>
-      <small lang="ru">Это оценка, а не замер. Сайт не считывает данные о памяти или файлах вашего Mac.</small>
-    </section>
-    <section class="wrap" id="start">
-      <div class="eyebrow">Terminal</div>
-      <h2 lang="en">Try ZUN on your Mac.</h2>
-      <h2 lang="ru">Попробуйте ZUN на Mac</h2>
-      <p lang="en">Install <a href="https://rustup.rs/">stable Rust</a> and Git. Run these commands in Terminal to build the CLI and check your paths. No model needed.</p>
-      <p lang="ru">Установите <a href="https://rustup.rs/">стабильную версию Rust</a> и Git. Выполните команды в Терминале, чтобы собрать CLI и проверить пути. Модель для этого не нужна.</p>
-      <div class="terminal">
-        <div class="toolbar"><span>zsh</span><button hidden type="button" data-copy="build"><span lang="ru">Скопировать</span><span lang="en">Copy</span></button></div>
-        <pre><code id="build">git clone https://github.com/NESHTAT/zun.git
+    <section id="start">
+      <h2 lang="en">Get started with ZUN.</h2>
+      <h2 lang="ru">Как начать работу.</h2>
+      <p lang="en">Install Git and <a href="https://rustup.rs/">stable Rust</a>. Run these commands in Terminal to build ZUN and check where it looks for models. You don’t need weights for this step.</p>
+      <p lang="ru">Установите Git и <a href="https://rustup.rs/">стабильную версию Rust</a>. Выполните команды в Терминале, чтобы собрать ZUN и узнать, где он ищет модели. Веса для этого шага не нужны.</p>
+      <div class="commands">
+        <button type="button" hidden><span lang="en">Copy</span><span lang="ru">Скопировать</span></button>
+        <pre><code>git clone https://github.com/NESHTAT/zun.git
 cd zun
 cargo build --locked
 ./target/debug/zun paths</code></pre>
       </div>
-      <h3 lang="en">Already have a model?</h3><h3 lang="ru">Модель уже на диске?</h3>
-      <p lang="en">Use <code>ls</code> to list folders in <code>~/Models</code>. Replace <code>Model Folder</code> with the folder name. The last command requires the Inkling 4K layout.</p>
-      <p lang="ru">Команда <code>ls</code> покажет каталоги в <code>~/Models</code>. Вместо <code>Model Folder</code> укажите имя папки. Для последней команды нужна конфигурация Inkling 4K.</p>
-      <div class="terminal">
-        <div class="toolbar"><span>zsh</span><button hidden type="button" data-copy="inspect"><span lang="ru">Скопировать</span><span lang="en">Copy</span></button></div>
-        <pre><code id="inspect">./target/debug/zun ls
+      <details>
+        <summary><span lang="en">Check a model on disk</span><span lang="ru">Проверить модель на диске</span></summary>
+        <p lang="en">Use the folder name under <code>~/Models</code> in place of <code>Model Folder</code>. For an external drive set <code>ZUN_MODELS</code> to the absolute path of the model root. The last command requires Inkling 4K.</p>
+        <p lang="ru">Вместо <code>Model Folder</code> укажите имя папки в <code>~/Models</code>. Для внешнего диска задайте <code>ZUN_MODELS</code> абсолютный путь к каталогу моделей. Последняя команда рассчитана на Inkling 4K.</p>
+        <div class="commands">
+          <button type="button" hidden><span lang="en">Copy</span><span lang="ru">Скопировать</span></button>
+          <pre><code>./target/debug/zun ls
 ./target/debug/zun inspect "Model Folder"
 ./target/debug/zun plan "Model Folder" --available-bytes <span id="bytes">21474836480</span></code></pre>
-      </div>
-      <small lang="en">The last argument follows the slider above, in bytes.</small>
-      <small lang="ru">Значение в байтах в последней строке меняется вместе с ползунком выше.</small>
-    </section>
-    <section class="wrap" id="faq">
-      <div class="eyebrow">FAQ</div>
-      <h2 lang="en">Common questions.</h2><h2 lang="ru">Частые вопросы</h2>
-      <details>
-        <summary><span lang="en">Can I chat with a model?</span><span lang="ru">Можно ли уже общаться с моделью?</span></summary>
-        <p lang="en">Not yet. The public CLI checks local files and plans memory. It doesn’t run inference, host an API or include a macOS installer.</p>
-        <p lang="ru">Пока нет. Публичная версия CLI проверяет локальные файлы и рассчитывает память. Генерации, API и установщика macOS в этой версии пока нет.</p>
-      </details>
-      <details>
-        <summary><span lang="en">Which files does ZUN check?</span><span lang="ru">Какие файлы проверяет ZUN?</span></summary>
-        <p lang="en">ZUN expects one <code>model.safetensors</code> alongside <code>config.json</code>, <code>tokenizer.json</code> and <code>encoding.json</code>. It checks the tensor index and byte ranges, not the weight contents.</p>
-        <p lang="ru">В каталоге нужны один файл <code>model.safetensors</code>, а также <code>config.json</code>, <code>tokenizer.json</code> и <code>encoding.json</code>. ZUN проверяет индекс и границы тензоров, но не содержимое весов.</p>
-      </details>
-      <details>
-        <summary><span lang="en">Can I use an external SSD?</span><span lang="ru">Можно ли хранить модели на внешнем SSD?</span></summary>
-        <p lang="en">Yes. Set <code>ZUN_MODELS</code> to the absolute path of your model directory in the same terminal session.</p>
-        <p lang="ru">Да. В том же окне Терминала задайте переменной <code>ZUN_MODELS</code> абсолютный путь к каталогу с моделями.</p>
-        <pre><code>export ZUN_MODELS="/Volumes/SSD/Models"</code></pre>
+        </div>
+        <p lang="en">The last argument follows the calculator above. ZUN expects one <code>model.safetensors</code> with <code>config.json</code>, <code>tokenizer.json</code> and <code>encoding.json</code>. The index check does not verify the weight contents.</p>
+        <p lang="ru">Последнее число берётся из калькулятора выше. Нужны один <code>model.safetensors</code>, <code>config.json</code>, <code>tokenizer.json</code> и <code>encoding.json</code>. Проверка индекса не подтверждает целостность самих весов.</p>
       </details>
     </section>
   </main>
-  <footer class="wrap">
-    <a class="brand" href="#top"><img src="fox.svg" width="32" height="32" alt="">ZUN</a>
+  <footer class="page">
+    <a class="wordmark" href="#top">zun</a>
     <a href="https://github.com/NESHTAT/zun#readme"><span lang="en">Docs</span><span lang="ru">Документация</span></a>
-    <a href="https://github.com/NESHTAT/zun/issues">Issues ↗</a>
+    <a href="https://github.com/NESHTAT/zun/issues"><span lang="en">Feedback</span><span lang="ru">Обратная связь</span> ↗</a>
   </footer>
+  <script src="benchmarks.js" defer></script>
 </body>
 </html>

@@ -1,5 +1,5 @@
 {
-  // Aggregates only. Order: mode, input, output, runs, decode, prefill, peak footprint GiB, TTFT ms.
+  // Mode, input, output, runs, decode, prefill, peak footprint (GiB), TTFT (ms).
   const series = {
     qwen4: [
       ["DFlash", 1024, 64, 5, 359.4, 4799.3, 20.76, 220],
@@ -15,107 +15,27 @@
     ],
     inkling: [["Eco", 3870, 128, 1, 42.4, 621.3, 14.94, 6350]],
   };
-  const russian = document.documentElement.lang === "ru";
-  const text = (en, ru) => russian ? ru : en;
+  const text = (en, russian) => ru ? russian : en;
   const number = (value, decimals = 0) => value.toLocaleString(document.documentElement.lang, {
     minimumFractionDigits: decimals, maximumFractionDigits: decimals,
   });
   const model = document.querySelector("#model");
   const length = document.querySelector("#length");
   const speed = text("tok/s", "ток/с");
-  const memory = text("GiB", "ГиБ");
   const ms = text("ms", "мс");
-  const [mode, input, output, runs, decode, prefill, footprint, ttft] = series.inkling[0];
-  const sample = document.querySelector("#sample dl");
-  for (const [label, value] of [
-    [text("Mode", "Режим"), mode],
-    [text("Requests", "Запросы"), runs],
-    [text("Input", "Вход"), number(input)],
-    [text("Output", "Выход"), number(output)],
-    ["Prefill", `${number(prefill, 1)} ${speed}`],
-    ["Decode", `${number(decode, 1)} ${speed}`],
-    ["TTFT", `${number(ttft)} ${ms}`],
-    [text("Footprint", "Память"), `${number(footprint, 2)} ${memory}`],
-    [text("Context", "Контекст"), "4K"],
-  ]) {
-    const pair = document.createElement("div");
-    const term = document.createElement("dt");
-    const detail = document.createElement("dd");
-    term.textContent = label;
-    detail.textContent = value;
-    pair.append(term, detail);
-    sample.append(pair);
-  }
   const columns = [
     text("Mode", "Режим"), text("In", "Вход"), text("Out", "Выход"), text("Runs", "Запросы"),
-    `Decode, ${speed}`, `Prefill, ${speed}`, `Footprint, ${memory}`, `TTFT, ${ms}`,
+    `Decode, ${speed}`, `Prefill, ${speed}`, `Footprint, ${unit}`, `TTFT, ${ms}`,
   ];
-  const element = (tag, content) => {
+  function element(tag, value) {
     const node = document.createElement(tag);
-    node.textContent = content;
-    return node;
-  };
-  // Each strand represents one observation in the aggregate, not a token rate.
-  const requests = Object.entries(series).flatMap(([name, rows]) =>
-    rows.flatMap(([mode, input, , count]) => Array.from({length: count}, () => ({name, input, mode}))));
-  document.querySelector("#run-count").textContent = requests.length;
-  document.querySelector("#model-count").textContent = Object.keys(series).length;
-  const flow = document.querySelector("#flow");
-  function svg(tag, attrs, value = "") {
-    const node = document.createElementNS("http://www.w3.org/2000/svg", tag);
-    for (const [key, val] of Object.entries(attrs)) node.setAttribute(key, val);
     node.textContent = value;
-    flow.append(node);
     return node;
   }
-  function drawFlow() {
-    const width = flow.clientWidth;
-    const height = flow.clientHeight;
-    if (!width || !height) return;
-    flow.replaceChildren();
-    const pad = width < 550 ? 50 : 81;
-    const middle = width / 2;
-    const step = (height - 110) / requests.length;
-    const labels = [];
-    for (const key of ["name", "input", "mode"]) {
-      const groups = [...new Set(requests.map(item => item[key]))];
-      if (key === "input") groups.sort((a,b) => a - b);
-      const gap = 90 / (groups.length - 1);
-      let top = 10;
-      for (const group of groups) {
-        const members = requests.filter(item => item[key] === group);
-        const size = members.length * step;
-        members.forEach((item, i) => { item[`${key}Y`] = top + (i + .5) * step; });
-        const title = key === "input" ? (group % 1024 ? number(group) : `${group / 1024}K`)
-          : ({qwen4: "Qwen4", inkling: "Inkling"}[group] || group);
-        labels.push({key, title, top, size});
-        top += size + gap;
-      }
-    }
-    const a = pad, b = middle - pad / 2, c = middle + pad / 2, d = width - pad;
-    const bend = (b - a) * .5;
-    for (const item of requests) {
-      const {nameY: y, inputY: z, modeY: t} = item;
-      const active = item.name === model.value && item.input === Number(length.value);
-      svg("path", {
-        d:`M${a} ${y} C${a+bend} ${y} ${b-bend} ${z} ${b} ${z} M${c} ${z} C${c+bend} ${z} ${d-bend} ${t} ${d} ${t}`,
-        stroke: active ? "#a5e5e3" : "#4d5364", "stroke-width": active ? 1.65 : .8, fill:"none",
-      });
-    }
-    for (const {key, title, top, size} of labels) {
-      const x = {name:a-8, input:middle, mode:d+8}[key];
-      svg("text", {x, y:top + size/2 + 4, "text-anchor":{name:"end",input:"middle",mode:"start"}[key]}, title);
-      for (const col of {name:[a], input:[b,c], mode:[d]}[key]) {
-        svg("rect", {x:col-2, y:top, width:4, height:Math.max(size,4)});
-      }
-    }
-  }
-  new ResizeObserver(drawFlow).observe(flow);
   const heading = document.querySelector("#columns").insertRow();
   for (const column of columns) heading.append(element("th", column));
 
   function draw() {
-    drawFlow();
     const data = series[model.value];
     const rows = data.filter(row => row[1] === Number(length.value));
     const charts = document.querySelector("#charts");
@@ -125,19 +45,15 @@
       const metric = index + 4;
       const digits = index === 2 ? 2 : 1;
       const card = document.createElement("article");
-      const value = element("div", number(rows[0][metric], digits));
-      value.append(element("span", ` ${index === 2 ? memory : speed}`));
-      const caption = element("div", label);
-      if (rows.length > 1) caption.append(element("small", index === 2 ? text("Lower ↓", "Меньше ↓") : text("Higher ↑", "Больше ↑")));
-      card.append(value, caption);
+      const value = element("strong", number(rows[0][metric], digits));
+      value.append(element("small", ` ${index === 2 ? unit : speed}`));
+      card.append(value, element("p", label));
       const max = Math.max(...rows.map(row => row[metric]));
       for (const row of rows) {
         const line = element("div", row[0]);
-        const track = document.createElement("div");
-        const bar = document.createElement("div");
+        const bar = document.createElement("i");
         bar.style.width = `${100 * row[metric] / max}%`;
-        track.append(bar);
-        line.append(track, element("span", number(row[metric], digits)));
+        line.append(bar, element("span", number(row[metric], digits)));
         card.append(line);
       }
       charts.append(card);
@@ -163,7 +79,7 @@
     document.querySelector("#length-label").hidden = inputs.size === 1;
     document.querySelector("#method").textContent = qwen
       ? text("Uncensored · Synthetic counting task, 64 tokens out. DFlash vs. plain decoding. These rates don’t represent everyday chat.",
-             "Uncensored · Синтетическая задача на счёт, 64 токена на выходе. DFlash и обычная генерация (Plain). Для диалогов скорость будет другой.")
+             "Uncensored · Задача на счёт, 64 токена на выходе. DFlash и обычная генерация (Plain). Для диалогов скорость будет другой.")
       : text("Uncensored · One Eco run: 3,870 input and 128 output tokens. No speculative decoding.",
              "Uncensored · Один замер Eco: 3 870 токенов на входе и 128 на выходе. Без спекулятивной генерации.");
     document.querySelector("#conditions").textContent = qwen
