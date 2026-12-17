@@ -9,6 +9,14 @@ struct Prefix<'a> {
     file: &'a Checkpoint,
     cases: Vec<Value>,
     expected: Vec<([cpu::Route; 8], Row)>,
+    history: Vec<History>,
+}
+
+#[derive(Default)]
+struct History {
+    projections: Vec<Vec<f32>>,
+    mixer: Vec<f32>,
+    mlp: Vec<f32>,
 }
 
 impl Prefix<'_> {
@@ -24,11 +32,18 @@ impl Prefix<'_> {
             .collect()
     }
 
-    fn filter(&self, name: &str, x: &[f32]) -> (Vec<f32>, Row) {
+    fn filter(&mut self, visit: usize, name: &str, x: &[f32], mixer: bool) -> (Vec<f32>, Row) {
         let filter = self.floats(&format!("{name}.output_conv.weights"), &[2304, 4]);
-        let mut y = [0.; 2304];
-        cpu::conv4(x, &filter, 2304, &mut y).unwrap();
-        (filter, y)
+        let history = &mut self.history[visit];
+        let input = if mixer {
+            &mut history.mixer
+        } else {
+            &mut history.mlp
+        };
+        input.extend_from_slice(x);
+        let mut y = vec![0.; input.len()];
+        cpu::conv4(input, &filter, 2304, &mut y).unwrap();
+        (filter, *y.last_chunk().unwrap())
     }
 }
 
@@ -89,9 +104,15 @@ impl Bodies for Prefix<'_> {
             raw.push(output);
             maps.push(matrix.layout);
         }
-        let (block, _, gated) = sequence(self.file, layer, &raw, 0, 1).pop().unwrap();
+        // Full attention expects projection-major order: Q0,Q1,K0,K1,V0,V1.
+        let history = &mut self.history[v.index].projections;
+        let steps = history.len() / count + 1;
+        for (i, row) in raw.into_iter().enumerate() {
+            history.insert((i + 1) * steps - 1, row);
+        }
+        let (block, _, gated) = sequence(self.file, layer, history, 0, steps).pop().unwrap();
         let output = load_projection(self.file, layer, "out_projection", 2304);
-        let (filter, update) = self.filter(&base, &output.apply(&gated));
+        let (filter, update) = self.filter(v.index, &base, &output.apply(&gated), true);
         self.cases
             .push(json!({"width":2304,"block":block,"mapped":output.layout,
             "prefix":{"layer":layer,"queries":queries,"inputs":maps,"filter":filter,"gates":gates}}));
@@ -116,7 +137,7 @@ impl Bodies for Prefix<'_> {
         cpu::rms_norm(&read, 2304, scale.as_deref(), 1e-6, &mut norm).unwrap();
         let (routes, layout) = router::route(self.file, &format!("{base}.body"), &norm);
         let (experts, values) = router::mixture(self.file, &format!("{base}.body"), &norm, &routes);
-        let (filter, update) = self.filter(&base, &values[8 * 2304..]);
+        let (filter, update) = self.filter(v.index, &base, &values[8 * 2304..], false);
         let case = &mut self.cases[v.index];
         case["router"] = layout;
         case["router"]["experts"] = experts;
@@ -157,14 +178,26 @@ fn inkling_transformer() {
 #[test]
 #[ignore = "requires Metal and ZUN_INKLING_FILE"]
 fn inkling_next_token() {
-    check_visits(Stop::Token);
+    check_visits(Stop::Tokens(1));
+}
+
+#[test]
+#[ignore = "requires Metal and ZUN_INKLING_FILE"]
+fn inkling_cached_pair() {
+    check_visits(Stop::Tokens(2));
+}
+
+#[test]
+#[ignore = "requires Metal and ZUN_INKLING_FILE"]
+fn inkling_continuation() {
+    check_visits(Stop::Tokens(8));
 }
 
 enum Stop {
     Prefix,
     Pass(LoopPass),
     Output,
-    Token,
+    Tokens(usize),
 }
 
 fn check_visits(stop: Stop) {
@@ -172,7 +205,8 @@ fn check_visits(stop: Stop) {
     let path = std::path::PathBuf::from(std::env::var_os("ZUN_INKLING_FILE").unwrap());
     assert_eq!(path.file_name().unwrap(), "model.safetensors");
     let dir = path.parent().unwrap();
-    let decoder = matches!(stop, Stop::Token).then(|| {
+    let steps = if let Stop::Tokens(n) = stop { n } else { 1 };
+    let decoder = matches!(stop, Stop::Tokens(_)).then(|| {
         let decoder = zun_model::InklingDecoder::open(dir).unwrap();
         assert_eq!(decoder.bytes(32269).unwrap(), b"Hello");
         decoder
@@ -180,12 +214,13 @@ fn check_visits(stop: Stop) {
     let model =
         zun_model::Model::inspect(dir.parent().unwrap(), dir.file_name().unwrap().to_str().unwrap()).unwrap();
     let order = model.inkling_order().unwrap();
-    let schedule = Schedule::new(&order, 1).unwrap();
+    let schedule = Schedule::new(&order, steps).unwrap();
     let (layout, embedding) = embedding::rows(&file, &[32269]).remove(0);
     let mut prefix = Prefix {
         file: &file,
         cases: Vec::new(),
         expected: Vec::new(),
+        history: (0..48).map(|_| History::default()).collect(),
     };
     let input = embedding.as_slice().try_into().unwrap();
     let (result, count, ends) = match stop {
@@ -198,7 +233,7 @@ fn check_visits(stop: Stop) {
                 vec![5, n - 7, n - 1],
             )
         }
-        Stop::Output | Stop::Token => (schedule.forward(input, &mut prefix), 48, vec![5, 35, 41, 47]),
+        Stop::Output | Stop::Tokens(_) => (schedule.forward(input, &mut prefix), 48, vec![5, 35, 41, 47]),
     };
     let result = result.unwrap();
     assert_eq!(result.len(), ends.len() + 1);
@@ -207,33 +242,90 @@ fn check_visits(stop: Stop) {
         assert_eq!(*block, prefix.expected[visit].1);
     }
     prefix.cases[0]["embedding"] = layout;
-    let mut output = [0.; 2304];
-    if count == 48 {
-        let query = prefix.floats("decoder.transformer.residual_head.scaled_output_query", &[2304]);
-        let read = residual_read(
-            &result.iter().collect::<Vec<_>>(),
-            query.as_slice().try_into().unwrap(),
-        )
-        .unwrap();
-        cpu::rms_norm(&read, 2304, None, 1e-6, &mut output).unwrap();
-        prefix.cases[47]["prefix"]["head"] = json!(query);
-    }
+    let head = |prefix: &mut Prefix<'_>, result: &[Row]| {
+        let mut output = [0.; 2304];
+        if count == 48 {
+            let query = prefix.floats("decoder.transformer.residual_head.scaled_output_query", &[2304]);
+            let read = residual_read(
+                &result.iter().collect::<Vec<_>>(),
+                query.as_slice().try_into().unwrap(),
+            )
+            .unwrap();
+            cpu::rms_norm(&read, 2304, None, 1e-6, &mut output).unwrap();
+            prefix.cases[47]["prefix"]["head"] = json!(query);
+        }
+        output
+    };
+    let output = head(&mut prefix, &result);
     let mut source = sources();
-    let scores = matches!(stop, Stop::Token).then(|| {
+    let scores = matches!(stop, Stop::Tokens(_)).then(|| {
         let config: Value = serde_json::from_slice(&std::fs::read(dir.join("config.json")).unwrap()).unwrap();
         let embedding = &config["decoder_config"]["embedding_config"];
         assert_eq!(embedding["logit_soft_cap"], 30.0);
         assert!(embedding["logit_scale"].is_null());
         let (layout, scores) = super::vocabulary::reference(&file, &output);
         prefix.cases[47]["prefix"]["vocabulary"] = layout;
+        prefix.cases[47]["prefix"]["decodeSteps"] = json!(steps);
         source.push('\n');
         source.push_str(zun_metal::VOCABULARY);
         scores
     });
-    let mut actual = support::run("inkling_prefix", &source, prefix.cases);
-    if let Some(scores) = scores {
-        super::vocabulary::check(&mut actual, scores, decoder.as_ref().unwrap());
+    let mut actual = support::run("inkling_prefix", &source, std::mem::take(&mut prefix.cases));
+    let second = (steps > 1).then(|| {
+        let decoder = decoder.as_ref().unwrap();
+        let ids = actual.pop().unwrap();
+        assert!((2..=steps).contains(&ids.len()));
+        let rows = count + 3; // Residuals, head, vocabulary, selected ID.
+        assert_eq!(actual.len(), 2 * rows);
+        let second = actual.split_off(rows);
+        assert_eq!(actual[rows - 1], [ids[0]]);
+        assert_eq!(second[rows - 1], [ids[1]]);
+        let mut text = b"Hello".to_vec();
+        for (index, &id) in ids.iter().enumerate() {
+            assert!(id.fract() == 0. && (0.0..200058.).contains(&id));
+            if id >= 199998. {
+                assert_eq!(index + 1, ids.len());
+                break;
+            }
+            text.extend_from_slice(decoder.bytes(id as u32).unwrap());
+        }
+        assert!(ids.len() == steps || *ids.last().unwrap() >= 199998.);
+        println!(
+            "Metal IDs {ids:?}, completion {:?}",
+            String::from_utf8_lossy(&text)
+        );
+        second
+    });
+    let first = check_position(actual, &prefix.expected, &order, output, scores, decoder.as_ref());
+    if let Some(second) = second {
+        prefix.expected.clear();
+        let (_, row) = embedding::rows(&file, &[first.unwrap()]).remove(0);
+        let result = schedule
+            .forward(row.as_slice().try_into().unwrap(), &mut prefix)
+            .unwrap();
+        let output = head(&mut prefix, &result);
+        let (_, scores) = super::vocabulary::reference(&file, &output);
+        check_position(
+            second,
+            &prefix.expected,
+            &order,
+            output,
+            Some(scores),
+            decoder.as_ref(),
+        );
     }
+}
+
+fn check_position(
+    mut actual: Vec<Vec<f32>>,
+    expected: &[([cpu::Route; 8], Row)],
+    order: &zun_model::InklingOrder,
+    output: Row,
+    scores: Option<Vec<f32>>,
+    decoder: Option<&zun_model::InklingDecoder>,
+) -> Option<u32> {
+    let count = expected.len();
+    let selected = scores.map(|scores| super::vocabulary::check(&mut actual, scores, decoder.unwrap()));
     if count == 48 {
         let gpu = actual.pop().unwrap();
         assert_eq!(gpu.len(), 2304);
@@ -246,7 +338,8 @@ fn check_visits(stop: Stop) {
         println!("normalized transformer output: 2304 values, maximum error {peak:e}");
     }
     assert_eq!(actual.len(), count);
-    for (visit, (row, (routes, reference))) in actual.iter().zip(prefix.expected).enumerate() {
+    let mut maximum = 0f32;
+    for (visit, (row, (routes, reference))) in actual.iter().zip(expected).enumerate() {
         let layer = order.layers()[visit];
         assert_eq!(row.len(), 2320);
         let mut peak = 0f32;
@@ -262,8 +355,11 @@ fn check_visits(stop: Stop) {
             );
             peak = peak.max(err);
         }
-        println!(
-            "visit {visit}, layer {layer}: 8 matching experts, 2304 residual values, maximum error {peak:e}"
-        );
+        maximum = maximum.max(peak);
     }
+    println!(
+        "{count} visits, {} matching experts, maximum residual error {maximum:e}",
+        count * 8
+    );
+    selected
 }

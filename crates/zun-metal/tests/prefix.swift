@@ -5,23 +5,59 @@ struct PrefixLayer: Decodable {
     let queries, filter, mlpFilter, query: [Float]
     let scale, head: [Float]?
     let vocabulary: Vocabulary?
+    let decodeSteps: Int?
     let inputs: [Request.Projection]
     let gates: [GateLayout]
     let mlpGate: GateLayout?
 }
 
-// One position. All residual sources stay on Metal; host selection only
-// reads router IDs. No CPU reference activation is supplied to this path.
+// KV and all four convolution rings belong to a visit, not a physical layer.
+private struct VisitState {
+    let attention: SequenceState
+    let mixer, mlp: OutputConv
+}
+
 func inklingPrefix(_ cases: [Request.Sample], library: MTLLibrary,
                    queue: MTLCommandQueue) throws -> [[Float]] {
     let device = queue.device
     guard [6, 18, 30, 42, 48].contains(cases.count), let identity = cases.first?.mapped?.file,
           let path = ProcessInfo.processInfo.environment["ZUN_INKLING_FILE"],
-          let token = cases.first?.embedding, let fn = library.makeFunction(name: "inkling_embedding")
+          var token = cases.first?.embedding, let fn = library.makeFunction(name: "inkling_embedding")
     else { throw CheckError.invalidDispatch }
     let file = try MappedWeights(path: path, expected: identity, device: device)
-    let int8 = try Int8Projection(device: device, library: library)
     let experts = try SelectedExperts(library: library)
+    let embedding = try device.makeComputePipelineState(function: fn)
+    let steps = cases.last?.prefix?.decodeSteps ?? 1
+    guard (1...12).contains(steps), steps == 1 || (cases.count == 48 && cases.last?.prefix?.vocabulary != nil)
+    else { throw CheckError.invalidDispatch }
+    var states: [VisitState] = []
+    var rows: [[Float]] = []
+    var ids: [Float] = []
+    for position in 0..<steps {
+        let (checks, next) = try autoreleasepool {
+            try runPosition(cases, library: library, queue: queue, file: file, experts: experts,
+                            embedding: embedding, token: token, states: &states,
+                            position: position, capacity: steps)
+        }
+        rows.append(contentsOf: checks)
+        guard let next else { break }
+        guard next < 200058 else { throw CheckError.execution }
+        ids.append(Float(next))
+        if next >= 199998 { break } // Stop at any control token in raw completion mode.
+        token.token = Int(next)
+    }
+    if steps > 1 { rows.append(ids) }
+    FileHandle.standardError.write(Data("Prefix bytesNoCopy: \(file.mappedBytes) page-aligned bytes\n".utf8))
+    return rows
+}
+
+private func runPosition(_ cases: [Request.Sample], library: MTLLibrary, queue: MTLCommandQueue,
+                         file: MappedWeights, experts: SelectedExperts, embedding: MTLComputePipelineState,
+                         token: InputEmbedding, states: inout [VisitState], position: Int,
+                         capacity: Int) throws -> ([[Float]], UInt32?) {
+    guard let identity = cases.first?.mapped?.file else { throw CheckError.invalidDispatch }
+    let device = queue.device
+    let int8 = experts.integer
     func begin() throws -> MTLCommandBuffer {
         guard let c = queue.makeCommandBuffer() else { throw CheckError.allocation }
         return c
@@ -38,7 +74,7 @@ func inklingPrefix(_ cases: [Request.Sample], library: MTLLibrary,
         return b
     }
     var command = try begin()
-    let original = try token.encode(file: file, pipeline: device.makeComputePipelineState(function: fn), command: command)
+    let original = try token.encode(file: file, pipeline: embedding, command: command)
     func project(_ p: Request.Projection, _ x: MTLBuffer, rows: Int, inverse: Bool,
                  localKV: (MTLBuffer, MTLBuffer)? = nil) throws -> MTLBuffer {
         guard p.file == identity, p.rows == rows, let signs = p.signs,
@@ -68,9 +104,8 @@ func inklingPrefix(_ cases: [Request.Sample], library: MTLLibrary,
         pass.endEncoding()
         return y
     }
-    func update(_ running: MTLBuffer?, _ x: MTLBuffer, _ filter: [Float]) throws -> MTLBuffer {
-        let conv = try OutputConv(upload(filter, count: 9216))
-        let y = try conv.step(x, at: 0, library: library, command: command)
+    func update(_ running: MTLBuffer?, _ x: MTLBuffer, _ conv: OutputConv) throws -> MTLBuffer {
+        let y = try conv.step(x, at: position, library: library, command: command)
         guard let running else { return y }
         let dst = try layerRow(device)
         let pass = try layerPass("inkling_first_write", library, command, [running, y, dst])
@@ -94,8 +129,8 @@ func inklingPrefix(_ cases: [Request.Sample], library: MTLLibrary,
               layer.gates.count == (previous.isEmpty ? 0 : 3),
               (layer.mlpGate == nil) == previous.isEmpty,
               layer.queries.count == (i == 0 ? 0 : rows.count * 2304),
-              let output = sample.mapped, let block = sample.block, block.stack == 0,
-              block.position == 0, block.stride == 1, block.step.capacity == 1,
+              let output = sample.mapped, let template = sample.block, template.stack == 0,
+              template.position == 0, template.stride == 1, template.step.capacity == 1,
               let router = sample.router, router.file == identity, (router.signs != nil) == (id >= 20),
               (layer.scale != nil) == (id < 20), (layer.head != nil) == (i == 47),
               let layout = router.experts else { throw CheckError.invalidDispatch }
@@ -118,11 +153,21 @@ func inklingPrefix(_ cases: [Request.Sample], library: MTLLibrary,
             }
             inputs.append((try project(p, normalized, rows: rows[j], inverse: j != 0, localKV: kv), rows[j]))
         }
-        let state = try SequenceState(block, device: device)
-        let (_, gated) = try sequenceAttention(block, state: state, results: inputs, library: library, command: command)
+        let step = MetalKV.Step(capacity: UInt32(capacity), written: UInt32(position),
+                                first: 0, count: UInt32(position + 1))
+        let block = Request.Block(stack: 0, stride: 1, position: UInt32(position), step: step,
+                                  keyFilter: template.keyFilter, valueFilter: template.valueFilter,
+                                  profiles: template.profiles)
+        if position == 0 {
+            states.append(try VisitState(attention: SequenceState(block, device: device),
+                                         mixer: OutputConv(upload(layer.filter, count: 9216)),
+                                         mlp: OutputConv(upload(layer.mlpFilter, count: 9216))))
+        }
+        let state = states[i]
+        let (_, gated) = try sequenceAttention(block, state: state.attention, results: inputs, library: library, command: command)
         let attention = try project(output, gated, rows: 2304, inverse: true)
         let starts = i % 6 == 0
-        let mid = try update(starts ? nil : blocks.last, attention, layer.filter)
+        let mid = try update(starts ? nil : blocks.last, attention, state.mixer)
         if starts { blocks.append(mid) } else { blocks[blocks.count - 1] = mid }
         var mlpInput = try read(layer.query)
         if let gate = layer.mlpGate {
@@ -152,8 +197,8 @@ func inklingPrefix(_ cases: [Request.Sample], library: MTLLibrary,
         command = try begin()
         let (_, mixture) = try experts.encode(layout, file: file, ids: selected, input: normalized,
                                               weights: weights, command: command)
-        let next = try update(mid, mixture, layer.mlpFilter)
-        checks.append((selected, weights, next))
+        let next = try update(mid, mixture, state.mlp)
+        if position < 2 { checks.append((selected, weights, next)) }
         blocks[blocks.count - 1] = next
     }
     let output = try cases.last?.prefix?.head.map { query in
@@ -164,7 +209,8 @@ func inklingPrefix(_ cases: [Request.Sample], library: MTLLibrary,
         return try layout.encode(input: output, file: file, projection: int8, library: library, command: command)
     }
     try finish(command)
-    FileHandle.standardError.write(Data("Prefix bytesNoCopy: \(file.mappedBytes) page-aligned bytes\n".utf8))
+    let next = prediction?.1.contents().load(as: UInt32.self)
+    if position >= 2 { return ([], next) }
     var results = checks.map { ids, weights, row in
         var values = ids.map { Float($0) }
         for b in [weights, row] {
@@ -179,5 +225,5 @@ func inklingPrefix(_ cases: [Request.Sample], library: MTLLibrary,
         results.append(Array(UnsafeBufferPointer(start: scores.contents().assumingMemoryBound(to: Float.self), count: 200058)))
         results.append([Float(token.contents().load(as: UInt32.self))])
     }
-    return results
+    return (results, next)
 }

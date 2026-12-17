@@ -107,7 +107,11 @@ pub(super) fn reference(file: &Checkpoint, input: &[f32; 2304]) -> (Value, Vec<f
     (layout, scores)
 }
 
-pub(super) fn check(actual: &mut Vec<Vec<f32>>, scores: Vec<f32>, decoder: &zun_model::InklingDecoder) {
+pub(super) fn check(
+    actual: &mut Vec<Vec<f32>>,
+    scores: Vec<f32>,
+    decoder: &zun_model::InklingDecoder,
+) -> u32 {
     let token = actual.pop().unwrap();
     let gpu = actual.pop().unwrap();
     assert_eq!(gpu.len(), SIZE);
@@ -140,4 +144,5 @@ pub(super) fn check(actual: &mut Vec<Vec<f32>>, scores: Vec<f32>, decoder: &zun_
             gpu[id]
         );
     }
+    best as u32
 }

@@ -230,6 +230,28 @@ On M5 Max with Inkling 2 Mini Uncensored ZUN Q4 both paths selected ID 11
 (`,`), with a maximum absolute score difference of 5.72 × 10⁻⁶. This is a
 single position, not a throughput measurement or a multi-token chat test.
 
+### Cached continuation
+
+With the same bundle, check the transition to the second position:
+
+```sh
+cargo test --locked -p zun-metal --test int8 --config 'profile.test.package.zun-core.opt-level=2' -- inkling_cached_pair --ignored --nocapture --test-threads=1
+```
+
+Metal feeds its own greedy ID back into the embedding lookup. Each of the
+48 visits retains a separate KV cache and four convolution rings across
+positions. Residual blocks and loop messages restart for each token. The
+CPU reference recomputes attention and convolutions from chronological
+projection histories, independently of Metal's cache.
+
+On M5 Max the two paths selected IDs 11 and 68014 (comma and two newlines)
+after `Hello`. All 768 expert selections agreed. The maximum absolute
+score errors were 5.72 × 10⁻⁶ and 6.68 × 10⁻⁶ respectively.
+
+`inkling_continuation` runs up to eight greedy steps, stopping on a control
+token. Only the first two positions return full diagnostic data for CPU
+comparison. This is raw text completion with fixed input, not chat.
+
 ### Engine design choices
 
 The target is one interactive request on Apple Silicon. These are design

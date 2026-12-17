@@ -1,7 +1,7 @@
 import Metal
 
 struct InputEmbedding: Decodable {
-    let token: Int
+    var token: Int
     let positions, signs: Int
     let codes8, scales8, codes4, scales4, zeros4: Int
 
