@@ -78,7 +78,7 @@
       last = null;
     }
     const russian = document.documentElement.lang === "ru";
-    motion.textContent = playing ? "Ⅱ" : "▶";
+    motion.textContent = playing ? (russian ? "Пауза" : "Pause") : (russian ? "Пуск" : "Play");
     motion.title = playing ? (russian ? "Приостановить анимации" : "Pause animations")
       : (russian ? "Запустить анимации" : "Play animations");
     motion.setAttribute("aria-label", motion.title);

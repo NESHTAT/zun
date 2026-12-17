@@ -19,9 +19,9 @@
   <link rel="icon" type="image/svg+xml" sizes="any" href="favicon.svg">
   <link rel="preload" href="serif-latin.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="preload" href="inter-latin.woff2" as="font" type="font/woff2" crossorigin>
-  <link rel="stylesheet" href="style.css?v=motion1">
+  <link rel="stylesheet" href="style.css?v=motion2">
   <script src="site.js?v=studio" defer></script>
-  <script src="geometry.js?v=motion1" defer></script>
+  <script src="geometry.js?v=motion2" defer></script>
 </head>
 <body id="top">
   <header>
@@ -37,7 +37,7 @@
       <div class="external">
         <a lang="en" href="?lang=ru" hreflang="ru" aria-label="Русский">RU</a>
         <a lang="ru" href="?lang=en" hreflang="en" aria-label="English">EN</a>
-        <a href="https://github.com/NESHTAT/zun">GitHub ↗</a>
+        <a href="https://github.com/NESHTAT/zun">GitHub</a>
       </div>
     </nav>
   </header>
@@ -50,8 +50,8 @@
         <p lang="en">Inspect a model’s tensor index and estimate memory on your Mac before loading the weights.</p>
         <p lang="ru">Проверьте индекс тензоров и рассчитайте, сколько памяти потребуется модели на Mac, ещё до загрузки весов.</p>
         <div class="actions">
-          <a class="action" href="#start"><span lang="en">Get started</span><span lang="ru">Начать работу</span><span aria-hidden="true">→</span></a>
-          <a href="#memory"><span lang="en">My Mac</span><span lang="ru">Мой Mac</span> ↓</a>
+          <a class="action" href="#start"><span lang="en">Get started</span><span lang="ru">Начать работу</span></a>
+          <a href="#memory"><span lang="en">My Mac</span><span lang="ru">Мой Mac</span></a>
         </div>
       </div>
       <figure class="frame">
@@ -82,7 +82,7 @@
         <div class="controls">
           <label for="alpha">α = <output id="coefficient" for="alpha">0.85</output></label>
           <input id="alpha" type="range" min="0.1" max="1.2" value="0.85" step="0.01">
-          <button type="button" id="rotate" aria-pressed="false"><span aria-hidden="true">↻</span> <span lang="ru">Повернуть</span><span lang="en">Rotate</span></button>
+          <button type="button" id="rotate" aria-pressed="false"><span lang="ru">Повернуть</span><span lang="en">Rotate</span></button>
           <button type="button" id="motion" aria-controls="surface tools"></button>
         </div>
       </figure>
@@ -211,7 +211,7 @@
           <p><span lang="en">13.94 GiB · 787 tensors</span><span lang="ru">13,94 ГиБ · 787 тензоров</span></p>
           <p lang="en">Index checked. The CLI can estimate memory for a 4K context.</p>
           <p lang="ru">Индекс проверен. Для контекста 4K можно рассчитать память командой <code>zun plan</code>.</p>
-          <a href="#memory"><span lang="en">Estimate memory</span><span lang="ru">Рассчитать память</span> ↓</a>
+          <a href="#memory"><span lang="en">Estimate memory</span><span lang="ru">Рассчитать память</span></a>
         </article>
         <article>
           <code>02 / Mirai-M</code>
@@ -219,7 +219,7 @@
           <p><span lang="en">29.25 GiB · 2,946 tensors</span><span lang="ru">29,25 ГиБ · 2 946 тензоров</span></p>
           <p lang="en">Index checked. Compare archived DFlash and Plain runs with inputs from 1K to 32K.</p>
           <p lang="ru">Индекс проверен. В архиве можно сравнить DFlash и Plain на входах от 1K до 32K.</p>
-          <a href="#benchmarks" id="qwen-results"><span lang="en">Compare modes</span><span lang="ru">Сравнить режимы</span> ↓</a>
+          <a href="#benchmarks" id="qwen-results"><span lang="en">Compare modes</span><span lang="ru">Сравнить режимы</span></a>
         </article>
         <article>
           <code>03 / OptiQ 4-bit</code>
@@ -227,7 +227,7 @@
           <p><span lang="en">18.09 GiB · 4 shards</span><span lang="ru">18,09 ГиБ · 4 части</span></p>
           <p lang="en">Weights are split across four files. The inspector currently requires a single <code>model.safetensors</code>.</p>
           <p lang="ru">Веса разделены на четыре файла. Для проверки пока нужен один файл <code>model.safetensors</code>.</p>
-          <a href="#roadmap"><span lang="en">Development status</span><span lang="ru">Планы разработки</span> ↓</a>
+          <a href="#roadmap"><span lang="en">Development status</span><span lang="ru">Планы разработки</span></a>
         </article>
       </div>
     </section>
@@ -235,8 +235,8 @@
       <div class="chapter"><span>03</span><span lang="en">Configuration</span><span lang="ru">Подбор модели</span></div>
       <h2 lang="en">What can my Mac handle?</h2>
       <h2 lang="ru">Что сможет мой Mac?</h2>
-      <p lang="ru">Чип и объём памяти указаны в меню Apple → «Об этом Mac». Ползунком задайте, сколько памяти вы готовы выделить модели после запуска macOS и приложений.</p>
-      <p lang="en">Find your chip and memory in Apple → About This Mac. Set the slider to what you can spare after macOS and your apps.</p>
+      <p lang="ru">Чтобы узнать чип и объём памяти, выберите «Об этом Mac» в меню Apple. Ползунком задайте, сколько памяти вы готовы выделить модели после запуска macOS и приложений.</p>
+      <p lang="en">Choose About This Mac from the Apple menu to find your chip and memory. Set the slider to what you can spare after macOS and your apps.</p>
       <div class="planner">
         <form id="mac" class="filters">
           <fieldset>
@@ -272,7 +272,7 @@
           <div class="distribution" aria-hidden="true"></div>
           <dl id="parts"></dl>
           <p id="reference"></p>
-          <a href="#benchmarks" id="compare"><span lang="ru">К замерам</span><span lang="en">View measurements</span> ↓</a>
+          <a href="#benchmarks" id="compare"><span lang="ru">К замерам</span><span lang="en">View measurements</span></a>
         </div>
       </div>
       <details>
@@ -315,7 +315,7 @@
         <div class="table-wrap" tabindex="0">
           <table><thead id="columns"></thead><tbody id="measurements"></tbody></table>
         </div>
-        <a id="download-stats" download><span lang="en">Download CSV</span><span lang="ru">Скачать CSV</span> ↓</a>
+        <a id="download-stats" download><span lang="en">Download CSV</span><span lang="ru">Скачать CSV</span></a>
       </details>
     </section>
     <section id="engine">
@@ -336,25 +336,25 @@
             <h3 lang="ru">Команда и результат</h3><h3 lang="en">Command and output</h3>
             <p lang="ru">Принимает имя папки и доступную память в байтах. После расчёта выводит результат в JSON.</p>
             <p lang="en">Accepts a folder name and available bytes, then prints the resulting estimate as JSON.</p>
-            <a href="https://github.com/NESHTAT/zun/tree/main/apps/zun-cli">apps/zun-cli ↗</a>
+            <a href="https://github.com/NESHTAT/zun/tree/main/apps/zun-cli">apps/zun-cli</a>
           </div>
           <div id="system-step" hidden>
             <h3 lang="ru">Каталог моделей</h3><h3 lang="en">Model directory</h3>
             <p lang="ru">Сначала смотрит переменную <code>ZUN_MODELS</code>, затем настройки ZUN. По умолчанию использует <code>~/Models</code>.</p>
             <p lang="en">Checks <code>ZUN_MODELS</code>, then ZUN settings. Defaults to <code>~/Models</code>.</p>
-            <a href="https://github.com/NESHTAT/zun/tree/main/crates/zun-system">crates/zun-system ↗</a>
+            <a href="https://github.com/NESHTAT/zun/tree/main/crates/zun-system">crates/zun-system</a>
           </div>
           <div id="model-step" hidden>
             <h3 lang="ru">Структура модели</h3><h3 lang="en">Model layout</h3>
             <p lang="ru">Читает заголовок Safetensors и конфигурацию Inkling. Проверяет границы тензоров и определяет окна внимания.</p>
             <p lang="en">Reads the Safetensors header and Inkling configuration. Validates tensor ranges and identifies attention windows.</p>
-            <a href="https://github.com/NESHTAT/zun/tree/main/crates/zun-model">crates/zun-model ↗</a>
+            <a href="https://github.com/NESHTAT/zun/tree/main/crates/zun-model">crates/zun-model</a>
           </div>
           <div id="core-step" hidden>
             <h3 lang="ru">Расчёт памяти</h3><h3 lang="en">Memory estimate</h3>
             <p lang="ru">Суммирует веса, KV-кеш, историю и резерв. Если указан бюджет, вычисляет остаток или дефицит.</p>
             <p lang="en">Adds up weights, KV cache, history and reserve. If given a budget, returns the remaining memory or shortfall.</p>
-            <a href="https://github.com/NESHTAT/zun/tree/main/crates/zun-core">crates/zun-core ↗</a>
+            <a href="https://github.com/NESHTAT/zun/tree/main/crates/zun-core">crates/zun-core</a>
           </div>
         </div>
       </div>
@@ -413,7 +413,7 @@ open "target/ZUN Studio.app"</code></pre>
   <footer class="page">
     <a class="wordmark" href="#top">zun</a>
     <a href="https://github.com/NESHTAT/zun#readme"><span lang="en">Docs</span><span lang="ru">Документация</span></a>
-    <a href="https://github.com/NESHTAT/zun/issues"><span lang="en">Feedback</span><span lang="ru">Обратная связь</span> ↗</a>
+    <a href="https://github.com/NESHTAT/zun/issues"><span lang="en">Feedback</span><span lang="ru">Обратная связь</span></a>
   </footer>
   <script src="planner.js" defer></script>
   <script src="benchmarks.js?v=mac" defer></script>
