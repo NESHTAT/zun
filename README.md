@@ -45,11 +45,14 @@ open "target/ZUN Studio.app"
 cargo run --locked -- ls
 cargo run --locked -- inspect "Inkling-2-Mini-Uncensored-ZUN_q4" --with-plan
 cargo run --locked -- tokenize "Inkling-2-Mini-Uncensored-ZUN_q4" "Привет, мир!"
+cargo run --locked -- tokenize "Inkling-2-Mini-Uncensored-ZUN_q4" --chat "Only one digit: 2+2?"
 ```
 
 Подставьте имя своей папки. Для другого расположения моделей задайте `ZUN_MODELS` — абсолютный путь к родительской папке.
 
 Команда `tokenize` при сборке из исходников разбивает обычный текст на токены Inkling без запуска GPU. Для `Привет, мир!` результат — `{"count":5,"ids":[71168,68399,11,158322,0]}`.
+
+Флаг `--chat` добавляет роли и заголовок прямого ответа. Команда возвращает ID токенов и маркер остановки. Генерация доступна в [отдельном тесте Metal](ENGINE.md#direct-chat).
 
 </details>
 

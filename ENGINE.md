@@ -265,6 +265,25 @@ four greedy tokens. On the local Inkling Mini ZUN Q4 fixture the resulting
 text was `Столица Франции — Париж — является`. This test checks the input
 round trip and generation path, not CPU parity on the four generated tokens.
 
+### Direct chat
+
+`tokenize <folder> --chat <text>` constructs a text-only turn without
+executing template code from the bundle. After the system effort setting
+and user message, ZUN supplies the assistant and text control IDs. Zero
+effort alone did not reliably prevent a thinking block. Literal control
+strings in user text are encoded as ordinary bytes.
+
+With `ZUN_INKLING_FILE` set, run the opt-in check:
+
+```sh
+cargo test --locked -p zun-metal --test int8 --config 'profile.test.package.zun-core.opt-level=2' -- inkling_chat --ignored --nocapture --test-threads=1
+```
+
+For `Only one digit: 2+2?`, the 24-token prompt produced `4`, end of
+message (200010) and end of sampling (200006). The test requires the
+answer and EOS within eight generated tokens. CPU comparisons cover the
+first input position only. The rest of the turn runs on Metal.
+
 ### Engine design choices
 
 The target is one interactive request on Apple Silicon. These are design

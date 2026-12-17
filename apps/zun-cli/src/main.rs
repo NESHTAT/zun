@@ -5,7 +5,7 @@ use zun_core::memory::Estimate;
 use zun_model::Model;
 use zun_system::Paths;
 
-const USAGE: &str = "zun --version | paths | ls | inspect <folder> [--with-plan] | plan <folder> [--available-bytes N] | schedule <folder> | tokenize <folder> <text>";
+const USAGE: &str = "zun --version | paths | ls | inspect <folder> [--with-plan] | plan <folder> [--available-bytes N] | schedule <folder> | tokenize <folder> [--chat] <text>";
 
 fn estimate(model: &Model) -> io::Result<Estimate> {
     let layout = model.inkling_layout()?;
@@ -19,6 +19,12 @@ fn run(args: &[String]) -> io::Result<Value> {
     match args {
         [cmd] if cmd == "paths" => Ok(serde_json::to_value(paths)?),
         [cmd] if cmd == "ls" => Ok(json!(zun_model::list(&paths.models)?)),
+        [cmd, folder, flag, text] if cmd == "tokenize" && flag == "--chat" => {
+            let model = Model::inspect(&paths.models, folder)?;
+            let chat = zun_model::InklingChat::open(&paths.models.join(folder), &model)?;
+            let ids = chat.prompt(&[], text);
+            Ok(json!({"count":ids.len(),"ids":ids,"eos":zun_model::InklingChat::EOS}))
+        }
         [cmd, folder, text] if cmd == "tokenize" => {
             Model::inspect(&paths.models, folder)?.inkling_order()?;
             let encoder = zun_model::InklingEncoder::open(&paths.models.join(folder))?;

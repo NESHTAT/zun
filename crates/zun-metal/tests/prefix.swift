@@ -7,6 +7,7 @@ struct PrefixLayer: Decodable {
     let vocabulary: Vocabulary?
     let decodeSteps: Int?
     let prompt: [Int]?
+    let chatEOS: UInt32?
     let inputs: [Request.Projection]
     let gates: [GateLayout]
     let mlpGate: GateLayout?
@@ -30,10 +31,13 @@ func inklingPrefix(_ cases: [Request.Sample], library: MTLLibrary,
     let embedding = try device.makeComputePipelineState(function: fn)
     let prompt = cases.last?.prefix?.prompt ?? [token.token]
     let limit = cases.last?.prefix?.decodeSteps ?? 1
-    guard prompt.first == token.token, prompt.count <= 12, (1...12).contains(limit),
-          prompt.allSatisfy({ (0..<199998).contains($0) }) else { throw CheckError.invalidDispatch }
+    let eos = cases.last?.prefix?.chatEOS
+    let budget = eos == nil ? 12 : 32
+    guard eos == nil || eos == 200006, prompt.first == token.token, prompt.count <= budget,
+          (1...12).contains(limit), prompt.allSatisfy({ (0..<(eos == nil ? 199998 : 200058)).contains($0) })
+    else { throw CheckError.invalidDispatch }
     let steps = prompt.count - 1 + limit
-    guard steps <= 12, steps == 1 || (cases.count == 48 && cases.last?.prefix?.vocabulary != nil)
+    guard steps <= budget, steps == 1 || (cases.count == 48 && cases.last?.prefix?.vocabulary != nil)
     else { throw CheckError.invalidDispatch }
     var states: [VisitState] = []
     var rows: [[Float]] = []
@@ -54,7 +58,9 @@ func inklingPrefix(_ cases: [Request.Sample], library: MTLLibrary,
         guard let next else { break }
         guard next < 200058 else { throw CheckError.execution }
         ids.append(Float(next))
-        if next >= 199998 { break } // Stop at any control token in raw completion mode.
+        if let eos {
+            if next == eos { break }
+        } else if next >= 199998 { break }
         token.token = Int(next)
     }
     if steps > 1 { rows.append(ids) }

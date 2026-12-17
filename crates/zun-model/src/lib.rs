@@ -1,4 +1,5 @@
 //! Read-only catalog of local, single-file model bundles.
+mod chat;
 mod decoder;
 mod encoder;
 mod header;
@@ -8,6 +9,7 @@ use std::fs::{self, File};
 use std::io::{self, ErrorKind, Read};
 use std::path::Path;
 
+pub use chat::InklingChat;
 pub use decoder::InklingDecoder;
 pub use encoder::InklingEncoder;
 pub use header::Weights;
