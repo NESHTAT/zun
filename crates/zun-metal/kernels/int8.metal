@@ -1,6 +1,14 @@
 #include <metal_stdlib>
 using namespace metal;
 
+inline float walsh32(float v, uint lane) {
+    for (ushort bit = 1; bit < 32; bit <<= 1) {
+        const float other = simd_shuffle_xor(v, bit);
+        v = (lane & bit) ? other - v : v + other;
+    }
+    return v * rsqrt(32.0f);
+}
+
 // Dispatch exactly one 32-lane SIMD group per input block.
 kernel void hadamard32(
     device const float *input [[buffer(0)]],
@@ -11,12 +19,8 @@ kernel void hadamard32(
     uint lane [[thread_index_in_simdgroup]])
 {
     const float sign = float(signs[index]);
-    float v = input[index] * (inverse ? 1.0f : sign);
-    for (ushort bit = 1; bit < 32; bit <<= 1) {
-        const float other = simd_shuffle_xor(v, bit);
-        v = (lane & bit) ? other - v : v + other;
-    }
-    output[index] = v * rsqrt(32.0f) * (inverse ? sign : 1.0f);
+    const float v = input[index] * (inverse ? 1.0f : sign);
+    output[index] = walsh32(v, lane) * (inverse ? sign : 1.0f);
 }
 
 kernel void int8_gemv(

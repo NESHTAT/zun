@@ -108,6 +108,8 @@ func sequenceAttention(_ block: Request.Block, state: SequenceState, results: [(
     e.setBytes(&enabled, length: 4, index: 10)
     e.setBuffer(stack, offset: 3072 * 4, index: 11)
     e.setBytes(&enabled, length: 4, index: 12)
+    var fullInkling: UInt32 = full ? 1 : 0
+    e.setBytes(&fullInkling, length: 4, index: 13)
     finish(e, 24)
     state.position += 1
     return (prepared, gated)

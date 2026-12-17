@@ -17,3 +17,6 @@ pub const INT8: &str = include_str!("../kernels/int8.metal");
 
 /// Four-tap, channel-local causal convolution over a chronological input.
 pub const CONV4: &str = include_str!("../kernels/conv4.metal");
+
+/// BF16 top-eight router, compiled together with the signed Walsh transform.
+pub const ROUTER: &str = include_str!("../kernels/router.metal");

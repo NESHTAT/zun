@@ -8,6 +8,8 @@ mod int8;
 pub use int8::{Int8Error, hadamard32, int8_gemv, inverse_hadamard32};
 mod conv;
 pub use conv::{ConvError, conv4, conv4_dynamic};
+mod router;
+pub use router::{Route, RouterError, route_inkling};
 
 /// Compute `output = matrix * vector` for a contiguous row-major matrix.
 /// The vector length defines the column count; the output length defines the rows.

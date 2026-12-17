@@ -3,6 +3,12 @@ import Metal
 
 // Test-only adapter for Rust-generated fixtures and opt-in local projections.
 struct Request: Decodable {
+    struct Router: Decodable {
+        let file: MappedWeights.Identity
+        let matrix: Int
+        let bias: Int
+        let signs: Int?
+    }
     struct Projection: Decodable {
         let file: MappedWeights.Identity
         let rows: Int
@@ -13,10 +19,12 @@ struct Request: Decodable {
         let outputSigns: Int?
     }
     struct Sample: Decodable {
+        let router: Router?
         let block: Block?
         let cache: MetalKV.Step?
         let groups: UInt32?
         let window: UInt32?
+        let zeroPrefix: Int?
         let values: [Float]?
         let sinks: [Float]?
         let taps: [Float]?
@@ -64,12 +72,58 @@ func run(_ request: Request) throws -> [[Float]] {
     guard lanes >= 4, threads <= pipeline.maxTotalThreadsPerThreadgroup else { throw CheckError.invalidDispatch }
     var cache: MetalKV?
     var results: [(MTLBuffer, Int)] = []
+    var routeIDs: [MTLBuffer] = []
     var file: MappedWeights?
     var mappedBytes = 0
     var sequence: SequenceState?
     var views: [Int: MappedWeights.View] = [:]
     for sample in request.cases {
         var width = sample.width
+        if request.kernel == "inkling_router" {
+            guard lanes == 32, width == 2304, let vector = sample.vector, vector.count == 2304,
+                  let input = device.makeBuffer(bytes: vector, length: 9216, options: .storageModeShared),
+                  let ids = device.makeBuffer(length: 32, options: .storageModeShared),
+                  let weights = device.makeBuffer(length: 32, options: .storageModeShared),
+                  let e = command.makeComputeCommandEncoder() else { throw CheckError.invalidDispatch }
+            e.setComputePipelineState(pipeline)
+            e.setBuffer(input, offset: 0, index: 1)
+            e.setBuffer(weights, offset: 0, index: 2)
+            e.setBuffer(input, offset: 0, index: 4)
+            var rotate: UInt32 = 0
+            if let router = sample.router {
+                guard router.file == request.cases.first?.router?.file,
+                      let path = ProcessInfo.processInfo.environment["ZUN_INKLING_FILE"]
+                else { throw CheckError.invalidDispatch }
+                if file == nil { file = try MappedWeights(path: path, expected: router.file, device: device) }
+                guard let file else { throw CheckError.allocation }
+                func bind(_ start: Int, _ bytes: Int, _ index: Int) throws {
+                    let view = try file.view(start: start, count: bytes)
+                    mappedBytes += view.buffer.length
+                    e.setBuffer(view.buffer, offset: view.offset, index: index)
+                }
+                try bind(router.matrix, 128 * 2304 * 2, 0)
+                try bind(router.bias, 128 * 4, 3)
+                if let signs = router.signs {
+                    rotate = 1
+                    try bind(signs, 9216, 4)
+                }
+            } else {
+                guard let bias = sample.values, bias.count == 128,
+                      let zero = device.makeBuffer(length: 128 * 2304 * 2, options: .storageModeShared)
+                else { throw CheckError.invalidDispatch }
+                memset(zero.contents(), 0, zero.length)
+                e.setBuffer(zero, offset: 0, index: 0)
+                e.setBytes(bias, length: 512, index: 3)
+            }
+            e.setBytes(&rotate, length: 4, index: 5)
+            e.setBuffer(ids, offset: 0, index: 6)
+            e.dispatchThreadgroups(MTLSize(width: 1, height: 1, depth: 1),
+                                   threadsPerThreadgroup: MTLSize(width: 128, height: 1, depth: 1))
+            e.endEncoding()
+            routeIDs.append(ids)
+            results.append((weights, 8))
+            continue
+        }
         if let int8 {
             guard width > 0, width % 64 == 0 else { throw CheckError.invalidDispatch }
             let input: MTLBuffer
@@ -139,7 +193,7 @@ func run(_ request: Request) throws -> [[Float]] {
             continue
         }
         if let step = sample.cache {
-            guard request.kernel == "attention", width == 128, sample.window == nil,
+            guard request.kernel == "attention", width == 128, step.capacity <= (sample.window ?? step.capacity),
                   let kv = sample.groups, let key = sample.vector, let value = sample.values,
                   key.count == Int(kv) * 128, value.count == key.count, !key.isEmpty
             else { throw CheckError.invalidDispatch }
@@ -222,10 +276,18 @@ func run(_ request: Request) throws -> [[Float]] {
         case "attention":
             guard width == 128, lanes == 32, let kv = sample.groups, kv > 0,
                   var heads = UInt32(exactly: rows), heads % kv == 0,
-                  let keys = sample.vector, !keys.isEmpty, keys.count % (Int(kv) * 128) == 0,
-                  let tokens = UInt32(exactly: keys.count / (Int(kv) * 128)), sample.window != 0,
-                  let values = sample.values, values.count == keys.count,
+                  var keys = sample.vector, !keys.isEmpty, keys.count % (Int(kv) * 128) == 0,
+                  var values = sample.values, values.count == keys.count,
                   let sinks = sample.sinks, sinks.count == rows else { throw CheckError.invalidDispatch }
+            // Sparse long-context fixtures avoid shipping millions of zeros through JSON.
+            if let prefix = sample.zeroPrefix {
+                guard sample.cache == nil, kv == 1, keys.count == 128, (0..<16384).contains(prefix)
+                else { throw CheckError.invalidDispatch }
+                keys.insert(contentsOf: repeatElement(0, count: prefix * 128), at: 0)
+                values.insert(contentsOf: repeatElement(0, count: prefix * 128), at: 0)
+            }
+            guard let tokens = UInt32(exactly: keys.count / (Int(kv) * 128)), sample.window != 0
+            else { throw CheckError.invalidDispatch }
             let start = tokens - min(tokens, sample.window ?? tokens)
             var layout = SIMD4<UInt32>(kv, start, tokens - start, tokens)
             encoder.setBytes(&heads, length: MemoryLayout<UInt32>.size, index: 4)
@@ -258,6 +320,8 @@ func run(_ request: Request) throws -> [[Float]] {
             var gated: UInt32 = 0
             encoder.setBuffer(x, offset: 0, index: 11)
             encoder.setBytes(&gated, length: 4, index: 12)
+            var fullInkling: UInt32 = biased == 1 && sample.window == nil ? 1 : 0
+            encoder.setBytes(&fullInkling, length: 4, index: 13)
             operand = keys
             blocks = (rows + groups - 1) / groups
             outputs = count
@@ -297,8 +361,12 @@ func run(_ request: Request) throws -> [[Float]] {
     if mappedBytes > 0 {
         FileHandle.standardError.write(Data("Metal bytesNoCopy: \(mappedBytes) page-aligned bytes\n".utf8))
     }
-    return results.map { buffer, count in
-        Array(UnsafeBufferPointer(start: buffer.contents().assumingMemoryBound(to: Float.self), count: count))
+    return results.enumerated().map { index, result in
+        let (buffer, count) = result
+        let values = Array(UnsafeBufferPointer(start: buffer.contents().assumingMemoryBound(to: Float.self), count: count))
+        if routeIDs.isEmpty { return values }
+        let ids = routeIDs[index].contents().assumingMemoryBound(to: UInt32.self)
+        return (0..<8).map { Float(ids[$0]) } + values
     }
 }
 

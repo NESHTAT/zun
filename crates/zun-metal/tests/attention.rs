@@ -131,7 +131,7 @@ fn cached(biased: bool) {
             assert_eq!(cached, reference);
             expected.push(reference);
             cases.push(json!({"input":query, "vector":key, "values":value, "sinks":sinks,
-                "width":width, "groups":groups, "relative":states,"profiles":profiles,"cache":{
+                "width":width, "groups":groups, "window":window,"relative":states,"profiles":profiles,"cache":{
                     "capacity":slots.capacity, "written":slots.written, "count":slots.count, "first":slots.first
                 }
             }));
@@ -139,6 +139,66 @@ fn cached(biased: bool) {
         println!("KV window {window:?}, {steps} steps");
         compare(cases, expected);
     }
+}
+
+#[test]
+#[ignore = "requires a Metal device and Swift command line tools"]
+fn inkling_scaling_boundary() {
+    use zun_core::backend::cpu::RelativeBias;
+    let mut cases = Vec::new();
+    let mut expected = Vec::new();
+    let mut states = vec![0.; 16];
+    states[0] = 1.;
+    let mut profiles = vec![0.; 16384];
+    profiles[0] = 4.;
+    let mut q = vec![0.; 128];
+    q[0] = 1.;
+    let mut key = vec![0.; 128];
+    key[0] = 6.;
+    for (n, window) in [
+        (8191, None),
+        (8192, None),
+        (8193, None),
+        (16384, None),
+        (8193, Some(1024)),
+        (8193, Some(8193)),
+    ] {
+        let mut keys = vec![0.; n];
+        let mut values = vec![0.; n];
+        keys[n - 1] = 6.;
+        values[n - 1] = 1.;
+        let mut y = [0.];
+        Attention {
+            width: 1,
+            groups: 1,
+            window,
+            keys: &keys,
+            values: &values,
+            sinks: &[0.],
+        }
+        .decode_relative(
+            &[1.],
+            RelativeBias {
+                states: &states,
+                profiles: &profiles,
+            },
+            &mut y,
+        )
+        .unwrap();
+        // All previous scores and the sink are zero. The current score is
+        // 10 before scaling, so its exponential grows linearly past the floor.
+        let weight = 10_f64.exp()
+            * if window.is_none() {
+                n.max(8192) as f64 / 8192.
+            } else {
+                1.
+            };
+        assert_eq!(y[0], (weight / (weight + window.unwrap_or(n) as f64)) as f32);
+        expected.push(vec![y[0]; 128]);
+        cases.push(json!({"input":q,"vector":key,"values":vec![1.;128],"sinks":[0.],
+            "width":128,"groups":1,"window":window,"zeroPrefix":n-1,"relative":states,"profiles":profiles}));
+    }
+    compare(cases, expected);
 }
 
 fn compare(cases: Vec<serde_json::Value>, expected: Vec<Vec<f32>>) {

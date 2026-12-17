@@ -132,7 +132,18 @@ L2 limit of 8 and applies profiles by token age, including across cache
 wraps. Distances of 1,024 or more contribute no bias. The Metal kernel
 folds this term into the dot product without a separate logits buffer.
 Tests use synthetic states and optionally layer 0 and 5 profiles from
-`ZUN_INKLING_FILE`. Long-context scaling is still pending.
+`ZUN_INKLING_FILE`. Full Inkling attention scales query and relative
+scores by `1 + 0.1 × ln(max(1, tokens / 8192))`, leaving sinks and local
+layers unchanged. Sparse synthetic histories test the boundary through
+16,384 tokens, not model generation at that length.
+
+The Inkling MoE router projects a 2,304-element input onto 128 BF16 rows.
+It ranks sigmoid scores plus expert bias, breaking ties by lower ID, then
+normalizes the eight selected probabilities without bias using a scale
+of 8 and epsilon of 1e-6. With `ZUN_INKLING_FILE`, the `top_eight` test
+compares real router weights on synthetic inputs for layers 0 and 5
+(direct) and 20 and 23 (signed Hadamard input). Expert execution and
+mixing are not yet connected to the router.
 
 `zun_core::kv` tracks the live slots of one layer and sequence. A full
 cache stops at the context limit; a sliding window reuses the oldest slot.

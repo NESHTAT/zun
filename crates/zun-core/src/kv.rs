@@ -61,6 +61,7 @@ impl Cursor {
 
 pub struct KvCache {
     cursor: Cursor,
+    window: Option<usize>,
     groups: usize,
     width: usize,
     stride: usize,
@@ -101,6 +102,7 @@ impl KvCache {
         };
         Ok(Self {
             cursor,
+            window,
             groups,
             width,
             stride,
@@ -141,7 +143,7 @@ impl KvCache {
         Attention {
             width: self.width,
             groups: self.groups,
-            window: None,
+            window: self.window,
             keys: &self.keys,
             values: &self.values,
             sinks,

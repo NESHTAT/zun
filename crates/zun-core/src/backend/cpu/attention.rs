@@ -4,7 +4,7 @@ pub enum AttentionError {
     ShapeMismatch,
 }
 
-/// Inkling Mini, before any long-context scaling. States are [head, 16],
+/// Inkling Mini. States are [head, 16],
 /// profiles [16, 1024], indexed by age rather than physical cache slot.
 #[derive(Clone, Copy)]
 pub struct RelativeBias<'a> {
@@ -43,6 +43,8 @@ impl Attention<'_> {
         self.decode_from(0, query, None, output)
     }
 
+    /// Full Inkling attention scales query and relative logits together
+    /// beyond 8192 tokens. The sink and local layers stay unscaled.
     pub fn decode_relative(
         &self,
         query: &[f32],
@@ -82,6 +84,11 @@ impl Attention<'_> {
             return Err(AttentionError::InvalidLayout);
         }
         let start = tokens.saturating_sub(self.window.unwrap_or(tokens));
+        let scale = if bias.is_some() && self.window.is_none() && tokens > 8192 {
+            1. + 0.1 * (tokens as f64 / 8192.).ln()
+        } else {
+            1.
+        };
         let mut logits = Vec::with_capacity(tokens - start);
         let mut sum = vec![0f64; self.width];
         for (h, (q, y)) in query
@@ -114,6 +121,7 @@ impl Attention<'_> {
                         .map(|(c, x)| x * f64::from(profiles[c * 1024 + age]))
                         .sum::<f64>();
                 }
+                score *= scale;
                 max = max.max(score);
                 logits.push(score);
             }
@@ -137,6 +145,37 @@ impl Attention<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn full_scaling_keeps_sink_fixed_and_uses_live_length() {
+        use crate::kv::KvCache;
+        let mut cache = KvCache::new(16384, None, 1, 1, 16384 * 8).unwrap();
+        let mut profiles = vec![0.; 16384];
+        profiles[0] = 4.;
+        let mut states = [0.; 16];
+        states[0] = 1.;
+        let bias = RelativeBias {
+            states: &states,
+            profiles: &profiles,
+        };
+        for _ in 0..16383 {
+            cache.append(&[0.], &[0.]).unwrap();
+        }
+        cache.append(&[6.], &[1.]).unwrap();
+        let mut out = [0.];
+        cache
+            .decode_with_bias(&[1.], &[10.], Some(bias), &mut out)
+            .unwrap();
+        // exp(10 * (1 + 0.1 ln 2)) = 2 exp(10).
+        let w = 10_f64.exp();
+        assert_eq!(out[0], (2. * w / (16383. + 3. * w)) as f32);
+        cache.reset();
+        cache.append(&[6.], &[1.]).unwrap();
+        cache
+            .decode_with_bias(&[1.], &[10.], Some(bias), &mut out)
+            .unwrap();
+        assert_eq!(out, [0.5]);
+    }
 
     #[test]
     fn relative_distance_cutoff_and_clip() {

@@ -34,6 +34,7 @@ kernel void attention(
     constant uint &biased [[buffer(10)]],
     device const float4 *gate [[buffer(11)]],
     constant uint &gated [[buffer(12)]],
+    constant uint &fullInkling [[buffer(13)]],
     uint block [[threadgroup_position_in_grid]],
     uint group [[simdgroup_index_in_threadgroup]],
     uint groups [[simdgroups_per_threadgroup]],
@@ -43,7 +44,10 @@ kernel void attention(
     if (h >= heads) return;
     const uint kv = h / (heads / layout.x);
     const size_t channel = size_t(h) * 32 + lane;
-    const float4 q = query[channel];
+    // Full history includes the current token. Scale once before the loop.
+    const float scale = fullInkling && layout.z > 8192
+        ? 1.0f + 0.1f * precise::log(float(layout.z) / 8192.0f) : 1.0f;
+    const float4 q = query[channel] * scale;
     float peak = sinks[h];
     float normalizer = 1.0f;
     float4 sum = float4(0);
@@ -52,7 +56,7 @@ kernel void attention(
     if (biased) {
         if (lane < 16) coefficient = relative[size_t(h) * 16 + lane];
         const float length = sqrt(simd_sum(coefficient * coefficient));
-        coefficient *= min(1.0f, 8.0f / (length + 1e-6f));
+        coefficient *= min(1.0f, 8.0f / (length + 1e-6f)) * scale;
     }
     // layout: KV groups, oldest physical slot, live count, capacity.
     uint slot = layout.y;
