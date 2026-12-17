@@ -22,7 +22,8 @@ private struct VisitState {
 
 func inklingPrefix(_ cases: [Request.Sample], library: PipelineCache,
                    queue: MTLCommandQueue, diagnostics: Bool = true,
-                   guardStep: () throws -> Void = {}, sampled: () -> Void = {}) throws -> [[Float]] {
+                   guardStep: () throws -> Void = {}, sampled: () -> Void = {},
+                   nextTurn: (([Float]) throws -> [Int]?)? = nil) throws -> [[Float]] {
     let device = queue.device
     guard [6, 18, 30, 42, 48].contains(cases.count), let identity = cases.first?.mapped?.file,
           let path = ProcessInfo.processInfo.environment["ZUN_INKLING_FILE"],
@@ -61,12 +62,12 @@ func inklingPrefix(_ cases: [Request.Sample], library: PipelineCache,
           (1...12).contains(limit), prompt.allSatisfy({ (0..<(eos == nil ? 199998 : 200058)).contains($0) })
     else { throw CheckError.invalidDispatch }
     var steps = prompt.count - 1 + limit
-    if let followUp {
-        guard eos != nil, (5...24).contains(followUp.count),
-              followUp.starts(with: [200000, 200004]),
-              followUp.suffix(3).elementsEqual([200010, 200001, 200004]),
-              followUp.dropFirst(2).dropLast(3).allSatisfy({ (0..<199998).contains($0) })
-        else { throw CheckError.invalidDispatch }
+    if nextTurn != nil {
+        guard !diagnostics, eos != nil, followUp == nil, steps <= budget else { throw CheckError.invalidDispatch }
+        steps = budget
+    } else if let followUp {
+        try validateFollowUp(followUp)
+        guard eos != nil else { throw CheckError.invalidDispatch }
         steps += followUp.count + limit
     }
     guard steps <= budget, steps == 1 || (cases.count == 48 && cases.last?.prefix?.vocabulary != nil)
@@ -115,7 +116,10 @@ func inklingPrefix(_ cases: [Request.Sample], library: PipelineCache,
     }
     let ids = try turn(prompt)
     if steps > 1 { rows.append(ids) }
-    if let followUp, let eos {
+    let suffix = try nextTurn?(ids) ?? followUp
+    if let followUp = suffix, let eos {
+        try validateFollowUp(followUp)
+        guard position + followUp.count + limit <= steps else { throw CheckError.invalidDispatch }
         guard ids.last == Float(eos) else { throw CheckError.execution }
         // A sampled token has not yet been consumed by attention. Commit
         // EOS once before the new user header, retaining all visit states.
@@ -134,6 +138,13 @@ func inklingPrefix(_ cases: [Request.Sample], library: PipelineCache,
         "hits=\(file.hits) reused logical bytes=\(file.reusedBytes) retained bytes=\(file.retainedBytes) window bytes=\(file.windowBytes)\n"
     FileHandle.standardError.write(Data(stats.utf8))
     return rows
+}
+
+func validateFollowUp(_ ids: [Int]) throws {
+    guard (6...24).contains(ids.count), ids.starts(with: [200000, 200004]),
+          ids.suffix(3).elementsEqual([200010, 200001, 200004]),
+          ids.dropFirst(2).dropLast(3).allSatisfy({ (0..<199998).contains($0) })
+    else { throw CheckError.invalidDispatch }
 }
 
 private func runPosition(_ cases: [Request.Sample], library: PipelineCache, queue: MTLCommandQueue,

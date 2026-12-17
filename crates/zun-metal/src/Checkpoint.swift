@@ -19,7 +19,7 @@ struct Request: Decodable {
     let tensors: [String: Tensor]
     let layers, prompt: [Int]
     let source: String
-    let check: Bool
+    let check, interactive: Bool
     let limit: Int
 }
 

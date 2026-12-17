@@ -16,3 +16,6 @@
 *.safetensors
 *.gguf
 *.part
+xcuserdata/
+DerivedData/
+*.xcuserstate

@@ -1,9 +1,35 @@
 import Foundation
 import Metal
 
-func chat() throws -> [String: Any] {
-    let data = FileHandle.standardInput.readDataToEndOfFile()
-    let request = try JSONDecoder().decode(Request.self, from: data)
+func emit(_ response: [String: Any]) throws {
+    var data = try JSONSerialization.data(withJSONObject: response)
+    data.append(10)
+    FileHandle.standardOutput.write(data)
+}
+
+// Rust sends the second line only after decoding the first answer. Keep
+// checking telemetry while the user is typing, without submitting GPU work.
+func readSuffix(_ request: Request, monitor: InferenceGuard? = nil) throws -> [Int]? {
+    var input = pollfd(fd: STDIN_FILENO, events: Int16(POLLIN), revents: 0)
+    let deadline = DispatchTime.now().uptimeNanoseconds + 60_000_000_000
+    while DispatchTime.now().uptimeNanoseconds < deadline {
+        try monitor?.step()
+        let status = poll(&input, 1, 200)
+        if status == 0 { continue }
+        guard status > 0 else { throw CheckError.execution }
+        guard let line = readLine() else { return nil }
+        let ids = try JSONDecoder().decode([Int].self, from: Data(line.utf8))
+        try validateFollowUp(ids)
+        guard request.prompt.count + ids.count + 2 * request.limit - 1 <= 56
+        else { throw CheckError.invalidDispatch }
+        return ids
+    }
+    return nil
+}
+
+func chat() throws {
+    guard let line = readLine() else { throw CheckError.invalidDispatch }
+    let request = try JSONDecoder().decode(Request.self, from: Data(line.utf8))
     guard let path = ProcessInfo.processInfo.environment["ZUN_INKLING_FILE"]
     else { throw CheckError.invalidDispatch }
     if !request.check { try InferenceGuard.memory() }
@@ -16,38 +42,55 @@ func chat() throws -> [String: Any] {
         } catch {
             result["memory"] = String(describing: error)
         }
-        return result
+        try emit(result)
+        if request.interactive, let ids = try readSuffix(request) {
+            try emit(["follow_up_tokens": ids.count])
+        }
+        return
     }
     let monitor = try InferenceGuard()
     guard let device = MTLCreateSystemDefaultDevice(), device.hasUnifiedMemory,
           let queue = device.makeCommandQueue() else { throw CheckError.noDevice }
     guard UInt64(request.file.length) + (3 << 30) <= device.recommendedMaxWorkingSetSize
     else { throw InferenceGuard.Failure.memory }
-    let beforeCooldown = DispatchTime.now().uptimeNanoseconds
+    var beforeCooldown = DispatchTime.now().uptimeNanoseconds
     try monitor.start()
-    let ready = DispatchTime.now().uptimeNanoseconds
+    var ready = DispatchTime.now().uptimeNanoseconds
     let library = PipelineCache(try device.makeLibrary(source: request.source, options: nil))
     var samples: [UInt64] = []
-    let start = DispatchTime.now().uptimeNanoseconds
+    var start = DispatchTime.now().uptimeNanoseconds
+    func respond(_ ids: [Float]) throws {
+        try InferenceGuard.memory()
+        guard (1...request.limit).contains(ids.count), samples.count == ids.count,
+              let first = samples.first, let last = samples.last else { throw CheckError.execution }
+        try emit(["ids": ids.map { Int($0) },
+                  "timing_ms": ["cooldown": Double(ready - beforeCooldown) / 1e6,
+                                "library": Double(start - ready) / 1e6,
+                                "engine_first_token": Double(first - start) / 1e6,
+                                "remaining_tokens": Double(last - first) / 1e6]])
+    }
+    func followUp(_ ids: [Float]) throws -> [Int]? {
+        try respond(ids)
+        guard ids.last == 200006, let suffix = try readSuffix(request, monitor: monitor) else { return nil }
+        beforeCooldown = DispatchTime.now().uptimeNanoseconds
+        try monitor.start()
+        ready = DispatchTime.now().uptimeNanoseconds
+        start = ready
+        samples.removeAll(keepingCapacity: true)
+        return suffix
+    }
     let result = try inklingPrefix(cases, library: library, queue: queue,
                                    diagnostics: false, guardStep: monitor.step,
-                                   sampled: { samples.append(DispatchTime.now().uptimeNanoseconds) })
-    try InferenceGuard.memory()
-    guard result.count == 1, (1...request.limit).contains(result[0].count),
-          samples.count == result[0].count, let first = samples.first, let last = samples.last
-    else { throw CheckError.execution }
-    return ["ids": result[0].map { Int($0) },
-            "timing_ms": ["cooldown": Double(ready - beforeCooldown) / 1e6,
-                          "library": Double(start - ready) / 1e6,
-                          "engine_first_token": Double(first - start) / 1e6,
-                          "remaining_tokens": Double(last - first) / 1e6]]
+                                   sampled: { samples.append(DispatchTime.now().uptimeNanoseconds) },
+                                   nextTurn: request.interactive ? followUp : nil)
+    if !request.interactive { try respond(result[0]) }
+    else if result.count == 3 { try respond(result[1]) }
 }
 
 do {
-    let response = try chat()
-    FileHandle.standardOutput.write(try JSONSerialization.data(withJSONObject: response))
+    try chat()
 } catch let reason as InferenceGuard.Failure {
-    FileHandle.standardOutput.write(Data("{\"guard\":\"\(reason)\"}".utf8))
+    FileHandle.standardOutput.write(Data("{\"guard\":\"\(reason)\"}\n".utf8))
     exit(1)
 } catch {
     FileHandle.standardError.write(Data("ZUN Metal: \(error)\n".utf8))

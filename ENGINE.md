@@ -3,7 +3,7 @@
 [Overview](README.md) · [Contributing](CONTRIBUTING.md) · [License](LICENSE)
 
 The CLI inspects local files, estimates memory and includes an experimental
-one-turn Inkling worker. CPU reference computations remain in opt-in tests.
+Inkling chat worker. CPU reference computations remain in opt-in tests.
 
 ## Try it
 
@@ -66,17 +66,41 @@ five consecutive readings below 55 °C, one second apart. A reading at
 55–79.99 °C resets the streak. A reading at or above 80 °C or a failed
 memory or sensor check stops the worker immediately. Between GPU
 submissions the worker samples at most once per 50 ms and stops at 80 °C
-or on missing telemetry. One invocation allows 45 input tokens including
+or on missing telemetry. Single-turn mode allows 45 input tokens including
 headers and up to 12 generated tokens including EOS. Truncation is an
-error. End-to-end CLI inference has not yet been verified.
+error.
 
 On success, `timing_ms` separates the guard wait (`cooldown`), Metal
 library creation (`library`), time from starting the engine to the first
 sample (`engine_first_token`) and time from the first to the last sample
 (`remaining_tokens`). The latter includes message and sampling markers.
-`request` runs from tokenizer setup through answer decoding, including the
-Swift worker startup, but excludes catalog inspection and user input. This
-is a single non-streaming response; the first sample is internal.
+For the first turn `request` runs from tokenizer setup through answer
+decoding, including Swift worker startup but excluding catalog inspection
+and user input. Subsequent timing starts after the next line is read.
+Answers are emitted as complete JSON lines; the first sample is internal.
+
+On M5 Max, a single debug CLI run of `Only one digit: 2+2?` with Inkling
+Mini ZUN Q4 returned `4` (24 prompt tokens, 3 sampled including controls).
+The request took 56.34 s including 36.57 s waiting for cool samples,
+7.40 ms creating the library, 10.78 s to the first engine token and 0.67 s
+for the remaining controls. This was an isolated run with a pre-existing
+1.1875 MiB swap baseline and an external stop on any increase. Swap did
+not grow. The normal build requires zero swap. This one-digit answer is
+not a throughput benchmark.
+
+`chat <folder> --interactive` accepts at most two turns, with eight
+sampled tokens per turn and 56 total positions. The initial prompt is
+limited to 35 tokens. The second message, including its five control
+tokens, may use at most `min(24, 41 - initial_prompt_tokens)` tokens.
+After printing the first answer, the CLI sends only the encoded suffix.
+The worker commits the previous EOS once, preserves all visit state and
+checks for cooldown before continuing. A blank line, `/exit`, EOF or
+60 seconds idle ends the session. The worker monitors resources while idle.
+
+Use `--check --interactive` to verify the two-line exchange without GPU
+inference. The example above followed by `Add 1 to that. Only one digit.`
+checked 24 and 15 tokens respectively. Two-turn generation through the
+interactive CLI still needs a separate end-to-end run.
 
 ## ZUN Studio for macOS
 
