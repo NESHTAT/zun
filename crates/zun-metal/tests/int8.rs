@@ -80,31 +80,48 @@ fn compare(cases: Vec<Value>, expected: Vec<Vec<f32>>) -> Vec<Vec<f32>> {
     let source = [zun_metal::INT8, zun_metal::CONV4, zun_metal::ATTENTION].join("\n");
     let actual = support::run("int8_gemv", &source, cases);
     assert_eq!(actual.len(), expected.len());
-    for (gpu, reference) in actual.iter().zip(expected) {
+    let mut peaks = std::collections::BTreeMap::<usize, (usize, f32)>::new();
+    for (sample, (gpu, reference)) in actual.iter().zip(expected).enumerate() {
         assert_eq!(gpu.len(), reference.len());
         let mut peak = 0f32;
         for (i, (&a, b)) in gpu.iter().zip(reference).enumerate() {
             let error = (a - b).abs();
-            assert!(error <= 1e-5 + 3e-6 * b.abs(), "row {i}: Metal {a}, CPU {b}");
+            assert!(
+                error <= 1e-5 + 3e-6 * b.abs(),
+                "sample {sample}, row {i}: Metal {a}, CPU {b}"
+            );
             peak = peak.max(error);
         }
-        println!(
-            "{} projection or attention values, maximum absolute error {peak:e}",
-            gpu.len()
-        );
+        let entry = peaks.entry(gpu.len()).or_default();
+        entry.0 += gpu.len();
+        entry.1 = entry.1.max(peak);
+    }
+    for (width, (count, peak)) in peaks {
+        println!("width {width}: {count} values, maximum absolute error {peak:e}");
     }
     actual
 }
 
-/// Independent CPU path from projection rows through the first position.
-fn first_position(file: &checkpoint::Checkpoint, layer: usize, expected: &mut Vec<Vec<f32>>) -> Value {
-    use zun_core::inkling::{AttentionInput, KvInput, gate_output, normalize_heads};
-    let stack = if layer == 0 { 0 } else { 1 };
-    let row = if layer == 0 {
-        AttentionInput::local(&expected[0]).unwrap()
-    } else {
-        AttentionInput::full(&expected[1], &expected[2], &expected[3]).unwrap()
-    };
+const STEPS: usize = 5;
+
+/// Recompute the chronological prefix independently of both GPU rings.
+fn sequence(
+    file: &checkpoint::Checkpoint,
+    layer: usize,
+    expected: &[Vec<f32>],
+) -> Vec<(Value, Vec<f32>, Vec<f32>)> {
+    use zun_core::inkling::{AttentionInput, gate_output, normalize_heads};
+    let base = if layer == 0 { 0 } else { STEPS };
+    let rows: Vec<_> = (0..STEPS)
+        .map(|t| {
+            let i = base + t;
+            if layer == 0 {
+                AttentionInput::local(&expected[i]).unwrap()
+            } else {
+                AttentionInput::full(&expected[i], &expected[i + STEPS], &expected[i + 2 * STEPS]).unwrap()
+            }
+        })
+        .collect();
     let load = |name: &str, shape: [usize; 2]| {
         let key = format!("decoder.transformer.layers.{layer}.mixer.body.{name}");
         let (bytes, _) = file.read(&key, "F32", &shape, 0, shape[0] * shape[1] * 4);
@@ -118,41 +135,73 @@ fn first_position(file: &checkpoint::Checkpoint, layer: usize, expected: &mut Ve
     let key_filter = load("key_conv.weights", [1024, 4]);
     let value_filter = load("value_conv.weights", [1024, 4]);
     let profiles = load("relative_profiles", [16, 1024]);
-    let convolve = |input: &KvInput<'_>, filter: &[f32]| {
-        let mut y = [0.; 1024];
-        match input.taps {
-            Some(taps) => cpu::conv4_dynamic(input.states, filter, 1024, taps, &mut y),
-            None => cpu::conv4(input.states, filter, 1024, &mut y),
+    let convolve = |key: bool, filter: &[f32]| {
+        let mut input = Vec::new();
+        let mut taps = Vec::new();
+        for r in &rows {
+            let kv = if key { &r.key } else { &r.value };
+            input.extend_from_slice(kv.states);
+            if let Some(delta) = kv.taps {
+                taps.extend_from_slice(delta);
+            }
+        }
+        let mut y = vec![0.; input.len()];
+        if layer == 0 {
+            cpu::conv4(&input, filter, 1024, &mut y)
+        } else {
+            cpu::conv4_dynamic(&input, filter, 1024, &taps, &mut y)
         }
         .unwrap();
         y
     };
-    let mut q = *row.query;
-    let mut k = convolve(&row.key, &key_filter);
-    let mut v = convolve(&row.value, &value_filter);
-    normalize_heads(&mut q, &mut k, &mut v);
-    let mut output = [0.; 3072];
-    cpu::Attention {
-        width: 128,
-        groups: 8,
-        window: (layer == 0).then_some(1024),
-        keys: &k,
-        values: &v,
-        sinks: row.sinks,
+    let mut keys = convolve(true, &key_filter);
+    let mut values = convolve(false, &value_filter);
+    // Deliberately shorten the local window to force eviction on the last step.
+    let window = (layer == 0).then_some(4);
+    let mut cursor = zun_core::kv::Cursor::new(STEPS, window).unwrap();
+    let mut steps = Vec::with_capacity(STEPS);
+    for (t, row) in rows.iter().enumerate() {
+        let range = t * 1024..(t + 1) * 1024;
+        let mut q = *row.query;
+        normalize_heads(
+            &mut q,
+            (&mut keys[range.clone()]).try_into().unwrap(),
+            (&mut values[range.clone()]).try_into().unwrap(),
+        );
+        let mut output = [0.; 3072];
+        cpu::Attention {
+            width: 128,
+            groups: 8,
+            window,
+            keys: &keys[..range.end],
+            values: &values[..range.end],
+            sinks: row.sinks,
+        }
+        .decode_relative(
+            &q,
+            cpu::RelativeBias {
+                states: row.relative,
+                profiles: &profiles,
+            },
+            &mut output,
+        )
+        .unwrap();
+        gate_output(&mut output, row.gate);
+        let slots = cursor.advance().unwrap();
+        let block = json!({
+            "stack":base+t,"stride":STEPS,"position":t,
+            "step":{"first":slots.first,"count":slots.count,"capacity":slots.capacity,"written":slots.written},
+            "keyFilter":(t==0).then_some(&key_filter),
+            "valueFilter":(t==0).then_some(&value_filter),
+            "profiles":(t==0).then_some(&profiles)
+        });
+        steps.push((
+            block,
+            [q.as_slice(), &keys[range.clone()], &values[range]].concat(),
+            output.to_vec(),
+        ));
     }
-    .decode_relative(
-        &q,
-        cpu::RelativeBias {
-            states: row.relative,
-            profiles: &profiles,
-        },
-        &mut output,
-    )
-    .unwrap();
-    gate_output(&mut output, row.gate);
-    expected.push([q.as_slice(), &k, &v].concat());
-    expected.push(output.to_vec());
-    json!({"stack":stack,"keyFilter":key_filter,"valueFilter":value_filter,"profiles":profiles})
+    steps
 }
 
 #[test]
@@ -255,17 +304,7 @@ fn inkling_qkvg() {
             .iter()
             .map(|&b| i32::from_le_bytes(b))
             .collect();
-        let block = (projection == "out_projection").then(|| first_position(&file, layer, &mut expected));
-        let input: Vec<_> = if block.is_some() {
-            expected.last().unwrap().clone()
-        } else {
-            (0..width)
-                .map(|i| ((i * 73 + layer) % 257) as f32 / 127.9 - 1.)
-                .collect()
-        };
-        let raw = reference(&codes, &scales, &signs, &input);
-        let mut output_offset = None;
-        if mode == "input_output" {
+        let output_signs = (mode == "input_output").then(|| {
             let (bytes, offset) = file.read(
                 &format!("{name}.incoherence_signs.output_signs"),
                 "I32",
@@ -279,23 +318,43 @@ fn inkling_qkvg() {
                 .iter()
                 .map(|&b| i32::from_le_bytes(b))
                 .collect();
-            let mut restored = vec![0.; rows];
-            cpu::inverse_hadamard32(&raw, &polarity, &mut restored).unwrap();
-            expected.push(restored);
-            output_offset = Some(offset);
-        } else {
-            expected.push(raw);
+            (polarity, offset)
+        });
+        let mut sequence =
+            (projection == "out_projection").then(|| sequence(&file, layer, &expected).into_iter());
+        for t in 0..STEPS {
+            let block = sequence.as_mut().map(|seq| {
+                let (block, prepared, gated) = seq.next().unwrap();
+                expected.push(prepared);
+                expected.push(gated);
+                block
+            });
+            let input: Vec<_> = if block.is_some() {
+                expected.last().unwrap().clone()
+            } else {
+                (0..width)
+                    .map(|i| ((i * (73 + 2 * t) + layer + 31 * t) % 257) as f32 / 127.9 - 1.)
+                    .collect()
+            };
+            let raw = reference(&codes, &scales, &signs, &input);
+            if let Some((polarity, _)) = &output_signs {
+                let mut restored = vec![0.; rows];
+                cpu::inverse_hadamard32(&raw, polarity, &mut restored).unwrap();
+                expected.push(restored);
+            } else {
+                expected.push(raw);
+            }
+            cases.push(json!({
+                "width":width,"vector":block.is_none().then_some(input),"block":block,
+                "mapped":{"file":file.identity,"rows":rows,"packed":w,"scales":s,
+                    "signs":d,"outputSigns":output_signs.as_ref().map(|p|p.1)}
+            }));
         }
-        cases.push(
-            json!({"width":width,"vector":block.is_none().then_some(input),"block":block,"mapped":{
-                "file":file.identity,"rows":rows,"packed":w,"scales":s,"signs":d,"outputSigns":output_offset
-            }}),
-        );
     }
     use zun_core::inkling::AttentionInput;
     let gpu = compare(cases, expected);
     let local = AttentionInput::local(&gpu[0]).unwrap();
-    let full = AttentionInput::full(&gpu[1], &gpu[2], &gpu[3]).unwrap();
+    let full = AttentionInput::full(&gpu[STEPS], &gpu[2 * STEPS], &gpu[3 * STEPS]).unwrap();
     assert!(local.key.taps.is_none());
     assert_ne!(full.key.taps.unwrap(), full.value.taps.unwrap());
 }

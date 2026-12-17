@@ -35,15 +35,18 @@ final class MetalKV {
         rowBytes = stride
     }
 
-    func append(_ step: Step, key: MTLBuffer, value: MTLBuffer, command: MTLCommandBuffer) throws {
+    func append(_ step: Step, key: MTLBuffer, value: MTLBuffer, command: MTLCommandBuffer,
+                keyOffset: Int = 0, valueOffset: Int = 0) throws {
         let following = next + 1 == capacity ? 0 : next + 1
         let count = live < capacity ? live + 1 : capacity
         guard step.capacity == capacity, step.written == next, step.count == count,
               step.first == (count == capacity ? following : 0),
-              key.length == rowBytes, value.length == rowBytes else { throw Failure.invalidStep }
+              keyOffset >= 0, valueOffset >= 0, keyOffset % 4 == 0, valueOffset % 4 == 0,
+              keyOffset <= key.length - rowBytes, valueOffset <= value.length - rowBytes
+        else { throw Failure.invalidStep }
         guard let blit = command.makeBlitCommandEncoder() else { throw Failure.allocation }
-        for (src, dst) in [(key, keys), (value, values)] {
-            blit.copy(from: src, sourceOffset: 0, to: dst, destinationOffset: Int(next) * rowBytes, size: rowBytes)
+        for (src, offset, dst) in [(key, keyOffset, keys), (value, valueOffset, values)] {
+            blit.copy(from: src, sourceOffset: offset, to: dst, destinationOffset: Int(next) * rowBytes, size: rowBytes)
         }
         blit.endEncoding()
         next = following

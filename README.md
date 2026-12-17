@@ -106,13 +106,17 @@ after GEMV. Each produces 1,024 state values and 32 convolution taps.
 `zun_core::inkling::AttentionInput` exposes borrowed slices of the returned
 rows for local and full attention, validating all lengths before use.
 
-For each layout `inkling_qkvg` also follows the first position from the
+For each layout `inkling_qkvg` follows five consecutive positions from the
 input projection through K/V convolution, per-head Q/K clipping, V RMS
 normalization, relative attention with sinks, sigmoid gating and the
 2,304 × 3,072 output projection. Metal encodes these passes in one command
 buffer. Rust independently computes the reference from the same synthetic
-input. The test compares intermediate and final values after GPU completion.
-The two layers are tested independently, with empty histories.
+inputs. The test compares intermediate and final values after GPU completion.
+The two layers run independently. Metal retains three raw rows each for
+K and V, then appends their normalized versions to a separate KV cache.
+The CPU oracle uses chronological arrays. The test shortens the local
+window to four tokens to force eviction on step five; the full layer keeps
+all five. The model's actual local window is 1,024.
 
 The four-tap causal depthwise convolution test uses synthetic seven-token
 inputs with zero left padding. With `ZUN_INKLING_FILE` set it also reads
@@ -128,8 +132,7 @@ L2 limit of 8 and applies profiles by token age, including across cache
 wraps. Distances of 1,024 or more contribute no bias. The Metal kernel
 folds this term into the dot product without a separate logits buffer.
 Tests use synthetic states and optionally layer 0 and 5 profiles from
-`ZUN_INKLING_FILE`. Long-context scaling and multi-position integration
-of the projection path with convolution history and KV storage are pending.
+`ZUN_INKLING_FILE`. Long-context scaling is still pending.
 
 `zun_core::kv` tracks the live slots of one layer and sequence. A full
 cache stops at the context limit; a sliding window reuses the oldest slot.

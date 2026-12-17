@@ -36,9 +36,12 @@ struct Request: Decodable {
     }
     struct Block: Decodable {
         let stack: Int
-        let keyFilter: [Float]
-        let valueFilter: [Float]
-        let profiles: [Float]
+        let stride: Int
+        let position: UInt32
+        let step: MetalKV.Step
+        let keyFilter: [Float]?
+        let valueFilter: [Float]?
+        let profiles: [Float]?
     }
     let kernel: String
     let source: String
@@ -63,6 +66,8 @@ func run(_ request: Request) throws -> [[Float]] {
     var results: [(MTLBuffer, Int)] = []
     var file: MappedWeights?
     var mappedBytes = 0
+    var sequence: SequenceState?
+    var views: [Int: MappedWeights.View] = [:]
     for sample in request.cases {
         var width = sample.width
         if let int8 {
@@ -71,7 +76,10 @@ func run(_ request: Request) throws -> [[Float]] {
             if let block = sample.block {
                 guard width == 3072, sample.mapped?.rows == 2304, sample.vector == nil
                 else { throw CheckError.invalidDispatch }
-                let (prepared, gated) = try firstAttention(block, results: results, library: library, command: command)
+                if block.position == 0 { sequence = try SequenceState(block, device: device) }
+                guard let sequence else { throw CheckError.invalidDispatch }
+                let (prepared, gated) = try sequenceAttention(block, state: sequence, results: results,
+                                                              library: library, command: command)
                 results.append((prepared, 5120))
                 results.append((gated, 3072))
                 input = gated
@@ -92,14 +100,21 @@ func run(_ request: Request) throws -> [[Float]] {
                 if file == nil { file = try MappedWeights(path: path, expected: m.file, device: device) }
                 guard let file else { throw CheckError.allocation }
                 rows = m.rows
-                codes = try file.view(start: m.packed, count: rows * Int(width))
-                scales = try file.view(start: m.scales, count: codes.count / 32)
-                signs = try file.view(start: signOffset, count: input.length)
-                mappedBytes += codes.buffer.length + scales.buffer.length + signs.buffer.length
-                if let offset = m.outputSigns {
-                    let view = try file.view(start: offset, count: rows * 4)
+                func mapped(_ start: Int, _ bytes: Int) throws -> MappedWeights.View {
+                    if let view = views[start] {
+                        guard view.count == bytes else { throw CheckError.invalidDispatch }
+                        return view
+                    }
+                    let view = try file.view(start: start, count: bytes)
+                    views[start] = view
                     mappedBytes += view.buffer.length
-                    outputSigns = view
+                    return view
+                }
+                codes = try mapped(m.packed, rows * Int(width))
+                scales = try mapped(m.scales, codes.count / 32)
+                signs = try mapped(signOffset, input.length)
+                if let offset = m.outputSigns {
+                    outputSigns = try mapped(offset, rows * 4)
                 }
             } else {
                 guard let vector = sample.vector, let bytes = sample.packed, !bytes.isEmpty, bytes.count % vector.count == 0,
