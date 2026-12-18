@@ -14,6 +14,7 @@ let fox: NSImage = {
 final class Studio: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDelegate {
     private let catalog = Catalog()
     private let runtime = Runtime()
+    private lazy var web = WebChat(runtime: runtime, catalog: catalog)
     private let route = Route()
     private let menu = NSMenu()
     private let system = NSMenu()
@@ -55,6 +56,7 @@ final class Studio: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDel
         item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
         item.button?.image = fox
         item.button?.toolTip = "ZUN Studio"
+        menu.minimumWidth = 264
         for list in [menu, system, service] {
             list.delegate = self
             list.autoenablesItems = false
@@ -95,7 +97,7 @@ final class Studio: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDel
         if notification.object as? NSWindow === window { route.visible = false }
         else if runtime.local != nil { runtime.stop() }
     }
-    func applicationWillTerminate(_ notification: Notification) { runtime.stop() }
+    func applicationWillTerminate(_ notification: Notification) { web.stop(); runtime.stop() }
 
     private func show(_ page: Page) {
         route.search = ""
@@ -108,39 +110,46 @@ final class Studio: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDel
     func menuNeedsUpdate(_ list: NSMenu) {
         guard list === menu else { return }
         menu.removeAllItems()
-        let state = add("ZUN · " + runtime.label, nil)
-        state.isEnabled = false
+        let header = NSMenuItem()
+        let status = NSHostingView(rootView: MenuIdentity(runtime: runtime, catalog: catalog))
+        status.frame.size = status.fittingSize
+        header.view = status
+        menu.addItem(header)
+        menu.addItem(.separator())
+        add(text("Open chat", "Открыть чат"), #selector(chat), icon: "bubble.left")
+        add(text("Chat in browser", "Чат в браузере"), #selector(browser), icon: "safari")
+        if web.running {
+            add(text("Disable web access", "Отключить веб-доступ"), #selector(disableWeb), icon: "network.slash")
+        }
         menu.addItem(.separator())
         if runtime.child != nil {
-            add(runtime.stopTitle, #selector(toggle)).isEnabled = runtime.status.state != "stopping"
+            add(runtime.stopTitle, #selector(toggle), icon: "stop.circle").isEnabled = runtime.status.state != "stopping"
         } else if runtime.helper == nil {
-            add(text("Connect runtime…", "Подключить движок…"), #selector(server))
+            add(text("Connect runtime…", "Подключить движок…"), #selector(server), icon: "point.3.connected.trianglepath.dotted")
         } else {
-            add(text("Start server", "Запустить сервер"), #selector(toggle)).isEnabled = runtime.canStart(catalog)
+            add(text("Start server", "Запустить сервер"), #selector(toggle), icon: "play.circle").isEnabled = runtime.canStart(catalog)
         }
         let models = NSMenu()
         for model in catalog.models {
             let entry = models.addItem(withTitle: model.name, action: #selector(selectModel(_:)), keyEquivalent: "")
             entry.target = self
+            entry.isEnabled = runtime.child == nil && !catalog.busy
             entry.state = catalog.selection == model.name ? .on : .off
         }
         models.addItem(.separator())
         models.addItem(withTitle: text("Manage models…", "Управление моделями…"), action: #selector(library), keyEquivalent: "").target = self
-        add(text("Models", "Модели"), nil).submenu = models
+        add(text("Models", "Модели"), nil, icon: "cube").submenu = models
+        add(text("Server settings…", "Настройки сервера…"), #selector(server), icon: "server.rack")
         menu.addItem(.separator())
         for list in [system, service] where list.items.isEmpty {
             list.addItem(withTitle: "…", action: nil, keyEquivalent: "")
         }
-        add(text("System statistics", "Статистика системы"), nil).submenu = system
-        add(text("Serving statistics", "Статистика обслуживания"), nil).submenu = service
+        add(text("System", "Система"), nil, icon: "waveform.path.ecg").submenu = system
+        add(text("Usage", "Статистика"), nil, icon: "chart.bar").submenu = service
         menu.addItem(.separator())
-        add(text("Server settings…", "Настройки сервера…"), #selector(server))
-        add(text("Chat with ZUN", "Чат с ZUN"), #selector(chat))
-        menu.addItem(.separator())
-        add(text("Settings…", "Настройки…"), #selector(settings), ",")
-        add(text("About ZUN", "О приложении ZUN"), #selector(about))
-        menu.addItem(.separator())
-        add(text("Quit ZUN", "Выйти из ZUN"), #selector(quit), "q")
+        add(text("Settings…", "Настройки…"), #selector(settings), ",", icon: "gearshape")
+        add(text("About ZUN", "О приложении ZUN"), #selector(about), icon: "info.circle")
+        add(text("Quit ZUN", "Выйти из ZUN"), #selector(quit), "q", icon: "power")
     }
 
     func menuWillOpen(_ list: NSMenu) {
@@ -165,9 +174,11 @@ final class Studio: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDel
     }
 
     @discardableResult
-    private func add(_ name: String, _ action: Selector?, _ key: String = "") -> NSMenuItem {
+    private func add(_ name: String, _ action: Selector?, _ key: String = "", icon: String) -> NSMenuItem {
         let entry = menu.addItem(withTitle: name, action: action, keyEquivalent: key)
         entry.target = self
+        entry.image = NSImage(systemSymbolName: icon, accessibilityDescription: nil)?
+            .withSymbolConfiguration(.init(pointSize: 13, weight: .regular))
         return entry
     }
 
@@ -179,6 +190,8 @@ final class Studio: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDel
         show(.server)
     }
     @objc private func settings() { show(.status) }
+    @objc private func browser() { web.open() }
+    @objc private func disableWeb() { web.stop() }
     @objc private func server() { show(.server) }
     @objc private func chat() {
         if chatWindow.isMiniaturized { chatWindow.deminiaturize(nil) }
@@ -188,4 +201,26 @@ final class Studio: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDel
     @objc private func library() { show(.models) }
     @objc private func about() { NSApp.orderFrontStandardAboutPanel(nil) }
     @objc private func quit() { NSApp.terminate(nil) }
+}
+
+struct MenuIdentity: View {
+    @ObservedObject var runtime: Runtime
+    @ObservedObject var catalog: Catalog
+
+    var body: some View {
+        HStack(spacing: 11) {
+            Image(nsImage: fox).resizable().frame(width: 32, height: 32)
+            VStack(alignment: .leading, spacing: 3) {
+                Text("ZUN Studio").font(.system(size: 14, weight: .semibold))
+                HStack(spacing: 6) {
+                    Circle().fill(runtime.asking ? Color.orange : runtime.child != nil ? .green : .secondary)
+                        .frame(width: 6, height: 6)
+                    Text(runtime.asking ? text("Working", "В работе") :
+                         runtime.child == nil ? text("Idle", "В покое") : runtime.label)
+                    if catalog.selection == Runtime.models[0] { Text("·  Inkling Mini") }
+                }.font(.caption).foregroundStyle(.secondary).lineLimit(1)
+            }
+            Spacer(minLength: 0)
+        }.padding(.horizontal, 16).frame(width: 264, height: 58)
+    }
 }

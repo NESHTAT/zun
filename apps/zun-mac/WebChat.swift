@@ -1,0 +1,240 @@
+import AppKit
+import Combine
+import Network
+
+// A browser is another view of the current Studio conversation. Only the
+// menu can create a listener. No model folders or imported archives are served.
+@MainActor
+final class WebChat {
+    let runtime: Runtime
+    let catalog: Catalog
+    private var listener: NWListener?
+    private var key = ""
+    private var host = ""
+    private var clients: [UUID: NWConnection] = [:]
+    private var streams = Set<UUID>()
+    private var sending = Set<UUID>()
+    private var pending = Set<UUID>()
+    private var observation: AnyCancellable?
+    private var submitted: String?
+    var running: Bool { listener != nil }
+
+    init(runtime: Runtime, catalog: Catalog) {
+        self.runtime = runtime
+        self.catalog = catalog
+    }
+
+    func open() {
+        if running { launch(); return }
+        do {
+            let parameters = NWParameters.tcp
+            parameters.requiredLocalEndpoint = .hostPort(host: "127.0.0.1", port: .any)
+            parameters.requiredInterfaceType = .loopback
+            let server = try NWListener(using: parameters)
+            listener = server
+            key = UUID().uuidString + UUID().uuidString
+            server.newConnectionHandler = { [weak self, weak server] connection in
+                Task { @MainActor in
+                    guard let self, let server, server === self.listener, self.clients.count < 24
+                    else { connection.cancel(); return }
+                    self.accept(connection)
+                }
+            }
+            server.stateUpdateHandler = { [weak self, weak server] state in
+                Task { @MainActor in
+                    guard let self, let server, server === self.listener else { return }
+                    switch state {
+                    case .ready:
+                        guard let port = server.port else { self.failed(); return }
+                        self.host = "127.0.0.1:\(port.rawValue)"
+                        self.launch()
+                    case .failed: self.failed()
+                    default: break
+                    }
+                }
+            }
+            observation = Publishers.Merge3(runtime.objectWillChange, runtime.liveReply.objectWillChange,
+                                             catalog.objectWillChange)
+                .throttle(for: .milliseconds(40), scheduler: DispatchQueue.main, latest: true)
+                .sink { [weak self] _ in
+                    Task { @MainActor in
+                        guard let self else { return }
+                        if !self.runtime.asking, let prompt = self.submitted {
+                            self.submitted = nil
+                            if self.runtime.draft == prompt { self.runtime.draft = "" }
+                        }
+                        for id in self.streams { self.publish(id) }
+                    }
+                }
+            server.start(queue: .main)
+        } catch { failed() }
+    }
+
+    private func launch() {
+        guard !host.isEmpty, let url = URL(string: "http://\(host)/#\(key)") else { return }
+        if !NSWorkspace.shared.open(url) { failed() }
+    }
+
+    private func failed() {
+        stop()
+        let alert = NSAlert()
+        alert.messageText = text("Could not open web chat.", "Не удалось открыть веб-чат.")
+        alert.runModal()
+    }
+
+    func stop() {
+        observation = nil
+        submitted = nil
+        listener?.cancel()
+        listener = nil
+        for id in Array(clients.keys) { close(id) }
+        key = ""
+        host = ""
+    }
+
+    private func close(_ id: UUID) {
+        streams.remove(id)
+        sending.remove(id)
+        pending.remove(id)
+        clients.removeValue(forKey: id)?.cancel()
+    }
+
+    private func accept(_ connection: NWConnection) {
+        let id = UUID()
+        clients[id] = connection
+        connection.start(queue: .main)
+        receive(id, Data())
+        DispatchQueue.main.asyncAfter(deadline: .now() + 6) { [weak self] in
+            if self?.streams.contains(id) == false { self?.close(id) }
+        }
+    }
+
+    private func receive(_ id: UUID, _ prefix: Data) {
+        clients[id]?.receive(minimumIncompleteLength: 1, maximumLength: 32768) { [weak self] data, _, done, error in
+            Task { @MainActor in
+                guard let self, self.clients[id] != nil else { return }
+                guard error == nil, let data, !data.isEmpty, prefix.count + data.count <= 32768
+                else { self.close(id); return }
+                let bytes = prefix + data
+                @MainActor func more() { if done { self.close(id) } else { self.receive(id, bytes) } }
+                guard let split = bytes.range(of: Data("\r\n\r\n".utf8)) else { more(); return }
+                let lines = String(decoding: bytes[..<split.lowerBound], as: UTF8.self).components(separatedBy: "\r\n")
+                var fields = [String:String]()
+                for line in lines.dropFirst() {
+                    guard let colon = line.firstIndex(of: ":") else { self.close(id); return }
+                    let name = line[..<colon].lowercased()
+                    guard fields[name] == nil else { self.close(id); return }
+                    fields[name] = line[line.index(after: colon)...].trimmingCharacters(in: .whitespaces)
+                }
+                guard fields["host"] == self.host, fields["transfer-encoding"] == nil,
+                      let length = Int(fields["content-length"] ?? "0"), (0...24576).contains(length)
+                else { self.close(id); return }
+                let body = bytes[split.upperBound...]
+                if body.count < length { more(); return }
+                guard body.count == length else { self.close(id); return }
+                self.handle(id, lines[0], fields, Data(body))
+            }
+        }
+    }
+
+    private func handle(_ id: UUID, _ request: String, _ fields: [String:String], _ body: Data) {
+        let assets = ["GET / HTTP/1.1": ("index.html", "text/html; charset=utf-8"),
+                      "GET /chat.css HTTP/1.1": ("chat.css", "text/css"),
+                      "GET /chat.js HTTP/1.1": ("chat.js", "text/javascript"),
+                      "GET /mark.svg HTTP/1.1": ("mark.svg", "image/svg+xml")]
+        if let (name, type) = assets[request],
+           let url = Bundle.main.resourceURL?.appendingPathComponent("Web").appendingPathComponent(name),
+           let data = try? Data(contentsOf: url) {
+            reply(id, "200 OK", type, data)
+            return
+        }
+        guard request == "POST /chat HTTP/1.1", fields["origin"] == "http://\(host)",
+              !key.isEmpty, fields["x-zun"] == key,
+              let command = try? JSONDecoder().decode([String:String].self, from: body)
+        else { reply(id, "403 Forbidden"); return }
+        switch command["action"] {
+        case "watch":
+            guard streams.count < 4 else { reply(id, "429 Too Many Requests"); return }
+            streams.insert(id)
+            reply(id, "200 OK", "application/x-ndjson", stream: true)
+            clients[id]?.receive(minimumIncompleteLength: 1, maximumLength: 1) { [weak self] _,_,_,_ in
+                Task { @MainActor in self?.close(id) }
+            }
+            return
+        case "stop" where runtime.asking: runtime.cancelAnswer()
+        case "new" where !runtime.asking && runtime.draft.isEmpty: runtime.newChat()
+        case "limit":
+            guard runtime.child == nil, !runtime.asking,
+                  let n = Int(command["value"] ?? ""), [8, 16, 32, 64].contains(n)
+            else { reply(id, "409 Conflict"); return }
+            runtime.localLimit = n
+        case "send", "check":
+            let check = command["action"] == "check"
+            guard available, !check || (runtime.child == nil && runtime.messages.isEmpty),
+                  let prompt = command["prompt"]?.trimmingCharacters(in: .whitespacesAndNewlines),
+                  !prompt.isEmpty, prompt.utf8.count < 4096,
+                  runtime.ready || (!prompt.contains(where: \.isNewline) && prompt != "/exit")
+            else { reply(id, "409 Conflict"); return }
+            if runtime.child == nil && !runtime.messages.isEmpty { runtime.newChat() }
+            submitted = prompt
+            runtime.draft = prompt
+            if runtime.ready { runtime.send() } else { runtime.sendLocal(catalog, check: check) }
+            if check { runtime.draft = "" }
+        default: reply(id, "409 Conflict"); return
+        }
+        reply(id, "204 No Content")
+    }
+
+    private var available: Bool {
+        !runtime.asking && runtime.draft.isEmpty && (runtime.ready || runtime.canChatLocally(catalog) ||
+            (runtime.child == nil && catalog.selection == Runtime.models[0] && catalog.inspection != nil && !catalog.busy))
+    }
+
+    private func reply(_ id: UUID, _ status: String, _ type: String = "text/plain", _ data: Data = Data(),
+                       stream: Bool = false) {
+        var headers = ["HTTP/1.1 \(status)", "Connection: close", "Content-Type: \(type)",
+                       "Cache-Control: no-store", "Referrer-Policy: no-referrer", "X-Content-Type-Options: nosniff",
+                       "Content-Security-Policy: default-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'; object-src 'none'"]
+        if !stream && !status.hasPrefix("204") { headers.append("Content-Length: \(data.count)") }
+        let packet = Data((headers.joined(separator: "\r\n") + "\r\n\r\n").utf8) + data
+        clients[id]?.send(content: packet, completion: .contentProcessed { [weak self] error in
+            Task { @MainActor in
+                if !stream || error != nil { self?.close(id) }
+            }
+        })
+        if stream { publish(id) }
+    }
+
+    private func publish(_ id: UUID) {
+        guard streams.contains(id), let connection = clients[id] else { return }
+        guard sending.insert(id).inserted else { pending.insert(id); return }
+        let checking = runtime.local?.checking == true
+        let active = runtime.asking && !checking
+        let external = runtime.child != nil && runtime.local == nil
+        let state: [String:Any] = [
+            "messages": runtime.messages.map { ["role": $0.role, "content": $0.content, "reasoning": $0.reasoning] },
+            "busy": runtime.asking, "checking": checking, "ready": available,
+            "draft": !runtime.asking && !runtime.draft.isEmpty,
+            "prompt": active ? runtime.draft : "", "partial": runtime.interrupted,
+            "answer": active ? runtime.liveReply.visible : "", "reasoning": active ? runtime.liveReply.reasoning : "",
+            "model": external ? (runtime.status.model ?? "ZUN") :
+                (catalog.selection == Runtime.models[0] ? "Inkling Mini · ZUN Q4" : ""),
+            "limit": external ? runtime.limit : runtime.localLimit, "external": external,
+            "adjustable": runtime.child == nil && !runtime.asking,
+            "requests": runtime.session.requests, "input": runtime.session.prompt, "output": runtime.session.generated,
+            "check": available && runtime.child == nil && runtime.messages.isEmpty,
+            "ended": runtime.child == nil && !runtime.messages.isEmpty,
+            "note": runtime.localNote, "error": runtime.problem
+        ]
+        guard var packet = try? JSONSerialization.data(withJSONObject: state) else { close(id); return }
+        packet.append(10)
+        connection.send(content: packet, completion: .contentProcessed { [weak self] error in
+            Task { @MainActor in
+                guard let self else { return }
+                self.sending.remove(id)
+                if error != nil { self.close(id) }
+                else if self.pending.remove(id) != nil { self.publish(id) }
+            }
+        })
+    }
+}

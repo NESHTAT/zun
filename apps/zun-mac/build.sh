@@ -9,6 +9,8 @@ contents="$app/Contents"
 mkdir -p "$contents/MacOS" "$contents/Helpers" "$contents/Resources"
 cp apps/zun-mac/Info.plist "$contents/Info.plist"
 cp LICENSE "$contents/Resources/LICENSE"
+mkdir "$contents/Resources/Web"
+cp apps/zun-web/index.html apps/zun-web/chat.css apps/zun-web/chat.js docs/mark.svg "$contents/Resources/Web/"
 plutil -lint "$contents/Info.plist"
 
 build() {

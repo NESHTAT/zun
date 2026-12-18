@@ -180,6 +180,16 @@ The fox menu provides model selection, system graphs and server statistics.
 Use Models to select a parent directory for this session. The bundled CLI
 inspects the index; the memory slider changes only the estimate.
 
+**Chat in browser** starts an opt-in Network.framework listener on a
+dynamic IPv4 loopback port. Studio opens the system browser with a random
+session capability in the fragment. The page immediately removes it from
+the current URL. The listener serves four fixed assets, checks the host,
+and requires both the exact origin and the capability for POST requests.
+The browser watches the active conversation over a bounded, coalescing
+NDJSON stream. It shares the native controller, generation guard and stop
+action. Archived conversations are not sent. Disabling access closes the
+listener and all streams, and invalidates the capability.
+
 Source builds open a standalone chat window. With the server stopped,
 select Inkling Mini ZUN Q4 in the composer. The shield button validates the first question
 and reports the memory gate. **Send** starts the bundled CLI and compiled
@@ -426,6 +436,18 @@ fell from 6,932,152,320 to 5,764,399,104 bytes (−16.85%). The cache retained
 1,171 lookups on the second were hits. These counters do not measure
 physical memory, throughput or energy.
 
+### Prefill command boundaries
+
+In the sliced path, the last expert pass of an intermediate input position
+and the first router of the next position share a command buffer. The
+input ID is already known. The worker checks the guard before the next
+position and again before committing. No command remains pending at a
+sample or a turn boundary. For 24 prompt IDs the expected number of host
+waits through the first sample is `23 × 48 + 49 = 1153` instead of 1176.
+Decode still requires 49 waits per sampled position. `host_waits` counts
+actual synchronous completions over the entire turn, not milliseconds.
+The scheduling calculation is not a measured latency improvement.
+
 ### Session buffers for the serial Metal path
 
 The worker uploads immutable residual queries and normalization scales
@@ -564,6 +586,7 @@ planning scenario in `zun plan`.
 | --- | --- |
 | `apps/zun-cli` | Command line, JSON output and integration tests |
 | `apps/zun-mac` | AppKit menu, SwiftUI settings, inspection and optional runtime client |
+| `apps/zun-web` | Browser view of the current Studio conversation, bundled without external dependencies |
 | `crates/zun-model` | Model discovery, tensor headers and attention layout |
 | `crates/zun-core` | Memory estimates and reference CPU operations |
 | `crates/zun-metal` | Experimental Metal kernels and numerical checks |

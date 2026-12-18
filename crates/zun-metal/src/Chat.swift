@@ -62,12 +62,13 @@ func chat() throws {
     var ready = DispatchTime.now().uptimeNanoseconds
     let library = PipelineCache(try device.makeLibrary(source: request.source, options: nil))
     var samples: [UInt64] = []
+    var waits = 0
     var start = DispatchTime.now().uptimeNanoseconds
     func respond(_ ids: [Float]) throws {
         try memory.check()
         guard (1...request.limit).contains(ids.count), samples.count == ids.count,
               let first = samples.first, let last = samples.last else { throw CheckError.execution }
-        try emit(["ids": ids.map { Int($0) },
+        try emit(["ids": ids.map { Int($0) }, "host_waits": waits,
                   "timing_ms": ["cooldown": Double(ready - beforeCooldown) / 1e6,
                                 "library": Double(start - ready) / 1e6,
                                 "engine_first_token": Double(first - start) / 1e6,
@@ -84,6 +85,7 @@ func chat() throws {
         ready = DispatchTime.now().uptimeNanoseconds
         start = ready
         samples.removeAll(keepingCapacity: true)
+        waits = 0
         return suffix
     }
     let result = try inklingPrefix(cases, library: library, queue: queue,
@@ -93,7 +95,8 @@ func chat() throws {
                                        samples.append(DispatchTime.now().uptimeNanoseconds)
                                        if request.stream { try emit(["token": id]) }
                                    },
-                                   nextTurn: request.interactive ? followUp : nil)
+                                   nextTurn: request.interactive ? followUp : nil,
+                                   didWait: { waits += 1 })
     if !request.interactive { try respond(result[0]) }
 }
 

@@ -294,5 +294,8 @@ fn decode(
     let answer = chat.answer(&ids)?;
     let mut timing = result["timing_ms"].clone();
     timing["request"] = json!(started.elapsed().as_secs_f64() * 1000.0);
-    Ok(json!({"answer":answer,"prompt_tokens":tokens,"generated_tokens":ids.len(),"timing_ms":timing}))
+    Ok(
+        json!({"answer":answer,"prompt_tokens":tokens,"generated_tokens":ids.len(),
+              "host_waits":result["host_waits"],"timing_ms":timing}),
+    )
 }

@@ -11,7 +11,7 @@ final class LocalChat {
         }
         let error, answer, memory, delta: String?
         let checked: Bool?
-        let prompt_tokens, generated_tokens, tensors, visits, positions: Int?
+        let prompt_tokens, generated_tokens, tensors, visits, positions, host_waits: Int?
         let timing_ms: Timing?
     }
 

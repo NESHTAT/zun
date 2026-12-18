@@ -68,7 +68,8 @@ enum ChatBudget {
 func inklingPrefix(_ cases: [Request.Sample], library: PipelineCache,
                    queue: MTLCommandQueue, diagnostics: Bool = true,
                    guardStep: () throws -> Void = {}, sampled: (UInt32) throws -> Void = { _ in },
-                   nextTurn: (([Float]) throws -> [Int]?)? = nil) throws -> [[Float]] {
+                   nextTurn: (([Float]) throws -> [Int]?)? = nil,
+                   didWait: () -> Void = {}) throws -> [[Float]] {
     let device = queue.device
     guard [6, 18, 30, 42, 48].contains(cases.count), let identity = cases.first?.mapped?.file,
           let path = ProcessInfo.processInfo.environment["ZUN_INKLING_FILE"],
@@ -128,6 +129,7 @@ func inklingPrefix(_ cases: [Request.Sample], library: PipelineCache,
     var firstHits = 0
     func turn(_ input: [Int]) throws -> [Float] {
         var ids: [Float] = []
+        var tail: MTLCommandBuffer?
         for offset in 0..<(input.count - 1 + limit) {
             if offset < input.count { token.token = input[offset] }
             let prefill = offset + 1 < input.count
@@ -140,7 +142,7 @@ func inklingPrefix(_ cases: [Request.Sample], library: PipelineCache,
                                  vectors: vectors, scratch: scratch,
                                 useBanks: indexed, embedding: embedding, token: token, states: &states,
                                  position: position, capacity: steps, check: check, prefill: prefill,
-                                 guardStep: guardStep)
+                                 tail: &tail, guardStep: guardStep, didWait: didWait)
             }
             if check {
                 let info = "position=\(position) new weight buffers=\(file.bufferCount - before) window hits=\(file.windowHits - views)\n"
@@ -162,6 +164,7 @@ func inklingPrefix(_ cases: [Request.Sample], library: PipelineCache,
             } else if next >= 199998 { break }
             token.token = Int(next)
         }
+        guard tail == nil else { throw CheckError.execution }
         return ids
     }
     var ids = try turn(prompt)
@@ -208,7 +211,8 @@ private func runPosition(_ cases: [Request.Sample], library: PipelineCache, queu
                           scratch: SelectedExperts.Scratch?, useBanks: Bool, embedding: MTLComputePipelineState,
                          token: InputEmbedding, states: inout [VisitState], position: Int,
                          capacity: Int, check: Bool, prefill: Bool,
-                         guardStep: () throws -> Void) throws -> ([[Float]], UInt32?) {
+                         tail: inout MTLCommandBuffer?, guardStep: () throws -> Void,
+                         didWait: () -> Void) throws -> ([[Float]], UInt32?) {
     let device = queue.device
     let int8 = experts.integer
     guard let identity = cases.first?.mapped?.file else { throw CheckError.invalidDispatch }
@@ -223,6 +227,7 @@ private func runPosition(_ cases: [Request.Sample], library: PipelineCache, queu
         c.commit()
         c.waitUntilCompleted()
         waits += 1
+        didWait()
         if let error = c.error { throw error }
         guard c.status == .completed else { throw CheckError.execution }
     }
@@ -240,7 +245,8 @@ private func runPosition(_ cases: [Request.Sample], library: PipelineCache, queu
         else { throw CheckError.invalidDispatch }
         return b
     }
-    var command = try begin()
+    var command = try tail ?? begin()
+    tail = nil
     let original = try token.encode(file: file, pipeline: embedding, command: command)
     func project(_ p: Request.Projection, _ x: MTLBuffer, rows: Int, inverse: Bool,
                  localKV: (MTLBuffer, MTLBuffer)? = nil) throws -> MTLBuffer {
@@ -379,7 +385,15 @@ private func runPosition(_ cases: [Request.Sample], library: PipelineCache, queu
     }
     // Intermediate prompt positions need only the persistent histories.
     if prefill && !check {
-        try complete(command)
+        if useBanks {
+            try complete(command)
+        } else {
+            // The input ID is known. Append the next embedding and first
+            // router to this uncommitted final expert pass. Its scratch is
+            // reused only after that router's synchronous completion.
+            guard waits == cases.count else { throw CheckError.execution }
+            tail = command
+        }
         return ([], nil)
     }
     let output = try vectors.last?.head.map { query in

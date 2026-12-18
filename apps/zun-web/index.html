@@ -1,0 +1,76 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <meta name="color-scheme" content="light dark">
+  <title>ZUN · Чат</title>
+  <link rel="icon" href="/mark.svg">
+  <link rel="stylesheet" href="/chat.css">
+  <script defer src="/chat.js"></script>
+</head>
+<body>
+  <svg class="symbols" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+    <symbol id="plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+    <symbol id="moon" viewBox="0 0 24 24"><path d="M21 13A9 9 0 0 1 11 3a9 9 0 1 0 10 10Z"/></symbol>
+    <symbol id="sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1 1m12 12 1 1M5 19l1-1M18 6l1-1"/></symbol>
+    <symbol id="shield" viewBox="0 0 24 24"><path d="M12 2 4 5v6q0 7 8 11 8-4 8-11V5Z M8.5 11.5l2.5 2.6 5-5"/></symbol>
+    <symbol id="up" viewBox="0 0 24 24"><path d="M12 20V4m-7 7 7-7 7 7"/></symbol>
+    <symbol id="square" viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="2" fill="currentColor"/></symbol>
+    <symbol id="copy" viewBox="0 0 24 24"><rect x="8" y="8" width="12" height="13" rx="2"/><path d="M15 5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2"/></symbol>
+    <symbol id="tick" viewBox="0 0 24 24"><path d="m4 12 5 5L20 6"/></symbol>
+    <symbol id="cube" viewBox="0 0 24 24"><path d="m12 2 9 5v10l-9 5-9-5V7Zm0 20V12l9-5M3 7l9 5"/></symbol>
+  </svg>
+  <header>
+    <div class="brand"><img src="/mark.svg" alt="">ZUN</div>
+    <span id="status" role="status">Подключение…</span>
+    <button id="theme" title="Сменить тему" aria-label="Сменить тему"><svg><use href="#moon"/></svg></button>
+    <button id="new" disabled title="Новый чат" aria-label="Новый чат"><svg><use href="#plus"/></svg><span>Новый чат</span></button>
+  </header>
+  <main>
+    <section id="welcome">
+      <div class="orbit"><i></i><i></i><img src="/mark.svg" alt=""></div>
+      <h1>О чём поговорим<span>?</span></h1>
+      <p>Локальный чат на вашем Mac</p>
+    </section>
+    <section id="feed" aria-label="Диалог" hidden></section>
+  </main>
+  <footer>
+    <button id="bottom" hidden aria-label="К последнему ответу"><svg><use href="#up"/></svg></button>
+    <div id="notice" role="status"></div>
+    <form>
+      <textarea maxlength="4095" rows="1" placeholder="Напишите сообщение…" aria-label="Сообщение" disabled></textarea>
+      <div class="tools">
+        <button type="button" id="profile" popovertarget="settings" title="Параметры чата">
+          <svg><use href="#cube"/></svg><span id="model">ZUN Studio</span>
+          <svg viewBox="0 0 24 24"><path d="m7 10 5 5 5-5"/></svg>
+        </button>
+        <button type="button" id="check" title="Проверить запрос без GPU" aria-label="Проверить запрос без GPU" disabled><svg><use href="#shield"/></svg></button>
+        <button id="send" title="Отправить" aria-label="Отправить" disabled><svg><use href="#up"/></svg></button>
+      </div>
+    </form>
+    <aside id="settings" popover>
+      <strong>Лимит ответа</strong>
+      <div id="limits" aria-label="Токены на ответ">
+        <button>8</button><button>16</button><button>32</button><button>64</button>
+      </div>
+      <p id="explain"></p>
+      <dl>
+        <dt>Запросы</dt><dd id="requests"></dd>
+        <dt>Токены · вход / выход</dt><dd id="usage"></dd>
+      </dl>
+      <p id="timing"></p>
+    </aside>
+    <div id="hint">Только на этом Mac</div>
+  </footer>
+  <template id="response">
+    <article>
+      <div class="author"><img src="/mark.svg" alt="">ZUN <small></small>
+        <button title="Скопировать ответ" aria-label="Скопировать ответ"><svg><use href="#copy"/></svg></button>
+      </div>
+      <details hidden><summary>Размышления</summary><div></div></details>
+      <div class="answer"></div>
+    </article>
+  </template>
+</body>
+</html>
