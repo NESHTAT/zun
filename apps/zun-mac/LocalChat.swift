@@ -1,9 +1,10 @@
 import Foundation
 import Darwin
 
-// One CLI process owns both turns. Questions go through stdin, never argv.
+// One CLI process owns the session. Questions go through stdin, never argv.
 @MainActor
 final class LocalChat {
+    static let turns = 4
     struct Packet: Decodable {
         struct Timing: Decodable {
             let request, cooldown, engine_first_token: Double
@@ -40,10 +41,10 @@ final class LocalChat {
             guard fcntl(writer.fileDescriptor, F_SETNOSIGPIPE, 1) == 0 else { throw CocoaError(.fileWriteUnknown) }
             try process.run()
         }
-        guard submitted < 2, process.isRunning else { throw CocoaError(.fileWriteUnknown) }
+        guard submitted < Self.turns, process.isRunning else { throw CocoaError(.fileWriteUnknown) }
         try writer.write(contentsOf: Data((text + "\n").utf8))
         submitted += 1
-        if checking || submitted == 2 { try writer.close() }
+        if checking || submitted == Self.turns { try writer.close() }
     }
 
     func read(_ receive: (Packet) async throws -> Void) async throws {

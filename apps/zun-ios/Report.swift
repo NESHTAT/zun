@@ -14,7 +14,7 @@ struct Turn: Decodable {
     static func parse(_ data: Data) throws -> [Turn] {
         guard data.count <= 65536 else { throw ImportError.invalidReport }
         let lines = data.split(separator: 10)
-        guard (1...2).contains(lines.count) else { throw ImportError.invalidReport }
+        guard (1...4).contains(lines.count) else { throw ImportError.invalidReport }
         return try lines.map { line in
             let turn = try JSONDecoder().decode(Turn.self, from: Data(line))
             let t = turn.timing_ms

@@ -301,11 +301,12 @@ struct ChatWindow: View {
                 HStack {
                     if ended {
                         Text(text("Your next message starts a new chat", "Следующее сообщение начнёт новый чат"))
-                    } else if runtime.status.state == "waiting" {
-                        Text(text("60 seconds to follow up", "На второй вопрос — 60 секунд"))
+                    } else if runtime.status.state == "waiting", let chat = runtime.local {
+                        Text(text("Next question: \(chat.submitted + 1)/\(LocalChat.turns) · 60 s",
+                                  "Следующий вопрос: \(chat.submitted + 1)/\(LocalChat.turns) · 60 с"))
                     } else if !external {
-                        Text(text("Up to 2 questions · \(runtime.localLimit) tokens per reply",
-                                  "До 2 вопросов · \(runtime.localLimit) токенов на ответ"))
+                        Text(text("Up to \(LocalChat.turns) questions · \(runtime.localLimit) tokens per reply",
+                                  "До \(LocalChat.turns) вопросов · \(runtime.localLimit) токенов на ответ"))
                     }
                     Spacer()
                     if !runtime.localNote.isEmpty {

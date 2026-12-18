@@ -45,6 +45,26 @@ fn cooldown_requires_uninterrupted_safe_samples() {
                 catch InferenceGuard.Failure.swapGrowth {}
                 do { try gate.observe(used: 100, pressure: 2); fatalError() }
                 catch InferenceGuard.Failure.pressure {}
+                let base = ContinuousClock.now
+                var window = InferenceGuard.IdleWindow()
+                func record(_ ms: Int, _ temp: Float = 50, _ used: UInt64 = 10) throws -> Bool {
+                    try window.record(temp, used: used, now: base + .milliseconds(ms))
+                }
+                for i in 0...20 {
+                    let ready = try record(i * 200)
+                    precondition(ready == (i == 20))
+                }
+                let warm = try record(4100, 55)
+                let fresh = try record(4200)
+                precondition(!warm && !fresh)
+                for i in 1...20 { _ = try record(4200 + i * 200) }
+                let stale = try record(9000)
+                precondition(!stale)
+                for i in 1...20 { _ = try record(9000 + i * 200) }
+                let changed = try record(13100, 50, 9)
+                precondition(!changed)
+                do { _ = try record(13200, 80); fatalError() }
+                catch InferenceGuard.Failure.temperature {}
                 "#
             ),
         ])

@@ -102,7 +102,44 @@ final class InferenceGuard {
         throw Failure.cooldown
     }
 
+    // Only idle readings can prime a follow-up. At 200 ms polling cadence
+    // require a continuous four-second window and a fresh sample at submit.
+    struct IdleWindow {
+        private var first: ContinuousClock.Instant?
+        private var last: ContinuousClock.Instant?
+        private var swap: UInt64?
+        var primed: Bool { first != nil }
+
+        mutating func record(_ temperature: Float, used: UInt64?,
+                             now: ContinuousClock.Instant = .now) throws -> Bool {
+            guard temperature < 80 else { throw Failure.temperature }
+            if temperature >= 55 || used == nil {
+                self = IdleWindow()
+                return false
+            }
+            if let last, now - last > .milliseconds(500) || now < last || swap != used {
+                first = nil
+            }
+            last = now
+            swap = used
+            guard let first else { first = now; return false }
+            return now - first >= .seconds(4)
+        }
+    }
+
+    private var idle = IdleWindow()
+    func idleSample() throws {
+        let temperature = try sample()
+        _ = try idle.record(temperature, used: memory.previous)
+    }
+
     func start() throws {
+        var window = idle
+        idle = IdleWindow()
+        if window.primed {
+            let temperature = try sample()
+            if try window.record(temperature, used: memory.previous) { return }
+        }
         try Self.awaitCool(read: sample, wait: { Thread.sleep(forTimeInterval: 1) }, swap: { memory.previous })
     }
 

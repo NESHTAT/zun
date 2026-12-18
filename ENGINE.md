@@ -121,18 +121,26 @@ for the remaining controls. This was an isolated run with a pre-existing
 not grow. The normal build requires zero swap. This one-digit answer is
 not a throughput benchmark.
 
-`chat <folder> --interactive` accepts at most two turns and defaults to
+`chat <folder> --interactive` accepts at most four turns and defaults to
 eight sampled tokens per turn (Studio selects 32). Each input has a
 64-token budget, including 15 control and system tokens for the first
-message and five control tokens for the second. `--check` reports planned KV
-positions: `prompt + limit - 1` for one turn, plus `64 + limit` for interactive
-mode. The maximum of 255 positions was checked without GPU inference.
+message and five control tokens for each follow-up. `--check` reports planned KV
+positions: `prompt + limit - 1` for one turn, plus `3 × (64 + limit)` for interactive
+mode. A four-line `--check` with 64 input tokens on each line and a limit
+of 64 verified the maximum of 511 positions without GPU inference. This
+corresponds to 191.625 MiB of FP32 K/V payload across 48 visits. The
+four-turn stream has been exercised with synthetic worker replies; the
+measured model dialogue below covers two turns.
 After printing the first answer, the CLI sends only the encoded suffix.
 The worker commits the previous EOS once, preserves all visit state and
 checks for cooldown before continuing. A blank line, `/exit`, EOF or
 60 seconds idle ends the session. The worker monitors resources while idle.
+Follow-ups may reuse four seconds of continuous idle samples below 55 °C
+with unchanged swap. A gap over 500 ms invalidates the window. A fresh
+reading is mandatory before resuming; an insufficient window falls back
+to the full five-sample preflight. Hard limits remain active throughout.
 
-Use `--check --interactive` to verify the two-line exchange without GPU
+Use `--check --interactive` to verify the exchange without GPU
 inference. The example above followed by `Add 1 to that. Only one digit.`
 checked 24 and 15 tokens respectively. The same prompts then completed
 in one debug CLI session on M5 Max, using the interpreted Swift worker:

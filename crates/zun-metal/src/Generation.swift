@@ -21,15 +21,15 @@ private struct VisitState {
 }
 
 enum ChatBudget {
+    static let turns = 4
     static let input = 64
     static let output = 64
 
     static func positions(prompt: Int, limit: Int, interactive: Bool) throws -> Int {
         guard (1...input).contains(prompt), (3...output).contains(limit)
         else { throw CheckError.invalidDispatch }
-        // The last sampled EOS is not consumed. Reserve the entire next turn
-        // only for interactive requests, including the first answer's EOS.
-        return prompt + limit - 1 + (interactive ? input + limit : 0)
+        // Every sampled EOS except the last is consumed on the next turn.
+        return prompt + limit - 1 + (interactive ? (turns - 1) * (input + limit) : 0)
     }
 }
 
@@ -129,20 +129,26 @@ func inklingPrefix(_ cases: [Request.Sample], library: PipelineCache,
         }
         return ids
     }
-    let ids = try turn(prompt)
+    var ids = try turn(prompt)
     if steps > 1 { rows.append(ids) }
-    let suffix = try nextTurn?(ids) ?? followUp
-    if let followUp = suffix, let eos {
+    var suffix = try nextTurn?(ids) ?? followUp
+    var completed = 1
+    while let followUp = suffix, let eos {
+        guard completed < ChatBudget.turns else { throw CheckError.invalidDispatch }
         try validateFollowUp(followUp)
         guard position + followUp.count + limit <= steps else { throw CheckError.invalidDispatch }
         guard ids.last == Float(eos) else { throw CheckError.execution }
         // A sampled token has not yet been consumed by attention. Commit
         // EOS once before the new user header, retaining all visit states.
-        let reply = try turn([Int(eos)] + followUp)
+        ids = try turn([Int(eos)] + followUp)
         guard states.count == 48, states.allSatisfy({ Int($0.attention.position) == position })
         else { throw CheckError.execution }
-        rows.append(reply)
-        rows.append([Float(position)])
+        completed += 1
+        if diagnostics {
+            rows.append(ids)
+            rows.append([Float(position)])
+        }
+        suffix = try nextTurn?(ids)
     }
     guard file.retainedBytes <= 256 << 20, file.windowBytes <= 8 << 20 else { throw CheckError.invalidDispatch }
     if !diagnostics { return rows }

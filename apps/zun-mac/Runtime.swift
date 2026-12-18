@@ -102,7 +102,7 @@ final class Runtime: ObservableObject {
         switch status.state {
         case "checking": return text("Checking", "Проверка")
         case "generating": return text("Preparing answer", "Подготовка ответа")
-        case "waiting": return text("Waiting for follow-up", "Ожидает второй вопрос")
+        case "waiting": return text("Waiting for follow-up", "Ожидает следующий вопрос")
         case "ready": return text("Running", "Запущен")
         case "loading": return text("Loading", "Загрузка")
         case "stopping": return text("Stopping", "Остановка")
@@ -397,7 +397,7 @@ final class Runtime: ObservableObject {
             localNote = String(format: text("Request %.2f s · Cooldown %.2f s · First engine token %.2f s",
                                             "Запрос %.2f с · Охлаждение %.2f с · Первый токен ядра %.2f с"),
                                timing.request / 1000, timing.cooldown / 1000, timing.engine_first_token / 1000)
-            if chat.submitted == 1 { status.state = "waiting" }
+            if chat.submitted < LocalChat.turns { status.state = "waiting" }
             log(text("Local answer received", "Получен ответ встроенного ядра"))
         }
         asking = false

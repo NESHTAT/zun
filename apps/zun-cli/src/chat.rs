@@ -100,15 +100,15 @@ pub fn run(root: &Path, folder: &str, args: &[String]) -> io::Result<Value> {
         let mut packet = serde_json::to_vec(&request)?;
         packet.push(b'\n');
         pipe.write_all(&packet)?;
-        let mut turn = || {
+        let turn = |output: &mut BufReader<std::process::ChildStdout>| {
             if !stream {
-                return receive(&mut output);
+                return receive(output);
             }
-            stream_turn(&mut output, &mut io::stdout().lock(), limit, |id| {
+            stream_turn(output, &mut io::stdout().lock(), limit, |id| {
                 chat.decoder().bytes(id)
             })
         };
-        let first = turn()?;
+        let first = turn(&mut output)?;
         let worker_ms = worker_started.elapsed().as_secs_f64() * 1000.0;
         let first = if check {
             if first["visits"] != 48 || first["tensors"] != model.weights.tensors {
@@ -122,50 +122,55 @@ pub fn run(root: &Path, folder: &str, args: &[String]) -> io::Result<Value> {
         if !interactive {
             return Ok(first);
         }
-        writeln!(io::stdout(), "{first}")?;
-        io::stdout().flush()?;
-        // The worker enforces its own idle deadline and checks sensors. Let
-        // it end the session even when the terminal is blocked on a line.
-        let (tx, rx) = std::sync::mpsc::channel();
-        std::thread::spawn(move || {
-            let _ = tx.send(question());
-        });
-        let line = loop {
-            match rx.recv_timeout(std::time::Duration::from_millis(200)) {
-                Ok(line) => break line?,
-                Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
-                    if let Some(status) = child.try_wait()? {
-                        return if status.success() {
-                            Ok(Value::Null)
-                        } else {
-                            receive(&mut output)
-                        };
+        let mut reply = first;
+        for _ in 1..4 {
+            writeln!(io::stdout(), "{reply}")?;
+            io::stdout().flush()?;
+            // The worker enforces its own idle deadline and checks sensors. Let
+            // it end the session even when the terminal is blocked on a line.
+            let (tx, rx) = std::sync::mpsc::channel();
+            std::thread::spawn(move || {
+                let _ = tx.send(question());
+            });
+            let line = loop {
+                match rx.recv_timeout(std::time::Duration::from_millis(200)) {
+                    Ok(line) => break line?,
+                    Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
+                        if let Some(status) = child.try_wait()? {
+                            return if status.success() {
+                                Ok(Value::Null)
+                            } else {
+                                receive(&mut output)
+                            };
+                        }
                     }
+                    Err(_) => return Err(io::Error::other("stdin unavailable")),
                 }
-                Err(_) => return Err(io::Error::other("stdin unavailable")),
+            };
+            if line.trim().is_empty() || line.trim() == "/exit" {
+                return Ok(Value::Null);
             }
-        };
-        if line.trim().is_empty() || line.trim() == "/exit" {
-            return Ok(Value::Null);
-        }
-        let started = std::time::Instant::now();
-        let suffix = chat.follow_up(&line);
-        let available = max_prompt;
-        if suffix.len() > available {
-            return Err(io::Error::other(format!(
-                "follow-up exceeds {} text tokens",
-                available - 5
-            )));
-        }
-        writeln!(pipe, "{}", json!(suffix))?;
-        let second = turn()?;
-        if check {
-            if second["follow_up_tokens"] != suffix.len() {
-                return Err(io::Error::other("invalid follow-up layout"));
+            let started = std::time::Instant::now();
+            let suffix = chat.follow_up(&line);
+            let available = max_prompt;
+            if suffix.len() > available {
+                return Err(io::Error::other(format!(
+                    "follow-up exceeds {} text tokens",
+                    available - 5
+                )));
             }
-            return Ok(json!({"checked":true,"follow_up_tokens":suffix.len(),"max_new_tokens":limit}));
+            writeln!(pipe, "{}", json!(suffix))?;
+            let packet = turn(&mut output)?;
+            reply = if check {
+                if packet["follow_up_tokens"] != suffix.len() {
+                    return Err(io::Error::other("invalid follow-up layout"));
+                }
+                json!({"checked":true,"follow_up_tokens":suffix.len(),"max_new_tokens":limit})
+            } else {
+                decode(&chat, packet, limit, suffix.len(), started)?
+            };
         }
-        decode(&chat, second, limit, suffix.len(), started)
+        Ok(reply)
     })();
     drop(pipe);
     if exchange.is_err() && child.try_wait()?.is_none() {

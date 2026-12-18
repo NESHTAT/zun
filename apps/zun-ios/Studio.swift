@@ -77,7 +77,7 @@ private struct Reports: View {
             if !document.turns.isEmpty {
                 Button("Закрыть отчёт") { document.turns = [] }
             }
-            Text("Один или два ответа в формате JSON по строкам. Отчёт хранится только в памяти приложения.")
+            Text("До четырёх ответов в формате JSON по строкам. Отчёт хранится только в памяти приложения.")
                 .font(.footnote).foregroundStyle(.secondary)
         }
         .fileImporter(isPresented: $document.importing, allowedContentTypes: [.json, .plainText]) { result in

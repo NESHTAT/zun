@@ -7,13 +7,13 @@ func emit(_ response: [String: Any]) throws {
     FileHandle.standardOutput.write(data)
 }
 
-// Rust sends the second line only after decoding the first answer. Keep
+// Rust sends each suffix only after decoding the preceding answer. Keep
 // checking telemetry while the user is typing, without submitting GPU work.
 func readSuffix(_ request: Request, monitor: InferenceGuard? = nil) throws -> [Int]? {
     var input = pollfd(fd: STDIN_FILENO, events: Int16(POLLIN), revents: 0)
     let deadline = DispatchTime.now().uptimeNanoseconds + 60_000_000_000
     while DispatchTime.now().uptimeNanoseconds < deadline {
-        try monitor?.step()
+        try monitor?.idleSample()
         let status = poll(&input, 1, 200)
         if status == 0 { continue }
         guard status > 0 else { throw CheckError.execution }
@@ -44,8 +44,11 @@ func chat() throws {
             result["memory"] = String(describing: error)
         }
         try emit(result)
-        if request.interactive, let ids = try readSuffix(request) {
-            try emit(["follow_up_tokens": ids.count])
+        if request.interactive {
+            for _ in 1..<ChatBudget.turns {
+                guard let ids = try readSuffix(request) else { break }
+                try emit(["follow_up_tokens": ids.count])
+            }
         }
         return
     }
@@ -70,9 +73,12 @@ func chat() throws {
                                 "engine_first_token": Double(first - start) / 1e6,
                                 "remaining_tokens": Double(last - first) / 1e6]])
     }
+    var completed = 0
     func followUp(_ ids: [Float]) throws -> [Int]? {
         try respond(ids)
-        guard ids.last == 200006, let suffix = try readSuffix(request, monitor: monitor) else { return nil }
+        completed += 1
+        guard completed < ChatBudget.turns, ids.last == 200006,
+              let suffix = try readSuffix(request, monitor: monitor) else { return nil }
         beforeCooldown = DispatchTime.now().uptimeNanoseconds
         try monitor.start()
         ready = DispatchTime.now().uptimeNanoseconds
@@ -89,7 +95,6 @@ func chat() throws {
                                    },
                                    nextTurn: request.interactive ? followUp : nil)
     if !request.interactive { try respond(result[0]) }
-    else if result.count == 3 { try respond(result[1]) }
 }
 
 do {
