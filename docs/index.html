@@ -19,7 +19,7 @@
   <link rel="icon" type="image/svg+xml" sizes="any" href="favicon.svg">
   <link rel="preload" href="serif-latin.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="preload" href="inter-latin.woff2" as="font" type="font/woff2" crossorigin>
-  <link rel="stylesheet" href="style.css?v=license">
+  <link rel="stylesheet" href="style.css?v=studio-download">
   <script src="cache.js?v=1" defer></script>
   <script src="island.js?v=1" defer></script>
   <script src="projection.js?v=auto" defer></script>
@@ -35,7 +35,7 @@
         <a href="#models"><span lang="en">Models</span><span lang="ru">Модели</span></a>
         <a href="#benchmarks"><span lang="en">Benchmarks</span><span lang="ru">Замеры</span></a>
         <a href="#engine"><span lang="en">Core</span><span lang="ru">Ядро</span></a>
-        <a href="#start"><span lang="en">Start</span><span lang="ru">Старт</span></a>
+        <a class="get-studio" href="#start"><span lang="en">Download</span><span lang="ru">Скачать</span></a>
       </div>
       <div class="external">
         <a lang="en" href="?lang=ru" hreflang="ru" aria-label="Русский">RU</a>
@@ -47,15 +47,19 @@
   <main class="page">
     <section class="intro">
       <div class="lead">
-        <div class="label">ZUN CLI <span>/</span> Rust <span>/</span> Apple Silicon</div>
+        <div class="label">ZUN Studio <span>/</span> Rust <span>/</span> Apple Silicon</div>
         <h1 lang="en">Engineering<br>local AI<span>.</span></h1>
         <h1 lang="ru">Инженерия<br>локального ИИ<span>.</span></h1>
         <p lang="en">Inspect a model’s tensor index and estimate memory on your Mac before loading the weights.</p>
         <p lang="ru">Проверьте индекс тензоров и рассчитайте, сколько памяти потребуется модели на Mac, ещё до загрузки весов.</p>
         <div class="actions">
-          <a class="action" href="#start"><span lang="en">Get started</span><span lang="ru">Начать работу</span></a>
+          <a class="action studio-zip" href="https://github.com/NESHTAT/zun/releases/download/v0.1.0-alpha.1/ZUN-Studio-0.1.0-alpha.1-macos-arm64.zip">
+            <svg aria-hidden="true" width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12m-5-5 5 5 5-5M4 16v3q0 2 2 2h12q2 0 2-2v-3"/></svg>
+            <span lang="en">Download for Mac</span><span lang="ru">Скачать для Mac</span>
+          </a>
           <a href="#memory"><span lang="en">My Mac</span><span lang="ru">Мой Mac</span></a>
         </div>
+        <a class="build-info" href="#start">macOS 14+ · Apple Silicon · ZIP · <span lang="ru">1,08 МБ</span><span lang="en">1.08 MB</span></a>
       </div>
       <figure class="frame">
         <figcaption>
@@ -446,10 +450,26 @@
     </section>
     <section id="start">
       <div class="chapter"><span>06</span><span lang="en">Installation</span><span lang="ru">Установка</span></div>
-      <h2 lang="en">Get started with ZUN.</h2>
-      <h2 lang="ru">Как начать работу.</h2>
-      <p lang="ru"><a href="https://github.com/NESHTAT/zun/releases/tag/v0.1.0-alpha.1">Скачать ZUN Studio 0.1.0-alpha.1</a> для Apple Silicon и macOS 14 или новее. В архиве — приложение и CLI для проверки моделей и оценки памяти. Веса и движок генерации в комплект не входят. Подпись локальная, без нотариального заверения Apple.</p>
-      <p lang="en"><a href="https://github.com/NESHTAT/zun/releases/tag/v0.1.0-alpha.1">Download ZUN Studio 0.1.0-alpha.1</a> for Apple Silicon and macOS 14 or newer. The app and CLI inspect models and estimate memory. No weights or inference runtime are bundled. Ad-hoc signed, not notarized by Apple.</p>
+      <h2 lang="en">ZUN Studio for Mac<span class="period">.</span></h2>
+      <h2 lang="ru">ZUN Studio для Mac<span class="period">.</span></h2>
+      <div class="release-strip">
+        <div class="studio-mark"><img src="mark.svg?v=ink" alt="" width="68" height="68"></div>
+        <div>
+          <h3>ZUN Studio <small>0.1.0-alpha.1</small></h3>
+          <div class="platform">Apple Silicon · macOS 14+ · arm64</div>
+        </div>
+        <div class="release-links">
+          <a class="action studio-zip" href="https://github.com/NESHTAT/zun/releases/download/v0.1.0-alpha.1/ZUN-Studio-0.1.0-alpha.1-macos-arm64.zip">
+            <span lang="ru">Скачать ZIP · 1,08 МБ</span><span lang="en">Download ZIP · 1.08 MB</span>
+          </a>
+          <div><a href="https://github.com/NESHTAT/zun/releases/tag/v0.1.0-alpha.1"><span lang="ru">О версии</span><span lang="en">Release notes</span></a>
+          <a href="https://github.com/NESHTAT/zun/releases/download/v0.1.0-alpha.1/SHA256SUMS.txt">SHA-256</a></div>
+        </div>
+      </div>
+      <p lang="ru">Распакуйте ZIP и откройте ZUN Studio. В этой версии доступны проверка моделей и расчёт памяти в приложении и CLI. Веса и встроенный чат в архив не входят. Подпись локальная, без нотариального заверения Apple.</p>
+      <p lang="en">Unzip the archive and open ZUN Studio. This release includes model inspection and memory planning in the app and CLI. Weights and built-in chat are not included. Ad-hoc signed, not notarized by Apple.</p>
+      <h3 lang="ru" class="source-heading">Сборка из исходников</h3>
+      <h3 lang="en" class="source-heading">Build from source</h3>
       <p lang="en">Install Git and <a href="https://rustup.rs/">stable Rust</a>. Run these commands in Terminal to build ZUN and check where it looks for models. You don’t need weights for this step.</p>
       <p lang="ru">Установите Git и <a href="https://rustup.rs/">стабильную версию Rust</a>. Выполните команды в Терминале, чтобы собрать ZUN и узнать, где он ищет модели. Веса для этого шага не нужны.</p>
       <div class="commands">
@@ -461,8 +481,8 @@ cargo build --locked
       </div>
       <details id="studio">
         <summary><span lang="en">Build ZUN Studio for macOS</span><span lang="ru">Собрать ZUN Studio для macOS</span></summary>
-        <p lang="ru">В сборке из исходников откройте «Чат с ZUN» в меню лисы и выберите Inkling Mini ZUN Q4. Встроенное ядро отвечает на два коротких вопроса без сервера. Кнопка «Проверить без GPU» проверяет запрос до запуска модели.</p>
-        <p lang="en">In a source build, open Chat with ZUN from the fox menu and select Inkling Mini ZUN Q4. The built-in engine supports two short turns without a server. Use Check without GPU to validate the prompt before inference.</p>
+        <p lang="ru">В меню лисы откройте чат и выберите «Модели и профили». Встроенное ядро поддерживает до четырёх коротких вопросов в одной сессии Inkling Mini. Кнопка «Проверить без GPU» проверяет запрос до запуска модели.</p>
+        <p lang="en">Open chat from the fox menu and select Models &amp; profiles. The built-in engine supports up to four short turns per Inkling Mini session. Use Check without GPU to validate the prompt before inference.</p>
         <p lang="ru">На Mac с Apple Silicon, macOS 14 или новее и Xcode Command Line Tools выполните команды из папки проекта. Приложение с локальной подписью откроет окно и добавит лису в строку меню. Выберите каталог с папками моделей. Проверка читает индекс без запуска модели.</p>
         <p lang="en">On Apple Silicon with macOS 14 or newer and Xcode Command Line Tools, run these commands from the project directory. The locally signed app opens a window and adds a fox to the menu bar. Choose a directory of model folders to inspect their indexes without running the models.</p>
         <div class="commands">

@@ -75,6 +75,40 @@ p { max-width: 705px; color: #51534d; margin: .85em 0; text-wrap: pretty }
 .actions a { text-decoration: none }
 .action { display: flex; align-items: center; justify-content: center; width: min(218px, 58%); background: var(--ink); color: white; padding: .78rem 1.25rem; border-radius: 6px }
 .action:hover { background: #33332f; color: white }
+.get-studio { color: #b94513 }
+.period { color: var(--accent) }
+.studio-zip { gap: .65rem; width: fit-content; min-height: 50px; border-radius: 9px;
+  white-space: nowrap; text-decoration: none; font-weight: 500; font-size: .94rem }
+.studio-zip svg { color: #ff8953 }
+.build-info, .platform { font-size: .8rem; color: var(--gray); font-variant-numeric: tabular-nums }
+.build-info { margin-top: .8rem; text-decoration: none }
+.release-strip { display: grid; grid-template-columns: auto 1fr auto; align-items: center;
+  gap: clamp(18px, 2.5vw, 36px); padding: clamp(20px, 3vw, 40px); margin-bottom: 1.5rem;
+  background: var(--paper); border: 1px solid var(--line); border-radius: 16px }
+.studio-mark { display: grid; place-items: center; width: 94px; aspect-ratio: 1;
+  background: #fefefc; border: 1px solid var(--line); border-radius: 23px; box-shadow: 0 4px 8px #20231c08 }
+.release-strip h3 { display: flex; flex-wrap: wrap; align-items: center; gap: .65rem; margin-bottom: .65rem }
+.release-strip small { font: 12px Menlo, monospace; letter-spacing: 0; color: #a53d0c;
+  border: 1px solid #e8c1a8; background: #fff3e9; padding: 5px 8px; border-radius: 5px }
+.release-links > div { display: flex; justify-content: center; gap: 1.4rem; margin-top: .8rem; font-size: .8rem }
+.source-heading { margin-top: 2em }
+@media (max-width: 760px) {
+  .release-strip { grid-template-columns: auto 1fr; gap: 16px }
+  .studio-mark { width: 64px; border-radius: 16px }
+  .studio-mark img { width: 46px; height: auto }
+  .release-links { grid-column: 1 / -1 }
+  .release-links .studio-zip { width: 100% }
+}
+@media (max-width: 410px) {
+  .actions .studio-zip { font-size: .85rem; gap: .45rem; padding-inline: .8rem }
+  .intro .label { font-size: 10px; gap: .5rem }
+  .build-info { font-size: .73rem }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .studio-zip { transition: background .2s, transform .2s var(--ease) }
+  .studio-zip:hover { transform: translateY(-2px) }
+  .studio-zip:active { transform: translateY(0) }
+}
 .label, .chapter, figcaption { font: 12px/1.5 Menlo, Consolas, monospace; letter-spacing: .025em }
 .label, .chapter { text-transform: uppercase; letter-spacing: .09em }
 .chapter { display: flex; align-items: center; gap: 1rem; margin-bottom: 1.6rem }
