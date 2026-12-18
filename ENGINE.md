@@ -159,8 +159,8 @@ The fox menu provides model selection, system graphs and server statistics.
 Use Models to select a parent directory for this session. The bundled CLI
 inspects the index; the memory slider changes only the estimate.
 
-In source builds, open **Chat with ZUN** with the server stopped. Select
-Inkling Mini ZUN Q4. **Check without GPU** validates the first question
+Source builds open a standalone chat window. With the server stopped,
+select Inkling Mini ZUN Q4 in the composer. The shield button validates the first question
 and reports the memory gate. **Send** starts the bundled CLI and compiled
 worker in interactive mode. Studio passes questions over stdin and reads
 one JSON response per turn. The menu can stop this session; closing the
@@ -182,6 +182,9 @@ model and profile (Eco by default). This optional runtime serves on
 Closing the window keeps the menu and any running server available.
 Stop or Quit ends the server launched by Studio. Chat history stays in
 memory; aggregate chat counters are saved locally and can be reset in Status.
+The chat settings sheet exports the current and archived conversations as
+a JSON array of message lists. Imported records are read-only and never
+enter the inference context. Closing the settings window does not stop chat.
 
 ## Check the compute kernels
 

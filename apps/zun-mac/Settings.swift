@@ -75,6 +75,7 @@ struct SettingsWindow: View {
     @ObservedObject var catalog: Catalog
     @ObservedObject var runtime: Runtime
     @ObservedObject var route: Route
+    let openChat: () -> Void
     @AppStorage("appearance") private var theme = "system"
     @ViewState private var lifetime = false
     @ViewState private var confirmReset = false
@@ -107,7 +108,7 @@ struct SettingsWindow: View {
                 } else {
                     ScrollView {
                         VStack(alignment: .leading, spacing: 18) {
-                            if [.status, .server].contains(route.page) || (route.page == .chat && runtime.child != nil) { banner }
+                            if [.status, .server].contains(route.page) { banner }
                             if !runtime.problem.isEmpty {
                                 Label(runtime.problem, systemImage: "exclamationmark.triangle").foregroundStyle(.orange)
                             }
@@ -133,7 +134,7 @@ struct SettingsWindow: View {
         if !matches.isEmpty {
             Text(name).font(.caption.bold()).foregroundStyle(.secondary).padding(.leading, 7).padding(.top, 12)
             ForEach(matches, id: \.self) { page in
-                Button { route.page = page } label: {
+                Button { if page == .chat { openChat() } else { route.page = page } } label: {
                     HStack(spacing: 9) {
                         Image(systemName: page.symbol).frame(width: 18)
                         Text(page.title).lineLimit(1).minimumScaleFactor(0.85)
@@ -298,8 +299,7 @@ struct SettingsWindow: View {
                 Text(text("Light", "Светлая")).tag("light")
                 Text(text("Dark", "Тёмная")).tag("dark")
             }.pickerStyle(.segmented).tile()
-        case .chat: conversation
-        case .models: EmptyView()
+        case .chat, .models: EmptyView()
         }
     }
 
@@ -335,92 +335,4 @@ struct SettingsWindow: View {
         }.disabled(runtime.asking)
     }
 
-    private var transcript: some View {
-        ForEach(runtime.messages) { turn in
-            VStack(alignment: .leading, spacing: 8) {
-                heading(turn.role == "user" ? text("You", "Вы") : "ZUN")
-                Text(verbatim: turn.content).textSelection(.enabled)
-            }.tile()
-        }
-    }
-
-    @ViewBuilder private var conversation: some View {
-        if runtime.ready {
-            HStack {
-                reasoning
-                Button(text("New chat", "Новый чат")) { runtime.clearChat() }
-            }
-            transcript
-            HStack {
-                TextField(text("Message", "Сообщение"), text: $runtime.draft, axis: .vertical)
-                    .lineLimit(1...6).disabled(runtime.asking)
-                if runtime.asking { ProgressView().controlSize(.small) }
-                Button(text("Send", "Отправить")) { runtime.send() }
-                    .keyboardShortcut(.return, modifiers: .command).disabled(runtime.asking || runtime.draft.isEmpty)
-            }.tile()
-        } else if runtime.child == nil || runtime.local != nil {
-            localConversation
-        } else {
-            Text(runtime.label)
-        }
-    }
-
-    @ViewBuilder private var localConversation: some View {
-        HStack(spacing: 12) {
-            Image(nsImage: fox).resizable().frame(width: 38, height: 38)
-            VStack(alignment: .leading, spacing: 4) {
-                Text("Inkling Mini · ZUN Q4").font(.title2.weight(.medium))
-                Text(text("Built-in Metal engine · Experimental", "Встроенное ядро Metal · Эксперимент"))
-                    .foregroundStyle(.secondary)
-            }
-            Spacer()
-            if runtime.child == nil && !runtime.messages.isEmpty {
-                Button(text("New chat", "Новый чат")) { runtime.clearChat(); runtime.problem = "" }
-            }
-        }
-        transcript
-        if !runtime.localNote.isEmpty {
-            Text(runtime.localNote).font(.callout.monospacedDigit()).textSelection(.enabled)
-        }
-        if runtime.child == nil && !runtime.messages.isEmpty {
-            Text(text("Session ended. Start a new chat to continue.", "Сессия завершена. Чтобы продолжить, начните новый чат."))
-                .foregroundStyle(.secondary)
-        } else if runtime.local != nil || runtime.canChatLocally(catalog) {
-            VStack(alignment: .leading, spacing: 12) {
-                Text(runtime.messages.isEmpty
-                     ? text("Two short questions · 8 tokens per answer including controls · No reasoning",
-                            "Два коротких вопроса · 8 токенов на ответ со служебными маркерами · Без рассуждений")
-                     : text("Send a follow-up within 60 seconds.", "Задайте второй вопрос в течение 60 секунд."))
-                    .font(.callout).foregroundStyle(.secondary)
-                TextField(text("Short question", "Короткий вопрос"), text: $runtime.draft)
-                    .textFieldStyle(.roundedBorder).controlSize(.large).disabled(runtime.asking)
-                HStack {
-                    if runtime.asking {
-                        ProgressView().controlSize(.small)
-                        Text(runtime.label).foregroundStyle(.secondary)
-                    } else if runtime.local == nil {
-                        Button(text("Check without GPU", "Проверить без GPU")) { runtime.sendLocal(catalog, check: true) }
-                            .disabled(runtime.draft.isEmpty)
-                    }
-                    Spacer()
-                    Button(text("Send", "Отправить")) { runtime.sendLocal(catalog) }
-                        .keyboardShortcut(.return, modifiers: .command)
-                        .buttonStyle(.borderedProminent).tint(.orange)
-                        .disabled(!runtime.canChatLocally(catalog) || runtime.asking || runtime.draft.isEmpty)
-                }
-            }.tile()
-        } else {
-            if catalog.busy { ProgressView().controlSize(.small) }
-            if let error = catalog.message { Text(error).foregroundStyle(.orange) }
-            Button(text("Select Inkling Mini", "Выбрать Inkling Mini")) {
-                if catalog.models.contains(where: { $0.name == Runtime.models[0] && $0.missing.isEmpty }) {
-                    catalog.select(Runtime.models[0])
-                } else { route.page = .models }
-            }.disabled(catalog.busy)
-        }
-        if runtime.child == nil {
-            Button(text("External server settings…", "Настройки внешнего сервера…")) { route.page = .server }
-                .buttonStyle(.link)
-        }
-    }
 }

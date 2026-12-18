@@ -1,0 +1,431 @@
+import SwiftUI
+import UniformTypeIdentifiers
+
+struct ChatRecord: Codable, Identifiable {
+    let id = UUID()
+    let messages: [Message]
+    enum CodingKeys: String, CodingKey { case messages }
+    var title: String { messages.first?.content ?? "" }
+}
+
+struct ChatWindow: View {
+    @ObservedObject var catalog: Catalog
+    @ObservedObject var runtime: Runtime
+    let show: (Page) -> Void
+    @Environment(\.colorScheme) private var scheme
+    @Environment(\.accessibilityReduceMotion) private var reducedMotion
+    @AppStorage("appearance") private var theme = "system"
+    @ViewState private var sidebar = true
+    @ViewState private var inspector = false
+    @ViewState private var settings = false
+    @ViewState private var metrics = false
+    @ViewState private var search = ""
+    @ViewState private var archive: ChatRecord?
+    @ViewState private var transferError = ""
+    @FocusState private var focused: Bool
+
+    private var surface: Color { Color(white: scheme == .dark ? 0.115 : 0.99) }
+    private var panel: Color { Color(white: scheme == .dark ? 0.095 : 0.962) }
+    private var messages: [Message] { archive?.messages ?? runtime.messages }
+    private var external: Bool { runtime.child != nil && runtime.local == nil }
+    private var ended: Bool { runtime.child == nil && !runtime.messages.isEmpty }
+    private var model: String {
+        if let name = runtime.status.model, external { return name }
+        return runtime.local != nil || catalog.selection == Runtime.models[0]
+            ? "Inkling Mini · ZUN Q4" : text("Choose model", "Выбрать модель")
+    }
+    private var canSend: Bool {
+        !runtime.asking && !runtime.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty &&
+            (runtime.ready || runtime.canChatLocally(catalog) ||
+             (ended && catalog.selection == Runtime.models[0] && catalog.inspection != nil && !catalog.busy))
+    }
+    private var busy: Bool { archive == nil && runtime.asking && runtime.local?.checking != true }
+
+    var body: some View {
+        GeometryReader { geo in
+            let left = sidebar && (!inspector || geo.size.width >= 1050)
+            HStack(spacing: 0) {
+                if left { history.frame(width: 235).background(panel); Divider() }
+                VStack(spacing: 0) {
+                    toolbar(left: left)
+                    if messages.isEmpty && !busy { welcome } else { feed }
+                    footer.frame(maxWidth: 820).padding(.horizontal, 26).padding(.bottom, 20)
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity).background(surface)
+                if inspector { Divider(); details.frame(width: 268).background(panel) }
+            }
+        }
+        .frame(minWidth: 820, minHeight: 540)
+        .ignoresSafeArea()
+        .tint(.orange)
+        .sheet(isPresented: $settings) { preferences }
+        .onAppear { applyTheme(); focused = true }
+        .onChange(of: theme) { applyTheme() }
+        .onChange(of: runtime.asking) { if !runtime.asking { focused = true } }
+    }
+
+    private func applyTheme() {
+        NSApp.appearance = theme == "system" ? nil : NSAppearance(named: theme == "dark" ? .darkAqua : .aqua)
+    }
+
+    private func icon(_ symbol: String, _ title: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: symbol).font(.system(size: 15, weight: .medium))
+                .frame(width: 30, height: 30).contentShape(Rectangle())
+        }.buttonStyle(.plain).foregroundStyle(.secondary).help(title).accessibilityLabel(title)
+    }
+
+    private func fresh() {
+        archive = nil
+        search = ""
+        runtime.newChat()
+        focused = true
+    }
+
+    private func toolbar(left: Bool) -> some View {
+        HStack(spacing: 8) {
+            if !left {
+                icon("sidebar.left", text("Show chats", "Показать чаты")) {
+                    sidebar = true
+                    inspector = false
+                }.padding(.leading, 72)
+                icon("square.and.pencil", text("New chat", "Новый чат"), action: fresh)
+            }
+            Spacer()
+            if runtime.local != nil && !runtime.asking {
+                Button(runtime.stopTitle) { runtime.stop() }.buttonStyle(.plain).foregroundStyle(.secondary)
+            }
+            icon("slider.horizontal.3", text("Chat parameters", "Параметры чата")) {
+                withAnimation(reducedMotion ? nil : .easeInOut(duration: 0.18)) { inspector.toggle() }
+            }
+            icon("gearshape", text("Settings", "Настройки")) { settings = true }
+        }.padding(.horizontal, 18).frame(height: 60)
+    }
+
+    private var history: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            HStack(spacing: 7) {
+                Image(nsImage: fox).resizable().frame(width: 32, height: 32)
+                Text("ZUN Chat").font(.system(size: 17, weight: .semibold))
+                Spacer()
+                icon("sidebar.left", text("Hide chats", "Скрыть чаты")) { sidebar = false }
+            }.padding(.top, 38).padding(.bottom, 5)
+            Button(action: fresh) {
+                Label(text("New chat", "Новый чат"), systemImage: "plus")
+                    .frame(maxWidth: .infinity, alignment: .leading).padding(11)
+                    .background(.primary.opacity(0.075), in: RoundedRectangle(cornerRadius: 10))
+            }.buttonStyle(.plain).keyboardShortcut("n")
+            HStack {
+                Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
+                TextField(text("Search chats", "Поиск чатов"), text: $search).textFieldStyle(.plain)
+            }.padding(9).overlay(RoundedRectangle(cornerRadius: 9).stroke(.primary.opacity(0.12)))
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 4) {
+                    if let title = runtime.messages.first?.content, matches(runtime.messages) {
+                        row(title, selected: archive == nil) { archive = nil }
+                    }
+                    ForEach(runtime.history.filter { matches($0.messages) }) { item in
+                        row(item.title, selected: archive?.id == item.id) { archive = item }
+                            .contextMenu {
+                                Button(text("Delete", "Удалить"), role: .destructive) {
+                                    if archive?.id == item.id { archive = nil }
+                                    runtime.history.removeAll { $0.id == item.id }
+                                }
+                            }
+                    }
+                }
+            }
+            Divider()
+            Button { settings = true } label: {
+                Label(text("Settings", "Настройки"), systemImage: "gearshape")
+            }.buttonStyle(.plain).foregroundStyle(.secondary).padding(.bottom, 18)
+        }.padding(.horizontal, 14)
+    }
+
+    private func matches(_ turns: [Message]) -> Bool {
+        search.isEmpty || turns.contains { $0.content.localizedCaseInsensitiveContains(search) }
+    }
+
+    private func row(_ title: String, selected: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack {
+                Circle().fill(selected ? Color.orange : Color.secondary.opacity(0.42)).frame(width: 6, height: 6)
+                Text(verbatim: title).lineLimit(1)
+                Spacer()
+            }.padding(10).background(.primary.opacity(selected ? 0.075 : 0), in: RoundedRectangle(cornerRadius: 9))
+                .contentShape(Rectangle())
+        }.buttonStyle(.plain)
+    }
+
+    private var welcome: some View {
+        VStack(spacing: 18) {
+            HStack(spacing: 12) {
+                Image(nsImage: fox).resizable().frame(width: 68, height: 68)
+                HStack(spacing: 0) {
+                    Text(text("Chat with ZUN", "Чат с ZUN"))
+                    Text(".").foregroundStyle(.orange)
+                }.font(.system(size: 33, weight: .semibold, design: .serif))
+            }
+            Text(text("What would you like to ask?", "О чём хотите спросить?"))
+                .font(.system(size: 16)).foregroundStyle(.secondary)
+            Label(text("Local to this Mac", "Обработка на этом Mac"), systemImage: "checkmark.shield")
+                .font(.callout).foregroundStyle(.secondary).padding(.horizontal, 14).padding(.vertical, 9)
+                .background(.primary.opacity(0.045), in: Capsule())
+        }.frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    private var feed: some View {
+        ScrollViewReader { reader in
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 23) {
+                    ForEach(messages) { message in
+                        if message.role == "user" { bubble(message.content) }
+                        else { reply(message.content) }
+                    }
+                    if busy { bubble(runtime.draft); reply(nil) }
+                    Color.clear.frame(height: 1).id("end")
+                }.padding(.vertical, 16).frame(maxWidth: 770).padding(.horizontal, 30)
+                    .frame(maxWidth: .infinity)
+            }
+            .onAppear { reader.scrollTo("end", anchor: .bottom) }
+            .onChange(of: messages.last?.id) { reader.scrollTo("end", anchor: .bottom) }
+            .onChange(of: busy) { reader.scrollTo("end", anchor: .bottom) }
+        }
+    }
+
+    private func bubble(_ value: String) -> some View {
+        HStack {
+            Spacer(minLength: 54)
+            Text(verbatim: value).textSelection(.enabled).font(.system(size: 15))
+                .padding(.horizontal, 17).padding(.vertical, 11)
+                .background(.primary.opacity(0.07), in: RoundedRectangle(cornerRadius: 19))
+        }
+    }
+
+    private func reply(_ value: String?) -> some View {
+        VStack(alignment: .leading, spacing: 13) {
+            HStack {
+                Image(nsImage: fox).resizable().frame(width: 24, height: 24)
+                Text(archive == nil ? (ended ? "Inkling Mini · ZUN Q4" : model) : "ZUN").fontWeight(.medium).lineLimit(1)
+                Spacer()
+                if let value {
+                    icon("doc.on.doc", text("Copy", "Скопировать")) {
+                        NSPasteboard.general.clearContents()
+                        NSPasteboard.general.setString(value, forType: .string)
+                    }
+                } else {
+                    Text(runtime.startedAt, style: .timer).monospacedDigit().foregroundStyle(.secondary)
+                    icon("stop.fill", text("Stop", "Остановить")) { runtime.cancelAnswer() }
+                }
+            }
+            Divider()
+            if let value { Text(verbatim: value).textSelection(.enabled).font(.system(size: 15)).lineSpacing(4) }
+            else {
+                HStack {
+                    ProgressView().controlSize(.small)
+                    Text(text("Preparing an answer…", "Готовлю ответ…")).foregroundStyle(.secondary)
+                }
+            }
+        }.padding(16).overlay(RoundedRectangle(cornerRadius: 16).stroke(.primary.opacity(0.15)))
+    }
+
+    @ViewBuilder private var footer: some View {
+        if archive != nil {
+            Button(text("Back to current chat", "Вернуться в текущий чат")) { archive = nil }.controlSize(.large)
+        } else {
+            VStack(spacing: 10) {
+                if !runtime.problem.isEmpty {
+                    HStack {
+                        Image(systemName: "exclamationmark.triangle").foregroundStyle(.orange)
+                        Text(runtime.problem).foregroundStyle(.secondary)
+                        Spacer()
+                        icon("xmark", text("Dismiss", "Закрыть")) { runtime.problem = "" }
+                    }.font(.callout).padding(.horizontal, 8)
+                }
+                composer
+                HStack {
+                    if ended {
+                        Text(text("Your next message starts a new chat", "Следующее сообщение начнёт новый чат"))
+                    } else if runtime.status.state == "waiting" {
+                        Text(text("60 seconds to follow up", "На второй вопрос — 60 секунд"))
+                    } else if !external {
+                        Text(text("Up to 2 questions · 8 tokens per reply", "До 2 вопросов · 8 токенов на ответ"))
+                    }
+                    Spacer()
+                    if !runtime.localNote.isEmpty {
+                        Button(text("Details", "Подробности")) { metrics = true; inspector = true }
+                    }
+                }.font(.caption).foregroundStyle(.secondary).padding(.horizontal, 8)
+            }
+        }
+    }
+
+    private func submit() {
+        guard canSend else { return }
+        if ended {
+            let draft = runtime.draft
+            fresh()
+            runtime.draft = draft
+        }
+        if runtime.ready { runtime.send() } else { runtime.sendLocal(catalog) }
+    }
+
+    private var composer: some View {
+        VStack(alignment: .leading, spacing: 13) {
+            TextField(text("Message ZUN…", "Напишите сообщение…"), text: $runtime.draft, axis: .vertical)
+                .lineLimit(1...5).textFieldStyle(.plain).font(.system(size: 15))
+                .focused($focused).disabled(runtime.asking)
+                .onKeyPress(.return, phases: .down) { key in
+                    if external && key.modifiers.contains(.shift) { return .ignored }
+                    submit()
+                    return .handled
+                }.padding(.horizontal, 6).padding(.top, 5)
+            HStack(spacing: 9) {
+                icon("slider.horizontal.3", text("Parameters", "Параметры")) { inspector.toggle() }
+                if !external && runtime.local == nil && !ended {
+                    icon("checkmark.shield", text("Check without GPU", "Проверить без GPU")) {
+                        metrics = true
+                        inspector = true
+                        runtime.sendLocal(catalog, check: true)
+                    }.disabled(!canSend)
+                }
+                Spacer(minLength: 0)
+                if catalog.busy || runtime.local?.checking == true { ProgressView().controlSize(.small) }
+                Menu {
+                    Button("Inkling Mini · ZUN Q4") {
+                        if catalog.models.contains(where: { $0.name == Runtime.models[0] && $0.missing.isEmpty }) {
+                            catalog.select(Runtime.models[0])
+                        } else { show(.models) }
+                    }.disabled(runtime.child != nil)
+                    Divider()
+                    Button(text("Model library…", "Библиотека моделей…")) { show(.models) }
+                    Button(text("External server…", "Внешний сервер…")) { show(.server) }
+                } label: {
+                    Label(model, systemImage: "cube").lineLimit(1).truncationMode(.middle)
+                }.menuStyle(.borderlessButton).fixedSize(horizontal: false, vertical: true).frame(maxWidth: 205)
+                if external {
+                    Menu {
+                        Picker(text("Reasoning", "Рассуждения"), selection: $runtime.effort) {
+                            Text(text("Auto", "Авто")).tag("default")
+                            Text(text("Off", "Выкл.")).tag("disabled")
+                            Text(text("Low", "Низкий")).tag("low")
+                            Text(text("Medium", "Средний")).tag("medium")
+                            Text(text("High", "Высокий")).tag("high")
+                        }
+                    } label: { Image(systemName: "brain") }
+                    .menuStyle(.borderlessButton).fixedSize().disabled(runtime.asking)
+                }
+                Button {
+                    if runtime.asking { runtime.cancelAnswer() } else { submit() }
+                } label: {
+                    Image(systemName: runtime.asking ? "stop.fill" : "arrow.up")
+                        .font(.system(size: 16, weight: .semibold)).frame(width: 34, height: 34)
+                        .foregroundStyle(runtime.asking ? Color.red : (canSend ? .white : .secondary))
+                        .background(canSend ? Color.orange : Color.primary.opacity(0.075), in: Circle())
+                }.buttonStyle(.plain).disabled(!runtime.asking && !canSend)
+                    .accessibilityLabel(runtime.asking ? text("Stop", "Остановить") : text("Send", "Отправить"))
+            }
+        }.padding(14).background(.primary.opacity(0.024), in: RoundedRectangle(cornerRadius: 22))
+            .overlay(RoundedRectangle(cornerRadius: 22).stroke(.primary.opacity(focused ? 0.34 : 0.19)))
+    }
+
+    private var details: some View {
+        VStack(alignment: .leading, spacing: 20) {
+            HStack {
+                Picker("", selection: $metrics) {
+                    Text(text("Profile", "Профиль")).tag(false)
+                    Text(text("Chat", "Чат")).tag(true)
+                }.labelsHidden().pickerStyle(.segmented)
+                icon("sidebar.right", text("Hide", "Скрыть")) { inspector = false }
+            }
+            Divider()
+            if metrics {
+                Text(text("Current session", "Текущая сессия")).font(.headline)
+                LabeledContent(text("Requests", "Запросы"), value: "\(runtime.session.requests)")
+                LabeledContent(text("Input tokens", "Входные токены"), value: "\(runtime.session.prompt)")
+                LabeledContent(text("Output tokens", "Выходные токены"), value: "\(runtime.session.generated)")
+                if !runtime.localNote.isEmpty { Text(runtime.localNote).textSelection(.enabled) }
+            } else {
+                Label(model, systemImage: "cube").font(.headline)
+                if external {
+                    Stepper(text("Tokens: ", "Токены: ") + "\(runtime.limit)", value: $runtime.limit,
+                            in: 64...1024, step: 64).disabled(runtime.asking)
+                    Button(text("Server settings…", "Настройки сервера…")) { show(.server) }
+                } else {
+                    LabeledContent(text("Engine", "Ядро"), value: "ZUN · Metal")
+                    LabeledContent(text("Reasoning", "Рассуждения"), value: text("Off", "Выкл."))
+                    Text(text("Experimental mode. The 8-token limit includes the end markers.",
+                              "Экспериментальный режим. В лимит 8 токенов входят маркеры конца ответа."))
+                        .foregroundStyle(.secondary)
+                    Button(text("Check without GPU", "Проверить без GPU")) {
+                        metrics = true
+                        runtime.sendLocal(catalog, check: true)
+                    }.disabled(!canSend || ended || runtime.local != nil || archive != nil)
+                }
+            }
+            Spacer()
+            Button(text("Studio settings…", "Настройки Studio…")) { show(.status) }.buttonStyle(.link)
+        }.padding(18).padding(.top, 20)
+    }
+
+    private var preferences: some View {
+        VStack(alignment: .leading, spacing: 18) {
+            HStack {
+                Text(text("Settings", "Настройки")).font(.title2.bold())
+                Spacer()
+                icon("xmark", text("Close", "Закрыть")) { settings = false }
+            }
+            Picker(text("Theme", "Тема"), selection: $theme) {
+                Text(text("System", "Системная")).tag("system")
+                Text(text("Light", "Светлая")).tag("light")
+                Text(text("Dark", "Тёмная")).tag("dark")
+            }
+            Divider()
+            Text(text("Chat history", "История чатов")).font(.headline)
+            Text(text("Stored in memory until you quit. Imported chats open for reading.",
+                      "Хранится в памяти до выхода. Импортированные чаты доступны для чтения."))
+                .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            Button { transfer(importing: false) } label: {
+                Label(text("Export chats…", "Экспорт чатов…"), systemImage: "square.and.arrow.up")
+            }.disabled(runtime.history.isEmpty && runtime.messages.isEmpty)
+            Button { transfer(importing: true) } label: {
+                Label(text("Import chats…", "Импорт чатов…"), systemImage: "square.and.arrow.down")
+            }
+            if !transferError.isEmpty { Text(transferError).foregroundStyle(.orange) }
+            Divider()
+            Button(text("Studio settings…", "Настройки Studio…")) { settings = false; show(.status) }
+        }.buttonStyle(.plain).padding(28).frame(width: 420)
+    }
+
+    private func transfer(importing: Bool) {
+        transferError = ""
+        do {
+            if importing {
+                let picker = NSOpenPanel()
+                picker.allowedContentTypes = [.json]
+                guard picker.runModal() == .OK, let url = picker.url else { return }
+                let file = try FileHandle(forReadingFrom: url)
+                defer { try? file.close() }
+                let data = try file.read(upToCount: 8_388_609) ?? Data()
+                guard data.count <= 8_388_608 else { throw CocoaError(.fileReadTooLarge) }
+                let records = try JSONDecoder().decode([ChatRecord].self, from: data)
+                guard !records.isEmpty, records.allSatisfy({ item in
+                    !item.messages.isEmpty && item.messages.allSatisfy { ["user", "assistant"].contains($0.role) }
+                }) else { throw CocoaError(.fileReadCorruptFile) }
+                runtime.history.insert(contentsOf: records, at: 0)
+                archive = records.first
+                sidebar = true
+                search = ""
+                settings = false
+            } else {
+                let picker = NSSavePanel()
+                picker.allowedContentTypes = [.json]
+                picker.nameFieldStringValue = "ZUN Chats.json"
+                guard picker.runModal() == .OK, let url = picker.url else { return }
+                var records = runtime.history
+                if !runtime.messages.isEmpty { records.insert(ChatRecord(messages: runtime.messages), at: 0) }
+                try JSONEncoder().encode(records).write(to: url, options: .atomic)
+            }
+        } catch { transferError = error.localizedDescription }
+    }
+}

@@ -68,6 +68,9 @@ final class Runtime: ObservableObject {
     @Published var lifetime = (try? JSONDecoder().decode(Totals.self,
         from: UserDefaults.standard.data(forKey: "Totals") ?? Data())) ?? Totals()
     @Published var messages: [Message] = []
+    @Published var history: [ChatRecord] = []
+    @Published private(set) var startedAt = Date()
+    private var resetAfterStop = false
     @Published var draft = ""
     @Published var asking = false
     @Published private(set) var local: LocalChat?
@@ -242,6 +245,9 @@ final class Runtime: ObservableObject {
 
     func clearChat() {
         guard local == nil else { return }
+        if !messages.isEmpty {
+            history.insert(ChatRecord(messages: messages), at: 0)
+        }
         localNote = ""
         token = UUID()
         request?.cancel()
@@ -249,6 +255,22 @@ final class Runtime: ObservableObject {
         messages = []
         asking = false
         draft = ""
+    }
+
+    func newChat() {
+        problem = ""
+        if local != nil {
+            resetAfterStop = true
+            stop()
+        } else { clearChat() }
+    }
+
+    func cancelAnswer() {
+        if local != nil { stop(); return }
+        token = UUID()
+        request?.cancel()
+        request = nil
+        asking = false
     }
 
     func clearTotals() {
@@ -280,6 +302,7 @@ final class Runtime: ObservableObject {
             if !check { session = Totals() }
         }
         guard let chat = local else { return }
+        startedAt = Date()
         asking = true
         pending = prompt
         status.state = check ? "checking" : "generating"
@@ -342,6 +365,18 @@ final class Runtime: ObservableObject {
             let detail = error.localizedDescription
             if detail.hasPrefix("chat stopped: swap") { problem = memoryProblem("swap") }
             else if detail.hasPrefix("chat stopped: memory pressure") { problem = memoryProblem("pressure") }
+            else if detail.contains("temperature exceeded") {
+                problem = text("Paused at 80 °C. Let your Mac cool down before retrying.",
+                               "При 80 °C защита остановила ответ. Дайте Mac остыть и повторите запрос.")
+            } else if detail.contains("consecutive readings") {
+                problem = text("Your Mac is still warm. Retry once it cools below 55 °C.",
+                               "Mac ещё не остыл. Повторите запрос при температуре ниже 55 °C.")
+            } else if detail.contains("generation limit") {
+                problem = text("The answer exceeded 8 tokens. Ask for a shorter reply.",
+                               "Ответ не уложился в 8 токенов. Попросите ответить короче.")
+            } else if detail.contains("exceeds") && detail.contains("tokens") {
+                problem = text("Please shorten your question.", "Сократите вопрос и попробуйте снова.")
+            }
             else { problem = detail }
         }
         local = nil
@@ -350,6 +385,10 @@ final class Runtime: ObservableObject {
         pending = ""
         asking = false
         status = RuntimeStatus(state: "stopped")
+        if resetAfterStop {
+            resetAfterStop = false
+            clearChat()
+        }
     }
 
     private func record(prompt: Int, generated: Int, cached: Int, seconds: Double) {
@@ -368,6 +407,7 @@ final class Runtime: ObservableObject {
         guard ready, !asking, !prompt.isEmpty, let model = status.model, let url = helper else { return }
         let id = token
         let turns = messages + [Message(role: "user", content: prompt)]
+        startedAt = Date()
         asking = true
         problem = ""
         request = Task {

@@ -40,7 +40,7 @@ build "$bin/clang" "$stage/Studio.o" -isysroot "$sdk" -target "$target" \
 
 icons="$stage/Studio.iconset"
 mkdir "$icons"
-sips -s format png -z 60 60 docs/mark.svg --out "$contents/Resources/Fox.png" >/dev/null
+sips -s format png -z 192 192 docs/mark.svg --out "$contents/Resources/Fox.png" >/dev/null
 for side in 16 32 128 256 512; do
     for scale in 1 2; do
         suffix=""

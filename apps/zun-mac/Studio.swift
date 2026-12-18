@@ -20,6 +20,7 @@ final class Studio: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDel
     private let service = NSMenu()
     private var item: NSStatusItem!
     private var window: NSWindow!
+    private var chatWindow: NSWindow!
 
     static func main() {
         let app = NSApplication.shared
@@ -29,7 +30,7 @@ final class Studio: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDel
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        let view = SettingsWindow(catalog: catalog, runtime: runtime, route: route)
+        let view = SettingsWindow(catalog: catalog, runtime: runtime, route: route) { [weak self] in self?.chat() }
         window = NSWindow(contentViewController: NSHostingController(rootView: view))
         window.title = "ZUN Studio"
         window.titleVisibility = .hidden
@@ -40,6 +41,17 @@ final class Studio: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDel
         window.setContentSize(NSSize(width: 978, height: 680))
         window.center()
         window.setFrameAutosaveName("StudioSettings")
+        let conversation = ChatWindow(catalog: catalog, runtime: runtime) { [weak self] page in self?.show(page) }
+        chatWindow = NSWindow(contentViewController: NSHostingController(rootView: conversation))
+        chatWindow.title = text("ZUN Chat", "Чат с ZUN")
+        chatWindow.titleVisibility = .hidden
+        chatWindow.titlebarAppearsTransparent = true
+        chatWindow.styleMask.insert(.fullSizeContentView)
+        chatWindow.isReleasedWhenClosed = false
+        chatWindow.delegate = self
+        chatWindow.setContentSize(NSSize(width: 1160, height: 760))
+        chatWindow.center()
+        chatWindow.setFrameAutosaveName("StudioChat")
         item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
         item.button?.image = fox
         item.button?.toolTip = "ZUN Studio"
@@ -50,7 +62,7 @@ final class Studio: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDel
         item.menu = menu
         installCommands()
         catalog.refresh()
-        show(.status)
+        chat()
     }
 
     private func installCommands() {
@@ -70,17 +82,18 @@ final class Studio: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDel
     }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
-        show(route.page)
+        chat()
         return false
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
     func windowDidChangeOcclusionState(_ notification: Notification) {
+        guard notification.object as? NSWindow === window else { return }
         route.visible = window.occlusionState.contains(.visible)
     }
     func windowWillClose(_ notification: Notification) {
-        route.visible = false
-        if runtime.local != nil { runtime.stop() }
+        if notification.object as? NSWindow === window { route.visible = false }
+        else if runtime.local != nil { runtime.stop() }
     }
     func applicationWillTerminate(_ notification: Notification) { runtime.stop() }
 
@@ -167,7 +180,11 @@ final class Studio: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDel
     }
     @objc private func settings() { show(.status) }
     @objc private func server() { show(.server) }
-    @objc private func chat() { show(.chat) }
+    @objc private func chat() {
+        if chatWindow.isMiniaturized { chatWindow.deminiaturize(nil) }
+        chatWindow.makeKeyAndOrderFront(nil)
+        NSApp.activate(ignoringOtherApps: true)
+    }
     @objc private func library() { show(.models) }
     @objc private func about() { NSApp.orderFrontStandardAboutPanel(nil) }
     @objc private func quit() { NSApp.terminate(nil) }
