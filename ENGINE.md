@@ -50,7 +50,7 @@ cargo run --locked -- chat "Model Folder" "Only one digit: 2+2?"
 Omit the question to read one line from stdin. Rust validates the bundle,
 encodes a direct turn and sends the checked absolute tensor ranges, file
 identity, visit order and token IDs to a low-priority Swift worker. The
-worker runs via `xcrun swift` using embedded project sources. It checks
+default Cargo build runs the worker via `xcrun swift` using embedded project sources. It checks
 tensor shapes, both vocabulary permutations and finite FP32 constants.
 The CLI does not build CPU reference outputs or launch a server.
 
@@ -58,6 +58,28 @@ The CLI does not build CPU reference outputs or launch a server.
 and 48 visits on the local Mini Q4 bundle. The English example used 24
 prompt tokens. `memory` reports the swap/pressure check independently;
 `checked` is not a readiness or generation guarantee.
+
+The Studio build packages a signed `zun-metal-worker` alongside its CLI.
+For a standalone macOS arm64 debug build with the same helper:
+
+```sh
+sh apps/zun-cli/build-worker.sh target/debug
+cargo build --locked -p zun-cli --features compiled-worker -j 1
+target/debug/zun chat "Model Folder" --check "Only one digit: 2+2?"
+```
+
+Keep the two executables together. The feature selects a fixed sibling
+of the running CLI, without consulting the model directory or falling
+back to an interpreter. Rebuild both after changes to the protocol.
+Both modes use the same Swift source. Metal kernels are still compiled
+at inference time.
+
+`--check` reports `worker_ms` from process launch through the first
+validated JSON exchange, excluding Rust tokenization and any second turn.
+On M5 Max, one debug check per mode on the same English prompt took
+7,898.66 ms interpreted and 452.02 ms compiled. Cache state and background
+load were not controlled. These are preparation samples without GPU work;
+the compiled helper still needs an end-to-end inference run.
 
 Generation requires a zero swap reading, normal memory pressure, room for
 the checkpoint plus 3 GiB in the recommended working set and supported
@@ -99,8 +121,19 @@ checks for cooldown before continuing. A blank line, `/exit`, EOF or
 
 Use `--check --interactive` to verify the two-line exchange without GPU
 inference. The example above followed by `Add 1 to that. Only one digit.`
-checked 24 and 15 tokens respectively. Two-turn generation through the
-interactive CLI still needs a separate end-to-end run.
+checked 24 and 15 tokens respectively. The same prompts then completed
+in one debug CLI session on M5 Max, using the interpreted Swift worker:
+
+| Turn | Answer | New prompt IDs | Sampled IDs | Request | Cooldown | Engine to first sample | Remaining samples |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Initial | `4` | 24 | 3 | 47.329 s | 28.518 s | 9.650 s | 0.596 s |
+| Follow-up | `5` | 15 | 3 | 35.216 s | 27.530 s | 6.862 s | 0.817 s |
+
+The session lasted 82.95 s, including 56.05 s of cooldown. The external
+monitor reported a 71.5 °C peak and 0 rpm. The isolated test allowed the
+same pre-existing 1.1875 MiB of swap and stopped on any increase; swap
+stayed constant. The last two samples in each turn are control tokens.
+The different input lengths preclude attributing the timing gap to caching alone.
 
 ## ZUN Studio for macOS
 

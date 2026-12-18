@@ -20,12 +20,14 @@ build() {
 }
 
 export MACOSX_DEPLOYMENT_TARGET=14.0
+sh apps/zun-cli/build-worker.sh target/release
 if [ "${ZUN_PACKAGE:-0}" = 1 ]; then
     sep=$(printf '\037')
     export CARGO_ENCODED_RUSTFLAGS="--remap-path-prefix=${CARGO_HOME:-$HOME/.cargo}=cargo${sep}--remap-path-prefix=$PWD=project"
 fi
-build cargo +stable build -p zun-cli --release --locked -j 1 --target-dir target
+build cargo +stable build -p zun-cli --features compiled-worker --release --locked -j 1 --target-dir target
 cp target/release/zun "$contents/Helpers/zun"
+cp target/release/zun-metal-worker "$contents/Helpers/zun-metal-worker"
 sdk=$(xcrun --sdk macosx --show-sdk-path)
 bin=$(dirname "$(xcrun --find swift-frontend)")
 target=arm64-apple-macosx14.0

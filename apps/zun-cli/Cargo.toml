@@ -6,6 +6,9 @@ license.workspace = true
 repository.workspace = true
 publish.workspace = true
 
+[features]
+compiled-worker = []
+
 [[bin]]
 name = "zun"
 path = "src/main.rs"

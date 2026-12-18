@@ -61,17 +61,15 @@ pub fn run(root: &Path, folder: &str, args: &[String]) -> io::Result<Value> {
     } else {
         json!(zun_metal::inkling_kernels())
     };
-    let mut child = Command::new("/usr/sbin/taskpolicy")
-        .args([
-            "-b",
-            "/usr/bin/nice",
-            "-n",
-            "15",
-            "/usr/bin/xcrun",
-            "swift",
-            "-e",
-            zun_metal::CHAT_WORKER,
-        ])
+    let mut worker = Command::new("/usr/sbin/taskpolicy");
+    worker.args(["-b", "/usr/bin/nice", "-n", "15"]);
+    // Choose at build time. Never search the model folder or PATH for helpers.
+    #[cfg(feature = "compiled-worker")]
+    worker.arg(std::env::current_exe()?.with_file_name("zun-metal-worker"));
+    #[cfg(not(feature = "compiled-worker"))]
+    worker.args(["/usr/bin/xcrun", "swift", "-e", zun_metal::CHAT_WORKER]);
+    let worker_started = std::time::Instant::now();
+    let mut child = worker
         .current_dir("/")
         .env("ZUN_INKLING_FILE", dir.join("model.safetensors"))
         .stdin(Stdio::piped())
@@ -84,12 +82,13 @@ pub fn run(root: &Path, folder: &str, args: &[String]) -> io::Result<Value> {
         packet.push(b'\n');
         pipe.write_all(&packet)?;
         let first = receive(&mut output)?;
+        let worker_ms = worker_started.elapsed().as_secs_f64() * 1000.0;
         let first = if check {
             if first["visits"] != 48 || first["tensors"] != model.weights.tensors {
                 return Err(io::Error::other("incomplete execution layout"));
             }
             json!({"checked":true,"memory":first["memory"],"visits":48,"tensors":model.weights.tensors,
-                   "prompt_tokens":prompt.len(),"max_new_tokens":limit})
+                   "prompt_tokens":prompt.len(),"max_new_tokens":limit,"worker_ms":worker_ms})
         } else {
             decode(&chat, first, limit, prompt.len(), started)?
         };
