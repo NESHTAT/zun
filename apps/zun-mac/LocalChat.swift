@@ -1,0 +1,66 @@
+import Foundation
+import Darwin
+
+// One CLI process owns both turns. Questions go through stdin, never argv.
+@MainActor
+final class LocalChat {
+    struct Packet: Decodable {
+        struct Timing: Decodable {
+            let request, cooldown, engine_first_token: Double
+        }
+        let error, answer, memory: String?
+        let checked: Bool?
+        let prompt_tokens, generated_tokens, tensors, visits: Int?
+        let timing_ms: Timing?
+    }
+
+    let process = Process()
+    let checking: Bool
+    private let input = Pipe()
+    private let output = Pipe()
+    private(set) var submitted = 0
+
+    init(root: URL, model: String, checking: Bool) {
+        self.checking = checking
+        process.executableURL = Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers/zun")
+        process.arguments = ["chat", model] + (checking ? ["--check"] : []) + ["--interactive"]
+        process.environment = ["ZUN_MODELS": root.path, "HOME": NSHomeDirectory(),
+                               "PATH": "/usr/bin:/bin:/usr/sbin:/sbin", "TMPDIR": NSTemporaryDirectory()]
+        process.qualityOfService = .utility
+        process.standardInput = input
+        process.standardOutput = output
+        process.standardError = output
+    }
+
+    func submit(_ text: String) throws {
+        let writer = input.fileHandleForWriting
+        if submitted == 0 {
+            guard fcntl(writer.fileDescriptor, F_SETNOSIGPIPE, 1) == 0 else { throw CocoaError(.fileWriteUnknown) }
+            try process.run()
+        }
+        guard submitted < 2, process.isRunning else { throw CocoaError(.fileWriteUnknown) }
+        try writer.write(contentsOf: Data((text + "\n").utf8))
+        submitted += 1
+        if checking || submitted == 2 { try writer.close() }
+    }
+
+    func read(_ receive: (Packet) throws -> Void) async throws {
+        for try await line in output.fileHandleForReading.bytes.lines {
+            let packet = try JSONDecoder().decode(Packet.self, from: Data(line.utf8))
+            if let error = packet.error { throw ModelCLI.Failure(error: error) }
+            try receive(packet)
+        }
+        let child = process
+        await Task.detached(priority: .utility) { child.waitUntilExit() }.value
+        if child.terminationStatus != 0 { throw CocoaError(.fileReadUnknown) }
+    }
+
+    func stop() {
+        try? input.fileHandleForWriting.close()
+        guard process.isRunning else { return }
+        // Only signal a private process group led by our own child.
+        let pid = process.processIdentifier
+        if pid > 1, getpgid(pid) == pid { killpg(pid, SIGTERM) }
+        else { process.terminate() }
+    }
+}

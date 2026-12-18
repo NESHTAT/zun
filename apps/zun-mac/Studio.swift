@@ -78,7 +78,10 @@ final class Studio: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDel
     func windowDidChangeOcclusionState(_ notification: Notification) {
         route.visible = window.occlusionState.contains(.visible)
     }
-    func windowWillClose(_ notification: Notification) { route.visible = false }
+    func windowWillClose(_ notification: Notification) {
+        route.visible = false
+        if runtime.local != nil { runtime.stop() }
+    }
     func applicationWillTerminate(_ notification: Notification) { runtime.stop() }
 
     private func show(_ page: Page) {
@@ -96,7 +99,7 @@ final class Studio: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDel
         state.isEnabled = false
         menu.addItem(.separator())
         if runtime.child != nil {
-            add(text("Stop server", "Остановить сервер"), #selector(toggle)).isEnabled = runtime.status.state != "stopping"
+            add(runtime.stopTitle, #selector(toggle)).isEnabled = runtime.status.state != "stopping"
         } else if runtime.helper == nil {
             add(text("Connect runtime…", "Подключить движок…"), #selector(server))
         } else {
@@ -119,7 +122,7 @@ final class Studio: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDel
         add(text("Serving statistics", "Статистика обслуживания"), nil).submenu = service
         menu.addItem(.separator())
         add(text("Server settings…", "Настройки сервера…"), #selector(server))
-        add(text("Chat with ZUN", "Чат с ZUN"), #selector(chat)).isEnabled = runtime.ready
+        add(text("Chat with ZUN", "Чат с ZUN"), #selector(chat))
         menu.addItem(.separator())
         add(text("Settings…", "Настройки…"), #selector(settings), ",")
         add(text("About ZUN", "О приложении ZUN"), #selector(about))

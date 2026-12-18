@@ -70,6 +70,9 @@ final class Runtime: ObservableObject {
     @Published var messages: [Message] = []
     @Published var draft = ""
     @Published var asking = false
+    @Published private(set) var local: LocalChat?
+    @Published private(set) var localNote = ""
+    private var pending = ""
     @Published private(set) var child: Process?
     private var monitor: Task<Void, Never>?
     private var request: Task<Void, Never>?
@@ -83,8 +86,14 @@ final class Runtime: ObservableObject {
     }()
 
     var ready: Bool { child?.isRunning == true && status.state == "ready" && status.port == 8003 }
+    var stopTitle: String {
+        local == nil ? text("Stop server", "Остановить сервер") : text("Stop session", "Остановить сессию")
+    }
     var label: String {
         switch status.state {
+        case "checking": return text("Checking", "Проверка")
+        case "generating": return text("Preparing answer", "Подготовка ответа")
+        case "waiting": return text("Waiting for follow-up", "Ожидает второй вопрос")
         case "ready": return text("Running", "Запущен")
         case "loading": return text("Loading", "Загрузка")
         case "stopping": return text("Stopping", "Остановка")
@@ -160,6 +169,7 @@ final class Runtime: ObservableObject {
     func start(_ catalog: Catalog) {
         guard canStart(catalog), let model = catalog.selection, let root = catalog.root, let url = helper,
               Self.profiles.contains(profile) else { return }
+        clearChat()
         let p = Self.process(url, ["start", model, "--" + profile])
         p.environment?["ZUN_MODELS"] = root.path
         p.terminationHandler = { [weak self] ended in
@@ -218,6 +228,11 @@ final class Runtime: ObservableObject {
 
     func stop() {
         guard let p = child else { return }
+        if let local {
+            local.stop()
+            status.state = "stopping"
+            return
+        }
         status.state = "stopping"
         monitor?.cancel()
         clearChat()
@@ -226,6 +241,8 @@ final class Runtime: ObservableObject {
     }
 
     func clearChat() {
+        guard local == nil else { return }
+        localNote = ""
         token = UUID()
         request?.cancel()
         request = nil
@@ -237,6 +254,113 @@ final class Runtime: ObservableObject {
     func clearTotals() {
         lifetime = Totals()
         UserDefaults.standard.removeObject(forKey: "Totals")
+    }
+
+    func canChatLocally(_ catalog: Catalog) -> Bool {
+        if local != nil { return status.state == "waiting" }
+        return child == nil && messages.isEmpty && catalog.selection == Self.models[0] &&
+            catalog.root != nil && catalog.inspection != nil && !catalog.busy
+    }
+
+    func sendLocal(_ catalog: Catalog, check: Bool = false) {
+        let prompt = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard canChatLocally(catalog), !asking, !prompt.isEmpty, !check || local == nil else { return }
+        guard prompt.utf8.count < 4096, !prompt.contains(where: \.isNewline), prompt != "/exit" else {
+            problem = text("Enter one short line.", "Введите одну короткую строку.")
+            return
+        }
+        problem = ""
+        localNote = ""
+        let first = local == nil
+        if first, let root = catalog.root {
+            let chat = LocalChat(root: root, model: Self.models[0], checking: check)
+            local = chat
+            child = chat.process
+            status = RuntimeStatus(state: "checking", model: Self.models[0])
+            if !check { session = Totals() }
+        }
+        guard let chat = local else { return }
+        asking = true
+        pending = prompt
+        status.state = check ? "checking" : "generating"
+        do {
+            try chat.submit(prompt)
+        } catch {
+            chat.stop()
+            finishLocal(chat, error: error)
+            return
+        }
+        guard first else { return }
+        request = Task {
+            do {
+                try await chat.read { packet in
+                    guard self.local === chat, self.status.state != "stopping" else { return }
+                    try self.received(packet, chat: chat)
+                }
+                finishLocal(chat, error: asking ? CocoaError(.fileReadUnknown) : nil)
+            } catch {
+                chat.stop()
+                finishLocal(chat, error: error)
+            }
+        }
+    }
+
+    private func received(_ result: LocalChat.Packet, chat: LocalChat) throws {
+        guard asking, let prompt = result.prompt_tokens else { throw CocoaError(.fileReadCorruptFile) }
+        if chat.checking {
+            guard result.checked == true, let count = result.tensors, result.visits == 48,
+                  let memory = result.memory else { throw CocoaError(.fileReadCorruptFile) }
+            localNote = text("Input: \(prompt) tokens · \(count) tensors · 48 visits",
+                             "Вход: \(prompt) токенов · \(count) тензоров · 48 вызовов")
+            if memory != "ok" { problem = memoryProblem(memory) }
+        } else {
+            guard let answer = result.answer, let generated = result.generated_tokens,
+                  let timing = result.timing_ms else { throw CocoaError(.fileReadCorruptFile) }
+            messages += [Message(role: "user", content: pending), Message(role: "assistant", content: answer)]
+            draft = ""
+            record(prompt: prompt, generated: generated, cached: 0, seconds: timing.request / 1000)
+            localNote = String(format: text("Request %.2f s · Cooldown %.2f s · First engine token %.2f s",
+                                            "Запрос %.2f с · Охлаждение %.2f с · Первый токен ядра %.2f с"),
+                               timing.request / 1000, timing.cooldown / 1000, timing.engine_first_token / 1000)
+            if chat.submitted == 1 { status.state = "waiting" }
+            log(text("Local answer received", "Получен ответ встроенного ядра"))
+        }
+        asking = false
+    }
+
+    private func memoryProblem(_ reason: String) -> String {
+        if reason == "swap" {
+            return text("Generation requires zero swap. Check macOS memory usage.",
+                        "Для генерации нужен нулевой swap. Проверьте использование памяти в macOS.")
+        }
+        return text("Memory pressure check failed.", "Проверка давления памяти не пройдена.")
+    }
+
+    private func finishLocal(_ chat: LocalChat, error: Error?) {
+        guard local === chat else { return }
+        if status.state != "stopping", let error {
+            let detail = error.localizedDescription
+            if detail.hasPrefix("chat stopped: swap") { problem = memoryProblem("swap") }
+            else if detail.hasPrefix("chat stopped: memory pressure") { problem = memoryProblem("pressure") }
+            else { problem = detail }
+        }
+        local = nil
+        child = nil
+        request = nil
+        pending = ""
+        asking = false
+        status = RuntimeStatus(state: "stopped")
+    }
+
+    private func record(prompt: Int, generated: Int, cached: Int, seconds: Double) {
+        for target in [\Runtime.session, \Runtime.lifetime] {
+            self[keyPath: target].requests += 1
+            self[keyPath: target].seconds += seconds
+            self[keyPath: target].prompt += prompt
+            self[keyPath: target].cached += cached
+            self[keyPath: target].generated += generated
+        }
+        UserDefaults.standard.set(try? JSONEncoder().encode(lifetime), forKey: "Totals")
     }
 
     func send() {
@@ -274,15 +398,9 @@ final class Runtime: ObservableObject {
                 messages = turns + [answer]
                 draft = ""
                 if let usage = result.usage {
-                    let elapsed = Date().timeIntervalSince(start)
-                    for target in [\Runtime.session, \Runtime.lifetime] {
-                        self[keyPath: target].requests += 1
-                        self[keyPath: target].seconds += elapsed
-                        self[keyPath: target].prompt += usage.prompt_tokens
-                        self[keyPath: target].cached += usage.prompt_tokens_details?.cached_tokens ?? 0
-                        self[keyPath: target].generated += usage.completion_tokens
-                    }
-                    UserDefaults.standard.set(try JSONEncoder().encode(lifetime), forKey: "Totals")
+                    record(prompt: usage.prompt_tokens, generated: usage.completion_tokens,
+                           cached: usage.prompt_tokens_details?.cached_tokens ?? 0,
+                           seconds: Date().timeIntervalSince(start))
                 }
                 log(text("Chat response received", "Ответ получен"))
             } catch {

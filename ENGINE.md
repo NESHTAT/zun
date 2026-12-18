@@ -159,7 +159,23 @@ The fox menu provides model selection, system graphs and server statistics.
 Use Models to select a parent directory for this session. The bundled CLI
 inspects the index; the memory slider changes only the estimate.
 
-For local chat, select a trusted, separately installed ZUN 0.1 application
+In source builds, open **Chat with ZUN** with the server stopped. Select
+Inkling Mini ZUN Q4. **Check without GPU** validates the first question
+and reports the memory gate. **Send** starts the bundled CLI and compiled
+worker in interactive mode. Studio passes questions over stdin and reads
+one JSON response per turn. The menu can stop this session; closing the
+window also ends it. The external server cannot be started from Studio
+while the bundled session is active.
+
+On M5 Max, a SwiftUI integration harness exercised the Studio chat controller
+and the packaged release helpers with the same two prompts as the CLI.
+Inkling returned `4` and `5`. The request times were 20.68 and 14.21 s,
+including 4.51 and 4.76 s of cooldown. Time from engine start to the first
+sample was 14.03 and 8.42 s. The external monitor recorded 49.61 °C peak,
+0 rpm and zero swap. This single run used different thermal conditions from
+the debug CLI session; elapsed times are not a controlled speed comparison.
+
+For server-backed chat, select a trusted, separately installed ZUN 0.1 application
 under Server. Studio runs its helpers on manual start only, with the selected
 model and profile (Eco by default). This optional runtime serves on
 `127.0.0.1:8003`. It is not part of the standalone Rust engine.
