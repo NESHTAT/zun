@@ -15,7 +15,12 @@ struct ModelLibrary: View {
     @ViewState private var instruction = ""
     @ViewState private var limit = 32
     @ViewState private var thinking = false
-    @ViewState private var profiles = false
+    @ViewState private var tab = 0
+    @ViewState private var query = ""
+    @ViewState private var matches: [HubModel] = []
+    @ViewState private var searching = false
+    @ViewState private var searchNote = ""
+    @ViewState private var searchTask: Task<Void, Never>?
     private var locked: Bool { runtime.child != nil || runtime.asking }
     private var title: String { name.trimmingCharacters(in: .whitespacesAndNewlines) }
     private var valid: Bool {
@@ -29,27 +34,114 @@ struct ModelLibrary: View {
             HStack {
                 Label("ZUN", systemImage: "cube").font(.headline)
                 Spacer()
-                Picker("", selection: $profiles) {
-                    Text(text("Models", "Модели")).tag(false)
-                    Text(text("My profiles", "Мои профили")).tag(true)
-                }.labelsHidden().pickerStyle(.segmented).frame(width: 235)
+                Picker("", selection: $tab) {
+                    Text(text("Models", "Модели")).tag(0)
+                    Text(text("Search", "Поиск")).tag(1)
+                    Text(text("My profiles", "Мои профили")).tag(2)
+                }.labelsHidden().pickerStyle(.segmented).frame(width: 298)
                 Spacer()
                 Button(text("Done", "Готово")) { catalog.libraryOpen = false }.keyboardShortcut(.cancelAction)
             }
             Divider()
-            if profiles { editor } else { models }
+            switch tab {
+            case 1: discovery
+            case 2: editor
+            default: models
+            }
             Spacer(minLength: 0)
             if locked {
                 Text(text("End the session to make changes.", "Для изменений завершите сессию."))
                     .foregroundStyle(.secondary)
             }
-        }.padding(24).frame(width: 540, height: 430).tint(.orange)
+        }.padding(24).frame(width: 570, height: 464).tint(.orange)
         .onAppear { edit(runtime.persona) }
+        .onDisappear { searchTask?.cancel() }
+    }
+
+    private var term: String { query.trimmingCharacters(in: .whitespacesAndNewlines) }
+    private func search() {
+        let name = term
+        guard (2...100).contains(name.count) else { return }
+        searchTask?.cancel()
+        searching = true
+        searchNote = ""
+        matches = []
+        searchTask = Task {
+            defer { if !Task.isCancelled { searching = false } }
+            do {
+                let result = try await ModelSearch.find(name)
+                try Task.checkCancellation()
+                matches = result
+                if matches.isEmpty { searchNote = text("No models found", "Модели не найдены") }
+            } catch {
+                if !Task.isCancelled { searchNote = text("Hugging Face is unavailable. Try again.",
+                                                        "Hugging Face недоступен. Повторите поиск.") }
+            }
+        }
+    }
+
+    private var discovery: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
+                TextField(text("Search Hugging Face", "Поиск на Hugging Face"), text: $query)
+                    .textFieldStyle(.plain).onSubmit { search() }
+                if searching { ProgressView().controlSize(.small) }
+                Button(text("Search", "Найти")) { search() }
+                    .disabled(!(2...100).contains(term.count) || searching)
+            }.padding(10).background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: 12))
+            if matches.isEmpty && !searching {
+                Text(searchNote.isEmpty ? text("Try a model name", "Попробуйте название модели") : searchNote)
+                    .font(.headline)
+                HStack {
+                    ForEach(["trymirai/Inkling", "Qwen4", "Inkling LoRA"], id: \.self) { name in
+                        Button(name) { query = name }
+                    }
+                }
+                Text(text("Search sends the name to Hugging Face. Only verified builds can be installed from Studio.",
+                          "По кнопке «Найти» название отправится на Hugging Face. Установка доступна для проверенных сборок."))
+                    .font(.callout).foregroundStyle(.secondary)
+            }
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 10) {
+                    ForEach(matches) { item in
+                        HStack {
+                            VStack(alignment: .leading, spacing: 5) {
+                                Text(verbatim: item.id).lineLimit(1).truncationMode(.middle).font(.headline)
+                                HStack(spacing: 10) {
+                                    Text(item.format)
+                                    if let size = item.size {
+                                        Text(memory(size)).foregroundStyle(size > Int64(catalog.capacity) * gib ? Color.orange : Color.secondary)
+                                    }
+                                    if let count = item.downloads {
+                                        Label(count.formatted(.number.notation(.compactName)), systemImage: "arrow.down")
+                                    }
+                                }.font(.caption).foregroundStyle(.secondary)
+                            }
+                            Spacer()
+                            if item.supported {
+                                Button(text("In Studio", "В Studio")) { tab = 0 }.buttonStyle(.borderedProminent)
+                            } else if let url = item.link {
+                                Link(text("View ↗", "На сайт ↗"), destination: url)
+                            }
+                        }
+                        Divider()
+                    }
+                }
+            }
+            Text(text("Mac · \(catalog.capacity) GiB RAM. File sizes only, not runtime memory.",
+                      "Mac · \(catalog.capacity) ГиБ памяти. Указан размер файлов, а не расход памяти."))
+                .font(.caption).foregroundStyle(.secondary)
+        }
     }
 
     private var models: some View {
         VStack(alignment: .leading, spacing: 18) {
-            Text(text("On this Mac", "На этом Mac")).font(.title2.bold())
+            HStack {
+                Text(text("On this Mac", "На этом Mac")).font(.title2.bold())
+                Spacer()
+                Text(memory(Int64(catalog.capacity) * gib)).foregroundStyle(.secondary)
+            }
             ForEach([Runtime.models[0], InklingSource.folder], id: \.self) { folder in
                 let base = folder == InklingSource.folder
                 let entry = catalog.models.first { $0.name == folder }
@@ -85,6 +177,16 @@ struct ModelLibrary: View {
                 Text(progress >= 1 ? text("Checking SHA-256…", "Проверка SHA-256…") :
                     "\(memory(Int64(Double(InklingSource.total) * progress))) / \(memory(InklingSource.total))")
                     .font(.caption.monospacedDigit())
+            } else if catalog.localModel != nil, let plan = catalog.inspection?.estimate {
+                VStack(alignment: .leading, spacing: 6) {
+                    LabeledContent(text("Memory estimate · 4K", "Оценка памяти · 4K"),
+                                   value: "\(memory(plan.totalBytes)) / \(catalog.capacity) \(text("GiB", "ГиБ"))")
+                    ProgressView(value: min(1, Double(plan.totalBytes) / Double(ProcessInfo.processInfo.physicalMemory)))
+                        .tint(plan.totalBytes > Int64(ProcessInfo.processInfo.physicalMemory) ? .red : .orange)
+                    Text(text("Weights, KV cache, history and reserve. Planning only.",
+                              "Веса, кеш KV, история и резерв. Расчётный сценарий."))
+                        .font(.caption).foregroundStyle(.secondary)
+                }
             }
             if !catalog.downloadError.isEmpty || catalog.message != nil {
                 Text(catalog.downloadError.isEmpty ? catalog.message ?? "" : catalog.downloadError)
