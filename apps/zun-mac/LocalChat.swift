@@ -10,6 +10,7 @@ final class LocalChat {
             let request, cooldown, engine_first_token: Double
         }
         let error, answer, memory, delta: String?
+        let reasoning_delta, reasoning_content: String?
         let checked: Bool?
         let prompt_tokens, generated_tokens, tensors, visits, positions, host_waits: Int?
         let timing_ms: Timing?
@@ -17,14 +18,20 @@ final class LocalChat {
 
     let process = Process()
     let checking: Bool
+    let thinking: Bool
     private let input = Pipe()
     private let output = Pipe()
     private(set) var submitted = 0
 
-    init(root: URL, model: String, checking: Bool, stableSwap: Bool, limit: Int) {
+    init(root: URL, model: String, checking: Bool, stableSwap: Bool, limit: Int, thinking: Bool) {
         self.checking = checking
+        self.thinking = thinking
         process.executableURL = Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers/zun")
-        process.arguments = ["chat", model] + (checking ? ["--check", "--interactive"] : ["--interactive", "--stream"])
+        process.arguments = ["chat", model]
+        if checking { process.arguments?.append("--check") }
+        if !thinking { process.arguments?.append("--interactive") }
+        if !checking { process.arguments?.append("--stream") }
+        if thinking { process.arguments?.append("--thinking") }
         if stableSwap { process.arguments?.append("--stable-swap") }
         process.arguments?.append(contentsOf: ["--max-tokens", String(limit)])
         process.environment = ["ZUN_MODELS": root.path, "HOME": NSHomeDirectory(),
@@ -44,7 +51,7 @@ final class LocalChat {
         guard submitted < Self.turns, process.isRunning else { throw CocoaError(.fileWriteUnknown) }
         try writer.write(contentsOf: Data((text + "\n").utf8))
         submitted += 1
-        if checking || submitted == Self.turns { try writer.close() }
+        if checking || thinking || submitted == Self.turns { try writer.close() }
     }
 
     func read(_ receive: (Packet) async throws -> Void) async throws {

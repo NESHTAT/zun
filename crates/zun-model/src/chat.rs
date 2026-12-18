@@ -7,7 +7,7 @@ const SYSTEM: u32 = 200002;
 const TEXT: u32 = 200004;
 const END: u32 = 200010;
 
-/// Plain-text turns with reasoning disabled. Control IDs are inserted only
+/// Control IDs are inserted only
 /// by the codec; user text never passes through a special-token matcher.
 pub struct InklingChat {
     encoder: InklingEncoder,
@@ -16,6 +16,7 @@ pub struct InklingChat {
 
 impl InklingChat {
     pub const EOS: u32 = 200006;
+    const THINK: u32 = 200008;
 
     pub fn open(dir: &Path, model: &Model) -> io::Result<Self> {
         model.inkling_order()?;
@@ -75,9 +76,52 @@ impl InklingChat {
         &self.decoder
     }
 
+    /// One isolated turn, minimal effort. Never replay a reasoning block.
+    pub fn thinking_prompt(&self, question: &str) -> io::Result<Vec<u32>> {
+        if self.decoder.bytes(Self::THINK) != Some(b"<|content_thinking|>") {
+            return Err(invalid("unexpected Inkling thinking token"));
+        }
+        let mut ids = vec![SYSTEM, TEXT];
+        ids.extend(self.encoder.encode("Thinking effort level: 0.1"));
+        ids.extend([END, USER, TEXT]);
+        ids.extend(self.encoder.encode(question));
+        ids.extend([END, ASSISTANT, Self::THINK]);
+        Ok(ids)
+    }
+
+    /// Validate a partial stream before exposing a delta to either channel.
+    pub fn thinking_parts(ids: &[u32]) -> io::Result<(&[u32], &[u32])> {
+        let n = ids.iter().take_while(|&&id| id < 199998).count();
+        let (thought, tail) = ids.split_at(n);
+        let header = [END, ASSISTANT, TEXT];
+        if header.starts_with(tail) {
+            return Ok((thought, &[]));
+        }
+        let rest = tail
+            .strip_prefix(&header)
+            .ok_or_else(|| invalid("invalid thinking boundary"))?;
+        let m = rest.iter().take_while(|&&id| id < 199998).count();
+        let (answer, suffix) = rest.split_at(m);
+        if !matches!(suffix, [] | [END] | [Self::EOS] | [END, Self::EOS]) {
+            return Err(invalid("invalid answer boundary"));
+        }
+        Ok((thought, answer))
+    }
+
+    pub fn thinking_answer(&self, ids: &[u32]) -> io::Result<(String, String)> {
+        let (thought, answer) = Self::thinking_parts(ids)?;
+        if ids.last() != Some(&Self::EOS) || answer.is_empty() {
+            return Err(invalid("incomplete thinking response"));
+        }
+        Ok((self.decode_text(thought)?, self.decode_text(answer)?))
+    }
+
     /// Decode only the tokens sampled after the prefilled text header.
     pub fn answer(&self, ids: &[u32]) -> io::Result<String> {
-        let body = text_body(ids)?;
+        self.decode_text(text_body(ids)?)
+    }
+
+    fn decode_text(&self, body: &[u32]) -> io::Result<String> {
         let mut bytes = Vec::new();
         for &id in body {
             bytes.extend_from_slice(self.decoder.bytes(id).ok_or_else(|| invalid("unknown token"))?);

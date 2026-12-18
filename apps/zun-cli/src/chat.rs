@@ -34,8 +34,10 @@ pub fn run(root: &Path, folder: &str, args: &[String]) -> io::Result<Value> {
     let args = &args[usize::from(interactive)..];
     let stream = args.first().is_some_and(|s| s == "--stream");
     let args = &args[usize::from(stream)..];
+    let thinking = args.first().is_some_and(|s| s == "--thinking");
+    let args = &args[usize::from(thinking)..];
     let stable_swap = args.first().is_some_and(|s| s == "--stable-swap");
-    if check && stream {
+    if check && stream || thinking && interactive {
         return Err(io::Error::other(super::USAGE));
     }
     let args = &args[usize::from(stable_swap)..];
@@ -47,7 +49,16 @@ pub fn run(root: &Path, folder: &str, args: &[String]) -> io::Result<Value> {
             .ok_or_else(|| io::Error::other("expected --max-tokens 3 to 64"))?;
         (n, &args[2..])
     } else {
-        (if interactive { 8 } else { 12 }, args)
+        (
+            if thinking {
+                64
+            } else if interactive {
+                8
+            } else {
+                12
+            },
+            args,
+        )
     };
     let model = Model::inspect(root, folder)?;
     let dir = root.join(folder);
@@ -61,7 +72,12 @@ pub fn run(root: &Path, folder: &str, args: &[String]) -> io::Result<Value> {
     }
     let started = std::time::Instant::now();
     let chat = InklingChat::open(&dir, &model)?;
-    let prompt = chat.prompt(&[], text.trim_end_matches(['\r', '\n']));
+    let question_text = text.trim_end_matches(['\r', '\n']);
+    let prompt = if thinking {
+        chat.thinking_prompt(question_text)?
+    } else {
+        chat.prompt(&[], question_text)
+    };
     let max_prompt = 64;
     if prompt.len() > max_prompt {
         return Err(io::Error::other(format!(
@@ -104,7 +120,7 @@ pub fn run(root: &Path, folder: &str, args: &[String]) -> io::Result<Value> {
             if !stream {
                 return receive(output);
             }
-            stream_turn(output, &mut io::stdout().lock(), limit, |id| {
+            stream_turn(output, &mut io::stdout().lock(), limit, thinking, |id| {
                 chat.decoder().bytes(id)
             })
         };
@@ -117,7 +133,7 @@ pub fn run(root: &Path, folder: &str, args: &[String]) -> io::Result<Value> {
             json!({"checked":true,"memory":first["memory"],"visits":48,"tensors":model.weights.tensors,
                    "prompt_tokens":prompt.len(),"max_new_tokens":limit,"positions":first["positions"],"worker_ms":worker_ms})
         } else {
-            decode(&chat, first, limit, prompt.len(), started)?
+            decode(&chat, first, limit, prompt.len(), started, thinking)?
         };
         if !interactive {
             return Ok(first);
@@ -167,7 +183,7 @@ pub fn run(root: &Path, folder: &str, args: &[String]) -> io::Result<Value> {
                 }
                 json!({"checked":true,"follow_up_tokens":suffix.len(),"max_new_tokens":limit})
             } else {
-                decode(&chat, packet, limit, suffix.len(), started)?
+                decode(&chat, packet, limit, suffix.len(), started, false)?
             };
         }
         Ok(reply)
@@ -189,6 +205,7 @@ fn stream_turn<'a>(
     reader: &mut impl io::BufRead,
     writer: &mut impl io::Write,
     limit: usize,
+    thinking: bool,
     bytes: impl Fn(u32) -> Option<&'a [u8]>,
 ) -> io::Result<Value> {
     let mut ids = Vec::new();
@@ -207,6 +224,18 @@ fn stream_turn<'a>(
             return Err(io::Error::other("unexpected extra token"));
         }
         ids.push(id);
+        let reasoning = if thinking {
+            let (_, answer) = zun_model::InklingChat::thinking_parts(&ids)?;
+            if id >= 199998 {
+                if !pending.is_empty() {
+                    return Err(io::Error::other("split UTF-8 at channel boundary"));
+                }
+                continue;
+            }
+            answer.is_empty()
+        } else {
+            false
+        };
         if id == 200010 || id == zun_model::InklingChat::EOS {
             ended = true;
             continue;
@@ -221,7 +250,8 @@ fn stream_turn<'a>(
             Err(_) => return Err(io::Error::other("invalid UTF-8 stream")),
         };
         if !text.is_empty() {
-            writeln!(writer, "{}", serde_json::json!({"delta":text}))?;
+            let key = if reasoning { "reasoning_delta" } else { "delta" };
+            writeln!(writer, "{}", serde_json::json!({(key):text}))?;
             writer.flush()?;
             pending.drain(..text.len());
         }
@@ -257,7 +287,7 @@ fn receive(reader: &mut impl io::BufRead) -> io::Result<Value> {
 fn streaming_preserves_utf8_and_hides_controls() {
     let mut input = &b"{\"token\":1}\n{\"token\":2}\n{\"token\":200010}\n{\"token\":200006}\n{\"ids\":[1,2,200010,200006]}\n"[..];
     let mut output = Vec::new();
-    stream_turn(&mut input, &mut output, 4, |id| match id {
+    stream_turn(&mut input, &mut output, 4, false, |id| match id {
         1 => Some(b"A\xf0\x9f"),
         2 => Some(b"\xa6\x8a"),
         _ => None,
@@ -273,7 +303,7 @@ fn streaming_preserves_utf8_and_hides_controls() {
         "{\"guard\":\"swap\"}\n",
     ] {
         let mut buf = Vec::new();
-        assert!(stream_turn(&mut bad.as_bytes(), &mut buf, 4, |_| Some(b"\xd0")).is_err());
+        assert!(stream_turn(&mut bad.as_bytes(), &mut buf, 4, false, |_| Some(b"\xd0")).is_err());
         assert!(buf.is_empty());
     }
 }
@@ -285,17 +315,57 @@ fn decode(
     limit: usize,
     tokens: usize,
     started: std::time::Instant,
+    thinking: bool,
 ) -> io::Result<Value> {
     use serde_json::json;
     let ids: Vec<u32> = serde_json::from_value(result["ids"].clone())?;
     if ids.len() > limit || ids.last() != Some(&zun_model::InklingChat::EOS) {
         return Err(io::Error::other("incomplete response: generation limit reached"));
     }
-    let answer = chat.answer(&ids)?;
+    let (reasoning, answer) = if thinking {
+        chat.thinking_answer(&ids)?
+    } else {
+        (String::new(), chat.answer(&ids)?)
+    };
     let mut timing = result["timing_ms"].clone();
     timing["request"] = json!(started.elapsed().as_secs_f64() * 1000.0);
-    Ok(
-        json!({"answer":answer,"prompt_tokens":tokens,"generated_tokens":ids.len(),
-              "host_waits":result["host_waits"],"timing_ms":timing}),
-    )
+    let mut report = json!({"answer":answer,"prompt_tokens":tokens,"generated_tokens":ids.len(),
+              "host_waits":result["host_waits"],"timing_ms":timing});
+    if thinking {
+        report["reasoning_content"] = json!(reasoning);
+    }
+    Ok(report)
+}
+
+#[test]
+fn thinking_stream_isolates_channels() {
+    fn run(ids: &[u32], output: &mut Vec<u8>) -> io::Result<Value> {
+        let mut input = String::new();
+        for id in ids {
+            input.push_str(&format!("{{\"token\":{id}}}\n"));
+        }
+        input.push_str(&serde_json::json!({"ids":ids}).to_string());
+        stream_turn(&mut input.as_bytes(), output, 64, true, |id| match id {
+            1 => Some(b"\xd0"),
+            2 => Some(b"\x90"),
+            3 => Some(b"4"),
+            _ => None,
+        })
+    }
+    let mut output = Vec::new();
+    run(&[1, 2, 200010, 200001, 200004, 3, 200010, 200006], &mut output).unwrap();
+    assert_eq!(
+        String::from_utf8(output).unwrap(),
+        "{\"reasoning_delta\":\"А\"}\n{\"delta\":\"4\"}\n"
+    );
+    for bad in [
+        &[1, 200010, 200001, 200004, 2][..],
+        &[200010, 200000, 200004, 3],
+        &[200010, 200001, 200008, 3],
+        &[200006],
+    ] {
+        let mut output = Vec::new();
+        assert!(run(bad, &mut output).is_err());
+        assert!(output.is_empty());
+    }
 }

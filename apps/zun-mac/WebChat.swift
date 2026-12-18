@@ -163,8 +163,13 @@ final class WebChat {
             return
         case "stop" where runtime.asking: runtime.cancelAnswer()
         case "new" where !runtime.asking && runtime.draft.isEmpty: runtime.newChat()
-        case "limit":
+        case "thinking":
             guard runtime.child == nil, !runtime.asking,
+                  let value = command["value"], ["on", "off"].contains(value)
+            else { reply(id, "409 Conflict"); return }
+            runtime.localThinking = value == "on"
+        case "limit":
+            guard runtime.child == nil, !runtime.asking, !runtime.localThinking,
                   let n = Int(command["value"] ?? ""), [8, 16, 32, 64].contains(n)
             else { reply(id, "409 Conflict"); return }
             runtime.localLimit = n
@@ -219,7 +224,8 @@ final class WebChat {
             "answer": active ? runtime.liveReply.visible : "", "reasoning": active ? runtime.liveReply.reasoning : "",
             "model": external ? (runtime.status.model ?? "ZUN") :
                 (catalog.selection == Runtime.models[0] ? "Inkling Mini · ZUN Q4" : ""),
-            "limit": external ? runtime.limit : runtime.localLimit, "external": external,
+            "limit": external ? runtime.limit : runtime.replyBudget, "external": external,
+            "thinking": !external && runtime.localThinking,
             "adjustable": runtime.child == nil && !runtime.asking,
             "requests": runtime.session.requests, "input": runtime.session.prompt, "output": runtime.session.generated,
             "metrics": runtime.turnMetrics.map { ["label": $0.label, "value": $0.value] },

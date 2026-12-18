@@ -81,6 +81,16 @@ On M5 Max, one debug check per mode on the same English prompt took
 load were not controlled. These are preparation samples without GPU work;
 the compiled helper still needs an end-to-end inference run.
 
+Experimental `--thinking` comes after `--stream` and before `--stable-swap`.
+It is incompatible with `--interactive`. The one-shot prompt uses minimal
+effort (0.1) and prefills the assistant thinking header. The codec requires
+END → ASSISTANT → TEXT between channels, a nonempty answer and sampling EOS.
+UTF-8 fragments cannot cross a channel boundary. Stream packets carry
+`reasoning_delta` or `delta`; the final CLI report includes both
+`reasoning_content` and `answer`. Studio excludes reasoning from exports.
+Its 64-token budget includes both channels and control tokens. This path
+has been checked with the real tokenizer and simulated worker output only.
+
 With `--stable-swap` the worker accepts at most 512 MiB of existing swap,
 requires five identical cool readings and stops on any observed increase
 over the preceding sample. Studio's opt-in resets on quit. A `--check`

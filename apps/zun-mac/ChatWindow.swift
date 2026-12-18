@@ -304,6 +304,8 @@ struct ChatWindow: View {
                     } else if runtime.status.state == "waiting", let chat = runtime.local {
                         Text(text("Next question: \(chat.submitted + 1)/\(LocalChat.turns) · 60 s",
                                   "Следующий вопрос: \(chat.submitted + 1)/\(LocalChat.turns) · 60 с"))
+                    } else if !external && runtime.localThinking {
+                        Text(text("Thinking · One question · 64 tokens", "Размышления · Один вопрос · 64 токена"))
                     } else if !external {
                         Text(text("Up to \(LocalChat.turns) questions · \(runtime.localLimit) tokens per reply",
                                   "До \(LocalChat.turns) вопросов · \(runtime.localLimit) токенов на ответ"))
@@ -422,15 +424,20 @@ struct ChatWindow: View {
                     Button(text("Server settings…", "Настройки сервера…")) { show(.server) }
                 } else {
                     LabeledContent(text("Engine", "Ядро"), value: "ZUN · Metal")
-                    LabeledContent(text("Reasoning", "Рассуждения"), value: text("Off", "Выкл."))
-                    VStack(alignment: .leading, spacing: 6) {
+                    Toggle(text("Thinking · beta", "Размышления · бета"), isOn: $runtime.localThinking)
+                        .toggleStyle(.switch).disabled(runtime.child != nil)
+                    if runtime.localThinking {
+                        Text(text("One question. 64 tokens shared by reasoning, answer and markers.",
+                                  "Один вопрос. 64 токена на размышления, ответ и маркеры вместе."))
+                            .font(.caption).foregroundStyle(.secondary)
+                    } else { VStack(alignment: .leading, spacing: 6) {
                         Text(text("Reply limit · tokens", "Лимит ответа · токены"))
                         Picker(text("Reply limit", "Лимит ответа"), selection: $runtime.localLimit) {
                             ForEach([8, 16, 32, 64], id: \.self) { Text("\($0)").tag($0) }
                         }.labelsHidden().pickerStyle(.segmented).disabled(runtime.child != nil)
                         Text(text("Includes end markers.", "Включая маркеры конца ответа."))
                             .font(.caption).foregroundStyle(.secondary)
-                    }
+                    } }
                     Toggle(text("Stable swap", "Swap без роста"), isOn: $runtime.stableSwap)
                         .toggleStyle(.switch).disabled(runtime.child != nil)
                     Text(text("Until Studio quits. Up to 512 MiB after five stable readings. Any increase stops generation.",

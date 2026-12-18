@@ -98,12 +98,16 @@ function update(next) {
     submitted = '';
   }
   put($('#model'), next.model || 'Выберите Inkling Mini в Studio');
-  $('#limits').hidden = next.external;
+  $('#thinking').hidden = next.external;
+  $('#thinking input').checked = next.thinking;
+  $('#thinking input').disabled = !next.adjustable;
+  $('#limits').hidden = next.external || next.thinking;
   for (const button of $('#limits').children) {
     button.disabled = !next.adjustable;
     button.setAttribute('aria-pressed', Number(button.textContent) === next.limit);
   }
   put($('#explain'), next.external ? `${next.limit} токенов · Настраивается в Studio` :
+    next.thinking ? 'Один вопрос. 64 токена на размышления, ответ и маркеры вместе.' :
     next.adjustable ? 'Включая маркеры конца ответа.' : 'Лимит можно изменить после завершения сессии.');
   put($('#requests'), String(next.requests));
   put($('#usage'), `${next.input} / ${next.output}`);
@@ -124,6 +128,7 @@ function update(next) {
     !next.ready && !next.busy ? 'Выберите доступную модель в ZUN Studio.' :
     next.note && !next.messages.length ? next.note : ''));
   put($('#hint'), next.ended ? 'Следующее сообщение начнёт новый чат' :
+    next.thinking ? 'Размышления · Один вопрос · 64 токена' :
     `До ${next.limit} токенов на ответ · ${next.external ? 'Локальный сервер' : 'ZUN Metal'}`);
   controls();
   if (next.ready && !previous?.ready && !sending) input.focus({preventScroll:true});
@@ -178,6 +183,16 @@ input.onkeydown = event => {
 };
 $('#new').onclick = () => act('new');
 $('#check').onclick = () => act('check');
+$('#thinking input').onchange = async event => {
+  const box = event.target;
+  box.disabled = true;
+  try { await post('thinking', '', box.checked ? 'on' : 'off'); }
+  catch {
+    box.checked = !!state?.thinking;
+    box.disabled = !state?.adjustable;
+    put($('#notice'), 'Не удалось изменить режим размышлений.');
+  }
+};
 $('#limits').onclick = async event => {
   if (!event.target.matches('button:enabled')) return;
   try { await post('limit', '', event.target.textContent); }

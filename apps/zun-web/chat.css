@@ -66,6 +66,8 @@ textarea { display:block; font:inherit; font-size:16px; width:100%; padding:3px 
 #settings:popover-open { animation:arrive .18s both }
 #settings p { font-size:12px; text-wrap:pretty }
 #settings p:empty { display:none }
+#thinking { display:flex; align-items:center; gap:6px; margin-top:12px; font-size:13px }
+#thinking input { margin:0; accent-color:var(--accent) }
 #limits { display:flex; background:var(--soft); border-radius:12px; margin:12px 0 8px; padding:3px }
 #limits button { flex:1; height:30px; border-radius:9px }
 #limits [aria-pressed=true] { background:var(--panel); box-shadow:0 1px 3px #0001; opacity:1 }

@@ -65,6 +65,8 @@ final class Runtime: ObservableObject {
     @Published var limit = 256
     @Published var stableSwap = false
     @Published var localLimit = 32
+    @Published var localThinking = false
+    var replyBudget: Int { localThinking ? 64 : localLimit }
     @Published var status = RuntimeStatus(state: "stopped")
     @Published var problem = ""
     @Published var events: [String] = []
@@ -339,7 +341,7 @@ final class Runtime: ObservableObject {
         let first = local == nil
         if first, let root = catalog.root {
             let chat = LocalChat(root: root, model: Self.models[0], checking: check,
-                                 stableSwap: stableSwap, limit: localLimit)
+                                 stableSwap: stableSwap, limit: replyBudget, thinking: localThinking)
             local = chat
             child = chat.process
             status = RuntimeStatus(state: "checking", model: Self.models[0])
@@ -364,13 +366,21 @@ final class Runtime: ObservableObject {
             do {
                 try await chat.read { packet in
                     guard self.local === chat, self.status.state != "stopping" else { return }
+                    if let thought = packet.reasoning_delta {
+                        guard self.asking, chat.thinking, !chat.checking, packet.delta == nil,
+                              self.liveReply.received.isEmpty else { throw CocoaError(.fileReadCorruptFile) }
+                        self.liveReply.reasoning += thought
+                        return
+                    }
                     if let delta = packet.delta {
                         guard self.asking, !chat.checking else { throw CocoaError(.fileReadCorruptFile) }
                         self.liveReply.append(delta)
                         return
                     }
                     if !chat.checking {
-                        guard packet.answer == self.liveReply.received else { throw CocoaError(.fileReadCorruptFile) }
+                        guard packet.answer == self.liveReply.received,
+                              (packet.reasoning_content ?? "") == self.liveReply.reasoning
+                        else { throw CocoaError(.fileReadCorruptFile) }
                         await self.liveReply.finish()
                         guard self.local === chat, self.status.state != "stopping" else { return }
                     }
@@ -398,11 +408,12 @@ final class Runtime: ObservableObject {
         } else {
             guard let answer = result.answer, let generated = result.generated_tokens,
                   let timing = result.timing_ms else { throw CocoaError(.fileReadCorruptFile) }
-            messages += [Message(role: "user", content: pending), Message(role: "assistant", content: answer)]
+            messages += [Message(role: "user", content: pending),
+                         Message(role: "assistant", content: answer, reasoning: liveReply.reasoning)]
             draft = ""
             record(prompt: prompt, generated: generated, cached: 0, seconds: timing.request / 1000)
             updateMetrics(timing: timing, waits: result.host_waits)
-            if chat.submitted < LocalChat.turns { status.state = "waiting" }
+            if !chat.thinking && chat.submitted < LocalChat.turns { status.state = "waiting" }
             log(text("Local answer received", "Получен ответ встроенного ядра"))
         }
         asking = false
@@ -454,8 +465,8 @@ final class Runtime: ObservableObject {
                 problem = text("Your Mac is still warm. Retry once it cools below 55 °C.",
                                "Mac ещё не остыл. Повторите запрос при температуре ниже 55 °C.")
             } else if detail.contains("generation limit") {
-                problem = text("Reply stopped at \(localLimit) tokens. Try a shorter answer.",
-                               "Достигнут лимит ответа: \(localLimit) токенов. Попросите ответить короче.")
+                problem = text("Reply stopped at \(replyBudget) tokens. Try a shorter answer.",
+                               "Достигнут лимит ответа: \(replyBudget) токенов. Попросите ответить короче.")
             } else if detail.contains("exceeds") && detail.contains("tokens") {
                 problem = text("Please shorten your question.", "Сократите вопрос и попробуйте снова.")
             }
