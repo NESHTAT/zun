@@ -208,7 +208,7 @@ struct ChatWindow: View {
                 LazyVStack(alignment: .leading, spacing: 23) {
                     ForEach(messages) { message in
                         if message.role == "user" { bubble(message.content) }
-                        else { reply(message.content) }
+                        else { reply(message.content, reasoning: message.reasoning) }
                     }
                     if busy { bubble(runtime.draft); reply(nil) }
                     if partial {
@@ -261,11 +261,12 @@ struct ChatWindow: View {
         }
     }
 
-    private func reply(_ value: String?) -> some View {
-        VStack(alignment: .leading, spacing: 13) {
+    private func reply(_ value: String?, reasoning: String = "") -> some View {
+        VStack(alignment: .leading, spacing: 8) {
             HStack {
                 Image(nsImage: fox).resizable().frame(width: 24, height: 24)
-                Text(archive == nil ? (ended ? "Inkling Mini · ZUN Q4" : model) : "ZUN").fontWeight(.medium).lineLimit(1)
+                Text("ZUN").fontWeight(.semibold)
+                if value == nil { Text(text("is replying", "отвечает")).foregroundStyle(.secondary) }
                 Spacer()
                 if let value {
                     icon("doc.on.doc", text("Copy", "Скопировать")) {
@@ -277,10 +278,10 @@ struct ChatWindow: View {
                     icon("stop.fill", text("Stop", "Остановить")) { runtime.cancelAnswer() }
                 }
             }
-            Divider()
+            ReasoningView(content: reasoning, active: false)
             if let value { Text(verbatim: value).textSelection(.enabled).font(.system(size: 15)).lineSpacing(4) }
             else { LiveReplyView(reply: runtime.liveReply) }
-        }.padding(16).overlay(RoundedRectangle(cornerRadius: 16).stroke(.primary.opacity(0.15)))
+        }.padding(.vertical, 6)
     }
 
     @ViewBuilder private var footer: some View {
@@ -413,6 +414,11 @@ struct ChatWindow: View {
                 } else {
                     LabeledContent(text("Engine", "Ядро"), value: "ZUN · Metal")
                     LabeledContent(text("Reasoning", "Рассуждения"), value: text("Off", "Выкл."))
+                    Toggle(text("Stable swap", "Swap без роста"), isOn: $runtime.stableSwap)
+                        .toggleStyle(.switch).disabled(runtime.child != nil)
+                    Text(text("Until Studio quits. Up to 512 MiB after five stable readings. Any increase stops generation.",
+                              "До выхода из Studio. До 512 МиБ после пяти стабильных замеров. Любой рост остановит генерацию."))
+                        .font(.caption).foregroundStyle(.secondary)
                     Text(text("Experimental mode. The 8-token limit includes the end markers.",
                               "Экспериментальный режим. В лимит 8 токенов входят маркеры конца ответа."))
                         .foregroundStyle(.secondary)

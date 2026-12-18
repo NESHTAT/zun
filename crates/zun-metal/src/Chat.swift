@@ -32,12 +32,13 @@ func chat() throws {
     let request = try JSONDecoder().decode(Request.self, from: Data(line.utf8))
     guard let path = ProcessInfo.processInfo.environment["ZUN_INKLING_FILE"]
     else { throw CheckError.invalidDispatch }
-    if !request.check { try InferenceGuard.memory() }
+    let memory = InferenceGuard.MemoryGate(stableSwap: request.stableSwap)
+    if !request.check { try memory.check() }
     let cases = try Checkpoint(request, path: path).prepare()
     if request.check {
         var result: [String: Any] = ["visits": cases.count, "tensors": request.tensors.count]
         do {
-            try InferenceGuard.memory()
+            try memory.check()
             result["memory"] = "ok"
         } catch {
             result["memory"] = String(describing: error)
@@ -48,7 +49,7 @@ func chat() throws {
         }
         return
     }
-    let monitor = try InferenceGuard()
+    let monitor = try InferenceGuard(memory: memory)
     guard let device = MTLCreateSystemDefaultDevice(), device.hasUnifiedMemory,
           let queue = device.makeCommandQueue() else { throw CheckError.noDevice }
     guard UInt64(request.file.length) + (3 << 30) <= device.recommendedMaxWorkingSetSize
@@ -60,7 +61,7 @@ func chat() throws {
     var samples: [UInt64] = []
     var start = DispatchTime.now().uptimeNanoseconds
     func respond(_ ids: [Float]) throws {
-        try InferenceGuard.memory()
+        try memory.check()
         guard (1...request.limit).contains(ids.count), samples.count == ids.count,
               let first = samples.first, let last = samples.last else { throw CheckError.execution }
         try emit(["ids": ids.map { Int($0) },
@@ -82,6 +83,7 @@ func chat() throws {
     let result = try inklingPrefix(cases, library: library, queue: queue,
                                    diagnostics: false, guardStep: monitor.step,
                                    sampled: { id in
+                                       try memory.check()
                                        samples.append(DispatchTime.now().uptimeNanoseconds)
                                        if request.stream { try emit(["token": id]) }
                                    },

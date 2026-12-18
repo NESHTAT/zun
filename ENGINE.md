@@ -81,7 +81,10 @@ On M5 Max, one debug check per mode on the same English prompt took
 load were not controlled. These are preparation samples without GPU work;
 the compiled helper still needs an end-to-end inference run.
 
-Generation requires a zero swap reading, normal memory pressure, room for
+With `--stable-swap` the worker accepts at most 512 MiB of existing swap,
+requires five identical cool readings and stops on any observed increase
+over the preceding sample. Studio's opt-in resets on quit. A `--check`
+only samples memory once. By default generation requires zero swap, normal memory pressure, room for
 the checkpoint plus 3 GiB in the recommended working set and supported
 AppleSMC sensors. Before generation the worker waits up to 60 seconds for
 five consecutive readings below 55 °C, one second apart. A reading at

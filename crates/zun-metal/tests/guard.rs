@@ -27,6 +27,24 @@ fn cooldown_requires_uninterrupted_safe_samples() {
                 check(.swap, seconds: 0) { throw InferenceGuard.Failure.swap }
                 check(.pressure, seconds: 0) { throw InferenceGuard.Failure.pressure }
                 check(.sensors, seconds: 0) { throw InferenceGuard.Failure.sensors }
+                let strict = InferenceGuard.MemoryGate()
+                try strict.observe(used: 0, pressure: 1)
+                do { try strict.observe(used: 1, pressure: 1); fatalError() }
+                catch InferenceGuard.Failure.swap {}
+                let gate = InferenceGuard.MemoryGate(stableSwap: true)
+                do { try gate.observe(used: (512 << 20) + 1, pressure: 1); fatalError() }
+                catch InferenceGuard.Failure.swapLimit {}
+                try gate.observe(used: 512 << 20, pressure: 1)
+                var seconds = 0
+                try InferenceGuard.awaitCool(read: {
+                    try gate.observe(used: seconds < 4 ? 512 << 20 : 100, pressure: 1)
+                    return 45
+                }, wait: { seconds += 1 }, swap: { gate.previous })
+                precondition(seconds == 8)
+                do { try gate.observe(used: 101, pressure: 1); fatalError() }
+                catch InferenceGuard.Failure.swapGrowth {}
+                do { try gate.observe(used: 100, pressure: 2); fatalError() }
+                catch InferenceGuard.Failure.pressure {}
                 "#
             ),
         ])

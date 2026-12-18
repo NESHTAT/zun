@@ -18,6 +18,7 @@ struct RuntimeStatus: Decodable {
 struct Message: Codable, Identifiable {
     let role: String
     let content: String
+    var reasoning = ""
     let id = UUID()
     enum CodingKeys: String, CodingKey { case role, content }
 }
@@ -62,6 +63,7 @@ final class Runtime: ObservableObject {
     @Published var profile = "eco"
     @Published var effort = "default"
     @Published var limit = 256
+    @Published var stableSwap = false
     @Published var status = RuntimeStatus(state: "stopped")
     @Published var problem = ""
     @Published var events: [String] = []
@@ -178,21 +180,13 @@ final class Runtime: ObservableObject {
         clearChat()
         let p = Self.process(url, ["start", model, "--" + profile])
         p.environment?["ZUN_MODELS"] = root.path
-        p.terminationHandler = { [weak self] ended in
-            Task { @MainActor in
-                guard let self, self.child === ended else { return }
-                if ended.terminationStatus != 0 && self.status.state != "stopping" {
-                    self.problem = text("Runtime stopped. Check files, free memory and temperature.",
-                                        "Движок остановился. Проверьте файлы, память и температуру.")
-                }
-                self.reset()
-            }
-        }
+        let errors = Pipe()
+        p.standardError = errors
         problem = ""
         child = p
         status = RuntimeStatus(state: "loading", model: model, profile: profile)
         log(label + " · " + profile)
-        monitor = Task {
+        monitor = Task { [self] in
             do {
                 let existing = try await Self.readStatus(url)
                 guard self.child === p, !Task.isCancelled else { return }
@@ -202,6 +196,25 @@ final class Runtime: ObservableObject {
                     return
                 }
                 try p.run()
+                let diagnostic = Task.detached(priority: .utility) {
+                    var tail = Data()
+                    while true {
+                        let chunk = errors.fileHandleForReading.availableData
+                        if chunk.isEmpty { break }
+                        tail.append(chunk)
+                        tail = tail.suffix(8192)
+                    }
+                    p.waitUntilExit()
+                    return String(decoding: tail, as: UTF8.self)
+                }
+                Task { @MainActor [weak self] in
+                    let detail = await diagnostic.value
+                    guard let self, self.child === p else { return }
+                    if p.terminationStatus != 0 && self.status.state != "stopping" {
+                        self.problem = Self.serverProblem(detail, code: p.terminationStatus)
+                    }
+                    self.reset()
+                }
                 session = Totals()
                 while !Task.isCancelled && p.isRunning {
                     try await Task.sleep(for: .seconds(ready ? 4 : 1))
@@ -221,6 +234,20 @@ final class Runtime: ObservableObject {
                 reset()
             }
         }
+    }
+
+    static func serverProblem(_ detail: String, code: Int32) -> String {
+        let causes = [
+            ("wait for Tg0a below 60 C", "Wait for GPU below 60 °C.", "Дождитесь охлаждения GPU ниже 60 °C."),
+            ("Tg0a reached 70 C", "GPU reached 70 °C.", "GPU нагрелся до 70 °C."),
+            ("swap grew by 64 MiB", "Swap grew by 64 MiB.", "Swap вырос на 64 МиБ."),
+            ("memory pressure elevated", "Check memory pressure.", "Проверьте нагрузку на память."),
+            ("Tg0a unavailable", "GPU sensor unavailable.", "Датчик температуры GPU недоступен."),
+            ("Address already in use", "Server port in use.", "Порт сервера уже занят.")
+        ]
+        let prefix = text("Server stopped. ", "Сервер остановлен. ")
+        for (marker, en, ru) in causes where detail.contains(marker) { return prefix + text(en, ru) }
+        return prefix + text("Exit code: \(code).", "Код завершения: \(code).")
     }
 
     private func reset() {
@@ -303,7 +330,7 @@ final class Runtime: ObservableObject {
         localNote = ""
         let first = local == nil
         if first, let root = catalog.root {
-            let chat = LocalChat(root: root, model: Self.models[0], checking: check)
+            let chat = LocalChat(root: root, model: Self.models[0], checking: check, stableSwap: stableSwap)
             local = chat
             child = chat.process
             status = RuntimeStatus(state: "checking", model: Self.models[0])
@@ -372,11 +399,18 @@ final class Runtime: ObservableObject {
     }
 
     private func memoryProblem(_ reason: String) -> String {
-        if reason == "swap" {
-            return text("Generation requires zero swap. Check macOS memory usage.",
-                        "Для генерации нужен нулевой swap. Проверьте использование памяти в macOS.")
+        switch reason {
+        case "swapLimit", "chat stopped: swap exceeds 512 MiB":
+            return text("Swap exceeds 512 MiB.", "Занято более 512 МиБ swap. Освободите память.")
+        case "swapSensor", "chat stopped: swap sensor unavailable":
+            return text("Swap reading unavailable.", "Не удалось проверить swap.")
+        case "swapGrowth", "chat stopped: swap increased":
+            return text("Swap increased. Generation stopped.", "Swap вырос. Генерация остановлена.")
+        case "swap", "chat stopped: swap is in use":
+            return text("Zero swap required. See Profile → Stable swap.",
+                        "Для запуска нужен нулевой swap. См. «Профиль» → «Swap без роста».")
+        default: return text("Memory pressure check failed.", "Проверка давления памяти не пройдена.")
         }
-        return text("Memory pressure check failed.", "Проверка давления памяти не пройдена.")
     }
 
     private func finishLocal(_ chat: LocalChat, error: Error?) {
@@ -385,7 +419,7 @@ final class Runtime: ObservableObject {
         liveReply.stop()
         if status.state != "stopping", let error {
             let detail = error.localizedDescription
-            if detail.hasPrefix("chat stopped: swap") { problem = memoryProblem("swap") }
+            if detail.hasPrefix("chat stopped: swap") { problem = memoryProblem(detail) }
             else if detail.hasPrefix("chat stopped: memory pressure") { problem = memoryProblem("pressure") }
             else if detail.contains("temperature exceeded") {
                 problem = text("Paused at 80 °C. Let your Mac cool down before retrying.",
@@ -468,7 +502,7 @@ final class Runtime: ObservableObject {
                     let chunk = try decoder.decode(Completion.self, from: Data(payload.utf8))
                     if let stats = chunk.usage { usage = stats }
                     if let delta = chunk.choices.first?.delta {
-                        if let reasoning = delta.reasoning_content, !reasoning.isEmpty { liveReply.reasoning() }
+                        if let reasoning = delta.reasoning_content { liveReply.reasoning += reasoning }
                         if let content = delta.content { liveReply.append(content) }
                     }
                 }
@@ -476,7 +510,7 @@ final class Runtime: ObservableObject {
                 let seconds = Date().timeIntervalSince(start)
                 await liveReply.finish()
                 guard id == token else { return }
-                messages = turns + [Message(role: "assistant", content: liveReply.received)]
+                messages = turns + [Message(role: "assistant", content: liveReply.received, reasoning: liveReply.reasoning)]
                 draft = ""
                 if let usage {
                     record(prompt: usage.prompt_tokens, generated: usage.completion_tokens,

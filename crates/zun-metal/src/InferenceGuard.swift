@@ -5,24 +5,42 @@ import IOKit
 // Read-only AppleSMC telemetry. Fail closed if this Mac does not expose
 // the expected floating-point sensors. Never change power or fan controls.
 final class InferenceGuard {
-    enum Failure: Error { case sensors, temperature, cooldown, pressure, swap, memory }
+    enum Failure: Error { case sensors, temperature, cooldown, pressure, swap, swapLimit, swapGrowth, swapSensor, memory }
+    final class MemoryGate {
+        let stableSwap: Bool
+        private(set) var previous: UInt64?
+
+        init(stableSwap: Bool = false) { self.stableSwap = stableSwap }
+
+        func observe(used: UInt64, pressure: Int32) throws {
+            guard pressure == 1 else { throw Failure.pressure }
+            if !stableSwap && used != 0 { throw Failure.swap }
+            if let previous, used > previous { throw Failure.swapGrowth }
+            guard used <= 512 << 20 else { throw Failure.swapLimit }
+            previous = used
+        }
+
+        func check() throws {
+            var swap = xsw_usage()
+            var size = MemoryLayout.size(ofValue: swap)
+            guard sysctlbyname("vm.swapusage", &swap, &size, nil, 0) == 0,
+                  size == MemoryLayout<xsw_usage>.size else { throw Failure.swapSensor }
+            var level: Int32 = 0
+            size = MemoryLayout.size(ofValue: level)
+            guard sysctlbyname("kern.memorystatus_vm_pressure_level", &level, &size, nil, 0) == 0,
+                  size == MemoryLayout<Int32>.size else { throw Failure.pressure }
+            try observe(used: swap.xsu_used, pressure: level)
+        }
+    }
+
+    private let memory: MemoryGate
     private var connection: io_connect_t = 0
     private var requests: [[UInt8]] = []
     private var nextSample: UInt64 = 0
 
-    static func memory() throws {
-        var swap = xsw_usage()
-        var size = MemoryLayout.size(ofValue: swap)
-        guard sysctlbyname("vm.swapusage", &swap, &size, nil, 0) == 0,
-              swap.xsu_used == 0 else { throw Failure.swap }
-        var level: Int32 = 0
-        size = MemoryLayout.size(ofValue: level)
-        guard sysctlbyname("kern.memorystatus_vm_pressure_level", &level, &size, nil, 0) == 0,
-              level == 1 else { throw Failure.pressure }
-    }
-
-    init() throws {
-        try Self.memory()
+    init(memory: MemoryGate) throws {
+        self.memory = memory
+        try memory.check()
         let service = IOServiceGetMatchingService(kIOMainPortDefault, IOServiceMatching("AppleSMC"))
         guard service != 0 else { throw Failure.sensors }
         defer { IOObjectRelease(service) }
@@ -55,7 +73,7 @@ final class InferenceGuard {
     }
 
     private func sample() throws -> Float {
-        try Self.memory()
+        try memory.check()
         var hottest: Float = 0
         for request in requests {
             let value = try read(request).withUnsafeBytes { $0.loadUnaligned(fromByteOffset: 48, as: Float.self) }
@@ -67,12 +85,17 @@ final class InferenceGuard {
 
     // A warm reading resets the streak. Only the preflight may wait:
     // memory, telemetry and hard temperature failures stop immediately.
-    static func awaitCool(read: () throws -> Float, wait: () -> Void) throws {
+    static func awaitCool(read: () throws -> Float, wait: () -> Void,
+                          swap: () -> UInt64? = { nil }) throws {
         var consecutive = 0
+        var last: UInt64?
         for i in 0...60 {
             if i != 0 { wait() }
             let temperature = try read()
             guard temperature < 80 else { throw Failure.temperature }
+            let current = swap()
+            if current != last { consecutive = 0 }
+            last = current
             consecutive = temperature < 55 ? consecutive + 1 : 0
             if consecutive == 5 { return }
         }
@@ -80,7 +103,7 @@ final class InferenceGuard {
     }
 
     func start() throws {
-        try Self.awaitCool(read: sample, wait: { Thread.sleep(forTimeInterval: 1) })
+        try Self.awaitCool(read: sample, wait: { Thread.sleep(forTimeInterval: 1) }, swap: { memory.previous })
     }
 
     func step() throws {

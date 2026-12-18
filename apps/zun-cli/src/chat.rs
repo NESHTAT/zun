@@ -33,13 +33,15 @@ pub fn run(root: &Path, folder: &str, args: &[String]) -> io::Result<Value> {
     let interactive = args.first().is_some_and(|s| s == "--interactive");
     let args = &args[usize::from(interactive)..];
     let stream = args.first().is_some_and(|s| s == "--stream");
+    let args = &args[usize::from(stream)..];
+    let stable_swap = args.first().is_some_and(|s| s == "--stable-swap");
     if check && stream {
         return Err(io::Error::other(super::USAGE));
     }
     let limit = if interactive { 8 } else { 12 };
     let model = Model::inspect(root, folder)?;
     let dir = root.join(folder);
-    let text = match &args[usize::from(stream)..] {
+    let text = match &args[usize::from(stable_swap)..] {
         [] => question()?,
         [text] => text.clone(),
         _ => return Err(io::Error::other(super::USAGE)),
@@ -61,6 +63,7 @@ pub fn run(root: &Path, folder: &str, args: &[String]) -> io::Result<Value> {
     request["limit"] = json!(limit);
     request["interactive"] = json!(interactive);
     request["stream"] = json!(stream);
+    request["stableSwap"] = json!(stable_swap);
     request["check"] = json!(check);
     request["source"] = if check {
         json!("")
@@ -219,7 +222,10 @@ fn receive(reader: &mut impl io::BufRead) -> io::Result<Value> {
     let result: Value = serde_json::from_str(&line)?;
     if !result["guard"].is_null() {
         return Err(io::Error::other(match result["guard"].as_str() {
-            Some("swap") => "chat stopped: swap is in use or unavailable",
+            Some("swap") => "chat stopped: swap is in use",
+            Some("swapLimit") => "chat stopped: swap exceeds 512 MiB",
+            Some("swapGrowth") => "chat stopped: swap increased",
+            Some("swapSensor") => "chat stopped: swap sensor unavailable",
             Some("pressure") => "chat stopped: memory pressure is elevated or unavailable",
             Some("temperature") => "chat stopped: temperature exceeded the limit",
             Some("cooldown") => "chat stopped: no five consecutive readings below 55 C within 60 seconds",

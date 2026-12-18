@@ -5,7 +5,7 @@ import QuartzCore
 @MainActor
 final class LiveReply: NSObject, ObservableObject {
     @Published private(set) var frame = AttributedString()
-    @Published private(set) var thinking = false
+    @Published var reasoning = ""
     private(set) var received = ""
     private(set) var visible = ""
     private var queue = ""
@@ -22,7 +22,7 @@ final class LiveReply: NSObject, ObservableObject {
         received = ""
         solid = ""
         finishing = false
-        thinking = false
+        reasoning = ""
     }
 
     func stop() {
@@ -31,10 +31,6 @@ final class LiveReply: NSObject, ObservableObject {
         ticker = nil
         tail.removeAll()
         queue = ""
-    }
-
-    func reasoning() {
-        if received.isEmpty && !thinking { thinking = true }
     }
 
     func append(_ delta: String) {
@@ -103,12 +99,29 @@ final class LiveReply: NSObject, ObservableObject {
     }
 }
 
+struct ReasoningView: View {
+    let content: String
+    let active: Bool
+
+    var body: some View {
+        if !content.isEmpty {
+            DisclosureGroup(active ? text("Thinking…", "Размышляю…") : text("Reasoning", "Размышления")) {
+                Text(verbatim: content).textSelection(.enabled).lineSpacing(3)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.leading, 12).overlay(alignment: .leading) { Divider() }
+                    .padding(.vertical, 6)
+            }.foregroundStyle(.secondary).font(.callout)
+        }
+    }
+}
+
 struct LiveReplyView: View {
     @ObservedObject var reply: LiveReply
     @Environment(\.accessibilityReduceMotion) private var reduced
 
     var body: some View {
-        if reply.frame.characters.isEmpty {
+        ReasoningView(content: reply.reasoning, active: reply.frame.characters.isEmpty)
+        if reply.frame.characters.isEmpty && reply.reasoning.isEmpty {
             HStack(spacing: 10) {
                 if !reduced {
                     TimelineView(.animation(minimumInterval: 1.0 / 30)) { tick in
@@ -122,10 +135,10 @@ struct LiveReplyView: View {
                         }
                     }.frame(width: 24, height: 18)
                 }
-                Text(reply.thinking ? text("Thinking…", "Обдумываю…") : text("Preparing an answer…", "Готовлю ответ…"))
+                Text(text("Preparing an answer…", "Готовлю ответ…"))
                     .foregroundStyle(.secondary)
             }
-        } else {
+        } else if !reply.frame.characters.isEmpty {
             Text(reply.frame).font(.system(size: 15)).lineSpacing(4)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .transaction { $0.animation = nil }

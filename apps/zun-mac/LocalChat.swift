@@ -20,10 +20,11 @@ final class LocalChat {
     private let output = Pipe()
     private(set) var submitted = 0
 
-    init(root: URL, model: String, checking: Bool) {
+    init(root: URL, model: String, checking: Bool, stableSwap: Bool) {
         self.checking = checking
         process.executableURL = Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers/zun")
         process.arguments = ["chat", model] + (checking ? ["--check", "--interactive"] : ["--interactive", "--stream"])
+        if stableSwap { process.arguments?.append("--stable-swap") }
         process.environment = ["ZUN_MODELS": root.path, "HOME": NSHomeDirectory(),
                                "PATH": "/usr/bin:/bin:/usr/sbin:/sbin", "TMPDIR": NSTemporaryDirectory()]
         process.qualityOfService = .utility
