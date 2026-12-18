@@ -6,7 +6,7 @@ use zun_core::memory::Estimate;
 use zun_model::Model;
 use zun_system::Paths;
 
-const USAGE: &str = "zun --version | paths | ls | inspect <folder> [--with-plan] | plan <folder> [--available-bytes N] | schedule <folder> | tokenize <folder> [--chat] <text> | chat <folder> [--check] [--interactive] [--stream] [--stable-swap] [question]";
+const USAGE: &str = "zun --version | paths | ls | inspect <folder> [--with-plan] | plan <folder> [--available-bytes N] | schedule <folder> | tokenize <folder> [--chat] <text> | chat <folder> [--check] [--interactive] [--stream] [--stable-swap] [--max-tokens N] [question]";
 
 fn estimate(model: &Model) -> io::Result<Estimate> {
     let layout = model.inkling_layout()?;

@@ -304,7 +304,8 @@ struct ChatWindow: View {
                     } else if runtime.status.state == "waiting" {
                         Text(text("60 seconds to follow up", "На второй вопрос — 60 секунд"))
                     } else if !external {
-                        Text(text("Up to 2 questions · 8 tokens per reply", "До 2 вопросов · 8 токенов на ответ"))
+                        Text(text("Up to 2 questions · \(runtime.localLimit) tokens per reply",
+                                  "До 2 вопросов · \(runtime.localLimit) токенов на ответ"))
                     }
                     Spacer()
                     if !runtime.localNote.isEmpty {
@@ -390,7 +391,7 @@ struct ChatWindow: View {
     }
 
     private var details: some View {
-        VStack(alignment: .leading, spacing: 20) {
+        VStack(alignment: .leading, spacing: 14) {
             HStack {
                 Picker("", selection: $metrics) {
                     Text(text("Profile", "Профиль")).tag(false)
@@ -414,14 +415,19 @@ struct ChatWindow: View {
                 } else {
                     LabeledContent(text("Engine", "Ядро"), value: "ZUN · Metal")
                     LabeledContent(text("Reasoning", "Рассуждения"), value: text("Off", "Выкл."))
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text(text("Reply limit · tokens", "Лимит ответа · токены"))
+                        Picker(text("Reply limit", "Лимит ответа"), selection: $runtime.localLimit) {
+                            ForEach([8, 16, 32, 64], id: \.self) { Text("\($0)").tag($0) }
+                        }.labelsHidden().pickerStyle(.segmented).disabled(runtime.child != nil)
+                        Text(text("Includes end markers.", "Включая маркеры конца ответа."))
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
                     Toggle(text("Stable swap", "Swap без роста"), isOn: $runtime.stableSwap)
                         .toggleStyle(.switch).disabled(runtime.child != nil)
                     Text(text("Until Studio quits. Up to 512 MiB after five stable readings. Any increase stops generation.",
                               "До выхода из Studio. До 512 МиБ после пяти стабильных замеров. Любой рост остановит генерацию."))
                         .font(.caption).foregroundStyle(.secondary)
-                    Text(text("Experimental mode. The 8-token limit includes the end markers.",
-                              "Экспериментальный режим. В лимит 8 токенов входят маркеры конца ответа."))
-                        .foregroundStyle(.secondary)
                     Button(text("Check without GPU", "Проверить без GPU")) {
                         metrics = true
                         runtime.sendLocal(catalog, check: true)

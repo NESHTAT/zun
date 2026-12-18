@@ -146,8 +146,8 @@ final class Checkpoint {
     }
 
     func prepare() throws -> [Request.Sample] {
-        guard index.layers.count == 48, let first = index.prompt.first,
-              (1...12).contains(index.limit), index.prompt.count + index.limit - 1 <= 56
+        _ = try ChatBudget.positions(prompt: index.prompt.count, limit: index.limit, interactive: index.interactive)
+        guard index.layers.count == 48, let first = index.prompt.first
         else { throw CheckError.invalidDispatch }
         var samples: [Request.Sample] = []
         for (i,id) in index.layers.enumerated() {

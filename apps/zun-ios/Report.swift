@@ -18,7 +18,7 @@ struct Turn: Decodable {
         return try lines.map { line in
             let turn = try JSONDecoder().decode(Turn.self, from: Data(line))
             let t = turn.timing_ms
-            guard (1...45).contains(turn.prompt_tokens), (1...12).contains(turn.generated_tokens),
+            guard (1...64).contains(turn.prompt_tokens), (1...64).contains(turn.generated_tokens),
                   [t.request, t.cooldown, t.library, t.engine_first_token, t.remaining_tokens]
                     .allSatisfy({ $0.isFinite && $0 >= 0 && $0 <= t.request })
             else { throw ImportError.invalidReport }

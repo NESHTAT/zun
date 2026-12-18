@@ -10,7 +10,7 @@ final class LocalChat {
         }
         let error, answer, memory, delta: String?
         let checked: Bool?
-        let prompt_tokens, generated_tokens, tensors, visits: Int?
+        let prompt_tokens, generated_tokens, tensors, visits, positions: Int?
         let timing_ms: Timing?
     }
 
@@ -20,11 +20,12 @@ final class LocalChat {
     private let output = Pipe()
     private(set) var submitted = 0
 
-    init(root: URL, model: String, checking: Bool, stableSwap: Bool) {
+    init(root: URL, model: String, checking: Bool, stableSwap: Bool, limit: Int) {
         self.checking = checking
         process.executableURL = Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers/zun")
         process.arguments = ["chat", model] + (checking ? ["--check", "--interactive"] : ["--interactive", "--stream"])
         if stableSwap { process.arguments?.append("--stable-swap") }
+        process.arguments?.append(contentsOf: ["--max-tokens", String(limit)])
         process.environment = ["ZUN_MODELS": root.path, "HOME": NSHomeDirectory(),
                                "PATH": "/usr/bin:/bin:/usr/sbin:/sbin", "TMPDIR": NSTemporaryDirectory()]
         process.qualityOfService = .utility

@@ -20,8 +20,6 @@ func readSuffix(_ request: Request, monitor: InferenceGuard? = nil) throws -> [I
         guard let line = readLine() else { return nil }
         let ids = try JSONDecoder().decode([Int].self, from: Data(line.utf8))
         try validateFollowUp(ids)
-        guard request.prompt.count + ids.count + 2 * request.limit - 1 <= 56
-        else { throw CheckError.invalidDispatch }
         return ids
     }
     return nil
@@ -36,7 +34,9 @@ func chat() throws {
     if !request.check { try memory.check() }
     let cases = try Checkpoint(request, path: path).prepare()
     if request.check {
-        var result: [String: Any] = ["visits": cases.count, "tensors": request.tensors.count]
+        let positions = try ChatBudget.positions(prompt: request.prompt.count, limit: request.limit,
+                                                 interactive: request.interactive)
+        var result: [String: Any] = ["visits": cases.count, "tensors": request.tensors.count, "positions": positions]
         do {
             try memory.check()
             result["memory"] = "ok"

@@ -20,6 +20,19 @@ private struct VisitState {
     let mixer, mlp: OutputConv
 }
 
+enum ChatBudget {
+    static let input = 64
+    static let output = 64
+
+    static func positions(prompt: Int, limit: Int, interactive: Bool) throws -> Int {
+        guard (1...input).contains(prompt), (3...output).contains(limit)
+        else { throw CheckError.invalidDispatch }
+        // The last sampled EOS is not consumed. Reserve the entire next turn
+        // only for interactive requests, including the first answer's EOS.
+        return prompt + limit - 1 + (interactive ? input + limit : 0)
+    }
+}
+
 func inklingPrefix(_ cases: [Request.Sample], library: PipelineCache,
                    queue: MTLCommandQueue, diagnostics: Bool = true,
                    guardStep: () throws -> Void = {}, sampled: (UInt32) throws -> Void = { _ in },
@@ -57,9 +70,11 @@ func inklingPrefix(_ cases: [Request.Sample], library: PipelineCache,
     let limit = cases.last?.prefix?.decodeSteps ?? 1
     let eos = cases.last?.prefix?.chatEOS
     let followUp = cases.last?.prefix?.followUp
-    let budget = diagnostics ? (eos == nil ? 12 : (followUp == nil ? 32 : 56)) : 56
+    let budget = try diagnostics ? (eos == nil ? 12 : (followUp == nil ? 32 : 56))
+        : ChatBudget.positions(prompt: prompt.count, limit: limit, interactive: nextTurn != nil)
     guard eos == nil || eos == 200006, prompt.first == token.token, prompt.count <= budget,
-          (1...12).contains(limit), prompt.allSatisfy({ (0..<(eos == nil ? 199998 : 200058)).contains($0) })
+          (1...(diagnostics ? 12 : ChatBudget.output)).contains(limit),
+          prompt.allSatisfy({ (0..<(eos == nil ? 199998 : 200058)).contains($0) })
     else { throw CheckError.invalidDispatch }
     var steps = prompt.count - 1 + limit
     if nextTurn != nil {
@@ -141,7 +156,7 @@ func inklingPrefix(_ cases: [Request.Sample], library: PipelineCache,
 }
 
 func validateFollowUp(_ ids: [Int]) throws {
-    guard (6...24).contains(ids.count), ids.starts(with: [200000, 200004]),
+    guard (6...ChatBudget.input).contains(ids.count), ids.starts(with: [200000, 200004]),
           ids.suffix(3).elementsEqual([200010, 200001, 200004]),
           ids.dropFirst(2).dropLast(3).allSatisfy({ (0..<199998).contains($0) })
     else { throw CheckError.invalidDispatch }

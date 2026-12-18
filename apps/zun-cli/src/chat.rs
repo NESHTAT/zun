@@ -38,10 +38,20 @@ pub fn run(root: &Path, folder: &str, args: &[String]) -> io::Result<Value> {
     if check && stream {
         return Err(io::Error::other(super::USAGE));
     }
-    let limit = if interactive { 8 } else { 12 };
+    let args = &args[usize::from(stable_swap)..];
+    let (limit, args) = if args.first().is_some_and(|s| s == "--max-tokens") {
+        let n = args
+            .get(1)
+            .and_then(|s| s.parse::<usize>().ok())
+            .filter(|n| (3..=64).contains(n))
+            .ok_or_else(|| io::Error::other("expected --max-tokens 3 to 64"))?;
+        (n, &args[2..])
+    } else {
+        (if interactive { 8 } else { 12 }, args)
+    };
     let model = Model::inspect(root, folder)?;
     let dir = root.join(folder);
-    let text = match &args[usize::from(stable_swap)..] {
+    let text = match args {
         [] => question()?,
         [text] => text.clone(),
         _ => return Err(io::Error::other(super::USAGE)),
@@ -52,7 +62,7 @@ pub fn run(root: &Path, folder: &str, args: &[String]) -> io::Result<Value> {
     let started = std::time::Instant::now();
     let chat = InklingChat::open(&dir, &model)?;
     let prompt = chat.prompt(&[], text.trim_end_matches(['\r', '\n']));
-    let max_prompt = if interactive { 35 } else { 45 };
+    let max_prompt = 64;
     if prompt.len() > max_prompt {
         return Err(io::Error::other(format!(
             "chat prompt exceeds {max_prompt} tokens including role headers"
@@ -105,7 +115,7 @@ pub fn run(root: &Path, folder: &str, args: &[String]) -> io::Result<Value> {
                 return Err(io::Error::other("incomplete execution layout"));
             }
             json!({"checked":true,"memory":first["memory"],"visits":48,"tensors":model.weights.tensors,
-                   "prompt_tokens":prompt.len(),"max_new_tokens":limit,"worker_ms":worker_ms})
+                   "prompt_tokens":prompt.len(),"max_new_tokens":limit,"positions":first["positions"],"worker_ms":worker_ms})
         } else {
             decode(&chat, first, limit, prompt.len(), started)?
         };
@@ -140,7 +150,7 @@ pub fn run(root: &Path, folder: &str, args: &[String]) -> io::Result<Value> {
         }
         let started = std::time::Instant::now();
         let suffix = chat.follow_up(&line);
-        let available = (57 - prompt.len() - 2 * limit).min(24);
+        let available = max_prompt;
         if suffix.len() > available {
             return Err(io::Error::other(format!(
                 "follow-up exceeds {} text tokens",

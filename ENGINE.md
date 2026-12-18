@@ -91,9 +91,10 @@ five consecutive readings below 55 °C, one second apart. A reading at
 55–79.99 °C resets the streak. A reading at or above 80 °C or a failed
 memory or sensor check stops the worker immediately. Between GPU
 submissions the worker samples at most once per 50 ms and stops at 80 °C
-or on missing telemetry. Single-turn mode allows 45 input tokens including
-headers and up to 12 generated tokens including EOS. Truncation is an
-error.
+or on missing telemetry. Single-turn mode allows 64 input tokens including
+headers and defaults to 12 generated tokens including EOS. Append
+`--max-tokens N` after all other flags to set a limit of 3–64 in either mode.
+Truncation is an error.
 
 On success, `timing_ms` separates the guard wait (`cooldown`), Metal
 library creation (`library`), time from starting the engine to the first
@@ -120,10 +121,12 @@ for the remaining controls. This was an isolated run with a pre-existing
 not grow. The normal build requires zero swap. This one-digit answer is
 not a throughput benchmark.
 
-`chat <folder> --interactive` accepts at most two turns, with eight
-sampled tokens per turn and 56 total positions. The initial prompt is
-limited to 35 tokens. The second message, including its five control
-tokens, may use at most `min(24, 41 - initial_prompt_tokens)` tokens.
+`chat <folder> --interactive` accepts at most two turns and defaults to
+eight sampled tokens per turn (Studio selects 32). Each input has a
+64-token budget, including 15 control and system tokens for the first
+message and five control tokens for the second. `--check` reports planned KV
+positions: `prompt + limit - 1` for one turn, plus `64 + limit` for interactive
+mode. The maximum of 255 positions was checked without GPU inference.
 After printing the first answer, the CLI sends only the encoded suffix.
 The worker commits the previous EOS once, preserves all visit state and
 checks for cooldown before continuing. A blank line, `/exit`, EOF or

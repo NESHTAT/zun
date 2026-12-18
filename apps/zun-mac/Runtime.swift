@@ -64,6 +64,7 @@ final class Runtime: ObservableObject {
     @Published var effort = "default"
     @Published var limit = 256
     @Published var stableSwap = false
+    @Published var localLimit = 32
     @Published var status = RuntimeStatus(state: "stopped")
     @Published var problem = ""
     @Published var events: [String] = []
@@ -330,7 +331,8 @@ final class Runtime: ObservableObject {
         localNote = ""
         let first = local == nil
         if first, let root = catalog.root {
-            let chat = LocalChat(root: root, model: Self.models[0], checking: check, stableSwap: stableSwap)
+            let chat = LocalChat(root: root, model: Self.models[0], checking: check,
+                                 stableSwap: stableSwap, limit: localLimit)
             local = chat
             child = chat.process
             status = RuntimeStatus(state: "checking", model: Self.models[0])
@@ -382,6 +384,9 @@ final class Runtime: ObservableObject {
                   let memory = result.memory else { throw CocoaError(.fileReadCorruptFile) }
             localNote = text("Input: \(prompt) tokens · \(count) tensors · 48 visits",
                              "Вход: \(prompt) токенов · \(count) тензоров · 48 вызовов")
+            if let positions = result.positions {
+                localNote += text("\nKV cache: \(positions) positions", "\nКеш KV: \(positions) позиций")
+            }
             if memory != "ok" { problem = memoryProblem(memory) }
         } else {
             guard let answer = result.answer, let generated = result.generated_tokens,
@@ -428,8 +433,8 @@ final class Runtime: ObservableObject {
                 problem = text("Your Mac is still warm. Retry once it cools below 55 °C.",
                                "Mac ещё не остыл. Повторите запрос при температуре ниже 55 °C.")
             } else if detail.contains("generation limit") {
-                problem = text("The answer exceeded 8 tokens. Ask for a shorter reply.",
-                               "Ответ не уложился в 8 токенов. Попросите ответить короче.")
+                problem = text("Reply stopped at \(localLimit) tokens. Try a shorter answer.",
+                               "Достигнут лимит ответа: \(localLimit) токенов. Попросите ответить короче.")
             } else if detail.contains("exceeds") && detail.contains("tokens") {
                 problem = text("Please shorten your question.", "Сократите вопрос и попробуйте снова.")
             }
