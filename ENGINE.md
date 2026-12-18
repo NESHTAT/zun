@@ -426,6 +426,33 @@ fell from 6,932,152,320 to 5,764,399,104 bytes (−16.85%). The cache retained
 1,171 lookups on the second were hits. These counters do not measure
 physical memory, throughput or energy.
 
+### Session buffers for the serial Metal path
+
+The worker uploads immutable residual queries and normalization scales
+once per physical layer. Test fixtures can vary by visit and retain
+separate vectors. Router IDs and weights stay private to each visit; the
+next position starts after all commands for the previous one complete.
+The sliced expert path uses a single four-buffer scratch set: the mixture
+is consumed before the next router wait. Indexed dispatch and standalone
+expert calls still allocate independent outputs.
+
+On M5 Max a host-only Metal allocation probe compared all 156 vector
+references across 48 visits (1,437,696 bytes) against the loaded FP32
+arrays. All matched, using 76 distinct vector buffers. For 23 prefill
+positions and one prediction, these three buffer families account for:
+
+| Buffer creation calls | Per-position allocation | Session reuse |
+|---|---:|---:|
+| Residual queries and scales | 3,721 | 76 |
+| Router IDs and weights | 2,304 | 96 |
+| Expert scratch | 4,608 | 4 |
+| Total | 10,633 | 176 |
+
+One allocation-only replay took 89.61 ms then 1.82 ms with reuse.
+These counts exclude model bindings, KV and all other temporaries.
+No GPU commands were submitted. This does not measure token latency,
+peak memory, energy or numerical equivalence of generated replies.
+
 ### Shared weight pages
 
 `ZUN_WEIGHT_WINDOWS=1` reserves 8 MiB **within** the 256 MiB view cache

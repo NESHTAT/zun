@@ -2,6 +2,24 @@ import Metal
 
 /// The sliced reference path and GPU-indexed path share activation and mixing.
 struct SelectedExperts {
+    // One scratch set for a serial prefix session. The mixture is consumed
+    // by OutputConv before the next router wait. Standalone callers retain
+    // independent result buffers by default.
+    struct Scratch {
+        let projected, hidden, rows, output: MTLBuffer
+
+        init(_ device: MTLDevice) throws {
+            guard let projected = device.makeBuffer(length: 8 * 2304 * 4, options: .storageModePrivate),
+                  let hidden = device.makeBuffer(length: 8 * 1152 * 4, options: .storageModePrivate),
+                  let rows = device.makeBuffer(length: 8 * 2304 * 4, options: .storageModeShared),
+                  let output = device.makeBuffer(length: 2304 * 4, options: .storageModeShared)
+            else { throw Failure.allocation }
+            self.projected = projected
+            self.hidden = hidden
+            self.rows = rows
+            self.output = output
+        }
+    }
     enum Failure: Error { case invalidLayout, allocation, unsupported }
     struct Projection: Decodable {
         let packed: Int
@@ -32,7 +50,8 @@ struct SelectedExperts {
     }
 
     func encode(_ layer: Layer, file: MappedWeights, ids: [UInt32], input: MTLBuffer,
-                weights: MTLBuffer, command: MTLCommandBuffer) throws -> (MTLBuffer, MTLBuffer) {
+                weights: MTLBuffer, command: MTLCommandBuffer,
+                scratch: Scratch? = nil) throws -> (MTLBuffer, MTLBuffer) {
         guard ids.count == 8, Set(ids).count == 8, ids.allSatisfy({ $0 < 128 }),
               input.length == 2304 * 4, weights.length == 8 * 4 else { throw Failure.invalidLayout }
         let threads = MTLSize(width: 128, height: 1, depth: 1)
@@ -77,17 +96,15 @@ struct SelectedExperts {
                 e.dispatchThreadgroups(MTLSize(width: 576, height: 1, depth: 1), threadsPerThreadgroup: threads)
             }
         }
-        return try evaluate(layer, input, weights, command, project)
+        return try evaluate(layer, input, weights, command, project, scratch: scratch)
     }
 
     func evaluate(_ layer: Layer, _ input: MTLBuffer, _ weights: MTLBuffer, _ command: MTLCommandBuffer,
-                  _ project: (Projection, MTLBuffer, MTLBuffer, Int) throws -> Void) throws -> (MTLBuffer, MTLBuffer) {
-        let device = command.device
-        guard let projected = device.makeBuffer(length: 8 * 2304 * 4, options: .storageModePrivate),
-              let hidden = device.makeBuffer(length: 8 * 1152 * 4, options: .storageModePrivate),
-              let rows = device.makeBuffer(length: 8 * 2304 * 4, options: .storageModeShared),
-              let output = device.makeBuffer(length: 2304 * 4, options: .storageModeShared)
-        else { throw Failure.allocation }
+                   _ project: (Projection, MTLBuffer, MTLBuffer, Int) throws -> Void,
+                   scratch: Scratch? = nil) throws -> (MTLBuffer, MTLBuffer) {
+        let buffers = try scratch ?? Scratch(command.device)
+        let projected = buffers.projected, hidden = buffers.hidden
+        let rows = buffers.rows, output = buffers.output
         let threads = MTLSize(width: 128, height: 1, depth: 1)
         try project(layer.up, input, projected, 2304)
         guard let a = command.makeComputeCommandEncoder() else { throw Failure.allocation }
