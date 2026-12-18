@@ -14,6 +14,7 @@ final class LocalChat {
         let checked: Bool?
         let prompt_tokens, generated_tokens, tensors, visits, positions, host_waits: Int?
         let timing_ms: Timing?
+        let lora_percent: Int?
     }
 
     let process = Process()
@@ -24,7 +25,8 @@ final class LocalChat {
     private let output = Pipe()
     private(set) var submitted = 0
 
-    init(root: URL, model: String, checking: Bool, stableSwap: Bool, limit: Int, thinking: Bool, instruction: String) {
+    init(root: URL, model: String, checking: Bool, stableSwap: Bool, limit: Int, thinking: Bool,
+         instruction: String, lora: Int?) {
         self.instruction = instruction
         self.checking = checking
         self.thinking = thinking
@@ -36,6 +38,7 @@ final class LocalChat {
         if thinking { process.arguments?.append("--thinking") }
         if stableSwap { process.arguments?.append("--stable-swap") }
         if !instruction.isEmpty { process.arguments?.append("--system-stdin") }
+        if let lora { process.arguments?.append(contentsOf: ["--lora", String(lora)]) }
         process.arguments?.append(contentsOf: ["--max-tokens", String(limit)])
         process.environment = ["ZUN_MODELS": root.path, "HOME": NSHomeDirectory(),
                                "PATH": "/usr/bin:/bin:/usr/sbin:/sbin", "TMPDIR": NSTemporaryDirectory()]

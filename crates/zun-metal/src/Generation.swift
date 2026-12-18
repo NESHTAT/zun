@@ -69,7 +69,7 @@ func inklingPrefix(_ cases: [Request.Sample], library: PipelineCache,
                    queue: MTLCommandQueue, diagnostics: Bool = true,
                    guardStep: () throws -> Void = {}, sampled: (UInt32) throws -> Void = { _ in },
                    nextTurn: (([Float]) throws -> [Int]?)? = nil,
-                   didWait: () -> Void = {}) throws -> [[Float]] {
+                   didWait: () -> Void = {}, adapter: Adapter? = nil) throws -> [[Float]] {
     let device = queue.device
     guard [6, 18, 30, 42, 48].contains(cases.count), let identity = cases.first?.mapped?.file,
           let path = ProcessInfo.processInfo.environment["ZUN_INKLING_FILE"],
@@ -142,7 +142,7 @@ func inklingPrefix(_ cases: [Request.Sample], library: PipelineCache,
                                  vectors: vectors, scratch: scratch,
                                 useBanks: indexed, embedding: embedding, token: token, states: &states,
                                  position: position, capacity: steps, check: check, prefill: prefill,
-                                 tail: &tail, guardStep: guardStep, didWait: didWait)
+                                 tail: &tail, guardStep: guardStep, didWait: didWait, adapter: adapter)
             }
             if check {
                 let info = "position=\(position) new weight buffers=\(file.bufferCount - before) window hits=\(file.windowHits - views)\n"
@@ -212,7 +212,7 @@ private func runPosition(_ cases: [Request.Sample], library: PipelineCache, queu
                          token: InputEmbedding, states: inout [VisitState], position: Int,
                          capacity: Int, check: Bool, prefill: Bool,
                          tail: inout MTLCommandBuffer?, guardStep: () throws -> Void,
-                         didWait: () -> Void) throws -> ([[Float]], UInt32?) {
+                         didWait: () -> Void, adapter: Adapter?) throws -> ([[Float]], UInt32?) {
     let device = queue.device
     let int8 = experts.integer
     guard let identity = cases.first?.mapped?.file else { throw CheckError.invalidDispatch }
@@ -344,6 +344,7 @@ private func runPosition(_ cases: [Request.Sample], library: PipelineCache, queu
         let state = states[i]
         let (_, gated) = try sequenceAttention(block, state: state.attention, results: inputs, library: library, command: command)
         let attention = try project(output, gated, rows: 2304, inverse: true)
+        try adapter?.apply(layer: id, input: gated, output: attention, command: command)
         let starts = i % 6 == 0
         let mid = try update(starts ? nil : blocks.last, attention, state.mixer)
         if starts { blocks.append(mid) } else { blocks[blocks.count - 1] = mid }

@@ -353,7 +353,7 @@ final class Runtime: ObservableObject {
         if first, let root = catalog.root, let model = catalog.localModel {
             let chat = LocalChat(root: root, model: model, checking: check,
                                  stableSwap: stableSwap, limit: replyBudget, thinking: localThinking,
-                                 instruction: persona?.instruction ?? "")
+                                 instruction: persona?.instruction ?? "", lora: persona?.lora)
             local = chat
             child = chat.process
             status = RuntimeStatus(state: "checking", model: model)
@@ -416,6 +416,7 @@ final class Runtime: ObservableObject {
             if let positions = result.positions {
                 localNote += text("\nKV cache: \(positions) positions", "\nКеш KV: \(positions) позиций")
             }
+            if let scale = result.lora_percent { localNote += "\nLoRA · \(scale)%" }
             if memory != "ok" { problem = memoryProblem(memory) }
         } else {
             guard let answer = result.answer, let generated = result.generated_tokens,

@@ -43,6 +43,19 @@ pub fn run(root: &Path, folder: &str, args: &[String]) -> io::Result<Value> {
     let args = &args[usize::from(stable_swap)..];
     let system = args.first().is_some_and(|s| s == "--system-stdin");
     let args = &args[usize::from(system)..];
+    let (strength, args) = if args.first().is_some_and(|s| s == "--lora") {
+        if folder != "Inkling-2-Mini-M" {
+            return Err(io::Error::other("LoRA requires the original Inkling-2-Mini-M"));
+        }
+        let n = args
+            .get(1)
+            .and_then(|s| s.parse::<u8>().ok())
+            .filter(|n| (1..=100).contains(n))
+            .ok_or_else(|| io::Error::other("expected --lora 1 to 100"))?;
+        (Some(n), &args[2..])
+    } else {
+        (None, args)
+    };
     let (limit, args) = if args.first().is_some_and(|s| s == "--max-tokens") {
         let n = args
             .get(1)
@@ -90,8 +103,14 @@ pub fn run(root: &Path, folder: &str, args: &[String]) -> io::Result<Value> {
     request["stream"] = json!(stream);
     request["stableSwap"] = json!(stable_swap);
     request["check"] = json!(check);
+    if let Some(percent) = strength {
+        request["adapter"] =
+            json!({"scale":f32::from(percent)/100.0,"values":zun_model::inkling_lora(root)?});
+    }
     request["source"] = if check {
         json!("")
+    } else if strength.is_some() {
+        json!(zun_metal::inkling_kernels() + "\n" + zun_metal::LORA)
     } else {
         json!(zun_metal::inkling_kernels())
     };
@@ -129,8 +148,18 @@ pub fn run(root: &Path, folder: &str, args: &[String]) -> io::Result<Value> {
             if first["visits"] != 48 || first["tensors"] != model.weights.tensors {
                 return Err(io::Error::other("incomplete execution layout"));
             }
-            json!({"checked":true,"memory":first["memory"],"visits":48,"tensors":model.weights.tensors,
-                   "prompt_tokens":prompt.len(),"max_new_tokens":limit,"positions":first["positions"],"worker_ms":worker_ms})
+            let mut report = json!({"checked":true,"memory":first["memory"],"visits":48,"tensors":model.weights.tensors,
+                   "prompt_tokens":prompt.len(),"max_new_tokens":limit,"positions":first["positions"],"worker_ms":worker_ms});
+            if let Some(percent) = strength {
+                let scale = first["lora"]
+                    .as_f64()
+                    .ok_or_else(|| io::Error::other("adapter not loaded"))?;
+                if (scale * 100.0 - f64::from(percent)).abs() > 0.001 {
+                    return Err(io::Error::other("incorrect adapter scale"));
+                }
+                report["lora_percent"] = json!(percent);
+            }
+            report
         } else {
             decode(&chat, first, limit, prompt.len(), started, thinking)?
         };

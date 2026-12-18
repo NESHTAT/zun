@@ -102,6 +102,8 @@ final class Catalog: ObservableObject {
     var localTitle: String {
         localModel == InklingSource.folder ? "Inkling Mini · M" : "Inkling Mini · ZUN Q4"
     }
+    @Published private(set) var hasAdapter = false
+    var canAdapt: Bool { localModel == InklingSource.folder && hasAdapter && inspection != nil && !busy }
     @Published var libraryOpen = false
     @Published private(set) var progress: Double?
     @Published private(set) var downloadError = ""
@@ -153,14 +155,22 @@ final class Catalog: ObservableObject {
         message = nil
         inspection = nil
         models = []
+        hasAdapter = false
         selection = nil
         Task {
             do {
                 let path = try await Task.detached(priority: .utility) { try cli.root() }.value
                 guard id == revision else { return }
                 root = path
-                let entries = try await Task.detached(priority: .utility) { try cli.list() }.value
+                let (entries, adapter) = try await Task.detached(priority: .utility) {
+                    let dir = path.appendingPathComponent("Inkling-2-Mini-Uncensored-LoRA")
+                    let found = ["adapter_model.safetensors", "adapter_config.json"].allSatisfy {
+                        FileManager.default.isReadableFile(atPath: dir.appendingPathComponent($0).path)
+                    }
+                    return (try cli.list(), found)
+                }.value
                 guard id == revision else { return }
+                hasAdapter = adapter
                 models = entries
                 busy = false
                 let preferred = entries.first { $0.name == previous }

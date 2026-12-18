@@ -5,6 +5,7 @@ struct Persona: Codable, Identifiable {
     let name, instruction: String
     let limit: Int
     let thinking: Bool
+    let lora: Int?
 }
 
 struct ModelLibrary: View {
@@ -15,6 +16,7 @@ struct ModelLibrary: View {
     @ViewState private var instruction = ""
     @ViewState private var limit = 32
     @ViewState private var thinking = false
+    @ViewState private var strength = 0.0
     @ViewState private var tab = 0
     @ViewState private var query = ""
     @ViewState private var matches: [HubModel] = []
@@ -24,7 +26,7 @@ struct ModelLibrary: View {
     private var locked: Bool { runtime.child != nil || runtime.asking }
     private var title: String { name.trimmingCharacters(in: .whitespacesAndNewlines) }
     private var valid: Bool {
-        !title.isEmpty && title.count <= 40 && instruction.count <= 160 &&
+        !title.isEmpty && title.count <= 40 && instruction.count <= 160 && (strength == 0 || catalog.canAdapt) &&
         !instruction.contains(where: \.isNewline) &&
         !runtime.personas.contains { $0.id != editing && $0.name.localizedCaseInsensitiveCompare(title) == .orderedSame }
     }
@@ -207,10 +209,11 @@ struct ModelLibrary: View {
         instruction = profile?.instruction ?? ""
         limit = profile?.limit ?? runtime.localLimit
         thinking = profile?.thinking ?? runtime.localThinking
+        strength = Double(profile?.lora ?? 0)
     }
 
     private var editor: some View {
-        VStack(alignment: .leading, spacing: 14) {
+        VStack(alignment: .leading, spacing: 11) {
             Picker(text("Profile", "Профиль"), selection: Binding(get: { editing }, set: { id in
                 edit(runtime.personas.first { $0.id == id })
             })) {
@@ -223,6 +226,16 @@ struct ModelLibrary: View {
                       "Локальная инструкция · 64 входных токена вместе с вопросом и маркерами."))
                 .font(.caption).foregroundStyle(.secondary)
             Toggle(text("Thinking · one question", "Размышления · один вопрос"), isOn: $thinking)
+            HStack {
+                Text("LoRA · Uncensored")
+                Slider(value: $strength, in: 0...100, step: 5)
+                    .disabled(!catalog.canAdapt && strength == 0)
+                Text("\(Int(strength))%").monospacedDigit().frame(width: 45, alignment: .trailing)
+            }
+            Text(catalog.canAdapt
+                 ? text("Mini M · experimental · 0% disables the adapter.", "Mini M · эксперимент · 0% отключает адаптер.")
+                 : text("Select Mini M and install its local LoRA first.", "Выберите Mini M и добавьте локальный адаптер LoRA."))
+                .font(.caption).foregroundStyle(.secondary)
             if thinking {
                 Text(text("64 tokens including reasoning", "64 токена вместе с размышлениями")).foregroundStyle(.secondary)
             } else {
@@ -241,7 +254,7 @@ struct ModelLibrary: View {
                 Spacer()
                 Button(text("Save and use", "Сохранить и выбрать")) {
                     let item = Persona(id: editing ?? UUID(), name: title, instruction: instruction,
-                                       limit: limit, thinking: thinking)
+                                       limit: limit, thinking: thinking, lora: strength > 0 ? Int(strength) : nil)
                     runtime.personas.removeAll { $0.id == item.id }
                     runtime.personas.append(item)
                     runtime.apply(item)

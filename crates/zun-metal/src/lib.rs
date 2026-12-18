@@ -26,6 +26,8 @@ pub const CHAT_WORKER: &str = concat!(
     "\n",
     include_str!("Gate.swift"),
     "\n",
+    include_str!("Adapter.swift"),
+    "\n",
     include_str!("Generation.swift"),
     "\n",
     include_str!("Checkpoint.swift"),
@@ -34,6 +36,8 @@ pub const CHAT_WORKER: &str = concat!(
     "\n",
     include_str!("Chat.swift")
 );
+
+pub const LORA: &str = include_str!("../kernels/lora.metal");
 
 pub fn inkling_kernels() -> String {
     [

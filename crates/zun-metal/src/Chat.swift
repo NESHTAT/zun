@@ -33,6 +33,7 @@ func chat() throws {
     let memory = InferenceGuard.MemoryGate(stableSwap: request.stableSwap)
     if !request.check { try memory.check() }
     let cases = try Checkpoint(request, path: path).prepare()
+    try request.adapter?.validate()
     if request.check {
         let positions = try ChatBudget.positions(prompt: request.prompt.count, limit: request.limit,
                                                  interactive: request.interactive)
@@ -43,6 +44,7 @@ func chat() throws {
         } catch {
             result["memory"] = String(describing: error)
         }
+        if let adapter = request.adapter { result["lora"] = adapter.scale }
         try emit(result)
         if request.interactive {
             for _ in 1..<ChatBudget.turns {
@@ -61,6 +63,7 @@ func chat() throws {
     try monitor.start()
     var ready = DispatchTime.now().uptimeNanoseconds
     let library = PipelineCache(try device.makeLibrary(source: request.source, options: nil))
+    let adapter = try request.adapter.map { try Adapter($0, library: library) }
     var samples: [UInt64] = []
     var waits = 0
     var start = DispatchTime.now().uptimeNanoseconds
@@ -96,7 +99,7 @@ func chat() throws {
                                        if request.stream { try emit(["token": id]) }
                                    },
                                    nextTurn: request.interactive ? followUp : nil,
-                                   didWait: { waits += 1 })
+                                   didWait: { waits += 1 }, adapter: adapter)
     if !request.interactive { try respond(result[0]) }
 }
 

@@ -496,6 +496,26 @@ These counts exclude model bindings, KV and all other temporaries.
 No GPU commands were submitted. This does not measure token latency,
 peak memory, energy or numerical equivalence of generated replies.
 
+### Optional rank-two attention adapter
+
+`--lora 1…100` follows `--system-stdin` and precedes `--max-tokens`.
+Only `Inkling-2-Mini-M` accepts it. The CLI reads a sibling
+`Inkling-2-Mini-Uncensored-LoRA` folder, checks the PEFT base, rank and
+alpha, then validates the Safetensors index and all 40 FP32 matrices.
+Pairs are packed by physical layer, independent of file order. The worker
+uploads 860,160 bytes once. For each visit to layers 4–23, one threadgroup
+adds `strength × B(Ax)` after inverse rotation of the attention output
+and before the causal output convolution. The rank and alpha are both two.
+The kernel adds no CPU wait. Base weights are read-only.
+
+One isolated M5 Max test at 75% used synthetic input and the local adapter.
+The CPU reference read the original matrices independently and accumulated
+in FP64. Maximum absolute error over 46,080 adapted outputs was 7.62e-8;
+layers 0–3 stayed unchanged. The GPU interval for 20 dispatches was
+0.449 ms. Peak temperature was 72.78 °C, fans 2,509 rpm, swap unchanged
+at 114.375 MiB under a single-run allowance. This is not a full-model
+quality or throughput measurement.
+
 ### Grouped INT4 dispatches
 
 Layers 20–23 each run two affine INT4 projections on eight selected

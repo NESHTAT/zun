@@ -87,6 +87,11 @@ struct ChatWindow: View {
             withAnimation(reducedMotion ? nil : .easeOut(duration: 0.42)) { entered = true }
         }
         .onChange(of: theme) { applyTheme() }
+        .onChange(of: catalog.selection) {
+            if let selected = catalog.selection, selected != InklingSource.folder, runtime.persona?.lora != nil {
+                runtime.apply(nil)
+            }
+        }
         .onChange(of: runtime.asking) { if !runtime.asking { focused = true } }
     }
 
@@ -358,7 +363,8 @@ struct ChatWindow: View {
                         Divider()
                         Button(text("Default", "По умолчанию")) { runtime.apply(nil) }.disabled(runtime.child != nil)
                         ForEach(runtime.personas) { profile in
-                            Button(profile.name) { runtime.apply(profile) }.disabled(runtime.child != nil)
+                            Button(profile.name) { runtime.apply(profile) }
+                                .disabled(runtime.child != nil || (profile.lora != nil && !catalog.canAdapt))
                         }
                     }
                     Divider()

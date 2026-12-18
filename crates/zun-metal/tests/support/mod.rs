@@ -32,6 +32,8 @@ pub fn run(kernel: &str, source: &str, cases: Vec<Value>) -> Vec<Vec<f32>> {
                 "\n",
                 include_str!("../../src/Gate.swift"),
                 "\n",
+                include_str!("../../src/Adapter.swift"),
+                "\n",
                 include_str!("../../src/Generation.swift"),
                 "\n",
                 include_str!("../metal.swift")

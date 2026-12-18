@@ -19,9 +19,9 @@ pub struct Weights {
 
 #[derive(Debug, Deserialize, Serialize)]
 pub(crate) struct Tensor {
-    dtype: String,
-    shape: Vec<u64>,
-    data_offsets: [u64; 2],
+    pub(crate) dtype: String,
+    pub(crate) shape: Vec<u64>,
+    pub(crate) data_offsets: [u64; 2],
 }
 
 impl Tensor {

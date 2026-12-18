@@ -68,6 +68,44 @@ fn path_precedence_and_no_implicit_creation() {
 }
 
 #[test]
+fn adapter_pairs_are_ordered_by_physical_layer_and_checked() {
+    let root = tempdir().unwrap();
+    let dir = root.path().join("Inkling-2-Mini-Uncensored-LoRA");
+    fs::create_dir(&dir).unwrap();
+    let config = json!({"peft_type":"LORA","base_model_name_or_path":"thinkingmachines/Inkling-2-Mini",
+        "r":2,"lora_alpha":2,"bias":"none","fan_in_fan_out":false,"use_dora":false,"use_rslora":false});
+    fs::write(dir.join("adapter_config.json"), config.to_string()).unwrap();
+    let mut index = json!({});
+    let mut data = Vec::new();
+    for i in (4..24).rev() {
+        for (part, shape) in [("B", [2304, 2]), ("A", [2, 3072])] {
+            let start = data.len();
+            let sign = if part == "A" { 1.0 } else { -1.0 };
+            data.extend_from_slice(&(sign * i as f32 / 32.0).to_le_bytes());
+            data.resize(start + shape[0] * shape[1] * 4, 0);
+            index[format!("base_model.model.model.llm.layers.{i}.attn.wo_ud.lora_{part}.weight")] =
+                json!({"dtype":"F32","shape":shape,"data_offsets":[start,data.len()]});
+        }
+    }
+    let header = index.to_string();
+    let mut file = (header.len() as u64).to_le_bytes().to_vec();
+    file.extend_from_slice(header.as_bytes());
+    file.extend_from_slice(&data);
+    let path = dir.join("adapter_model.safetensors");
+    fs::write(&path, &file).unwrap();
+    let values = zun_model::inkling_lora(root.path()).unwrap();
+    assert_eq!(values.len(), 215040);
+    for (i, pair) in values.as_chunks::<10752>().0.iter().enumerate() {
+        let expected = (i + 4) as f32 / 32.0;
+        assert_eq!([pair[0], pair[6144]], [expected, -expected]);
+    }
+    let last = file.len() - 4;
+    file[last..].copy_from_slice(&f32::NAN.to_le_bytes());
+    fs::write(path, file).unwrap();
+    assert!(zun_model::inkling_lora(root.path()).is_err());
+}
+
+#[test]
 fn hides_staging_and_rejects_escape() {
     let home = tempdir().unwrap();
     let p = home.path();
