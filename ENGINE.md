@@ -471,6 +471,33 @@ The scheduling calculation is not a measured latency improvement.
 
 ### Session buffers for the serial Metal path
 
+The production worker uses a bounded `VisitScratch` pool for transient
+attention projections, gate rows, residual reads, head preparation and
+input normalization. It groups buffers by exact length and storage mode.
+Each checkout within a visit gets a distinct buffer. Only after the
+router's synchronous completion can the next visit reuse those slots.
+The normalized expert input lives outside this pool because it crosses
+the router wait. Residual blocks, KV and convolution rings, routing
+outputs and CPU-visible results have separate lifetimes. The diagnostic
+and indexed paths keep independent allocations.
+
+`visit_scratch.hits` and `allocations` count reuses and creations for
+this turn only. `retained_bytes` is the sum of logical buffer lengths
+retained for the session, capped at 1 MiB. It is not process footprint.
+`cargo test -p zun-metal --test visit_scratch -- --ignored --nocapture`
+checks buffer isolation, storage modes, recycling and the cap without
+submitting GPU work.
+
+One packaged CLI run on M5 Max (36 GiB) with Inkling Mini ZUN Q4 returned
+`4` for `Only one digit: 2+2?` (24 input IDs, 3 sampled IDs including
+two control markers). Across 26 positions the pool served 29,094 requests
+with 41 allocations, 29,053 hits and 381,632 retained bytes. The worker
+reported 1,251 host waits. CLI time was 23.423 s including 13.024 s of
+cooldown; the first engine token took 8.643 s. Peak temperature was
+74.375 °C, fans 2,508 rpm, swap unchanged at 114.375 MiB under a one-run
+allowance. This confirms reuse and the short answer, not a speedup or
+sustained decode rate.
+
 The worker uploads immutable residual queries and normalization scales
 once per physical layer. Test fixtures can vary by visit and retain
 separate vectors. Router IDs and weights stay private to each visit; the

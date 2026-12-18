@@ -16,6 +16,8 @@ pub const CHAT_WORKER: &str = concat!(
     "\n",
     include_str!("MetalKV.swift"),
     "\n",
+    include_str!("VisitScratch.swift"),
+    "\n",
     include_str!("Int8Projection.swift"),
     "\n",
     include_str!("Vocabulary.swift"),

@@ -24,7 +24,7 @@ struct Int8Projection {
                 zeros: MappedWeights.View? = nil, inputOffset: Int = 0,
                 destination: MTLBuffer? = nil, outputOffset: Int = 0,
                 localKV: (MTLBuffer, MTLBuffer)? = nil, wideInput: Bool = false,
-                scaleStride: Int? = nil) throws -> MTLBuffer {
+                scaleStride: Int? = nil, scratch: VisitScratch? = nil) throws -> MTLBuffer {
         let stride = scaleStride ?? rows
         guard signs.count > 0, signs.count % (64 * 4) == 0,
               inputOffset >= 0, inputOffset % 4 == 0, inputOffset <= input.length - signs.count,
@@ -44,7 +44,8 @@ struct Int8Projection {
         if let outputSigns, rows % 32 != 0 || outputSigns.count != rows * 4 { throw Failure.invalidShape }
         func rotate(_ source: MTLBuffer, _ polarity: MappedWeights.View, inverse: Bool) throws -> MTLBuffer {
             var mode: UInt32 = inverse ? 1 : 0
-            guard let result = (inverse ? destination : nil) ?? command.device.makeBuffer(length: polarity.count,
+            guard let result = try (inverse ? destination : nil) ?? scratch?.take(polarity.count, privateStorage: !inverse)
+                    ?? command.device.makeBuffer(length: polarity.count,
                     options: inverse ? .storageModeShared : .storageModePrivate),
                   let pass = command.makeComputeCommandEncoder() else { throw Failure.allocation }
             let useWide = wideInput && !inverse
@@ -66,7 +67,8 @@ struct Int8Projection {
             inputs.append(try rotate(k, signs, inverse: false))
             inputs.append(try rotate(v, signs, inverse: false))
         }
-        guard let output = command.device.makeBuffer(length: rows * 4,
+        guard let output = try scratch?.take(rows * 4, privateStorage: outputSigns != nil)
+                ?? command.device.makeBuffer(length: rows * 4,
                 options: outputSigns == nil ? .storageModeShared : .storageModePrivate),
               let second = command.makeComputeCommandEncoder() else { throw Failure.allocation }
         second.setComputePipelineState(zeros == nil ? projection : affine)

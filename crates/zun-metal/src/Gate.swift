@@ -20,7 +20,7 @@ struct GateLayout: Decodable {
     let query, hidden, message, coefficients: Int
 
     func encode(_ weights: MappedWeights, _ library: PipelineCache, _ command: MTLCommandBuffer,
-                input x: MTLBuffer, previous: [MTLBuffer]) throws -> MTLBuffer {
+                input x: MTLBuffer, previous: [MTLBuffer], scratch: VisitScratch? = nil) throws -> MTLBuffer {
         guard previous.count == 2, previous.allSatisfy({ $0.length == 9216 }), x.length == 9216
         else { throw CheckError.invalidDispatch }
         let device = command.device
@@ -29,15 +29,16 @@ struct GateLayout: Decodable {
                                          threadsPerThreadgroup: MTLSize(width: 32, height: 1, depth: 1))
             encoder.endEncoding()
         }
-        let m = try layerRow(device)
+        let m = try layerRow(device, scratch: scratch)
         let q = try weights.cachedView(start: query, count: 9216)
         let read = try layerPass("inkling_first_read", library, command, previous)
         read.setBuffer(q.buffer, offset: q.offset, index: 2)
         read.setBuffer(m, offset: 0, index: 3)
         dispatch(read, rows: 1)
-        let a = try layerNorm(x, scale: nil, library: library, command: command)
-        let b = try layerNorm(m, scale: nil, library: library, command: command)
-        guard let rank = device.makeBuffer(length: 64 * 4, options: .storageModePrivate)
+        let a = try layerNorm(x, scale: nil, library: library, command: command, scratch: scratch)
+        let b = try layerNorm(m, scale: nil, library: library, command: command, scratch: scratch)
+        guard let rank = try scratch?.take(256, privateStorage: true)
+                ?? device.makeBuffer(length: 64 * 4, options: .storageModePrivate)
         else { throw CheckError.allocation }
         let wx = try weights.cachedView(start: hidden, count: 64 * 2304 * 2)
         let wm = try weights.cachedView(start: message, count: 64 * 2304 * 2)
@@ -46,7 +47,7 @@ struct GateLayout: Decodable {
         project.setBuffer(wm.buffer, offset: wm.offset, index: 3)
         project.setBuffer(rank, offset: 0, index: 4)
         dispatch(project, rows: 64)
-        let out = try layerRow(device)
+        let out = try layerRow(device, scratch: scratch)
         let fg = try weights.cachedView(start: coefficients, count: 2 * 2304 * 64 * 4)
         let blend = try layerPass("inkling_gate_blend", library, command, [x, m, rank])
         blend.setBuffer(fg.buffer, offset: fg.offset, index: 3)

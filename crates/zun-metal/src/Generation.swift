@@ -69,8 +69,10 @@ func inklingPrefix(_ cases: [Request.Sample], library: PipelineCache,
                    queue: MTLCommandQueue, diagnostics: Bool = true,
                    guardStep: () throws -> Void = {}, sampled: (UInt32) throws -> Void = { _ in },
                    nextTurn: (([Float]) throws -> [Int]?)? = nil,
-                   didWait: () -> Void = {}, adapter: Adapter? = nil) throws -> [[Float]] {
+                   didWait: () -> Void = {}, adapter: Adapter? = nil,
+                   workspace: VisitScratch? = nil) throws -> [[Float]] {
     let device = queue.device
+    guard workspace == nil || !diagnostics else { throw CheckError.invalidDispatch }
     guard [6, 18, 30, 42, 48].contains(cases.count), let identity = cases.first?.mapped?.file,
           let path = ProcessInfo.processInfo.environment["ZUN_INKLING_FILE"],
           var token = cases.first?.embedding
@@ -142,7 +144,8 @@ func inklingPrefix(_ cases: [Request.Sample], library: PipelineCache,
                                  vectors: vectors, scratch: scratch,
                                 useBanks: indexed, embedding: embedding, token: token, states: &states,
                                  position: position, capacity: steps, check: check, prefill: prefill,
-                                 tail: &tail, guardStep: guardStep, didWait: didWait, adapter: adapter)
+                                 tail: &tail, guardStep: guardStep, didWait: didWait, adapter: adapter,
+                                 workspace: workspace)
             }
             if check {
                 let info = "position=\(position) new weight buffers=\(file.bufferCount - before) window hits=\(file.windowHits - views)\n"
@@ -212,7 +215,7 @@ private func runPosition(_ cases: [Request.Sample], library: PipelineCache, queu
                          token: InputEmbedding, states: inout [VisitState], position: Int,
                          capacity: Int, check: Bool, prefill: Bool,
                          tail: inout MTLCommandBuffer?, guardStep: () throws -> Void,
-                         didWait: () -> Void, adapter: Adapter?) throws -> ([[Float]], UInt32?) {
+                         didWait: () -> Void, adapter: Adapter?, workspace: VisitScratch?) throws -> ([[Float]], UInt32?) {
     let device = queue.device
     let int8 = experts.integer
     guard let identity = cases.first?.mapped?.file else { throw CheckError.invalidDispatch }
@@ -257,11 +260,12 @@ private func runPosition(_ cases: [Request.Sample], library: PipelineCache, queu
         return try int8.encode(command: command, input: x, rows: rows,
             codes: file.cachedView(start: p.packed, count: n),
             scales: file.cachedView(start: p.scales, count: n / 32),
-            signs: file.cachedView(start: signs, count: x.length), outputSigns: out, localKV: localKV)
+            signs: file.cachedView(start: signs, count: x.length), outputSigns: out, localKV: localKV,
+            scratch: workspace)
     }
     var blocks = [original]
-    func read(_ query: MTLBuffer) throws -> MTLBuffer {
-        let y = try layerRow(device)
+    func read(_ query: MTLBuffer, scratch: VisitScratch? = nil) throws -> MTLBuffer {
+        let y = try layerRow(device, scratch: scratch)
         guard (2...5).contains(blocks.count) else { throw CheckError.invalidDispatch }
         let pass: MTLComputeCommandEncoder
         if blocks.count == 2 {
@@ -290,6 +294,9 @@ private func runPosition(_ cases: [Request.Sample], library: PipelineCache, queu
     var checks: [(MTLBuffer, MTLBuffer, MTLBuffer)] = []
     var previous: [MTLBuffer] = []
     for (i, sample) in cases.enumerated() {
+        // All workspace consumers have completed at the preceding router wait.
+        // The outstanding expert tail only reads its independent normalized row.
+        workspace?.beginVisit()
         let id = i >= 42 ? i - 24 : (i < 18 ? i : 6 + (i - 6) % 12)
         if i == 42 { previous.removeAll() }
         if id == 6 && i >= 18 {
@@ -310,16 +317,16 @@ private func runPosition(_ cases: [Request.Sample], library: PipelineCache, queu
               let layout = router.experts else { throw CheckError.invalidDispatch }
         var inputs: [(MTLBuffer, Int)] = []
         func gatedInput(_ x: MTLBuffer, _ slot: Int) throws -> MTLBuffer {
-            let y = try layer.gates[slot].encode(file, library, command, input: x, previous: previous)
-            return try layerNorm(y, scale: nil, library: library, command: command)
+            let y = try layer.gates[slot].encode(file, library, command, input: x, previous: previous, scratch: workspace)
+            return try layerNorm(y, scale: nil, library: library, command: command, scratch: workspace)
         }
         for (j, p) in layer.inputs.enumerated() {
             let x: MTLBuffer
             if i != 0 {
-                x = try read(vectors[i].inputs[j])
+                x = try read(vectors[i].inputs[j], scratch: workspace)
             } else { x = original }
             let normalized = previous.isEmpty
-                ? try layerNorm(x, scale: nil, library: library, command: command)
+                ? try layerNorm(x, scale: nil, library: library, command: command, scratch: workspace)
                 : try gatedInput(x, j)
             var kv: (MTLBuffer, MTLBuffer)?
             if !previous.isEmpty && rows.count == 1 {
@@ -342,15 +349,16 @@ private func runPosition(_ cases: [Request.Sample], library: PipelineCache, queu
                                           ids: ids, weights: weights))
         }
         let state = states[i]
-        let (_, gated) = try sequenceAttention(block, state: state.attention, results: inputs, library: library, command: command)
+        let (_, gated) = try sequenceAttention(block, state: state.attention, results: inputs, library: library,
+                                               command: command, scratch: workspace)
         let attention = try project(output, gated, rows: 2304, inverse: true)
         try adapter?.apply(layer: id, input: gated, output: attention, command: command)
         let starts = i % 6 == 0
         let mid = try update(starts ? nil : blocks.last, attention, state.mixer)
         if starts { blocks.append(mid) } else { blocks[blocks.count - 1] = mid }
-        var mlpInput = try read(vectors[i].query)
+        var mlpInput = try read(vectors[i].query, scratch: workspace)
         if let gate = layer.mlpGate {
-            mlpInput = try gate.encode(file, library, command, input: mlpInput, previous: previous)
+            mlpInput = try gate.encode(file, library, command, input: mlpInput, previous: previous, scratch: workspace)
         }
         let normalized = try layerNorm(mlpInput, scale: vectors[i].scale, library: library, command: command)
         let signs = try router.signs.map { try file.cachedView(start: $0, count: 9216) }

@@ -33,7 +33,8 @@ final class SequenceState {
 }
 
 func sequenceAttention(_ block: Request.Block, state: SequenceState, results: [(MTLBuffer, Int)],
-                    library: PipelineCache, command: MTLCommandBuffer) throws -> (MTLBuffer, MTLBuffer) {
+                    library: PipelineCache, command: MTLCommandBuffer,
+                    scratch: VisitScratch? = nil) throws -> (MTLBuffer, MTLBuffer) {
     let device = command.device
     let index = block.stack
     guard results.indices.contains(index), block.position == state.position, block.position < UInt32.max
@@ -71,8 +72,8 @@ func sequenceAttention(_ block: Request.Block, state: SequenceState, results: [(
     }
     let key = try convolve(0)
     let value = try convolve(1)
-    guard let prepared = device.makeBuffer(length: 5120 * 4, options: .storageModeShared),
-          let gated = device.makeBuffer(length: 3072 * 4, options: .storageModeShared)
+    guard let prepared = try scratch?.take(5120 * 4) ?? device.makeBuffer(length: 5120 * 4, options: .storageModeShared),
+          let gated = try scratch?.take(3072 * 4) ?? device.makeBuffer(length: 3072 * 4, options: .storageModeShared)
     else { throw CheckError.allocation }
     let norm = try pass("inkling_heads")
     for (i, b) in [stack, key, value, prepared].enumerated() {

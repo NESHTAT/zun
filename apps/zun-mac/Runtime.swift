@@ -425,14 +425,15 @@ final class Runtime: ObservableObject {
                          Message(role: "assistant", content: answer, reasoning: liveReply.reasoning)]
             draft = ""
             record(prompt: prompt, generated: generated, cached: 0, seconds: timing.request / 1000)
-            updateMetrics(timing: timing, waits: result.host_waits)
+            updateMetrics(timing: timing, waits: result.host_waits, scratch: result.visit_scratch)
             if !chat.thinking && chat.submitted < LocalChat.turns { status.state = "waiting" }
             log(text("Local answer received", "Получен ответ встроенного ядра"))
         }
         asking = false
     }
 
-    private func updateMetrics(timing: LocalChat.Packet.Timing? = nil, waits: Int? = nil) {
+    private func updateMetrics(timing: LocalChat.Packet.Timing? = nil, waits: Int? = nil,
+                               scratch: LocalChat.Packet.Scratch? = nil) {
         var rows: [Metric] = []
         func add(_ label: String, _ seconds: Double) {
             let value = seconds.formatted(.number.precision(.fractionLength(2))) + text(" s", " с")
@@ -445,6 +446,10 @@ final class Runtime: ObservableObject {
             add(text("CLI request", "Запрос CLI"), timing.request / 1000)
         }
         if let waits { rows.append(Metric(label: text("GPU waits", "Ожиданий GPU"), value: "\(waits)")) }
+        if let scratch {
+            rows.append(Metric(label: text("Scratch reuse", "Повтор буферов"),
+                               value: "\(scratch.hits) / \(scratch.hits + scratch.allocations)"))
+        }
         turnMetrics = rows
     }
 

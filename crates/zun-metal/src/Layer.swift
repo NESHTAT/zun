@@ -23,16 +23,17 @@ func layerPass(_ name: String, _ library: PipelineCache, _ command: MTLCommandBu
     return e
 }
 
-func layerRow(_ device: MTLDevice) throws -> MTLBuffer {
+func layerRow(_ device: MTLDevice, scratch: VisitScratch? = nil) throws -> MTLBuffer {
+    if let scratch { return try scratch.take(9216) }
     guard let b = device.makeBuffer(length: 2304 * 4, options: .storageModeShared)
     else { throw CheckError.allocation }
     return b
 }
 
 func layerNorm(_ input: MTLBuffer, scale: MTLBuffer?, library: PipelineCache,
-               command: MTLCommandBuffer) throws -> MTLBuffer {
+               command: MTLCommandBuffer, scratch: VisitScratch? = nil) throws -> MTLBuffer {
     guard input.length == 9216, (scale?.length ?? 9216) == 9216 else { throw CheckError.invalidDispatch }
-    let dst = try layerRow(command.device)
+    let dst = try layerRow(command.device, scratch: scratch)
     let e = try layerPass("rms_norm", library, command, [input, scale ?? input, dst])
     var width: UInt32 = 2304
     var epsilon: Float = 1e-6

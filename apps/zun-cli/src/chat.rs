@@ -359,6 +359,9 @@ fn decode(
     timing["request"] = json!(started.elapsed().as_secs_f64() * 1000.0);
     let mut report = json!({"answer":answer,"prompt_tokens":tokens,"generated_tokens":ids.len(),
               "host_waits":result["host_waits"],"timing_ms":timing});
+    if let Some(stats) = result.get("visit_scratch") {
+        report["visit_scratch"] = stats.clone();
+    }
     if thinking {
         report["reasoning_content"] = json!(reasoning);
     }

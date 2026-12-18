@@ -12,6 +12,8 @@ fn sliced_int4_matches_independent_dispatches() {
                 "\n",
                 include_str!("../src/PipelineCache.swift"),
                 "\n",
+                include_str!("../src/VisitScratch.swift"),
+                "\n",
                 include_str!("../src/Int8Projection.swift"),
                 "\n",
                 include_str!("../src/SelectedExperts.swift"),
