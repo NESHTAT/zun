@@ -69,6 +69,7 @@ private struct Reports: View {
                     metric("Библиотека Metal", t.library)
                     metric("До первого токена в ядре", t.engine_first_token)
                     metric("Остальные токены", t.remaining_tokens)
+                    if let waits = turn.host_waits { LabeledContent("Ожиданий GPU", value: "\(waits)") }
                 }.padding().background(.background, in: RoundedRectangle(cornerRadius: 18))
             }
             Button { document.importing = true } label: {

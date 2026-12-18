@@ -222,6 +222,7 @@ final class WebChat {
             "limit": external ? runtime.limit : runtime.localLimit, "external": external,
             "adjustable": runtime.child == nil && !runtime.asking,
             "requests": runtime.session.requests, "input": runtime.session.prompt, "output": runtime.session.generated,
+            "metrics": runtime.turnMetrics.map { ["label": $0.label, "value": $0.value] },
             "check": available && runtime.child == nil && runtime.messages.isEmpty,
             "ended": runtime.child == nil && !runtime.messages.isEmpty,
             "note": runtime.localNote, "error": runtime.problem

@@ -190,6 +190,12 @@ NDJSON stream. It shares the native controller, generation guard and stop
 action. Archived conversations are not sent. Disabling access closes the
 listener and all streams, and invalidates the capability.
 
+The last-turn panel uses a monotonic clock from Studio submission to the
+first published answer frame containing a non-whitespace character. This
+includes preparation, cooldown and any preceding reasoning time. Reasoning
+alone never triggers the metric. The browser reports that same Studio
+measurement; it does not include transport to the browser or screen paint.
+
 Source builds open a standalone chat window. With the server stopped,
 select Inkling Mini ZUN Q4 in the composer. The shield button validates the first question
 and reports the memory gate. **Send** starts the bundled CLI and compiled
@@ -453,8 +459,8 @@ The scheduling calculation is not a measured latency improvement.
 The worker uploads immutable residual queries and normalization scales
 once per physical layer. Test fixtures can vary by visit and retain
 separate vectors. Router IDs and weights stay private to each visit; the
-next position starts after all commands for the previous one complete.
-The sliced expert path uses a single four-buffer scratch set: the mixture
+next write to each router buffer follows its last consumer on the same queue.
+The sliced expert path shares four base scratch buffers: the mixture
 is consumed before the next router wait. Indexed dispatch and standalone
 expert calls still allocate independent outputs.
 
@@ -474,6 +480,37 @@ One allocation-only replay took 89.61 ms then 1.82 ms with reuse.
 These counts exclude model bindings, KV and all other temporaries.
 No GPU commands were submitted. This does not measure token latency,
 peak memory, energy or numerical equivalence of generated replies.
+
+### Grouped INT4 dispatches
+
+Layers 20–23 each run two affine INT4 projections on eight selected
+experts. The up projection uses the same 2,304 floats and polarity vector
+for every rank. Apply the signed H32 transform once. For the down
+projection, retain eight independent 1,152-float inputs. Both projections
+keep the original packed weights and dispatch one GEMV per selected ID;
+inverse transforms use that physical ID's signs and write to the router
+rank's output slice. No full expert bank is bound.
+
+Each projection now uses three compute encoders (forward transform,
+GEMVs, inverse transforms). Across both projections the encoder count
+drops from 48 to 6 and the dispatch count from 48 to 41, excluding
+activation and mixing. Two private buffers (36 and 72 KiB) cover all
+INT4 visits in a full session, replacing 32 transient buffers per visit.
+They are separate from the four base buffers counted above.
+
+`cargo test -p zun-metal --test affine -- --ignored --nocapture` runs a
+synthetic comparison against independent Metal dispatches on Apple
+Silicon. It checks the full expert rows and weighted mixture bitwise,
+with shuffled nonconsecutive IDs. No checkpoint is required.
+
+One paired run on M5 Max (36 GiB) used the same synthetic packed data,
+pipelines and queue, submitting the independent path first. The GPU
+command intervals were 1.299 ms and 1.12825 ms respectively (−13.1%).
+All 18,432 expert values and 2,304 mixture values matched bit for bit.
+The monitor observed a peak of 70.08 °C and 2,509 rpm. A one-run stable
+swap allowance was used; 122.375 MiB remained unchanged. The checked-in
+test defaults to zero swap. This single comparison does not establish a
+steady-state speedup, energy savings or end-to-end generation speed.
 
 ### Shared weight pages
 

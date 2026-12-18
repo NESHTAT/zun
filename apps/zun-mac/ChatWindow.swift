@@ -309,7 +309,7 @@ struct ChatWindow: View {
                                   "До \(LocalChat.turns) вопросов · \(runtime.localLimit) токенов на ответ"))
                     }
                     Spacer()
-                    if !runtime.localNote.isEmpty {
+                    if !runtime.localNote.isEmpty || !runtime.turnMetrics.isEmpty {
                         Button(text("Details", "Подробности")) { metrics = true; inspector = true }
                     }
                 }.font(.caption).foregroundStyle(.secondary).padding(.horizontal, 8)
@@ -407,6 +407,13 @@ struct ChatWindow: View {
                 LabeledContent(text("Input tokens", "Входные токены"), value: "\(runtime.session.prompt)")
                 LabeledContent(text("Output tokens", "Выходные токены"), value: "\(runtime.session.generated)")
                 if !runtime.localNote.isEmpty { Text(runtime.localNote).textSelection(.enabled) }
+                if !runtime.turnMetrics.isEmpty {
+                    Divider()
+                    Text(text("Last answer", "Последний ответ")).font(.headline)
+                    ForEach(runtime.turnMetrics) { row in
+                        LabeledContent(row.label) { Text(row.value).monospacedDigit() }
+                    }
+                }
             } else {
                 Label(model, systemImage: "cube").font(.headline)
                 if external {

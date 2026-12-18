@@ -107,6 +107,16 @@ function update(next) {
     next.adjustable ? 'Включая маркеры конца ответа.' : 'Лимит можно изменить после завершения сессии.');
   put($('#requests'), String(next.requests));
   put($('#usage'), `${next.input} / ${next.output}`);
+  const metrics = $('#metrics');
+  if (!previous || JSON.stringify(previous.metrics) !== JSON.stringify(next.metrics)) {
+    metrics.hidden = !next.metrics.length;
+    metrics.replaceChildren(...next.metrics.flatMap(({label, value}) => {
+      const term = document.createElement('dt'), result = document.createElement('dd');
+      put(term, label);
+      put(result, value);
+      return [term, result];
+    }));
+  }
   put($('#timing'), next.note);
   put($('#status'), next.checking ? 'Проверка…' : next.busy ? 'Генерация' : 'На этом Mac');
   $('#status').classList.add('online');

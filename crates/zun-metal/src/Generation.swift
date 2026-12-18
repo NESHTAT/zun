@@ -122,7 +122,7 @@ func inklingPrefix(_ cases: [Request.Sample], library: PipelineCache,
     else { throw CheckError.invalidDispatch }
     var states: [VisitState] = []
     let vectors = try ResidualVectors.prepare(cases, device: device, diagnostics: diagnostics)
-    let scratch = try indexed ? nil : SelectedExperts.Scratch(device)
+    let scratch = try indexed ? nil : SelectedExperts.Scratch(device, affine: cases.count == 48)
     var rows: [[Float]] = []
     var position = 0
     var firstPipelines = 0

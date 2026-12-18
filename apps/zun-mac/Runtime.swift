@@ -81,6 +81,11 @@ final class Runtime: ObservableObject {
     @Published var asking = false
     @Published private(set) var local: LocalChat?
     @Published private(set) var localNote = ""
+    struct Metric: Identifiable {
+        let label, value: String
+        var id: String { label }
+    }
+    @Published private(set) var turnMetrics: [Metric] = []
     private var pending = ""
     @Published private(set) var child: Process?
     private var monitor: Task<Void, Never>?
@@ -283,6 +288,7 @@ final class Runtime: ObservableObject {
             history.insert(ChatRecord(messages: messages), at: 0)
         }
         localNote = ""
+        turnMetrics = []
         token = UUID()
         request?.cancel()
         request = nil
@@ -329,6 +335,7 @@ final class Runtime: ObservableObject {
         }
         problem = ""
         localNote = ""
+        turnMetrics = []
         let first = local == nil
         if first, let root = catalog.root {
             let chat = LocalChat(root: root, model: Self.models[0], checking: check,
@@ -394,16 +401,27 @@ final class Runtime: ObservableObject {
             messages += [Message(role: "user", content: pending), Message(role: "assistant", content: answer)]
             draft = ""
             record(prompt: prompt, generated: generated, cached: 0, seconds: timing.request / 1000)
-            localNote = String(format: text("Request %.2f s · Cooldown %.2f s · First engine token %.2f s",
-                                            "Запрос %.2f с · Охлаждение %.2f с · Первый токен ядра %.2f с"),
-                               timing.request / 1000, timing.cooldown / 1000, timing.engine_first_token / 1000)
-            if let waits = result.host_waits {
-                localNote += text(" · GPU waits: \(waits)", " · Ожиданий GPU: \(waits)")
-            }
+            updateMetrics(timing: timing, waits: result.host_waits)
             if chat.submitted < LocalChat.turns { status.state = "waiting" }
             log(text("Local answer received", "Получен ответ встроенного ядра"))
         }
         asking = false
+    }
+
+    private func updateMetrics(timing: LocalChat.Packet.Timing? = nil, waits: Int? = nil) {
+        var rows: [Metric] = []
+        func add(_ label: String, _ seconds: Double) {
+            let value = seconds.formatted(.number.precision(.fractionLength(2))) + text(" s", " с")
+            rows.append(Metric(label: label, value: value))
+        }
+        if let first = liveReply.firstTextSeconds { add(text("First text in Studio", "До текста в Studio"), first) }
+        if let timing {
+            add(text("First engine token", "Первый токен ядра"), timing.engine_first_token / 1000)
+            add(text("Cooldown", "Охлаждение"), timing.cooldown / 1000)
+            add(text("CLI request", "Запрос CLI"), timing.request / 1000)
+        }
+        if let waits { rows.append(Metric(label: text("GPU waits", "Ожиданий GPU"), value: "\(waits)")) }
+        turnMetrics = rows
     }
 
     private func memoryProblem(_ reason: String) -> String {
@@ -471,6 +489,7 @@ final class Runtime: ObservableObject {
         guard ready, !asking, !prompt.isEmpty, let model = status.model, let url = helper else { return }
         let id = token
         let turns = messages + [Message(role: "user", content: prompt)]
+        turnMetrics = []
         liveReply.reset()
         interrupted = ""
         startedAt = Date()
@@ -519,6 +538,7 @@ final class Runtime: ObservableObject {
                 await liveReply.finish()
                 guard id == token else { return }
                 messages = turns + [Message(role: "assistant", content: liveReply.received, reasoning: liveReply.reasoning)]
+                updateMetrics()
                 draft = ""
                 if let usage {
                     record(prompt: usage.prompt_tokens, generated: usage.completion_tokens,

@@ -7,6 +7,7 @@ struct Turn: Decodable {
 
     let answer: String
     let prompt_tokens, generated_tokens: Int
+    let host_waits: Int?
     let timing_ms: Timing
 
     enum ImportError: Error { case invalidReport }
@@ -19,6 +20,7 @@ struct Turn: Decodable {
             let turn = try JSONDecoder().decode(Turn.self, from: Data(line))
             let t = turn.timing_ms
             guard (1...64).contains(turn.prompt_tokens), (1...64).contains(turn.generated_tokens),
+                  (turn.host_waits ?? 0) >= 0,
                   [t.request, t.cooldown, t.library, t.engine_first_token, t.remaining_tokens]
                     .allSatisfy({ $0.isFinite && $0 >= 0 && $0 <= t.request })
             else { throw ImportError.invalidReport }
