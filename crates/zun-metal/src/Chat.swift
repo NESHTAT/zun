@@ -81,7 +81,10 @@ func chat() throws {
     }
     let result = try inklingPrefix(cases, library: library, queue: queue,
                                    diagnostics: false, guardStep: monitor.step,
-                                   sampled: { samples.append(DispatchTime.now().uptimeNanoseconds) },
+                                   sampled: { id in
+                                       samples.append(DispatchTime.now().uptimeNanoseconds)
+                                       if request.stream { try emit(["token": id]) }
+                                   },
                                    nextTurn: request.interactive ? followUp : nil)
     if !request.interactive { try respond(result[0]) }
     else if result.count == 3 { try respond(result[1]) }

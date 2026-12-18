@@ -1,0 +1,134 @@
+import SwiftUI
+import QuartzCore
+
+// Only the active answer observes the frame clock. Completed turns are plain text.
+@MainActor
+final class LiveReply: NSObject, ObservableObject {
+    @Published private(set) var frame = AttributedString()
+    @Published private(set) var thinking = false
+    private(set) var received = ""
+    private(set) var visible = ""
+    private var queue = ""
+    private var ticker: CADisplayLink?
+    private var revision = 0
+    private var finishing = false
+    private var tail: [(text: String, time: ContinuousClock.Instant)] = []
+    private var solid = ""
+
+    func reset() {
+        stop()
+        frame = AttributedString()
+        visible = ""
+        received = ""
+        solid = ""
+        finishing = false
+        thinking = false
+    }
+
+    func stop() {
+        revision += 1
+        ticker?.invalidate()
+        ticker = nil
+        tail.removeAll()
+        queue = ""
+    }
+
+    func reasoning() {
+        if received.isEmpty && !thinking { thinking = true }
+    }
+
+    func append(_ delta: String) {
+        guard !delta.isEmpty else { return }
+        received += delta
+        guard !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion, let screen = NSScreen.main else {
+            stop()
+            visible = received
+            solid = received
+            frame = AttributedString(received)
+            return
+        }
+        queue += delta
+        guard ticker == nil else { return }
+        advance()
+        let link = screen.displayLink(target: self, selector: #selector(tick(_:)))
+        ticker = link
+        link.add(to: .main, forMode: .common)
+    }
+
+    @objc private func tick(_ link: CADisplayLink) {
+        guard link === ticker else { return }
+        advance()
+        if queue.isEmpty && tail.isEmpty {
+            link.invalidate()
+            ticker = nil
+        }
+    }
+
+    private func advance() {
+        let now = ContinuousClock.now
+        if !queue.isEmpty {
+            let count = queue.count
+            let pace = finishing ? max(4, (count + 2) / 3) : min(24, 1 + count / 16)
+            let end = queue.index(queue.startIndex, offsetBy: min(count, pace))
+            let piece = String(queue[..<end])
+            queue.removeSubrange(..<end)
+            visible += piece
+            tail.append((piece, now))
+        }
+        while let first = tail.first, now - first.time >= .milliseconds(144) {
+            solid += tail.removeFirst().text
+        }
+        var result = AttributedString(solid)
+        for part in tail {
+            let elapsed = (now - part.time).components
+            let progress = min(1, Double(elapsed.attoseconds) / 1.44e17)
+            var fresh = AttributedString(part.text)
+            fresh.foregroundColor = Color.primary.opacity(1 - 0.62 * pow(1 - progress, 2))
+            result += fresh
+        }
+        frame = result
+    }
+
+    func finish() async {
+        finishing = true
+        let version = revision
+        // Bound catch-up even for a server that sends a single large chunk.
+        for _ in 0..<12 where !queue.isEmpty && version == revision {
+            do { try await Task.sleep(for: .milliseconds(16)) } catch { return }
+        }
+        guard version == revision else { return }
+        stop()
+        visible = received
+        frame = AttributedString(visible)
+    }
+}
+
+struct LiveReplyView: View {
+    @ObservedObject var reply: LiveReply
+    @Environment(\.accessibilityReduceMotion) private var reduced
+
+    var body: some View {
+        if reply.frame.characters.isEmpty {
+            HStack(spacing: 10) {
+                if !reduced {
+                    TimelineView(.animation(minimumInterval: 1.0 / 30)) { tick in
+                        let time = tick.date.timeIntervalSinceReferenceDate
+                        HStack(spacing: 4) {
+                            ForEach(0..<3, id: \.self) { i in
+                                let wave = (sin(time * 5 - Double(i) * 0.95) + 1) / 2
+                                Circle().fill(.orange).frame(width: 5, height: 5)
+                                    .offset(y: 2 - 4 * wave).opacity(0.35 + wave * 0.65)
+                            }
+                        }
+                    }.frame(width: 24, height: 18)
+                }
+                Text(reply.thinking ? text("Thinking…", "Обдумываю…") : text("Preparing an answer…", "Готовлю ответ…"))
+                    .foregroundStyle(.secondary)
+            }
+        } else {
+            Text(reply.frame).font(.system(size: 15)).lineSpacing(4)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .transaction { $0.animation = nil }
+        }
+    }
+}

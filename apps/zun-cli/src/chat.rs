@@ -31,10 +31,15 @@ pub fn run(root: &Path, folder: &str, args: &[String]) -> io::Result<Value> {
     let check = args.first().is_some_and(|s| s == "--check");
     let args = &args[usize::from(check)..];
     let interactive = args.first().is_some_and(|s| s == "--interactive");
+    let args = &args[usize::from(interactive)..];
+    let stream = args.first().is_some_and(|s| s == "--stream");
+    if check && stream {
+        return Err(io::Error::other(super::USAGE));
+    }
     let limit = if interactive { 8 } else { 12 };
     let model = Model::inspect(root, folder)?;
     let dir = root.join(folder);
-    let text = match &args[usize::from(interactive)..] {
+    let text = match &args[usize::from(stream)..] {
         [] => question()?,
         [text] => text.clone(),
         _ => return Err(io::Error::other(super::USAGE)),
@@ -55,6 +60,7 @@ pub fn run(root: &Path, folder: &str, args: &[String]) -> io::Result<Value> {
     request["prompt"] = json!(prompt);
     request["limit"] = json!(limit);
     request["interactive"] = json!(interactive);
+    request["stream"] = json!(stream);
     request["check"] = json!(check);
     request["source"] = if check {
         json!("")
@@ -81,7 +87,15 @@ pub fn run(root: &Path, folder: &str, args: &[String]) -> io::Result<Value> {
         let mut packet = serde_json::to_vec(&request)?;
         packet.push(b'\n');
         pipe.write_all(&packet)?;
-        let first = receive(&mut output)?;
+        let mut turn = || {
+            if !stream {
+                return receive(&mut output);
+            }
+            stream_turn(&mut output, &mut io::stdout().lock(), limit, |id| {
+                chat.decoder().bytes(id)
+            })
+        };
+        let first = turn()?;
         let worker_ms = worker_started.elapsed().as_secs_f64() * 1000.0;
         let first = if check {
             if first["visits"] != 48 || first["tensors"] != model.weights.tensors {
@@ -131,7 +145,7 @@ pub fn run(root: &Path, folder: &str, args: &[String]) -> io::Result<Value> {
             )));
         }
         writeln!(pipe, "{}", json!(suffix))?;
-        let second = receive(&mut output)?;
+        let second = turn()?;
         if check {
             if second["follow_up_tokens"] != suffix.len() {
                 return Err(io::Error::other("invalid follow-up layout"));
@@ -152,7 +166,51 @@ pub fn run(root: &Path, folder: &str, args: &[String]) -> io::Result<Value> {
     Ok(result)
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", test))]
+fn stream_turn<'a>(
+    reader: &mut impl io::BufRead,
+    writer: &mut impl io::Write,
+    limit: usize,
+    bytes: impl Fn(u32) -> Option<&'a [u8]>,
+) -> io::Result<Value> {
+    let mut ids = Vec::new();
+    let mut pending = Vec::new();
+    let mut ended = false;
+    loop {
+        let packet = receive(reader)?;
+        let Some(token) = packet.get("token") else {
+            if !pending.is_empty() || packet["ids"] != serde_json::json!(ids) {
+                return Err(io::Error::other("inconsistent token stream"));
+            }
+            return Ok(packet);
+        };
+        let id: u32 = serde_json::from_value(token.clone())?;
+        if ids.len() >= limit || ids.last() == Some(&zun_model::InklingChat::EOS) {
+            return Err(io::Error::other("unexpected extra token"));
+        }
+        ids.push(id);
+        if id == 200010 || id == zun_model::InklingChat::EOS {
+            ended = true;
+            continue;
+        }
+        if ended || id >= 199998 {
+            return Err(io::Error::other("expected plain text stream"));
+        }
+        pending.extend_from_slice(bytes(id).ok_or_else(|| io::Error::other("unknown token"))?);
+        let text = match std::str::from_utf8(&pending) {
+            Ok(text) => text,
+            Err(e) if e.error_len().is_none() => std::str::from_utf8(&pending[..e.valid_up_to()]).unwrap(),
+            Err(_) => return Err(io::Error::other("invalid UTF-8 stream")),
+        };
+        if !text.is_empty() {
+            writeln!(writer, "{}", serde_json::json!({"delta":text}))?;
+            writer.flush()?;
+            pending.drain(..text.len());
+        }
+    }
+}
+
+#[cfg(any(target_os = "macos", test))]
 fn receive(reader: &mut impl io::BufRead) -> io::Result<Value> {
     let mut line = String::new();
     if reader.read_line(&mut line)? == 0 {
@@ -171,6 +229,32 @@ fn receive(reader: &mut impl io::BufRead) -> io::Result<Value> {
         }));
     }
     Ok(result)
+}
+
+#[cfg(test)]
+#[test]
+fn streaming_preserves_utf8_and_hides_controls() {
+    let mut input = &b"{\"token\":1}\n{\"token\":2}\n{\"token\":200010}\n{\"token\":200006}\n{\"ids\":[1,2,200010,200006]}\n"[..];
+    let mut output = Vec::new();
+    stream_turn(&mut input, &mut output, 4, |id| match id {
+        1 => Some(b"A\xf0\x9f"),
+        2 => Some(b"\xa6\x8a"),
+        _ => None,
+    })
+    .unwrap();
+    assert_eq!(
+        String::from_utf8(output).unwrap(),
+        "{\"delta\":\"A\"}\n{\"delta\":\"🦊\"}\n"
+    );
+    for bad in [
+        "{\"token\":200008}\n",
+        "{\"token\":1}\n{\"ids\":[2]}\n",
+        "{\"guard\":\"swap\"}\n",
+    ] {
+        let mut buf = Vec::new();
+        assert!(stream_turn(&mut bad.as_bytes(), &mut buf, 4, |_| Some(b"\xd0")).is_err());
+        assert!(buf.is_empty());
+    }
 }
 
 #[cfg(target_os = "macos")]

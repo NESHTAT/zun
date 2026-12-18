@@ -99,7 +99,14 @@ sample (`engine_first_token`) and time from the first to the last sample
 For the first turn `request` runs from tokenizer setup through answer
 decoding, including Swift worker startup but excluding catalog inspection
 and user input. Subsequent timing starts after the next line is read.
-Answers are emitted as complete JSON lines; the first sample is internal.
+By default only complete answers are emitted. With `--stream` after
+`--interactive` (or on its own), the worker reports each sampled token
+immediately. Rust buffers incomplete UTF-8 bytes and flushes one JSON line
+per nonempty text delta, excluding control tokens. Each turn ends with the
+normal `answer` object, which already contains the full text. Replace the
+preview with it rather than appending it. A guard failure, invalid token,
+missing EOS or truncated stream cannot commit an answer. `--check` and
+`--stream` are mutually exclusive.
 
 On M5 Max, a single debug CLI run of `Only one digit: 2+2?` with Inkling
 Mini ZUN Q4 returned `4` (24 prompt tokens, 3 sampled including controls).
@@ -162,8 +169,8 @@ inspects the index; the memory slider changes only the estimate.
 Source builds open a standalone chat window. With the server stopped,
 select Inkling Mini ZUN Q4 in the composer. The shield button validates the first question
 and reports the memory gate. **Send** starts the bundled CLI and compiled
-worker in interactive mode. Studio passes questions over stdin and reads
-one JSON response per turn. The menu can stop this session; closing the
+worker in interactive streaming mode. Studio passes questions over stdin
+and reads deltas followed by a validated answer. The menu can stop this session; closing the
 window also ends it. The external server cannot be started from Studio
 while the bundled session is active.
 
@@ -185,6 +192,13 @@ memory; aggregate chat counters are saved locally and can be reset in Status.
 The chat settings sheet exports the current and archived conversations as
 a JSON array of message lists. Imported records are read-only and never
 enter the inference context. Closing the settings window does not stop chat.
+
+Studio uses the same display buffer for local JSON lines and the optional
+server's SSE content deltas. A display link advances the visible prefix
+by whole characters, with larger steps when a backlog builds. Only the
+new suffix fades in. The link is invalidated when the suffix settles,
+on cancellation or when a new turn starts. Reduce Motion bypasses the
+reveal effect. Partial replies stay out of chat history and future prompts.
 
 ## Check the compute kernels
 

@@ -8,7 +8,7 @@ final class LocalChat {
         struct Timing: Decodable {
             let request, cooldown, engine_first_token: Double
         }
-        let error, answer, memory: String?
+        let error, answer, memory, delta: String?
         let checked: Bool?
         let prompt_tokens, generated_tokens, tensors, visits: Int?
         let timing_ms: Timing?
@@ -23,7 +23,7 @@ final class LocalChat {
     init(root: URL, model: String, checking: Bool) {
         self.checking = checking
         process.executableURL = Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers/zun")
-        process.arguments = ["chat", model] + (checking ? ["--check"] : []) + ["--interactive"]
+        process.arguments = ["chat", model] + (checking ? ["--check", "--interactive"] : ["--interactive", "--stream"])
         process.environment = ["ZUN_MODELS": root.path, "HOME": NSHomeDirectory(),
                                "PATH": "/usr/bin:/bin:/usr/sbin:/sbin", "TMPDIR": NSTemporaryDirectory()]
         process.qualityOfService = .utility
@@ -44,11 +44,11 @@ final class LocalChat {
         if checking || submitted == 2 { try writer.close() }
     }
 
-    func read(_ receive: (Packet) throws -> Void) async throws {
+    func read(_ receive: (Packet) async throws -> Void) async throws {
         for try await line in output.fileHandleForReading.bytes.lines {
             let packet = try JSONDecoder().decode(Packet.self, from: Data(line.utf8))
             if let error = packet.error { throw ModelCLI.Failure(error: error) }
-            try receive(packet)
+            try await receive(packet)
         }
         let child = process
         await Task.detached(priority: .utility) { child.waitUntilExit() }.value

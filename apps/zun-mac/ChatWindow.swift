@@ -22,6 +22,8 @@ struct ChatWindow: View {
     @ViewState private var search = ""
     @ViewState private var archive: ChatRecord?
     @ViewState private var transferError = ""
+    @ViewState private var entered = false
+    @ViewState private var followBottom = true
     @FocusState private var focused: Bool
 
     private var surface: Color { Color(white: scheme == .dark ? 0.115 : 0.99) }
@@ -40,26 +42,49 @@ struct ChatWindow: View {
              (ended && catalog.selection == Runtime.models[0] && catalog.inspection != nil && !catalog.busy))
     }
     private var busy: Bool { archive == nil && runtime.asking && runtime.local?.checking != true }
+    private var partial: Bool { archive == nil && !runtime.interrupted.isEmpty && !busy }
+    private var empty: Bool { messages.isEmpty && !busy && !partial }
+    private var motion: Animation? { reducedMotion ? nil : .smooth(duration: 0.32) }
+    private var lift: AnyTransition {
+        reducedMotion ? .identity : .opacity.combined(with: .offset(y: 9))
+    }
 
     var body: some View {
         GeometryReader { geo in
             let left = sidebar && (!inspector || geo.size.width >= 1050)
             HStack(spacing: 0) {
-                if left { history.frame(width: 235).background(panel); Divider() }
+                if left {
+                    history.frame(width: 235).background(panel)
+                        .overlay(alignment: .trailing) { Divider() }
+                        .transition(.move(edge: .leading).combined(with: .opacity))
+                }
                 VStack(spacing: 0) {
                     toolbar(left: left)
-                    if messages.isEmpty && !busy { welcome } else { feed }
+                    if empty { welcome.transition(lift) } else { feed.transition(lift) }
                     footer.frame(maxWidth: 820).padding(.horizontal, 26).padding(.bottom, 20)
+                        .opacity(entered ? 1 : 0).offset(y: entered ? 0 : 12)
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity).background(surface)
-                if inspector { Divider(); details.frame(width: 268).background(panel) }
+                if inspector {
+                    details.frame(width: 268).background(panel).overlay(alignment: .leading) { Divider() }
+                        .transition(.move(edge: .trailing).combined(with: .opacity))
+                }
             }
+            .animation(motion, value: inspector)
+            .animation(motion, value: left)
+            .animation(motion, value: empty)
+            .animation(motion, value: archive?.id)
+            .animation(motion, value: runtime.problem)
         }
         .frame(minWidth: 820, minHeight: 540)
         .ignoresSafeArea()
         .tint(.orange)
         .sheet(isPresented: $settings) { preferences }
-        .onAppear { applyTheme(); focused = true }
+        .onAppear {
+            applyTheme()
+            focused = true
+            withAnimation(reducedMotion ? nil : .easeOut(duration: 0.42)) { entered = true }
+        }
         .onChange(of: theme) { applyTheme() }
         .onChange(of: runtime.asking) { if !runtime.asking { focused = true } }
     }
@@ -72,7 +97,7 @@ struct ChatWindow: View {
         Button(action: action) {
             Image(systemName: symbol).font(.system(size: 15, weight: .medium))
                 .frame(width: 30, height: 30).contentShape(Rectangle())
-        }.buttonStyle(.plain).foregroundStyle(.secondary).help(title).accessibilityLabel(title)
+        }.buttonStyle(ChatIconStyle()).foregroundStyle(.secondary).help(title).accessibilityLabel(title)
     }
 
     private func fresh() {
@@ -95,9 +120,7 @@ struct ChatWindow: View {
             if runtime.local != nil && !runtime.asking {
                 Button(runtime.stopTitle) { runtime.stop() }.buttonStyle(.plain).foregroundStyle(.secondary)
             }
-            icon("slider.horizontal.3", text("Chat parameters", "Параметры чата")) {
-                withAnimation(reducedMotion ? nil : .easeInOut(duration: 0.18)) { inspector.toggle() }
-            }
+            icon("slider.horizontal.3", text("Chat parameters", "Параметры чата")) { inspector.toggle() }
             icon("gearshape", text("Settings", "Настройки")) { settings = true }
         }.padding(.horizontal, 18).frame(height: 60)
     }
@@ -161,6 +184,9 @@ struct ChatWindow: View {
         VStack(spacing: 18) {
             HStack(spacing: 12) {
                 Image(nsImage: fox).resizable().frame(width: 68, height: 68)
+                    .scaleEffect(entered ? 1 : 0.82)
+                    .rotationEffect(.degrees(entered ? 0 : -7))
+                    .animation(reducedMotion ? nil : .spring(duration: 0.55, bounce: 0.25), value: entered)
                 HStack(spacing: 0) {
                     Text(text("Chat with ZUN", "Чат с ZUN"))
                     Text(".").foregroundStyle(.orange)
@@ -172,10 +198,12 @@ struct ChatWindow: View {
                 .font(.callout).foregroundStyle(.secondary).padding(.horizontal, 14).padding(.vertical, 9)
                 .background(.primary.opacity(0.045), in: Capsule())
         }.frame(maxWidth: .infinity, maxHeight: .infinity)
+            .opacity(entered ? 1 : 0).offset(y: entered ? 0 : 8)
     }
 
     private var feed: some View {
         ScrollViewReader { reader in
+            GeometryReader { viewport in
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 23) {
                     ForEach(messages) { message in
@@ -183,13 +211,44 @@ struct ChatWindow: View {
                         else { reply(message.content) }
                     }
                     if busy { bubble(runtime.draft); reply(nil) }
+                    if partial {
+                        reply(runtime.interrupted)
+                        Text(text("Incomplete reply · Not saved", "Неполный ответ · Не сохранён"))
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
                     Color.clear.frame(height: 1).id("end")
                 }.padding(.vertical, 16).frame(maxWidth: 770).padding(.horizontal, 30)
                     .frame(maxWidth: .infinity)
+                    .background {
+                        GeometryReader { content in
+                            Color.clear
+                                .onChange(of: content.frame(in: .named("chatFeed")).minY) { old, y in
+                                    let gap = content.size.height + y - viewport.size.height
+                                    if gap < 32 { followBottom = true }
+                                    else if gap > 72 && y > old { followBottom = false }
+                                }
+                                .onChange(of: content.size.height) {
+                                    if followBottom { reader.scrollTo("end", anchor: .bottom) }
+                                }
+                        }
+                    }
             }
-            .onAppear { reader.scrollTo("end", anchor: .bottom) }
-            .onChange(of: messages.last?.id) { reader.scrollTo("end", anchor: .bottom) }
-            .onChange(of: busy) { reader.scrollTo("end", anchor: .bottom) }
+            .coordinateSpace(name: "chatFeed")
+            .onAppear { followBottom = true; reader.scrollTo("end", anchor: .bottom) }
+            .onChange(of: archive?.id) { followBottom = true; reader.scrollTo("end", anchor: .bottom) }
+            .onChange(of: busy) {
+                if busy { followBottom = true }
+                if followBottom { withAnimation(motion) { reader.scrollTo("end", anchor: .bottom) } }
+            }
+            .overlay(alignment: .bottom) {
+                if !followBottom {
+                    icon("arrow.down", text("Latest message", "К последнему сообщению")) {
+                        followBottom = true
+                        withAnimation(motion) { reader.scrollTo("end", anchor: .bottom) }
+                    }.background(.regularMaterial, in: Circle()).padding(8)
+                }
+            }
+            }
         }
     }
 
@@ -220,12 +279,7 @@ struct ChatWindow: View {
             }
             Divider()
             if let value { Text(verbatim: value).textSelection(.enabled).font(.system(size: 15)).lineSpacing(4) }
-            else {
-                HStack {
-                    ProgressView().controlSize(.small)
-                    Text(text("Preparing an answer…", "Готовлю ответ…")).foregroundStyle(.secondary)
-                }
-            }
+            else { LiveReplyView(reply: runtime.liveReply) }
         }.padding(16).overlay(RoundedRectangle(cornerRadius: 16).stroke(.primary.opacity(0.15)))
     }
 
@@ -240,7 +294,7 @@ struct ChatWindow: View {
                         Text(runtime.problem).foregroundStyle(.secondary)
                         Spacer()
                         icon("xmark", text("Dismiss", "Закрыть")) { runtime.problem = "" }
-                    }.font(.callout).padding(.horizontal, 8)
+                    }.font(.callout).padding(.horizontal, 8).transition(lift)
                 }
                 composer
                 HStack {
@@ -272,7 +326,8 @@ struct ChatWindow: View {
 
     private var composer: some View {
         VStack(alignment: .leading, spacing: 13) {
-            TextField(text("Message ZUN…", "Напишите сообщение…"), text: $runtime.draft, axis: .vertical)
+            TextField(text("Message ZUN…", "Напишите сообщение…"),
+                      text: busy ? .constant("") : $runtime.draft, axis: .vertical)
                 .lineLimit(1...5).textFieldStyle(.plain).font(.system(size: 15))
                 .focused($focused).disabled(runtime.asking)
                 .onKeyPress(.return, phases: .down) { key in
@@ -319,6 +374,7 @@ struct ChatWindow: View {
                     if runtime.asking { runtime.cancelAnswer() } else { submit() }
                 } label: {
                     Image(systemName: runtime.asking ? "stop.fill" : "arrow.up")
+                        .contentTransition(reducedMotion ? .identity : .symbolEffect(.replace))
                         .font(.system(size: 16, weight: .semibold)).frame(width: 34, height: 34)
                         .foregroundStyle(runtime.asking ? Color.red : (canSend ? .white : .secondary))
                         .background(canSend ? Color.orange : Color.primary.opacity(0.075), in: Circle())
@@ -327,6 +383,9 @@ struct ChatWindow: View {
             }
         }.padding(14).background(.primary.opacity(0.024), in: RoundedRectangle(cornerRadius: 22))
             .overlay(RoundedRectangle(cornerRadius: 22).stroke(.primary.opacity(focused ? 0.34 : 0.19)))
+            .animation(motion, value: focused)
+            .animation(motion, value: canSend)
+            .animation(motion, value: runtime.asking)
     }
 
     private var details: some View {
@@ -427,5 +486,19 @@ struct ChatWindow: View {
                 try JSONEncoder().encode(records).write(to: url, options: .atomic)
             }
         } catch { transferError = error.localizedDescription }
+    }
+}
+
+private struct ChatIconStyle: ButtonStyle {
+    @Environment(\.accessibilityReduceMotion) private var reduced
+    @ViewState private var hovered = false
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .background(.primary.opacity(hovered ? 0.075 : 0), in: RoundedRectangle(cornerRadius: 9))
+            .scaleEffect(reduced ? 1 : (configuration.isPressed ? 0.90 : (hovered ? 1.06 : 1)))
+            .animation(reduced ? nil : .smooth(duration: 0.16), value: hovered)
+            .animation(reduced ? nil : .smooth(duration: 0.12), value: configuration.isPressed)
+            .onHover { hovered = $0 }
     }
 }

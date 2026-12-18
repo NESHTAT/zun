@@ -22,8 +22,9 @@ struct Message: Codable, Identifiable {
     enum CodingKeys: String, CodingKey { case role, content }
 }
 
-private struct Completion: Decodable {
-    struct Choice: Decodable { let message: Message }
+struct Completion: Decodable {
+    struct Delta: Decodable { let content, reasoning_content: String? }
+    struct Choice: Decodable { let delta: Delta }
     struct Usage: Decodable {
         struct Details: Decodable { let cached_tokens: Int? }
         let prompt_tokens: Int
@@ -68,6 +69,8 @@ final class Runtime: ObservableObject {
     @Published var lifetime = (try? JSONDecoder().decode(Totals.self,
         from: UserDefaults.standard.data(forKey: "Totals") ?? Data())) ?? Totals()
     @Published var messages: [Message] = []
+    let liveReply = LiveReply()
+    @Published private(set) var interrupted = ""
     @Published var history: [ChatRecord] = []
     @Published private(set) var startedAt = Date()
     private var resetAfterStop = false
@@ -232,6 +235,7 @@ final class Runtime: ObservableObject {
     func stop() {
         guard let p = child else { return }
         if let local {
+            liveReply.stop()
             local.stop()
             status.state = "stopping"
             return
@@ -245,6 +249,8 @@ final class Runtime: ObservableObject {
 
     func clearChat() {
         guard local == nil else { return }
+        liveReply.reset()
+        interrupted = ""
         if !messages.isEmpty {
             history.insert(ChatRecord(messages: messages), at: 0)
         }
@@ -267,6 +273,8 @@ final class Runtime: ObservableObject {
 
     func cancelAnswer() {
         if local != nil { stop(); return }
+        interrupted = liveReply.visible
+        liveReply.stop()
         token = UUID()
         request?.cancel()
         request = nil
@@ -302,6 +310,8 @@ final class Runtime: ObservableObject {
             if !check { session = Totals() }
         }
         guard let chat = local else { return }
+        liveReply.reset()
+        interrupted = ""
         startedAt = Date()
         asking = true
         pending = prompt
@@ -318,6 +328,16 @@ final class Runtime: ObservableObject {
             do {
                 try await chat.read { packet in
                     guard self.local === chat, self.status.state != "stopping" else { return }
+                    if let delta = packet.delta {
+                        guard self.asking, !chat.checking else { throw CocoaError(.fileReadCorruptFile) }
+                        self.liveReply.append(delta)
+                        return
+                    }
+                    if !chat.checking {
+                        guard packet.answer == self.liveReply.received else { throw CocoaError(.fileReadCorruptFile) }
+                        await self.liveReply.finish()
+                        guard self.local === chat, self.status.state != "stopping" else { return }
+                    }
                     try self.received(packet, chat: chat)
                 }
                 finishLocal(chat, error: asking ? CocoaError(.fileReadUnknown) : nil)
@@ -361,6 +381,8 @@ final class Runtime: ObservableObject {
 
     private func finishLocal(_ chat: LocalChat, error: Error?) {
         guard local === chat else { return }
+        if asking { interrupted = liveReply.visible }
+        liveReply.stop()
         if status.state != "stopping", let error {
             let detail = error.localizedDescription
             if detail.hasPrefix("chat stopped: swap") { problem = memoryProblem("swap") }
@@ -407,6 +429,8 @@ final class Runtime: ObservableObject {
         guard ready, !asking, !prompt.isEmpty, let model = status.model, let url = helper else { return }
         let id = token
         let turns = messages + [Message(role: "user", content: prompt)]
+        liveReply.reset()
+        interrupted = ""
         startedAt = Date()
         asking = true
         problem = ""
@@ -424,27 +448,48 @@ final class Runtime: ObservableObject {
                     let messages: [Message]
                     let reasoning_effort: String
                     let max_tokens: Int
-                    let stream = false
+                    let stream = true
                 }
                 req.httpBody = try JSONEncoder().encode(Body(model: model, messages: turns,
                                                             reasoning_effort: effort, max_tokens: limit))
                 let start = Date()
-                let (data, response) = try await http.data(for: req)
+                let (bytes, response) = try await http.bytes(for: req)
                 guard id == token, (response as? HTTPURLResponse)?.statusCode == 200 else {
                     throw URLError(.badServerResponse)
                 }
-                let result = try JSONDecoder().decode(Completion.self, from: data)
-                guard let answer = result.choices.first?.message else { throw URLError(.zeroByteResource) }
-                messages = turns + [answer]
+                var usage: Completion.Usage?
+                var complete = false
+                let decoder = JSONDecoder()
+                for try await line in bytes.lines {
+                    guard id == token, !Task.isCancelled else { return }
+                    guard line.hasPrefix("data:") else { continue }
+                    let payload = line.dropFirst(5).trimmingCharacters(in: .whitespaces)
+                    if payload == "[DONE]" { complete = true; break }
+                    let chunk = try decoder.decode(Completion.self, from: Data(payload.utf8))
+                    if let stats = chunk.usage { usage = stats }
+                    if let delta = chunk.choices.first?.delta {
+                        if let reasoning = delta.reasoning_content, !reasoning.isEmpty { liveReply.reasoning() }
+                        if let content = delta.content { liveReply.append(content) }
+                    }
+                }
+                guard id == token, complete, !liveReply.received.isEmpty else { throw URLError(.badServerResponse) }
+                let seconds = Date().timeIntervalSince(start)
+                await liveReply.finish()
+                guard id == token else { return }
+                messages = turns + [Message(role: "assistant", content: liveReply.received)]
                 draft = ""
-                if let usage = result.usage {
+                if let usage {
                     record(prompt: usage.prompt_tokens, generated: usage.completion_tokens,
                            cached: usage.prompt_tokens_details?.cached_tokens ?? 0,
-                           seconds: Date().timeIntervalSince(start))
+                           seconds: seconds)
                 }
                 log(text("Chat response received", "Ответ получен"))
             } catch {
-                if token == id { problem = error.localizedDescription }
+                if token == id {
+                    interrupted = liveReply.visible
+                    liveReply.stop()
+                    problem = error.localizedDescription
+                }
             }
         }
     }
