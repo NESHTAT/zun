@@ -37,12 +37,7 @@ pub struct Entry {
     pub missing: Vec<&'static str>,
 }
 
-const REQUIRED: [&str; 4] = [
-    "config.json",
-    "model.safetensors",
-    "tokenizer.json",
-    "encoding.json",
-];
+const REQUIRED: [&str; 3] = ["config.json", "model.safetensors", "tokenizer.json"];
 
 pub fn list(root: &Path) -> io::Result<Vec<Entry>> {
     let mut entries = Vec::new();
@@ -82,7 +77,6 @@ impl Model {
         if !dir.symlink_metadata()?.is_dir() {
             return Err(invalid("expected model directory"));
         }
-        regular(&dir.join("encoding.json"))?;
         regular(&dir.join("tokenizer.json"))?;
         let mut bytes = Vec::new();
         const LIMIT: u64 = 4 << 20;

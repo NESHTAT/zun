@@ -19,11 +19,13 @@ final class LocalChat {
     let process = Process()
     let checking: Bool
     let thinking: Bool
+    let instruction: String
     private let input = Pipe()
     private let output = Pipe()
     private(set) var submitted = 0
 
-    init(root: URL, model: String, checking: Bool, stableSwap: Bool, limit: Int, thinking: Bool) {
+    init(root: URL, model: String, checking: Bool, stableSwap: Bool, limit: Int, thinking: Bool, instruction: String) {
+        self.instruction = instruction
         self.checking = checking
         self.thinking = thinking
         process.executableURL = Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers/zun")
@@ -33,6 +35,7 @@ final class LocalChat {
         if !checking { process.arguments?.append("--stream") }
         if thinking { process.arguments?.append("--thinking") }
         if stableSwap { process.arguments?.append("--stable-swap") }
+        if !instruction.isEmpty { process.arguments?.append("--system-stdin") }
         process.arguments?.append(contentsOf: ["--max-tokens", String(limit)])
         process.environment = ["ZUN_MODELS": root.path, "HOME": NSHomeDirectory(),
                                "PATH": "/usr/bin:/bin:/usr/sbin:/sbin", "TMPDIR": NSTemporaryDirectory()]
@@ -45,8 +48,12 @@ final class LocalChat {
     func submit(_ text: String) throws {
         let writer = input.fileHandleForWriting
         if submitted == 0 {
+            guard !instruction.contains(where: \.isNewline), instruction.utf8.count < 4096 else {
+                throw CocoaError(.fileWriteInvalidFileName)
+            }
             guard fcntl(writer.fileDescriptor, F_SETNOSIGPIPE, 1) == 0 else { throw CocoaError(.fileWriteUnknown) }
             try process.run()
+            if !instruction.isEmpty { try writer.write(contentsOf: Data((instruction + "\n").utf8)) }
         }
         guard submitted < Self.turns, process.isRunning else { throw CocoaError(.fileWriteUnknown) }
         try writer.write(contentsOf: Data((text + "\n").utf8))

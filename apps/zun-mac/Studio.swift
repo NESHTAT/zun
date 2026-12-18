@@ -217,7 +217,7 @@ struct MenuIdentity: View {
                         .frame(width: 6, height: 6)
                     Text(runtime.asking ? text("Working", "В работе") :
                          runtime.child == nil ? text("Idle", "В покое") : runtime.label)
-                    if catalog.selection == Runtime.models[0] { Text("·  Inkling Mini") }
+                    if catalog.localModel != nil { Text("·  Inkling Mini") }
                 }.font(.caption).foregroundStyle(.secondary).lineLimit(1)
             }
             Spacer(minLength: 0)

@@ -41,6 +41,8 @@ pub fn run(root: &Path, folder: &str, args: &[String]) -> io::Result<Value> {
         return Err(io::Error::other(super::USAGE));
     }
     let args = &args[usize::from(stable_swap)..];
+    let system = args.first().is_some_and(|s| s == "--system-stdin");
+    let args = &args[usize::from(system)..];
     let (limit, args) = if args.first().is_some_and(|s| s == "--max-tokens") {
         let n = args
             .get(1)
@@ -62,6 +64,7 @@ pub fn run(root: &Path, folder: &str, args: &[String]) -> io::Result<Value> {
     };
     let model = Model::inspect(root, folder)?;
     let dir = root.join(folder);
+    let instruction = if system { question()? } else { String::new() };
     let text = match args {
         [] => question()?,
         [text] => text.clone(),
@@ -73,11 +76,7 @@ pub fn run(root: &Path, folder: &str, args: &[String]) -> io::Result<Value> {
     let started = std::time::Instant::now();
     let chat = InklingChat::open(&dir, &model)?;
     let question_text = text.trim_end_matches(['\r', '\n']);
-    let prompt = if thinking {
-        chat.thinking_prompt(question_text)?
-    } else {
-        chat.prompt(&[], question_text)
-    };
+    let prompt = chat.first_prompt(question_text, instruction.trim(), thinking)?;
     let max_prompt = 64;
     if prompt.len() > max_prompt {
         return Err(io::Error::other(format!(

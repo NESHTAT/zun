@@ -183,6 +183,7 @@ input.onkeydown = event => {
 };
 $('#new').onclick = () => act('new');
 $('#check').onclick = () => act('check');
+$('#library').onclick = () => { $('#settings').hidePopover(); act('library'); };
 $('#thinking input').onchange = async event => {
   const box = event.target;
   box.disabled = true;

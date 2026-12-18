@@ -211,7 +211,7 @@ struct SettingsWindow: View {
             heading(text("Active now", "Активно сейчас")).padding(.top, 12)
             VStack(alignment: .leading, spacing: 12) {
                 if runtime.local != nil {
-                    LabeledContent("Inkling Mini · ZUN Q4", value: runtime.label)
+                    LabeledContent(catalog.localTitle, value: runtime.label)
                 } else if let name = runtime.status.model {
                     Text(name).font(.headline)
                     LabeledContent(text("Profile", "Профиль"), value: runtime.status.profile ?? "—")

@@ -1,0 +1,127 @@
+import Foundation
+import CryptoKit
+
+// Only data files from a fixed revision. No repository scripts or remote templates.
+enum InklingSource {
+    static let folder = "Inkling-2-Mini-M"
+    static let revision = "24a59330a7ca7a67bd88d061a6f1e48f4209c387"
+    struct Asset {
+        let name: String
+        let size: Int64
+        let hash: String
+
+        func verify(_ url: URL) throws {
+            let file = try FileHandle(forReadingFrom: url)
+            defer { try? file.close() }
+            guard try file.seekToEnd() == UInt64(size) else { throw Failure.integrity }
+            try file.seek(toOffset: 0)
+            var digest = SHA256()
+            while let data = try file.read(upToCount: 1 << 20), !data.isEmpty {
+                try Task.checkCancellation()
+                digest.update(data: data)
+            }
+            guard digest.finalize().map({ String(format: "%02x", $0) }).joined() == hash
+            else { throw Failure.integrity }
+        }
+    }
+    static let assets = [
+        Asset(name: "LICENSE", size: 11358, hash: "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30"),
+        Asset(name: "config.json", size: 155702, hash: "1f11fdecbc4c2e5f19c0b75a962b1dd324c865ffe85ed51ca76cb13a1df98749"),
+        Asset(name: "tokenizer.json", size: 26178679, hash: "c1706446496c8717a6e503ff4a5665dd86e31daa90ac042bd20935eeae023b0f"),
+        Asset(name: "model.safetensors", size: 14966223860, hash: "b23ed6ff4ad6c7eddeed31c9eabe84ba07989236e357801403f0a266b4599442")
+    ]
+    static let total = assets.reduce(Int64(0)) { $0 + $1.size }
+    enum Failure: LocalizedError {
+        case integrity, space, exists, server
+        var errorDescription: String? {
+            switch self {
+            case .integrity: return text("File verification failed", "Ошибка проверки файла")
+            case .space: return text("Not enough disk space", "Недостаточно места на диске")
+            case .exists: return text("Folder already exists", "Папка уже существует")
+            case .server: return text("Download failed", "Не удалось скачать модель")
+            }
+        }
+    }
+
+    // URLSession serializes callbacks for this single file on its delegate queue.
+    final class Transfer: NSObject, URLSessionDownloadDelegate, @unchecked Sendable {
+        let expected: Int64
+        let report: @Sendable (Int64) -> Void
+        let destination: URL
+        let completion: CheckedContinuation<Void, Error>
+        private var result: Result<Void, Error>?
+        init(_ size: Int64, destination: URL, completion: CheckedContinuation<Void, Error>,
+             report: @escaping @Sendable (Int64) -> Void) {
+            expected = size
+            self.destination = destination
+            self.completion = completion
+            self.report = report
+        }
+        func urlSession(_ session: URLSession, task: URLSessionTask,
+                        willPerformHTTPRedirection response: HTTPURLResponse, newRequest request: URLRequest,
+                        completionHandler: @escaping (URLRequest?) -> Void) {
+            let host = request.url?.host?.lowercased() ?? ""
+            let trusted = host == "huggingface.co" || host.hasSuffix(".huggingface.co") || host.hasSuffix(".hf.co")
+            completionHandler(trusted && request.url?.scheme == "https" ? request : nil)
+        }
+        func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask,
+                        didFinishDownloadingTo location: URL) {
+            result = Result {
+                guard (downloadTask.response as? HTTPURLResponse)?.statusCode == 200 else { throw Failure.server }
+                try FileManager.default.moveItem(at: location, to: destination)
+            }
+        }
+        func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
+            if let error { completion.resume(throwing: error) }
+            else { completion.resume(with: result ?? .failure(Failure.server)) }
+        }
+        func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask, didWriteData bytes: Int64,
+                        totalBytesWritten written: Int64, totalBytesExpectedToWrite length: Int64) {
+            if written > expected || length > expected { downloadTask.cancel(); return }
+            if written == expected || written >> 23 != (written - bytes) >> 23 { report(written) }
+        }
+    }
+
+    static func install(at root: URL, progress: @escaping @Sendable (Double) -> Void) async throws {
+        let fs = FileManager.default
+        try fs.createDirectory(at: root, withIntermediateDirectories: true)
+        let target = root.appendingPathComponent(folder)
+        guard !fs.fileExists(atPath: target.path) else { throw Failure.exists }
+        let temp = fs.temporaryDirectory
+        guard try [root, temp].allSatisfy({
+            let free = try $0.resourceValues(forKeys: [.volumeAvailableCapacityKey]).volumeAvailableCapacity ?? 0
+            return Int64(free) > total + (2 << 30)
+        }) else { throw Failure.space }
+        let stage = root.appendingPathComponent(".zun-\(UUID().uuidString)")
+        try fs.createDirectory(at: stage, withIntermediateDirectories: false)
+        defer { try? fs.removeItem(at: stage) }
+        let config = URLSessionConfiguration.ephemeral
+        config.urlCache = nil
+        config.httpCookieStorage = nil
+        config.urlCredentialStorage = nil
+        let session = URLSession(configuration: config)
+        defer { session.invalidateAndCancel() }
+        var done: Int64 = 0
+        for asset in assets {
+            try Task.checkCancellation()
+            let base = done
+            let url = URL(string: "https://huggingface.co/trymirai/\(folder)/resolve/\(revision)/\(asset.name)")!
+            let destination = stage.appendingPathComponent(asset.name)
+            let task = session.downloadTask(with: url)
+            try await withTaskCancellationHandler {
+                try await withCheckedThrowingContinuation { (completion: CheckedContinuation<Void, Error>) in
+                    guard !Task.isCancelled else { completion.resume(throwing: CancellationError()); return }
+                    task.delegate = Transfer(asset.size, destination: destination, completion: completion) { bytes in
+                        progress(Double(base + bytes) / Double(total))
+                    }
+                    task.resume()
+                }
+            } onCancel: { task.cancel() }
+            try asset.verify(destination)
+            done += asset.size
+            progress(Double(done) / Double(total))
+        }
+        try Task.checkCancellation()
+        try fs.moveItem(at: stage, to: target)
+    }
+}

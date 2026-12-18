@@ -162,6 +162,10 @@ final class WebChat {
             }
             return
         case "stop" where runtime.asking: runtime.cancelAnswer()
+        case "library":
+            NSApp.activate(ignoringOtherApps: true)
+            NSApp.windows.first { $0.frameAutosaveName == "StudioChat" }?.makeKeyAndOrderFront(nil)
+            catalog.libraryOpen = true
         case "new" where !runtime.asking && runtime.draft.isEmpty: runtime.newChat()
         case "thinking":
             guard runtime.child == nil, !runtime.asking,
@@ -192,7 +196,7 @@ final class WebChat {
 
     private var available: Bool {
         !runtime.asking && runtime.draft.isEmpty && (runtime.ready || runtime.canChatLocally(catalog) ||
-            (runtime.child == nil && catalog.selection == Runtime.models[0] && catalog.inspection != nil && !catalog.busy))
+            (runtime.child == nil && catalog.localModel != nil && catalog.inspection != nil && !catalog.busy))
     }
 
     private func reply(_ id: UUID, _ status: String, _ type: String = "text/plain", _ data: Data = Data(),
@@ -223,7 +227,7 @@ final class WebChat {
             "prompt": active ? runtime.draft : "", "partial": runtime.interrupted,
             "answer": active ? runtime.liveReply.visible : "", "reasoning": active ? runtime.liveReply.reasoning : "",
             "model": external ? (runtime.status.model ?? "ZUN") :
-                (catalog.selection == Runtime.models[0] ? "Inkling Mini · ZUN Q4" : ""),
+                (catalog.localModel != nil ? runtime.persona?.name ?? catalog.localTitle : ""),
             "limit": external ? runtime.limit : runtime.replyBudget, "external": external,
             "thinking": !external && runtime.localThinking,
             "adjustable": runtime.child == nil && !runtime.asking,

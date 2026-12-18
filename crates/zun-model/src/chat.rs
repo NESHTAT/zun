@@ -76,16 +76,21 @@ impl InklingChat {
         &self.decoder
     }
 
-    /// One isolated turn, minimal effort. Never replay a reasoning block.
-    pub fn thinking_prompt(&self, question: &str) -> io::Result<Vec<u32>> {
-        if self.decoder.bytes(Self::THINK) != Some(b"<|content_thinking|>") {
+    /// System instructions precede the effort message and are encoded as ordinary text.
+    pub fn first_prompt(&self, question: &str, system: &str, thinking: bool) -> io::Result<Vec<u32>> {
+        if thinking && self.decoder.bytes(Self::THINK) != Some(b"<|content_thinking|>") {
             return Err(invalid("unexpected Inkling thinking token"));
         }
         let mut ids = vec![SYSTEM, TEXT];
-        ids.extend(self.encoder.encode("Thinking effort level: 0.1"));
+        if !system.is_empty() {
+            ids.extend(self.encoder.encode(system));
+            ids.extend([END, SYSTEM, TEXT]);
+        }
+        let effort = if thinking { "0.1" } else { "0" };
+        ids.extend(self.encoder.encode(&format!("Thinking effort level: {effort}")));
         ids.extend([END, USER, TEXT]);
         ids.extend(self.encoder.encode(question));
-        ids.extend([END, ASSISTANT, Self::THINK]);
+        ids.extend([END, ASSISTANT, if thinking { Self::THINK } else { TEXT }]);
         Ok(ids)
     }
 

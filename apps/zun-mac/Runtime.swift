@@ -66,6 +66,17 @@ final class Runtime: ObservableObject {
     @Published var stableSwap = false
     @Published var localLimit = 32
     @Published var localThinking = false
+    @Published var persona: Persona?
+    @Published var personas = (try? JSONDecoder().decode([Persona].self,
+        from: UserDefaults.standard.data(forKey: "ChatPersonas") ?? Data())) ?? [] {
+        didSet { UserDefaults.standard.set(try? JSONEncoder().encode(personas), forKey: "ChatPersonas") }
+    }
+    func apply(_ value: Persona?) {
+        guard child == nil else { return }
+        persona = value
+        localLimit = value?.limit ?? 32
+        localThinking = value?.thinking ?? false
+    }
     var replyBudget: Int { localThinking ? 64 : localLimit }
     @Published var status = RuntimeStatus(state: "stopped")
     @Published var problem = ""
@@ -324,7 +335,7 @@ final class Runtime: ObservableObject {
 
     func canChatLocally(_ catalog: Catalog) -> Bool {
         if local != nil { return status.state == "waiting" }
-        return child == nil && messages.isEmpty && catalog.selection == Self.models[0] &&
+        return child == nil && messages.isEmpty && catalog.localModel != nil &&
             catalog.root != nil && catalog.inspection != nil && !catalog.busy
     }
 
@@ -339,12 +350,13 @@ final class Runtime: ObservableObject {
         localNote = ""
         turnMetrics = []
         let first = local == nil
-        if first, let root = catalog.root {
-            let chat = LocalChat(root: root, model: Self.models[0], checking: check,
-                                 stableSwap: stableSwap, limit: replyBudget, thinking: localThinking)
+        if first, let root = catalog.root, let model = catalog.localModel {
+            let chat = LocalChat(root: root, model: model, checking: check,
+                                 stableSwap: stableSwap, limit: replyBudget, thinking: localThinking,
+                                 instruction: persona?.instruction ?? "")
             local = chat
             child = chat.process
-            status = RuntimeStatus(state: "checking", model: Self.models[0])
+            status = RuntimeStatus(state: "checking", model: model)
             if !check { session = Totals() }
         }
         guard let chat = local else { return }

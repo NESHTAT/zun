@@ -75,9 +75,18 @@ fn hides_staging_and_rejects_escape() {
     fs::create_dir(p.join("Models/.staging")).unwrap();
     fs::write(p.join("Models/.staging/config.json"), "{}").unwrap();
     fs::remove_file(dir.join("encoding.json")).unwrap();
+    assert!(
+        cli(p)
+            .args(["inspect", "Test Model"])
+            .output()
+            .unwrap()
+            .status
+            .success()
+    );
+    fs::remove_file(dir.join("tokenizer.json")).unwrap();
     assert_eq!(
         output(cli(p).arg("ls")),
-        json!([{"name":"Test Model","missing":["encoding.json"]}])
+        json!([{"name":"Test Model","missing":["tokenizer.json"]}])
     );
     for name in ["Test Model", "../Models/Test Model", ".staging"] {
         assert!(!cli(p).args(["inspect", name]).output().unwrap().status.success());

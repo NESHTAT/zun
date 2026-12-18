@@ -22,7 +22,7 @@ cargo run --locked -- tokenize "Model Folder" "Привет, мир!"
 Replace `Model Folder` with a directory name under `~/Models`. Set `ZUN_MODELS`
 to an absolute path to use a different model root. Tests use synthetic data.
 
-- `ls` checks for `config.json`, `encoding.json`, `tokenizer.json` and a single
+- `ls` checks for `config.json`, `tokenizer.json` and a single
   `model.safetensors` file.
 - `inspect` checks the tensor index and byte ranges, not the weight contents.
   Add `--with-plan` for a single-pass check with an optional memory estimate
@@ -80,6 +80,11 @@ On M5 Max, one debug check per mode on the same English prompt took
 7,898.66 ms interpreted and 452.02 ms compiled. Cache state and background
 load were not controlled. These are preparation samples without GPU work;
 the compiled helper still needs an end-to-end inference run.
+
+With `--system-stdin` after swap options and before `--max-tokens`, the CLI
+reads one instruction line before the first question. The codec encodes it
+as ordinary text in a system message before the effort setting. It counts
+toward the 64-token input budget and is never repeated in follow-ups.
 
 Experimental `--thinking` comes after `--stream` and before `--stable-swap`.
 It is incompatible with `--interactive`. The one-shot prompt uses minimal

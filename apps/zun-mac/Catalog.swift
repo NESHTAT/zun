@@ -95,6 +95,41 @@ final class Catalog: ObservableObject {
     }
 
     var current: ModelFolder? { models.first { $0.name == selection } }
+    var localModel: String? {
+        guard let selection, selection == Runtime.models[0] || selection == InklingSource.folder else { return nil }
+        return selection
+    }
+    var localTitle: String {
+        localModel == InklingSource.folder ? "Inkling Mini · M" : "Inkling Mini · ZUN Q4"
+    }
+    @Published var libraryOpen = false
+    @Published private(set) var progress: Double?
+    @Published private(set) var downloadError = ""
+    private var transfer: Task<Void, Never>?
+    private var transferID = UUID()
+
+    func download() {
+        guard let root, transfer == nil, !busy else { return }
+        let id = UUID()
+        transferID = id
+        progress = 0
+        downloadError = ""
+        transfer = Task(priority: .utility) {
+            defer { transfer = nil; progress = nil }
+            do {
+                try await InklingSource.install(at: root) { value in
+                    Task { @MainActor in
+                        guard self.transferID == id, let old = self.progress else { return }
+                        self.progress = max(old, value)
+                    }
+                }
+                if self.root == root { refresh() }
+            } catch {
+                if !Task.isCancelled { downloadError = error.localizedDescription }
+            }
+        }
+    }
+    func cancelDownload() { transfer?.cancel() }
 
     func chooseDirectory() {
         let panel = NSOpenPanel()
@@ -129,6 +164,7 @@ final class Catalog: ObservableObject {
                 models = entries
                 busy = false
                 let preferred = entries.first { $0.name == previous }
+                    ?? entries.first { $0.name == Runtime.models[0] && $0.missing.isEmpty }
                     ?? entries.first { $0.missing.isEmpty } ?? entries.first
                 if let preferred { select(preferred.name) }
             } catch {

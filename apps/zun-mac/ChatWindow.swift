@@ -33,13 +33,13 @@ struct ChatWindow: View {
     private var ended: Bool { runtime.child == nil && !runtime.messages.isEmpty }
     private var model: String {
         if let name = runtime.status.model, external { return name }
-        return runtime.local != nil || catalog.selection == Runtime.models[0]
-            ? "Inkling Mini · ZUN Q4" : text("Choose model", "Выбрать модель")
+        return catalog.localModel != nil
+            ? runtime.persona?.name ?? catalog.localTitle : text("Choose model", "Выбрать модель")
     }
     private var canSend: Bool {
         !runtime.asking && !runtime.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty &&
             (runtime.ready || runtime.canChatLocally(catalog) ||
-             (ended && catalog.selection == Runtime.models[0] && catalog.inspection != nil && !catalog.busy))
+             (ended && catalog.localModel != nil && catalog.inspection != nil && !catalog.busy))
     }
     private var busy: Bool { archive == nil && runtime.asking && runtime.local?.checking != true }
     private var partial: Bool { archive == nil && !runtime.interrupted.isEmpty && !busy }
@@ -80,6 +80,7 @@ struct ChatWindow: View {
         .ignoresSafeArea()
         .tint(.orange)
         .sheet(isPresented: $settings) { preferences }
+        .sheet(isPresented: $catalog.libraryOpen) { ModelLibrary(catalog: catalog, runtime: runtime) }
         .onAppear {
             applyTheme()
             focused = true
@@ -352,11 +353,14 @@ struct ChatWindow: View {
                 Spacer(minLength: 0)
                 if catalog.busy || runtime.local?.checking == true { ProgressView().controlSize(.small) }
                 Menu {
-                    Button("Inkling Mini · ZUN Q4") {
-                        if catalog.models.contains(where: { $0.name == Runtime.models[0] && $0.missing.isEmpty }) {
-                            catalog.select(Runtime.models[0])
-                        } else { show(.models) }
-                    }.disabled(runtime.child != nil)
+                    Button(text("Models & profiles…", "Модели и профили…")) { catalog.libraryOpen = true }
+                    if !runtime.personas.isEmpty {
+                        Divider()
+                        Button(text("Default", "По умолчанию")) { runtime.apply(nil) }.disabled(runtime.child != nil)
+                        ForEach(runtime.personas) { profile in
+                            Button(profile.name) { runtime.apply(profile) }.disabled(runtime.child != nil)
+                        }
+                    }
                     Divider()
                     Button(text("Model library…", "Библиотека моделей…")) { show(.models) }
                     Button(text("External server…", "Внешний сервер…")) { show(.server) }
