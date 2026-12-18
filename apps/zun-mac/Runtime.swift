@@ -66,6 +66,7 @@ final class Runtime: ObservableObject {
     @Published var stableSwap = false
     @Published var localLimit = 32
     @Published var localThinking = false
+    @Published var paired = false
     @Published var persona: Persona?
     @Published var personas = (try? JSONDecoder().decode([Persona].self,
         from: UserDefaults.standard.data(forKey: "ChatPersonas") ?? Data())) ?? [] {
@@ -353,7 +354,7 @@ final class Runtime: ObservableObject {
         if first, let root = catalog.root, let model = catalog.localModel {
             let chat = LocalChat(root: root, model: model, checking: check,
                                  stableSwap: stableSwap, limit: replyBudget, thinking: localThinking,
-                                 instruction: persona?.instruction ?? "", lora: persona?.lora)
+                                 instruction: persona?.instruction ?? "", lora: persona?.lora, paired: paired)
             local = chat
             child = chat.process
             status = RuntimeStatus(state: "checking", model: model)
@@ -417,6 +418,9 @@ final class Runtime: ObservableObject {
                 localNote += text("\nKV cache: \(positions) positions", "\nКеш KV: \(positions) позиций")
             }
             if let scale = result.lora_percent { localNote += "\nLoRA · \(scale)%" }
+            if let count = result.prefill_batches {
+                localNote += text("\nInput batches: \(count)", "\nПакетов ввода: \(count)")
+            }
             if memory != "ok" { problem = memoryProblem(memory) }
         } else {
             guard let answer = result.answer, let generated = result.generated_tokens,

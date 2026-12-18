@@ -433,7 +433,10 @@ struct ChatWindow: View {
                             in: 64...1024, step: 64).disabled(runtime.asking)
                     Button(text("Server settings…", "Настройки сервера…")) { show(.server) }
                 } else {
-                    LabeledContent(text("Engine", "Ядро"), value: "ZUN · Metal")
+                    Toggle(text("Paired prefill · beta", "Парный ввод · бета"), isOn: $runtime.paired)
+                        .toggleStyle(.switch).disabled(runtime.child != nil)
+                        .help(text("Process two known input tokens per router wait.",
+                                   "Обрабатывать по два входных токена за одно ожидание маршрутизатора."))
                     Toggle(text("Thinking · beta", "Размышления · бета"), isOn: $runtime.localThinking)
                         .toggleStyle(.switch).disabled(runtime.child != nil)
                     if runtime.localThinking {

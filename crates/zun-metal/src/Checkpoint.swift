@@ -22,6 +22,7 @@ struct Request: Decodable {
     let check, interactive, stream, stableSwap: Bool
     let limit: Int
     let adapter: AdapterData?
+    let paired: Bool?
 }
 
 final class Checkpoint {

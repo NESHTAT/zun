@@ -17,6 +17,7 @@ final class LocalChat {
         struct Scratch: Decodable { let hits, allocations, retained_bytes: Int }
         let visit_scratch: Scratch?
         let lora_percent: Int?
+        let prefill_batches: Int?
     }
 
     let process = Process()
@@ -28,7 +29,7 @@ final class LocalChat {
     private(set) var submitted = 0
 
     init(root: URL, model: String, checking: Bool, stableSwap: Bool, limit: Int, thinking: Bool,
-         instruction: String, lora: Int?) {
+         instruction: String, lora: Int?, paired: Bool) {
         self.instruction = instruction
         self.checking = checking
         self.thinking = thinking
@@ -40,6 +41,7 @@ final class LocalChat {
         if thinking { process.arguments?.append("--thinking") }
         if stableSwap { process.arguments?.append("--stable-swap") }
         if !instruction.isEmpty { process.arguments?.append("--system-stdin") }
+        if paired { process.arguments?.append("--paired") }
         if let lora { process.arguments?.append(contentsOf: ["--lora", String(lora)]) }
         process.arguments?.append(contentsOf: ["--max-tokens", String(limit)])
         process.environment = ["ZUN_MODELS": root.path, "HOME": NSHomeDirectory(),

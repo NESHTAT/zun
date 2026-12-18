@@ -43,6 +43,8 @@ pub fn run(root: &Path, folder: &str, args: &[String]) -> io::Result<Value> {
     let args = &args[usize::from(stable_swap)..];
     let system = args.first().is_some_and(|s| s == "--system-stdin");
     let args = &args[usize::from(system)..];
+    let paired = args.first().is_some_and(|s| s == "--paired");
+    let args = &args[usize::from(paired)..];
     let (strength, args) = if args.first().is_some_and(|s| s == "--lora") {
         if folder != "Inkling-2-Mini-M" {
             return Err(io::Error::other("LoRA requires the original Inkling-2-Mini-M"));
@@ -100,6 +102,7 @@ pub fn run(root: &Path, folder: &str, args: &[String]) -> io::Result<Value> {
     request["prompt"] = json!(prompt);
     request["limit"] = json!(limit);
     request["interactive"] = json!(interactive);
+    request["paired"] = json!(paired);
     request["stream"] = json!(stream);
     request["stableSwap"] = json!(stable_swap);
     request["check"] = json!(check);
@@ -150,6 +153,12 @@ pub fn run(root: &Path, folder: &str, args: &[String]) -> io::Result<Value> {
             }
             let mut report = json!({"checked":true,"memory":first["memory"],"visits":48,"tensors":model.weights.tensors,
                    "prompt_tokens":prompt.len(),"max_new_tokens":limit,"positions":first["positions"],"worker_ms":worker_ms});
+            if paired {
+                if first["prefill_batches"] != prompt.len().div_ceil(2) {
+                    return Err(io::Error::other("unexpected prefill schedule"));
+                }
+                report["prefill_batches"] = first["prefill_batches"].clone();
+            }
             if let Some(percent) = strength {
                 let scale = first["lora"]
                     .as_f64()

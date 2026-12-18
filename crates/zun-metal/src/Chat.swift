@@ -33,6 +33,7 @@ func chat() throws {
     let memory = InferenceGuard.MemoryGate(stableSwap: request.stableSwap)
     if !request.check { try memory.check() }
     let cases = try Checkpoint(request, path: path).prepare()
+    let paired = request.paired == true
     try request.adapter?.validate()
     if request.check {
         let positions = try ChatBudget.positions(prompt: request.prompt.count, limit: request.limit,
@@ -45,6 +46,7 @@ func chat() throws {
             result["memory"] = String(describing: error)
         }
         if let adapter = request.adapter { result["lora"] = adapter.scale }
+        result["prefill_batches"] = paired ? (request.prompt.count + 1) / 2 : request.prompt.count
         try emit(result)
         if request.interactive {
             for _ in 1..<ChatBudget.turns {
@@ -106,7 +108,7 @@ func chat() throws {
                                        if request.stream { try emit(["token": id]) }
                                    },
                                    nextTurn: request.interactive ? followUp : nil,
-                                   didWait: { waits += 1 }, adapter: adapter, workspace: workspace)
+                                   didWait: { waits += 1 }, adapter: adapter, workspace: workspace, paired: paired)
     if !request.interactive { try respond(result[0]) }
 }
 

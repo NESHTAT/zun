@@ -469,6 +469,37 @@ Decode still requires 49 waits per sampled position. `host_waits` counts
 actual synchronous completions over the entire turn, not milliseconds.
 The scheduling calculation is not a measured latency improvement.
 
+### Paired prefill (opt-in)
+
+`--paired` follows `--system-stdin` and precedes `--lora`. The production
+worker groups up to two known IDs, including the carried EOS on follow-ups.
+Each visit processes both positions in causal order before waiting for
+the router once. Each position owns its own residual blocks, messages,
+normalized expert input and router outputs. KV and convolution rings
+advance once per position. Each expert mixture is consumed before its
+scratch is reused. Only the last input position produces logits; generated
+IDs still run one at a time. This groups submissions, not matrix products.
+The first prompt's `--check` report includes `prefill_batches`.
+
+Two separate M5 Max runs used `Only one digit: 2+2?` with Inkling Mini
+ZUN Q4, 24 input IDs and 3 output IDs including end markers. Both returned
+`4`. Serial results are from the preceding revision.
+
+| Metric | Serial | Paired |
+|---|---:|---:|
+| Host waits | 1,251 | 675 |
+| Scratch allocations | 41 | 82 |
+| Retained scratch bytes | 381,632 | 763,264 |
+| Engine first token, s | 8.643 | 8.621 |
+| Cooldown, s | 13.024 | 4.369 |
+| CLI request, s | 23.423 | 14.413 |
+
+Paired waits were `12 × 48 + 1 + 2 × 49 = 675`. Peak temperature was
+65.11 °C and fans reached 2,511 rpm. Swap stayed at 114.375 MiB with
+one-run permission. Cooldown accounts for 8.65 s of the 9.01 s difference.
+One sample per mode does not establish a speed or energy advantage.
+Odd input lengths were checked for scheduling only.
+
 ### Session buffers for the serial Metal path
 
 The production worker uses a bounded `VisitScratch` pool for transient
