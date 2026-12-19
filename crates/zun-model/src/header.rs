@@ -16,7 +16,7 @@ pub struct Weights {
     #[serde(skip)]
     pub(crate) metadata: std::fs::Metadata,
     #[serde(skip)]
-    pub(crate) input_spec: Option<String>,
+    pub(crate) specs: Specs,
 }
 
 #[derive(Debug, Deserialize, Serialize)]
@@ -43,14 +43,22 @@ impl Tensor {
 // discard duplicate tensor names and keep the last occurrence.
 struct Index;
 
-#[derive(Deserialize)]
-struct Specs {
+#[derive(Debug, Default, Deserialize)]
+pub(crate) struct Specs {
     #[serde(rename = "decoder.embedding.input_embedding.spec")]
-    input: Option<String>,
+    pub input: Option<String>,
+    #[serde(rename = "decoder.transformer.residual_head.reader.down_projection.weights.spec")]
+    pub down: Option<String>,
+    #[serde(rename = "decoder.transformer.residual_head.reader.up_projection.weights.spec")]
+    pub up: Option<String>,
+    #[serde(rename = "decoder.transformer.residual_head.reader.down_projection.weights.quantized.spec")]
+    pub down_quant: Option<String>,
+    #[serde(rename = "decoder.transformer.residual_head.reader.up_projection.weights.quantized.spec")]
+    pub up_quant: Option<String>,
 }
 
 impl<'de> Visitor<'de> for Index {
-    type Value = (HashMap<String, Tensor>, Option<String>);
+    type Value = (HashMap<String, Tensor>, Specs);
 
     fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
         f.write_str("a safetensors index")
@@ -59,14 +67,14 @@ impl<'de> Visitor<'de> for Index {
     fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
         let mut tensors = HashMap::new();
         let mut metadata_seen = false;
-        let mut input_spec = None;
+        let mut specs = Specs::default();
         while let Some(name) = map.next_key::<String>()? {
             if tensors.contains_key(&name) || (name == "__metadata__" && metadata_seen) {
                 return Err(A::Error::custom("duplicate index entry"));
             }
             if name == "__metadata__" {
                 metadata_seen = true;
-                input_spec = map.next_value::<Option<Specs>>()?.and_then(|s| s.input);
+                specs = map.next_value::<Option<Specs>>()?.unwrap_or_default();
                 continue;
             }
             let tensor = map.next_value::<Tensor>()?;
@@ -79,7 +87,7 @@ impl<'de> Visitor<'de> for Index {
             }
             tensors.insert(name, tensor);
         }
-        Ok((tensors, input_spec))
+        Ok((tensors, specs))
     }
 }
 
@@ -95,7 +103,7 @@ pub(super) fn read(mut file: File) -> io::Result<Weights> {
     let mut header = vec![0; len as usize];
     file.read_exact(&mut header)?;
     let mut parser = serde_json::Deserializer::from_slice(&header);
-    let (mut index, input_spec) = parser.deserialize_map(Index)?;
+    let (mut index, specs) = parser.deserialize_map(Index)?;
     parser.end()?;
     let mut ranges: Vec<_> = index.values().map(|t| t.data_offsets).collect();
     ranges.sort_unstable();
@@ -119,7 +127,7 @@ pub(super) fn read(mut file: File) -> io::Result<Weights> {
         file_bytes,
         tensors: ranges.len(),
         index,
-        input_spec,
+        specs,
         metadata,
     })
 }

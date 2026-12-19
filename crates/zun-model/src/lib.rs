@@ -6,6 +6,7 @@ mod header;
 mod inkling;
 mod lora;
 mod qwen4;
+mod qwen4_head;
 mod qwen4_input;
 
 use std::fs::{self, File};
@@ -19,6 +20,7 @@ pub use header::Weights;
 pub use inkling::{InklingLayout, InklingOrder};
 pub use lora::inkling_lora;
 pub use qwen4::Qwen4Layout;
+pub use qwen4_head::{Qwen4Head, Qwen4Linear};
 pub use qwen4_input::{Qwen4Input, Qwen4Row};
 use serde::Serialize;
 

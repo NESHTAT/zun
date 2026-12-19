@@ -41,6 +41,49 @@ impl Linear<'_> {
 }
 
 #[derive(Clone, Copy)]
+pub struct Reader<'a> {
+    pub norm_offsets: &'a [f32],
+    pub down: Linear<'a>,
+    pub up: Linear<'a>,
+}
+
+impl<'a> From<&'a zun_model::Qwen4Linear> for Linear<'a> {
+    fn from(value: &'a zun_model::Qwen4Linear) -> Self {
+        Self {
+            codes: &value.codes,
+            scales: &value.scales,
+            input_signs: &value.input_signs,
+            output_signs: &value.output_signs,
+        }
+    }
+}
+
+impl<'a> From<&'a zun_model::Qwen4Head> for Reader<'a> {
+    fn from(head: &'a zun_model::Qwen4Head) -> Self {
+        Self {
+            norm_offsets: &head.norm_offsets,
+            down: (&head.down).into(),
+            up: (&head.up).into(),
+        }
+    }
+}
+
+impl Reader<'_> {
+    /// Collapse the four streams before the vocabulary projection, without injection.
+    pub fn read(&self, streams: &residual::Streams) -> Result<Vec<f32>, Error> {
+        let norm = streams.normalized(self.norm_offsets).map_err(Error::Residual)?;
+        self.combine(&norm)
+    }
+
+    fn combine(&self, norm: &residual::Streams) -> Result<Vec<f32>, Error> {
+        let mut low = self.down.apply(norm.rows(), 256)?;
+        residual::activate(&mut low).map_err(Error::Residual)?;
+        let logits = self.up.apply(&low, STREAM_WIDTH)?;
+        norm.read(&logits).map_err(Error::Residual)
+    }
+}
+
+#[derive(Clone, Copy)]
 pub struct Connection<'a> {
     pub norm_offsets: &'a [f32],
     pub down: Linear<'a>,
@@ -68,10 +111,12 @@ impl Connection<'_> {
                 return Err(Error::NonFinite);
             }
         }
-        let mut low = self.down.apply(norm.rows(), 256)?;
-        residual::activate(&mut low).map_err(Error::Residual)?;
-        let logits = self.up.apply(&low, STREAM_WIDTH)?;
-        Ok((norm.read(&logits).map_err(Error::Residual)?, gates))
+        let reader = Reader {
+            norm_offsets: self.norm_offsets,
+            down: self.down,
+            up: self.up,
+        };
+        Ok((reader.combine(&norm)?, gates))
     }
 }
 
@@ -156,6 +201,66 @@ impl<P> Layer<'_, P> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    #[ignore = "set ZUN_QWEN4_DIR; isolated CPU reader with synthetic input"]
+    fn local_residual_head() {
+        let dir = std::path::PathBuf::from(std::env::var_os("ZUN_QWEN4_DIR").unwrap());
+        let head =
+            zun_model::Qwen4Head::open(dir.parent().unwrap(), dir.file_name().unwrap().to_str().unwrap())
+                .unwrap();
+        let reader = Reader::from(&head);
+        let input = std::array::from_fn::<_, WIDTH, _>(|i| (i % 31) as f32 - 15.);
+        let streams = residual::Streams::expand(&input).unwrap();
+        let out = reader.read(&streams).unwrap();
+        assert_eq!(out.len(), WIDTH);
+        assert!(out.iter().all(|v| v.is_finite()));
+        assert!(out.iter().skip(15).step_by(31).all(|&v| v == 0.));
+        // Separate f64 butterfly reference for the two Mirai-M fixtures.
+        let expected = [-3.2959603313, -2.7197857336, -5.3350657983, -7.8191288067];
+        for (i, value) in [0, 255, 1024, 2047].into_iter().zip(expected) {
+            assert!((f64::from(out[i]) - value).abs() < 1e-5);
+        }
+        let l1: f64 = out.iter().map(|v| f64::from(v.abs())).sum();
+        assert!((l1 - 3531.249139381834).abs() < 0.001);
+        println!("reader L1: {l1}");
+    }
+
+    #[test]
+    fn final_reader_gates_only_projected_channels() {
+        let signs = [1; STREAM_WIDTH];
+        let scales = vec![0x3f80; STREAM_WIDTH * 256 / 64];
+        let mut down = vec![128; STREAM_WIDTH * 256];
+        let mut up = down.clone();
+        for i in 0..256 {
+            down[i * STREAM_WIDTH + i] = 129;
+            up[i * 256 + i] = 129;
+        }
+        let head = Reader {
+            norm_offsets: &[0.; STREAM_WIDTH],
+            down: Linear {
+                codes: &down,
+                scales: &scales,
+                input_signs: &signs,
+                output_signs: &signs[..256],
+            },
+            up: Linear {
+                codes: &up,
+                scales: &scales,
+                input_signs: &signs[..256],
+                output_signs: &signs,
+            },
+        };
+        let streams = residual::Streams::expand(&[2.; WIDTH]).unwrap();
+        let out = head.read(&streams).unwrap();
+        assert_eq!(out.len(), WIDTH);
+        let x = 2. / 4.000001_f64.sqrt();
+        let gate = x / 4. / (1. + (-x / 4.).exp());
+        for (i, &v) in out.iter().enumerate() {
+            let first = if i < 256 { 1. / (1. + (-gate).exp()) } else { 0.5 };
+            assert!((f64::from(v) - x * (first + 1.5) / 4.).abs() < 1e-6);
+        }
+    }
 
     #[test]
     fn full_size_layer_commits_only_after_moe() {

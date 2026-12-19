@@ -56,7 +56,8 @@ impl Qwen4Input {
         let spec: serde_json::Value = serde_json::from_str(
             model
                 .weights
-                .input_spec
+                .specs
+                .input
                 .as_deref()
                 .ok_or_else(|| invalid("missing Qwen4 input spec"))?,
         )?;

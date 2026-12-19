@@ -176,6 +176,21 @@ borrowed slices for individual experts; no full bank is unpacked.
 
 ### Qwen4 gated residual CPU reference
 
+`qwen4::layer::Reader` collapses four streams to 2,048 channels before
+the output vocabulary. It shares the down/activation/up path with the
+layer connections but requires no injection matrix. Layout validation
+checks 80 connections and the final reader (809 tensor descriptors).
+The final nine tensors occupy 4,425,728 bytes in each local Mirai-M
+checkpoint. This is a header measurement, not a generation result.
+
+`Qwen4Head::open` reads those nine tensors only after checking both
+INT8 specifications, then validates BF16 scales, signs and norm offsets.
+`local_residual_head` uses synthetic streams and the original or Uncensored
+Mirai-M reader. Both produced L1 norm 3531.2492126678117 across 2,048
+channels (independent f64 butterfly reference: 3531.249139381834).
+Four individual channels also agreed within 1e-5. This isolated CPU
+check does not exercise the transformer stack or select a token.
+
 `qwen4::residual::Streams` expands one embedding into four rows. The
 reader's 256 low-rank values pass through SiLU after division by four.
 Readout averages the four independently sigmoid-gated channels. Injection

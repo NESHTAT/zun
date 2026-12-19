@@ -14,6 +14,29 @@ impl Qwen4Layout {
 }
 
 impl Model {
+    fn check_reader(&self, prefix: &str, injection: bool) -> io::Result<()> {
+        let check = |suffix: &str, dtype: &str, shape: &[u64]| {
+            self.weights
+                .index
+                .get(&format!("{prefix}.{suffix}"))
+                .filter(|t| t.dtype == dtype && t.shape == shape)
+                .map(|_| ())
+                .ok_or_else(|| invalid("incompatible Qwen4 residual reader tensor"))
+        };
+        if injection {
+            check("injection.weights.weights", "BF16", &[4, 8192])?;
+        }
+        check("reader.norm.scales", "F32", &[4, 2048])?;
+        for (direction, rows, cols) in [("down", 256, 8192), ("up", 8192, 256)] {
+            let base = format!("reader.{direction}_projection.weights");
+            check(&format!("{base}.quantized.weights"), "U8", &[rows, cols])?;
+            check(&format!("{base}.quantized.scales"), "BF16", &[cols / 64, rows])?;
+            check(&format!("{base}.incoherence_signs.input_signs"), "I32", &[cols])?;
+            check(&format!("{base}.incoherence_signs.output_signs"), "I32", &[rows])?;
+        }
+        Ok(())
+    }
+
     pub fn qwen4_layout(&self) -> io::Result<Qwen4Layout> {
         let decoder = &self.config["decoder_config"];
         let t = &decoder["transformer_config"];
@@ -26,12 +49,24 @@ impl Model {
             || residual["type"] != "GatedResidualConfig"
             || residual["stream_count"] != 4
             || residual["low_rank_dim"] != 256
+            || residual["norm_config"]["epsilon"] != 1e-6
+            || residual["norm_config"]["scale_offset"] != 1.0
+            || residual["norm_config"]["subtract_mean"] != false
+            || residual["norm_config"]["has_scale"] != true
+            || residual["norm_config"]["has_biases"] != false
             || layers.len() != 40
         {
             return Err(unsupported());
         }
+        self.check_reader("decoder.transformer.residual_head", false)?;
         let mut sparse = [0; 10];
         for (i, layer) in layers.iter().enumerate() {
+            for block in ["mixer", "mlp"] {
+                self.check_reader(
+                    &format!("decoder.transformer.layers.{i}.{block}.connection"),
+                    true,
+                )?;
+            }
             let tensor = |suffix: &str, dtype: &str, shape: &[u64]| -> io::Result<()> {
                 let name = format!("decoder.transformer.layers.{i}.{suffix}");
                 match self.weights.index.get(&name) {
@@ -215,6 +250,14 @@ mod tests {
             *layers.pointer_mut(key).unwrap() = 0.into();
             assert!(model.qwen4_layout().is_err());
             model.config.clone_from(&original);
+        }
+        for key in [
+            "decoder.transformer.residual_head.reader.up_projection.weights.quantized.scales",
+            "decoder.transformer.layers.39.mlp.connection.injection.weights.weights",
+        ] {
+            model.weights.index.get_mut(key).unwrap().shape.reverse();
+            assert!(model.qwen4_layout().is_err());
+            model.weights.index.get_mut(key).unwrap().shape.reverse();
         }
         let name = "decoder.transformer.layers.38.mixer.body.conv.weights";
         let mut tensor = model.weights.index.remove(name).unwrap();

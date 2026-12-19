@@ -202,32 +202,65 @@ struct ChatWindow: View {
                     Text(".").foregroundStyle(.orange)
                 }.font(.system(size: 33, weight: .semibold, design: .serif))
             }
-            if runtime.child == nil && runtime.helper != nil && catalog.models.contains(where: {
-                Runtime.models.contains($0.name) && $0.missing.isEmpty
-            }) {
-                HStack(spacing: 10) {
-                    ForEach(Runtime.models, id: \.self) { name in
-                        if catalog.models.contains(where: { $0.name == name && $0.missing.isEmpty }) {
-                            let selected = catalog.serverMode && catalog.selection == name
-                            Button {
-                                catalog.select(name, server: true)
-                            } label: {
-                                Label(name == Runtime.models[1] ? "Qwen4 35B A3B" : "Inkling Mini Q4",
-                                      systemImage: selected ? "checkmark.circle.fill" : "cube")
-                            }.buttonStyle(.bordered).tint(selected ? .orange : .secondary)
-                                .disabled(catalog.busy)
-                        }
-                    }
+            if external {
+                Label(runtime.ready ? text("Ready for your question", "Можно задать вопрос") : runtime.label,
+                      systemImage: runtime.ready ? "checkmark.circle.fill" : "clock")
+                    .foregroundStyle(runtime.ready ? Color.green : .secondary)
+            } else if runtime.child == nil && !quickModels.isEmpty {
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 12) { quickChoices }
+                    VStack(spacing: 8) { quickChoices }
                 }
+                .animation(motion, value: catalog.selection)
+                .animation(motion, value: catalog.serverMode)
+                if runtime.helper != nil, let local = catalog.localModel {
+                    Label(text("Selected: \(catalog.localTitle) · Built-in", "Выбрано: \(catalog.localTitle) · Встроенное ядро"),
+                          systemImage: "cpu")
+                        .font(.callout).foregroundStyle(.secondary)
+                        .help(local)
+                }
+            } else if !catalog.busy && catalog.localModel == nil && runtime.child == nil {
+                Button(text("Open model library", "Открыть библиотеку моделей")) { catalog.libraryOpen = true }
             } else {
                 Text(text("What would you like to ask?", "О чём хотите спросить?"))
                     .font(.system(size: 16)).foregroundStyle(.secondary)
             }
             Label(text("Local to this Mac", "Обработка на этом Mac"), systemImage: "checkmark.shield")
-                .font(.callout).foregroundStyle(.secondary).padding(.horizontal, 14).padding(.vertical, 9)
-                .background(.primary.opacity(0.045), in: Capsule())
+                .font(.callout).foregroundStyle(.secondary)
         }.frame(maxWidth: .infinity, maxHeight: .infinity)
             .opacity(entered ? 1 : 0).offset(y: entered ? 0 : 8)
+    }
+
+    private var quickModels: [String] {
+        let names = runtime.helper == nil ? [Runtime.models[0], InklingSource.folder] : Runtime.models
+        return names.filter { name in catalog.models.contains { $0.name == name && $0.missing.isEmpty } }
+    }
+
+    private var quickChoices: some View {
+        ForEach(quickModels, id: \.self) { name in
+            let server = runtime.helper != nil
+            let selected = catalog.serverMode == server && catalog.selection == name
+            let title = name == Runtime.models[1] ? "Qwen4 35B A3B" :
+                (name == InklingSource.folder ? "Inkling Mini M" : "Inkling Mini Q4")
+            Button {
+                if !selected { catalog.select(name, server: server) }
+            } label: {
+                HStack(spacing: 11) {
+                    Image(systemName: selected ? "checkmark.circle.fill" : "cube")
+                        .font(.title3).foregroundStyle(selected ? Color.orange : .secondary)
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(title).font(.headline)
+                        Text(server ? "ZUN 0.1 · \(runtime.profile.capitalized)" : text("Built-in · Alpha", "Встроенное ядро · Альфа"))
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
+                }.padding(.horizontal, 16).frame(width: 210, height: 66, alignment: .leading)
+                    .background(selected ? Color.orange.opacity(0.08) : panel, in: RoundedRectangle(cornerRadius: 14))
+                    .overlay(RoundedRectangle(cornerRadius: 14)
+                        .stroke(selected ? Color.orange.opacity(0.65) : Color.primary.opacity(0.1)))
+                    .contentShape(Rectangle())
+            }.buttonStyle(.plain).disabled(catalog.busy)
+                .accessibilityAddTraits(selected ? .isSelected : [])
+        }
     }
 
     private var feed: some View {
@@ -415,7 +448,9 @@ struct ChatWindow: View {
 
     private var composer: some View {
         VStack(alignment: .leading, spacing: 13) {
-            TextField(text("Message ZUN…", "Напишите сообщение…"),
+            TextField(catalog.serverMode && !runtime.ready
+                      ? text("Draft a message while the model is offline…", "Можно написать вопрос до запуска модели…")
+                      : text("Message ZUN…", "Напишите сообщение…"),
                       text: busy ? .constant("") : $runtime.draft, axis: .vertical)
                 .lineLimit(1...5).textFieldStyle(.plain).font(.system(size: 15))
                 .focused($focused).disabled(runtime.asking)
