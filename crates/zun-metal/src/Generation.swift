@@ -240,19 +240,26 @@ private func runBatch(_ cases: [Request.Sample], library: PipelineCache, queue: 
     let int8 = experts.integer
     guard let identity = cases.first?.mapped?.file else { throw CheckError.invalidDispatch }
     let indexed = useBanks ? IndexedExperts(file: file, library: library) : nil
-    var waits = 0
+    var submissions = 0
     func begin() throws -> MTLCommandBuffer {
         profile?.begin(file)
         guard let c = queue.makeCommandBuffer() else { throw CheckError.allocation }
         return c
     }
     func finish(_ c: MTLCommandBuffer, stage: MetalProfile.Stage) throws {
+        if let profile {
+            let encoded = DispatchTime.now().uptimeNanoseconds
+            try profile.collect(nextEncoded: encoded, didWait: didWait)
+            try guardStep()
+            try profile.submit(stage, c, file, encoded: encoded)
+            submissions += 1
+            try profile.collect(didWait: didWait)
+            return
+        }
         try guardStep()
-        profile?.submit()
         c.commit()
         c.waitUntilCompleted()
-        profile?.finish(stage, c, file)
-        waits += 1
+        submissions += 1
         didWait()
         if let error = c.error { throw error }
         guard c.status == .completed else { throw CheckError.execution }
@@ -260,10 +267,10 @@ private func runBatch(_ cases: [Request.Sample], library: PipelineCache, queue: 
     func complete(_ c: MTLCommandBuffer) throws {
         try finish(c, stage: .vocabulary)
         let perVisit = profile == nil ? 1 : 2
-        guard waits == (useBanks ? 1 : cases.count * perVisit + 1),
+        guard submissions == (useBanks ? 1 : cases.count * perVisit + 1),
               !useBanks || indexed?.routes == cases.count else { throw CheckError.execution }
         if check {
-            let stats = "position=\(position) GPU routes=\(indexed?.routes ?? 0) transient bank bytes=\(indexed?.bytes ?? 0) host waits=\(waits)\n"
+            let stats = "position=\(position) GPU routes=\(indexed?.routes ?? 0) transient bank bytes=\(indexed?.bytes ?? 0) host waits=\(submissions)\n"
             FileHandle.standardError.write(Data(stats.utf8))
         }
     }
@@ -463,22 +470,31 @@ private func runBatch(_ cases: [Request.Sample], library: PipelineCache, queue: 
             residuals[lane][last] = next
         }
         if inputs.count == 2 { file.endPair() }
-        if profile != nil {
-            try finish(command, stage: layer.layer < 20 ? .nvfp4 : .int4)
-            if i + 1 < cases.count || !prefill { command = try begin() }
+        if let profile {
+            let stage: MetalProfile.Stage = layer.layer < 20 ? .nvfp4 : .int4
+            let hasConsumer = i + 1 < cases.count || !prefill
+            if profile.overlap && hasConsumer {
+                let encoded = DispatchTime.now().uptimeNanoseconds
+                try guardStep()
+                try profile.submit(stage, command, file, encoded: encoded)
+                submissions += 1
+            } else {
+                try finish(command, stage: stage)
+            }
+            if hasConsumer { command = try begin() }
         }
     }
     // Intermediate prompt positions need only the persistent histories.
     if prefill && !check {
         if profile != nil {
-            guard waits == cases.count * 2 else { throw CheckError.execution }
+            guard submissions == cases.count * 2 else { throw CheckError.execution }
         } else if useBanks {
             try complete(command)
         } else {
             // The input ID is known. Append the next embedding and first
             // router to this uncommitted final expert pass. Its scratch is
             // reused only after that router's synchronous completion.
-            guard waits == cases.count else { throw CheckError.execution }
+            guard submissions == cases.count else { throw CheckError.execution }
             tail = command
         }
         return ([], nil)

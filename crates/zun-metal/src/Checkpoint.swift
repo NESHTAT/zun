@@ -25,6 +25,7 @@ struct Request: Decodable {
     let paired: Bool?
     let pairedInt8: Bool?
     let profile: Bool?
+    let overlap: Bool?
 }
 
 final class Checkpoint {

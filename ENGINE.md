@@ -532,8 +532,9 @@ reset per turn. The first attention command includes embedding, and
 expert commands include the MLP residual update. Weight unpacking is
 fused into the kernels. The profiler does not time it separately.
 
-`host_encode_ms` measures wall time from command creation through the
-pre-commit guard. `submit_wait_ms` spans commit and synchronous completion;
+`host_encode_ms` measures wall time from command creation to the end of
+encoding, excluding the pre-commit guard in the current profiler.
+`submit_wait_ms` spans commit and synchronous completion;
 it includes the GPU interval, not just synchronization overhead. `gpu_ms`
 sums Metal end minus start timestamps, and is omitted for a stage with
 missing timestamps (`missing_gpu_times`). `bound_bytes` sums the lengths
@@ -556,6 +557,30 @@ peak 56.64 °C, fans 2,510 rpm, zero swap. The 4.330 s NVFP4 difference
 between submit/wait and GPU intervals motivates measuring resource binding
 and scheduling separately. It does not identify a cause or estimate the
 cost of those stages under the ordinary 675-wait paired schedule.
+
+### Deferred expert completion (CLI experiment)
+
+`--profile-overlap` replaces `--profile`. It commits expert work and
+encodes its next consumer on the CPU before checking the expert command.
+Only one command may be outstanding. The worker checks completion and
+errors before submitting the consumer. It skips `waitUntilCompleted`
+only when status is already completed. Intermediate input batches drain
+their last expert immediately. Neither mode changes the default scheduler.
+
+`host_waits` counts actual wait calls; adding `skipped_waits` across
+stages gives the command count. `commit_ms` and `wait_call_ms` measure
+host calls. In overlap mode `submit_collect_ms` includes preparation of
+the next command, so it must not be added to host encoding time.
+`submit_to_gpu_ms` starts just before commit and may include part of
+commit itself. `gpu_encode_overlap_ms` intersects Metal execution with
+the following host encoding interval, not CPU utilization. Both cross-clock
+metrics are omitted for a stage if timestamps are missing or outside the
+host submission/collection interval. `cargo test -p zun-metal --test profile
+-- --ignored` exercises these cases using a synthetic clock without GPU work.
+
+The first paired Inkling ZUN Q4 trial was interrupted at the 80 °C guard
+(sample 81.52 °C after 10.38 s, stable swap 0.5625 MiB). No completed
+answer or timing report was obtained. No speed or thermal benefit is established.
 
 ### Sharing expert bindings within a pair
 

@@ -35,6 +35,8 @@ func chat() throws {
     let cases = try Checkpoint(request, path: path).prepare()
     let paired = request.paired == true
     let pairedInt8 = request.pairedInt8 == true
+    let overlap = request.overlap == true
+    guard !overlap || request.profile == true else { throw CheckError.invalidDispatch }
     guard !pairedInt8 || paired else { throw CheckError.invalidDispatch }
     try request.adapter?.validate()
     if request.check {
@@ -51,6 +53,7 @@ func chat() throws {
         result["prefill_batches"] = paired ? (request.prompt.count + 1) / 2 : request.prompt.count
         result["paired_int8"] = pairedInt8
         result["profile"] = request.profile == true
+        result["overlap"] = overlap
         try emit(result)
         if request.interactive {
             for _ in 1..<ChatBudget.turns {
@@ -71,7 +74,7 @@ func chat() throws {
     let library = PipelineCache(try device.makeLibrary(source: request.source, options: nil))
     let adapter = try request.adapter.map { try Adapter($0, library: library) }
     let workspace = VisitScratch(device, pairedInt8: pairedInt8)
-    let profile = request.profile == true ? MetalProfile() : nil
+    let profile = request.profile == true ? MetalProfile(overlap: overlap) : nil
     var beforeHits = 0, beforeAllocations = 0
     var samples: [UInt64] = []
     var waits = 0
@@ -89,7 +92,10 @@ func chat() throws {
                                 "library": Double(start - ready) / 1e6,
                                 "engine_first_token": Double(first - start) / 1e6,
                                 "remaining_tokens": Double(last - first) / 1e6]]
-        if let profile { report["profile"] = try profile.takeReport(waits: waits) }
+        if let profile {
+            report["profile"] = try profile.takeReport(waits: waits)
+            report["overlap"] = profile.overlap
+        }
         try emit(report)
     }
     var completed = 0
