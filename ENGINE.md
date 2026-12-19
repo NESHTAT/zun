@@ -110,17 +110,59 @@ under the same 512 MiB ceiling and no-growth policy as the CLI.
 
 ### Qwen4 sparse attention CPU reference
 
-`qwen4::sparse::block_scores` sums four rectified dot products per prepared
-block key, using FP64 accumulation without quantization. `positions` ranks
-complete four-token blocks by supplied
-scores, breaking ties by lower block ID. The best 512 blocks are expanded
+`qwen4::sparse::Index` holds a running sum of raw 128-channel keys and
+one FP32 key per completed block. Every fourth push takes the mean, applies
+RMS normalization with a unit scale offset, and rotates the first 64
+channels at the block's first position. Text queries use the latest
+position on all rotary axes. This CPU representation is separate from the
+conservative uncompressed memory plan above.
+
+`block_scores` sums four rectified dot products per prepared block key,
+using FP64 accumulation without quantization. `positions` ranks complete
+four-token blocks by score, breaking ties by lower block ID. The best 512 blocks are expanded
 in chronological order. The current incomplete block remains visible,
 so ranking starts at 2,052 positions and up to 2,051 rows can contribute.
 `attend` consumes transformed Q/K and FP32 values, sharing each KV group
 among eight query heads. It computes a stable online softmax with scale
 1/16 over the selected rows only. The caller supplies a causal prefix.
-This tests scoring, selection and aggregation independently of key pooling,
-rotary transforms, the output gate and projections.
+The main attention projections and output gate are outside this reference.
+
+### Qwen4 expert routing CPU reference
+
+`qwen4::moe::route` applies signed H32 input transforms and BF16 projections
+for the 256 routed logits and the independent shared gate. It selects eight
+experts, breaking ties by lower ID, and normalizes their weights with a
+peak-shifted softmax. `Routing::mix` consumes eight 2,048-channel output
+rows in that order and adds the shared output scaled by its sigmoid gate.
+`Routing::evaluate` requests only the eight selected experts by ID and
+evaluates the shared expert separately. Each projection uses signed H32,
+affine INT4 groups of 64 with BF16 scales and packed zero points, then
+inverse H32. The 1,024 up channels split into 512 values and 512 SiLU
+gates. The down projection returns 2,048 channels. The caller supplies
+borrowed slices for individual experts; no full bank is unpacked.
+
+### Qwen4 gated residual CPU reference
+
+`qwen4::residual::Streams` expands one embedding into four rows. The
+reader's 256 low-rank values pass through SiLU after division by four.
+Readout averages the four independently sigmoid-gated channels. Injection
+adds the update with gain `2 sigmoid(logit / 4)` per stream, staging the
+result so an overflow leaves all streams unchanged.
+
+### Single-token DeltaNet layer
+
+`qwen4::layer::DeltaLayer::step` joins the two gated residual connections,
+DeltaNet and MoE. Each connection independently normalizes four rows,
+uses signed H32 INT8 projections for its low-rank reader and BF16 weights
+for injection logits. The MLP reads the updated streams. Both streams and
+recurrent state commit together, after expert evaluation succeeds.
+
+The full-size synthetic test exercises a single nonzero Q/K/V channel,
+identity-like INT4 experts and an independent scalar solution for all
+8,192 output elements (absolute tolerance `1e-5`). It also rejects a
+missing selected expert without advancing either state. This CPU reference
+operates on caller-provided slices; it does not load a checkpoint or run
+the other layer type, a decoder stack or token generation.
 
 ## Experimental CLI chat
 

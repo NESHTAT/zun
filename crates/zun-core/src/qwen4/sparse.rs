@@ -6,12 +6,87 @@ const ROW: usize = GROUPS * WIDTH;
 const OUTPUT: usize = HEADS * WIDTH;
 const BLOCK: usize = 4;
 const BUDGET: usize = 512;
+const INDEX: usize = 128;
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum Error {
     Shape,
     Selection,
     NonFinite,
+}
+
+/// Text positions share one coordinate across all three rotary axes.
+fn prepare(row: &[f32], scale: &[f32], position: usize) -> Result<[f32; INDEX], Error> {
+    let rms = (row.iter().map(|&x| f64::from(x).powi(2)).sum::<f64>() / INDEX as f64 + 1e-6).sqrt();
+    let mut y: [f64; INDEX] = std::array::from_fn(|i| f64::from(row[i]) * (1. + f64::from(scale[i])) / rms);
+    for i in 0..32 {
+        let angle = position as f64 * 10_000_000f64.powf(-(i as f64) / 32.);
+        let (s, c) = angle.sin_cos();
+        (y[i], y[i + 32]) = (c * y[i] - s * y[i + 32], s * y[i] + c * y[i + 32]);
+    }
+    let result = y.map(|x| x as f32);
+    if result.iter().any(|x| !x.is_finite()) {
+        return Err(Error::NonFinite);
+    }
+    Ok(result)
+}
+
+/// One layer, one text sequence. Keep only complete pooled keys and the unfinished sum.
+pub struct Index {
+    keys: Vec<f32>,
+    pending: [f64; INDEX],
+    tokens: usize,
+}
+
+impl Default for Index {
+    fn default() -> Self {
+        Self {
+            keys: Vec::new(),
+            pending: [0.; INDEX],
+            tokens: 0,
+        }
+    }
+}
+
+impl Index {
+    /// Append a raw index key. Mean pooling precedes normalization and rotation.
+    pub fn push(&mut self, key: &[f32], scale: &[f32]) -> Result<(), Error> {
+        if self.tokens >= 131072 || key.len() != INDEX || scale.len() != INDEX {
+            return Err(Error::Shape);
+        }
+        if key.iter().chain(scale).any(|x| !x.is_finite()) {
+            return Err(Error::NonFinite);
+        }
+        let sum: [f64; INDEX] = std::array::from_fn(|i| self.pending[i] + f64::from(key[i]));
+        if (self.tokens + 1).is_multiple_of(BLOCK) {
+            let mean = sum.map(|x| (x / BLOCK as f64) as f32);
+            let row = prepare(&mean, scale, self.tokens + 1 - BLOCK)?;
+            self.keys.extend_from_slice(&row);
+            self.pending.fill(0.);
+        } else {
+            self.pending = sum;
+        }
+        self.tokens += 1;
+        Ok(())
+    }
+
+    /// Query the prefix including the most recently appended token.
+    pub fn select(&self, query: &[f32], scale: &[f32]) -> Result<Vec<usize>, Error> {
+        if self.tokens == 0 || query.len() != 4 * INDEX || scale.len() != INDEX {
+            return Err(Error::Shape);
+        }
+        if query.iter().chain(scale).any(|x| !x.is_finite()) {
+            return Err(Error::NonFinite);
+        }
+        if self.tokens / BLOCK <= BUDGET {
+            return positions(self.tokens, &[]);
+        }
+        let mut heads = Vec::with_capacity(query.len());
+        for row in query.as_chunks::<INDEX>().0 {
+            heads.extend_from_slice(&prepare(row, scale, self.tokens - 1)?);
+        }
+        positions(self.tokens, &block_scores(&heads, &self.keys)?)
+    }
 }
 
 /// Four transformed index queries and one prepared key per complete block.
@@ -125,6 +200,38 @@ pub fn attend(query: &[f32], keys: &[f32], values: &[f32], selected: &[usize]) -
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn index_pools_before_normalization_and_rotates_at_block_start() {
+        let mut index = Index::default();
+        let mut key = [0.; INDEX];
+        let mut scale = [0.; INDEX];
+        scale[0] = 1.;
+        for i in 0..8 {
+            key[0] = if i % 4 == 0 { 4. } else { 0. };
+            key[64] = 1.;
+            index.push(&key, &scale).unwrap();
+        }
+        let gain = (2. / 128. + 1e-6_f64).sqrt().recip();
+        assert!((f64::from(index.keys[0]) - 2. * gain).abs() < 1e-6);
+        assert!((f64::from(index.keys[INDEX + 32]) - 2. * gain * 4f64.sin()).abs() < 1e-6);
+        assert!((f64::from(index.keys[INDEX + 64]) - gain).abs() < 1e-6);
+    }
+
+    #[test]
+    fn streaming_index_selects_distant_key_and_keeps_tail() {
+        let mut index = Index::default();
+        let scale = [0.; INDEX];
+        let mut key = [0.; INDEX];
+        for i in 0..2053 {
+            key[100] = if i < 4 { -1. } else { 1. };
+            index.push(&key, &scale).unwrap();
+        }
+        assert_eq!(index.push(&[f32::NAN; INDEX], &scale), Err(Error::NonFinite));
+        let mut q = [0.; 4 * INDEX];
+        q[100] = 1.;
+        assert_eq!(index.select(&q, &scale).unwrap(), (4..2053).collect::<Vec<_>>());
+    }
 
     #[test]
     fn negative_heads_cannot_cancel_positive_evidence() {

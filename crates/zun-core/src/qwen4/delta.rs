@@ -25,6 +25,7 @@ pub enum Error {
 }
 
 /// One independent state per layer and sequence, in chronological order.
+#[derive(Clone)]
 pub struct State {
     matrix: Vec<f32>,
     history: Vec<f32>,

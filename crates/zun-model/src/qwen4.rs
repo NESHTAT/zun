@@ -25,6 +25,7 @@ impl Model {
             || !t["layer_order"].is_null()
             || residual["type"] != "GatedResidualConfig"
             || residual["stream_count"] != 4
+            || residual["low_rank_dim"] != 256
             || layers.len() != 40
         {
             return Err(unsupported());
@@ -41,7 +42,20 @@ impl Model {
                 }
             };
             let mlp = &layer["mlp"]["body_config"];
+            let expert = &mlp["expert_config"];
             if mlp["type"] != "MixtureOfExpertsConfig"
+                || expert["type"] != "DenseMLPConfig"
+                || expert["activation"]["type"] != "SiLU"
+                || expert["activation"]["alpha"] != 1.0
+                || !expert["activation"]["soft_cap"].is_null()
+                || expert["has_up_biases"] != false
+                || expert["has_down_biases"] != false
+                || !expert["gate_clipping"].is_null()
+                || !expert["up_clipping"].is_null()
+                || !expert["up_soft_cap"].is_null()
+                || mlp["routing_function"]["type"] != "SoftmaxRouting"
+                || mlp["router_has_biases"] != false
+                || !mlp["gate_config"].is_object()
                 || mlp["num_routed_experts"] != 256
                 || mlp["num_active_routed_experts"] != 8
                 || mlp["num_shared_experts"] != 1
@@ -51,24 +65,49 @@ impl Model {
                 return Err(unsupported());
             }
             tensor("mlp.body.router.weights.quantized.weights", "BF16", &[256, 2048])?;
+            tensor("mlp.body.gate.weights.quantized.weights", "BF16", &[1, 2048])?;
+            for name in ["router", "gate"] {
+                tensor(
+                    &format!("mlp.body.{name}.weights.incoherence_signs.input_signs"),
+                    "I32",
+                    &[2048],
+                )?;
+            }
             for (bank, count) in [("routed", 256), ("shared", 1)] {
-                let prefix = format!("mlp.body.{bank}_experts");
-                tensor(
-                    &format!("{prefix}.up_projection.weights.quantized.weights"),
-                    "U8",
-                    &[count, 1024, 1024],
-                )?;
-                tensor(
-                    &format!("{prefix}.down_projection.weights.quantized.weights"),
-                    "U8",
-                    &[count, 2048, 256],
-                )?;
+                for (direction, rows, cols) in [("up", 1024, 2048), ("down", 2048, 512)] {
+                    let prefix = format!("mlp.body.{bank}_experts.{direction}_projection.weights");
+                    for (suffix, dtype, shape) in [
+                        ("quantized.weights", "U8", &[count, rows, cols / 2][..]),
+                        ("quantized.scales", "BF16", &[count, cols / 64, rows][..]),
+                        ("quantized.zero_points", "U8", &[count, cols / 64, rows / 2][..]),
+                        ("incoherence_signs.input_signs", "I32", &[cols][..]),
+                        ("incoherence_signs.output_signs", "I32", &[count, rows][..]),
+                    ] {
+                        tensor(&format!("{prefix}.{suffix}"), dtype, shape)?;
+                    }
+                }
             }
             let body = &layer["mixer"]["body_config"];
             if i % 4 == 3 {
                 let a = &body["attention_config"];
                 let index = &body["indexer_config"];
+                let rope = &layer["rope_config"];
+                for name in ["query_norm_config", "key_norm_config"] {
+                    let norm = &index[name];
+                    if norm["epsilon"] != 1e-6
+                        || norm["scale_offset"] != 1.0
+                        || norm["subtract_mean"] != false
+                        || norm["has_scale"] != true
+                        || norm["has_biases"] != false
+                        || norm["upcast_mode"] != "full_layer"
+                    {
+                        return Err(unsupported());
+                    }
+                }
                 if body["type"] != "SparseAttentionConfig"
+                    || rope["type"] != "MultimodalRoPEConfig"
+                    || rope["base"] != 10_000_000.0
+                    || rope["head_dim"] != 64
                     || a["type"] != "AttentionConfig"
                     || a["num_heads"] != 16
                     || a["num_groups"] != 2
@@ -100,6 +139,7 @@ impl Model {
                     &[2048, 4096],
                 )?;
                 tensor("mixer.body.indexer.key_norm.scales", "F32", &[128])?;
+                tensor("mixer.body.indexer.query_norm.scales", "F32", &[128])?;
                 sparse[i / 4] = i;
             } else {
                 if body["type"] != "DeltaNetConfig"
@@ -154,6 +194,10 @@ mod tests {
             "/2/mixer/body_config/norm_config/epsilon",
             "/3/mixer/body_config/attention_config/num_groups",
             "/7/mixer/body_config/attention_config/scale",
+            "/11/rope_config/base",
+            "/15/mixer/body_config/indexer_config/key_norm_config/epsilon",
+            "/37/mlp/body_config/routing_function/type",
+            "/36/mlp/body_config/expert_config/activation/alpha",
             "/39/mixer/body_config/indexer_config/compression_ratio",
             "/38/mlp/body_config/num_active_routed_experts",
         ] {

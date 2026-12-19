@@ -1,5 +1,8 @@
 //! State planning and CPU references for one Qwen4 35B-A3B text sequence.
 pub mod delta;
+pub mod layer;
+pub mod moe;
+pub mod residual;
 pub mod sparse;
 use serde::Serialize;
 use zun_model::Qwen4Layout;
