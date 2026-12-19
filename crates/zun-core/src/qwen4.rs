@@ -1,5 +1,6 @@
 //! State planning and CPU references for one Qwen4 35B-A3B text sequence.
 pub mod delta;
+pub mod embedding;
 pub mod layer;
 pub mod moe;
 pub mod residual;

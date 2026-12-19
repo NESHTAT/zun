@@ -6,6 +6,7 @@ mod header;
 mod inkling;
 mod lora;
 mod qwen4;
+mod qwen4_input;
 
 use std::fs::{self, File};
 use std::io::{self, ErrorKind, Read};
@@ -18,6 +19,7 @@ pub use header::Weights;
 pub use inkling::{InklingLayout, InklingOrder};
 pub use lora::inkling_lora;
 pub use qwen4::Qwen4Layout;
+pub use qwen4_input::{Qwen4Input, Qwen4Row};
 use serde::Serialize;
 
 fn invalid(message: &'static str) -> io::Error {
@@ -74,6 +76,10 @@ pub struct Model {
 
 impl Model {
     pub fn inspect(root: &Path, name: &str) -> io::Result<Self> {
+        Self::open_bundle(root, name).map(|(model, _)| model)
+    }
+
+    fn open_bundle(root: &Path, name: &str) -> io::Result<(Self, File)> {
         if name.is_empty() || name.starts_with('.') || name.contains('/') {
             return Err(invalid("expected a model folder name, not a path"));
         }
@@ -94,7 +100,8 @@ impl Model {
         if !config.is_object() {
             return Err(invalid("expected configuration object"));
         }
-        let weights = header::read(regular(&dir.join("model.safetensors"))?)?;
-        Ok(Self { weights, config })
+        let file = regular(&dir.join("model.safetensors"))?;
+        let weights = header::read(file.try_clone()?)?;
+        Ok((Self { weights, config }, file))
     }
 }

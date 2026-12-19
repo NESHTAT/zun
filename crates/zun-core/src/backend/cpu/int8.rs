@@ -21,6 +21,10 @@ pub fn inverse_hadamard32(input: &[f32], signs: &[i32], out: &mut [f32]) -> Resu
     transform::<32>(input, signs, out, true)
 }
 
+pub fn inverse_hadamard128(input: &[f32], signs: &[i32], out: &mut [f32]) -> Result<(), Int8Error> {
+    transform::<128>(input, signs, out, true)
+}
+
 fn transform<const N: usize>(
     input: &[f32],
     signs: &[i32],

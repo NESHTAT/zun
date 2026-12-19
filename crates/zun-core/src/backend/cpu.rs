@@ -7,7 +7,7 @@ pub use attention::{Attention, AttentionError, RelativeBias};
 mod int4;
 mod int8;
 pub use int4::{Int4Error, int4_gemv};
-pub use int8::{Int8Error, hadamard32, hadamard128, int8_gemv, inverse_hadamard32};
+pub use int8::{Int8Error, hadamard32, hadamard128, int8_gemv, inverse_hadamard32, inverse_hadamard128};
 mod conv;
 pub use conv::{ConvError, conv4, conv4_dynamic};
 mod router;

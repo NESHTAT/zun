@@ -72,6 +72,24 @@ schedule. No arena is allocated. To check a local header and exercise
 rejection of modified in-memory metadata, set `ZUN_QWEN4_DIR` to the model
 folder and run `cargo test -p zun-model hybrid_layout -- --ignored`.
 
+### Qwen4 input vocabulary
+
+`Qwen4Input::open` validates the hybrid input specification, tensor
+shapes, permutation and H128 output signs. It retains the same open
+file descriptor used for the index, a 248,320-entry map and 2,048 signs
+(1,001,472 bytes of resident table data). `row(token)` uses the mapped
+position, not the token ID, to choose the first 12,416 symmetric INT8
+rows or the remaining 235,904 affine INT4 rows. The logical reads after
+initialization total 2,112 or 1,104 bytes per row including scales and
+zero points. These are byte counts, not measured disk traffic.
+
+`qwen4::embedding::decode` expands groups of 64 with BF16 scales, then
+applies inverse H128 and the output signs. A synthetic impulse checks
+both encodings against a closed-form result. With `ZUN_QWEN4_DIR` set,
+`cargo test -p zun-model local_input_boundaries -- --ignored --nocapture`
+reads the first and last packed rows of each part without running a layer.
+The catalog and planner still read only configuration and header data.
+
 ### Qwen4 DeltaNet CPU reference
 
 `qwen4::delta::State::step` takes a projected row of 12,352 floats:
