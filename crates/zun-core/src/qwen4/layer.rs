@@ -1,5 +1,5 @@
-//! Single-token CPU reference for a Qwen4 DeltaNet + MoE layer.
-use super::{delta, moe, residual};
+//! Single-token CPU references for both Qwen4 mixer types and their MoE.
+use super::{delta, moe, residual, sparse};
 use crate::backend::cpu::{Int8Error, RouterError, hadamard32, int8_gemv, inverse_hadamard32};
 
 const WIDTH: usize = 2048;
@@ -10,6 +10,7 @@ pub enum Error {
     Projection(Int8Error),
     Residual(residual::Error),
     Delta(delta::Error),
+    Sparse(sparse::Error),
     Router(RouterError),
     Experts(moe::ExpertError),
     InjectionShape,
@@ -74,10 +75,19 @@ impl Connection<'_> {
     }
 }
 
-pub struct DeltaLayer<'a> {
+impl From<sparse::Error> for Error {
+    fn from(error: sparse::Error) -> Self {
+        Self::Sparse(error)
+    }
+}
+
+pub type DeltaLayer<'a> = Layer<'a, delta::Parameters<'a>>;
+pub type SparseLayer<'a> = Layer<'a, sparse::Parameters<'a>>;
+
+pub struct Layer<'a, P> {
     pub mixer: Connection<'a>,
     pub input: Linear<'a>,
-    pub parameters: delta::Parameters<'a>,
+    pub parameters: P,
     pub output: Linear<'a>,
     pub mlp: Connection<'a>,
     pub router: moe::Projection<'a>,
@@ -99,9 +109,38 @@ impl DeltaLayer<'_> {
         let mut y = vec![0.; delta::OUTPUT];
         next.step(&projected, &self.parameters, &mut y)
             .map_err(Error::Delta)?;
+        let routing = self.finish(streams, &y, &gates, lookup)?;
+        *state = next;
+        Ok(routing)
+    }
+}
+
+impl SparseLayer<'_> {
+    pub fn step<'a>(
+        &self,
+        streams: &mut residual::Streams,
+        state: &mut sparse::State,
+        lookup: impl FnMut(usize) -> Option<moe::Expert<'a>>,
+    ) -> Result<moe::Routing, Error> {
+        let (x, gates) = self.mixer.read(streams)?;
+        let projected = self.input.apply(&x, sparse::INPUT)?;
+        state.step(&projected, &self.parameters, |y| {
+            self.finish(streams, y, &gates, lookup)
+        })
+    }
+}
+
+impl<P> Layer<'_, P> {
+    fn finish<'a>(
+        &self,
+        streams: &mut residual::Streams,
+        y: &[f32],
+        gates: &[f32; 4],
+        lookup: impl FnMut(usize) -> Option<moe::Expert<'a>>,
+    ) -> Result<moe::Routing, Error> {
         let mut staged = streams.clone();
         staged
-            .inject(&self.output.apply(&y, WIDTH)?, &gates)
+            .inject(&self.output.apply(y, WIDTH)?, gates)
             .map_err(Error::Residual)?;
         let (x, gates) = self.mlp.read(&staged)?;
         let routing = moe::route(&x, self.router, self.gate).map_err(Error::Router)?;
@@ -110,7 +149,6 @@ impl DeltaLayer<'_> {
             .map_err(Error::Experts)?;
         staged.inject(&update, &gates).map_err(Error::Residual)?;
         *streams = staged;
-        *state = next;
         Ok(routing)
     }
 }
@@ -247,5 +285,54 @@ mod tests {
             );
         }
         assert!(state.buffers().0[0] > 0.);
+
+        // The first sparse row has one visible value per KV group. The first
+        // eight heads share group zero and the zero gate halves its value.
+        let mut packed = vec![128; sparse::INPUT * WIDTH];
+        for i in 4608..4640 {
+            packed[i * WIDTH] = 129;
+        }
+        let attention = SparseLayer {
+            mixer: connection,
+            input: Linear {
+                codes: &packed,
+                scales: &layer.input.scales[..packed.len() / 64],
+                input_signs: &signs[..WIDTH],
+                output_signs: &signs[..sparse::INPUT],
+            },
+            parameters: sparse::Parameters {
+                query: &[0.; 256],
+                key: &[0.; 256],
+                index_query: &[0.; 128],
+                index_key: &[0.; 128],
+            },
+            output: layer.output,
+            mlp: connection,
+            router: layer.router,
+            gate: layer.gate,
+            shared: expert(),
+        };
+        let mut cache = sparse::State::default();
+        let mut streams = residual::Streams::expand(&[1.; WIDTH]).unwrap();
+        attention
+            .step(&mut streams, &mut cache, |_| Some(expert()))
+            .unwrap();
+        assert_eq!(cache.positions(), 1);
+        let first = 1. + 0.5 * x;
+        let rms = ((8. * first * first + 2040.) / 2048. + 1e-6).sqrt();
+        for (i, &actual) in streams.rows().iter().enumerate() {
+            let channel = i % WIDTH;
+            let base = if channel.is_multiple_of(256) { first } else { 1. };
+            let z = 0.5 * base / rms;
+            let expected = if channel < 512 {
+                base + 1.5 * z * z / (1. + (-z).exp())
+            } else {
+                base
+            };
+            assert!(
+                (f64::from(actual) - expected).abs() < 1e-5,
+                "{i}: {actual} vs {expected}"
+            );
+        }
     }
 }

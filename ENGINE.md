@@ -125,7 +125,15 @@ so ranking starts at 2,052 positions and up to 2,051 rows can contribute.
 `attend` consumes transformed Q/K and FP32 values, sharing each KV group
 among eight query heads. It computes a stable online softmax with scale
 1/16 over the selected rows only. The caller supplies a causal prefix.
-The main attention projections and output gate are outside this reference.
+`qwen4::layer::SparseLayer::step` reads the four streams and projects
+9,856 channels in order: Q (4,096), K (512), V (512), index queries
+(512), index key (128) and gate (4,096). It normalizes Q and K per head,
+rotates their first 64 channels at the current text position, appends the
+current KV row and applies the index and attention. A sigmoid gate precedes
+the output projection. Both layer types share the same residual and MoE
+completion code. The reference keeps FP32 KV, unlike the FP16 planning
+scenario. On failure it truncates appended rows and restores the partial
+index sum without copying the entire history.
 
 ### Qwen4 expert routing CPU reference
 
@@ -160,9 +168,11 @@ recurrent state commit together, after expert evaluation succeeds.
 The full-size synthetic test exercises a single nonzero Q/K/V channel,
 identity-like INT4 experts and an independent scalar solution for all
 8,192 output elements (absolute tolerance `1e-5`). It also rejects a
-missing selected expert without advancing either state. This CPU reference
-operates on caller-provided slices; it does not load a checkpoint or run
-the other layer type, a decoder stack or token generation.
+missing selected expert without advancing either state. The same fixture
+checks 8,192 outputs of a separate sparse layer with a single visible KV row.
+A four-position test independently exercises rollback at a block boundary.
+These CPU references operate on caller-provided slices; they do not load a
+checkpoint or execute a decoder stack or token generation.
 
 ## Experimental CLI chat
 

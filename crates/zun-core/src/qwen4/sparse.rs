@@ -1,4 +1,4 @@
-//! CPU reference for Qwen4 attention after position selection and Q/K transforms.
+//! CPU reference for Qwen4 text attention, including the block index and FP32 KV.
 const WIDTH: usize = 256;
 const GROUPS: usize = 2;
 const HEADS: usize = 16;
@@ -7,6 +7,7 @@ const OUTPUT: usize = HEADS * WIDTH;
 const BLOCK: usize = 4;
 const BUDGET: usize = 512;
 const INDEX: usize = 128;
+pub const INPUT: usize = 2 * OUTPUT + 2 * ROW + 5 * INDEX;
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum Error {
@@ -16,9 +17,12 @@ pub enum Error {
 }
 
 /// Text positions share one coordinate across all three rotary axes.
-fn prepare(row: &[f32], scale: &[f32], position: usize) -> Result<[f32; INDEX], Error> {
-    let rms = (row.iter().map(|&x| f64::from(x).powi(2)).sum::<f64>() / INDEX as f64 + 1e-6).sqrt();
-    let mut y: [f64; INDEX] = std::array::from_fn(|i| f64::from(row[i]) * (1. + f64::from(scale[i])) / rms);
+fn prepare<const D: usize>(row: &[f32; D], scale: &[f32], position: usize) -> Result<[f32; D], Error> {
+    if scale.len() != D {
+        return Err(Error::Shape);
+    }
+    let rms = (row.iter().map(|&x| f64::from(x).powi(2)).sum::<f64>() / D as f64 + 1e-6).sqrt();
+    let mut y: [f64; D] = std::array::from_fn(|i| f64::from(row[i]) * (1. + f64::from(scale[i])) / rms);
     for i in 0..32 {
         let angle = position as f64 * 10_000_000f64.powf(-(i as f64) / 32.);
         let (s, c) = angle.sin_cos();
@@ -29,6 +33,79 @@ fn prepare(row: &[f32], scale: &[f32], position: usize) -> Result<[f32; INDEX], 
         return Err(Error::NonFinite);
     }
     Ok(result)
+}
+
+pub struct Parameters<'a> {
+    pub query: &'a [f32],
+    pub key: &'a [f32],
+    pub index_query: &'a [f32],
+    pub index_key: &'a [f32],
+}
+
+#[derive(Default)]
+pub struct State {
+    index: Index,
+    keys: Vec<f32>,
+    values: Vec<f32>,
+}
+
+impl State {
+    pub fn positions(&self) -> usize {
+        self.index.tokens
+    }
+
+    /// Retain the appended row only when the rest of the layer succeeds.
+    pub(super) fn step<T, E: From<Error>>(
+        &mut self,
+        projected: &[f32],
+        p: &Parameters<'_>,
+        finish: impl FnOnce(&[f32]) -> Result<T, E>,
+    ) -> Result<T, E> {
+        let n = self.index.tokens;
+        let pending = self.index.pending;
+        let result = self
+            .append(projected, p)
+            .map_err(E::from)
+            .and_then(|y| finish(&y));
+        if result.is_err() {
+            self.index.tokens = n;
+            self.index.pending = pending;
+            self.index.keys.truncate(n / BLOCK * INDEX);
+            self.keys.truncate(n * ROW);
+            self.values.truncate(n * ROW);
+        }
+        result
+    }
+
+    fn append(&mut self, projected: &[f32], p: &Parameters<'_>) -> Result<Vec<f32>, Error> {
+        if projected.len() != INPUT || self.index.tokens >= 131072 {
+            return Err(Error::Shape);
+        }
+        if projected.iter().any(|x| !x.is_finite()) {
+            return Err(Error::NonFinite);
+        }
+        let (q, rest) = projected.split_at(OUTPUT);
+        let (k, rest) = rest.split_at(ROW);
+        let (v, rest) = rest.split_at(ROW);
+        let (iq, rest) = rest.split_at(4 * INDEX);
+        let (ik, gates) = rest.split_at(INDEX);
+        let pos = self.index.tokens;
+        let mut query = Vec::with_capacity(OUTPUT);
+        for head in q.as_chunks::<WIDTH>().0 {
+            query.extend_from_slice(&prepare(head, p.query, pos)?);
+        }
+        for group in k.as_chunks::<WIDTH>().0 {
+            self.keys.extend_from_slice(&prepare(group, p.key, pos)?);
+        }
+        self.values.extend_from_slice(v);
+        self.index.push(ik, p.index_key)?;
+        let selected = self.index.select(iq, p.index_query)?;
+        let mut y = attend(&query, &self.keys, &self.values, &selected)?;
+        for (x, &g) in y.iter_mut().zip(gates) {
+            *x = (f64::from(*x) / (1. + (-f64::from(g)).exp())) as f32;
+        }
+        Ok(y)
+    }
 }
 
 /// One layer, one text sequence. Keep only complete pooled keys and the unfinished sum.
@@ -200,6 +277,43 @@ pub fn attend(query: &[f32], keys: &[f32], values: &[f32], selected: &[usize]) -
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn failed_block_completion_restores_kv_and_partial_index() {
+        let p = Parameters {
+            query: &[0.; WIDTH],
+            key: &[0.; WIDTH],
+            index_query: &[0.; INDEX],
+            index_key: &[0.; INDEX],
+        };
+        let mut state = State::default();
+        let mut row = vec![0.; INPUT];
+        row[OUTPUT + 2 * ROW + 4 * INDEX] = 1.;
+        row[INPUT - OUTPUT] = 3f32.ln();
+        for i in 1..=3 {
+            row[OUTPUT + ROW] = i as f32;
+            state.step(&row, &p, |_| Ok::<_, Error>(())).unwrap();
+        }
+        row[OUTPUT + ROW] = 100.;
+        assert_eq!(
+            state.step(&row, &p, |_| Err::<(), _>(Error::Selection)),
+            Err(Error::Selection)
+        );
+        assert_eq!(state.positions(), 3);
+        assert_eq!(state.index.pending[0], 3.);
+        assert!(state.index.keys.is_empty());
+        row[OUTPUT + ROW] = 4.;
+        state
+            .step(&row, &p, |y| {
+                assert!((y[0] - 1.875).abs() < 1e-6);
+                assert_eq!(y[WIDTH], 1.25);
+                assert_eq!(y[8 * WIDTH], 0.);
+                Ok::<_, Error>(())
+            })
+            .unwrap();
+        assert_eq!(state.index.keys.len(), INDEX);
+        assert_eq!(state.keys.len(), 4 * ROW);
+    }
 
     #[test]
     fn index_pools_before_normalization_and_rotates_at_block_start() {

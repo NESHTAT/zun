@@ -92,8 +92,12 @@ impl Model {
                 let a = &body["attention_config"];
                 let index = &body["indexer_config"];
                 let rope = &layer["rope_config"];
-                for name in ["query_norm_config", "key_norm_config"] {
-                    let norm = &index[name];
+                for norm in [
+                    &index["query_norm_config"],
+                    &index["key_norm_config"],
+                    &a["query_norm_config"],
+                    &a["key_norm_config"],
+                ] {
                     if norm["epsilon"] != 1e-6
                         || norm["scale_offset"] != 1.0
                         || norm["subtract_mean"] != false
@@ -114,6 +118,9 @@ impl Model {
                     || a["head_dim"] != 256
                     || a["is_causal"] != true
                     || a["has_gate"] != true
+                    || a["has_qkvg_biases"] != false
+                    || a["has_out_biases"] != false
+                    || !a["stacked_projection_config"].is_null()
                     || a["has_sinks"] != false
                     || a["normalize_values"] != false
                     || !a["scale"].is_null()
@@ -140,6 +147,8 @@ impl Model {
                 )?;
                 tensor("mixer.body.indexer.key_norm.scales", "F32", &[128])?;
                 tensor("mixer.body.indexer.query_norm.scales", "F32", &[128])?;
+                tensor("mixer.body.attention.query_norm.scales", "F32", &[256])?;
+                tensor("mixer.body.attention.key_norm.scales", "F32", &[256])?;
                 sparse[i / 4] = i;
             } else {
                 if body["type"] != "DeltaNetConfig"
@@ -194,6 +203,7 @@ mod tests {
             "/2/mixer/body_config/norm_config/epsilon",
             "/3/mixer/body_config/attention_config/num_groups",
             "/7/mixer/body_config/attention_config/scale",
+            "/19/mixer/body_config/attention_config/key_norm_config/scale_offset",
             "/11/rope_config/base",
             "/15/mixer/body_config/indexer_config/key_norm_config/epsilon",
             "/37/mlp/body_config/routing_function/type",
