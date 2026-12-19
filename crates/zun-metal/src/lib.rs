@@ -42,6 +42,7 @@ pub const CHAT_WORKER: &str = concat!(
 );
 
 pub const LORA: &str = include_str!("../kernels/lora.metal");
+pub const QWEN4_DELTA: &str = include_str!("../kernels/qwen4_delta.metal");
 
 pub fn inkling_kernels() -> String {
     [

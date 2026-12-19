@@ -72,6 +72,56 @@ schedule. No arena is allocated. To check a local header and exercise
 rejection of modified in-memory metadata, set `ZUN_QWEN4_DIR` to the model
 folder and run `cargo test -p zun-model hybrid_layout -- --ignored`.
 
+### Qwen4 DeltaNet CPU reference
+
+`qwen4::delta::State::step` takes a projected row of 12,352 floats:
+Q and K (2,048 each), V and gate (4,096 each), then 32 update and 32
+time logits. Only Q/K/V pass through the causal four-tap filter and SiLU.
+Two value heads share each L2-normalized Q/K pair. Queries also scale by
+`1/sqrt(128)`. Each head updates its own value-by-key matrix with
+`S' = d S + sigmoid(beta) (v - d S k) kᵀ`, where
+`d = exp(-exp(log_rate) softplus(time + bias))`. The output is scaled
+RMS normalization of `S' q` multiplied by the sigmoid gate.
+
+The reference accumulates in FP64 and stores FP32 history and recurrent
+state. It stages the next state separately to reject invalid steps without
+advancing history. Temporary reference allocations are not part of the
+persistent state plan. Neither projection nor a full decoder is run here.
+
+### Qwen4 DeltaNet Metal experiment
+
+The standalone Metal path uses three serial dispatches per projected
+token. The first updates 8,192 independent filter channels. The second
+assigns one SIMD group to each of 4,096 value channels, with four keys
+per lane. It updates FP32 state in place. The last applies per-head RMS
+normalization and the output gate. Each layer owns its history and matrix.
+The experimental adapter also allocates 48 KiB for features and readout.
+Discard its state if submission fails. This path is not linked into Inkling
+generation and does not enable Qwen4 chat.
+
+`cargo test -p zun-core qwen4` exercises the CPU recurrence, grouped
+heads, delayed convolution, reset and error handling. On a cool Apple
+Silicon Mac, `cargo test -p zun-metal --test qwen4_delta -- --ignored
+--nocapture` runs a synthetic comparison without model files. It checks
+five projected inputs, all output channels and the final recurrent
+matrix and convolution history. Default swap policy is zero. The test
+accepts `ZUN_TEST_STABLE_SWAP=1` for an explicitly selected single run
+under the same 512 MiB ceiling and no-growth policy as the CLI.
+
+### Qwen4 sparse attention CPU reference
+
+`qwen4::sparse::block_scores` sums four rectified dot products per prepared
+block key, using FP64 accumulation without quantization. `positions` ranks
+complete four-token blocks by supplied
+scores, breaking ties by lower block ID. The best 512 blocks are expanded
+in chronological order. The current incomplete block remains visible,
+so ranking starts at 2,052 positions and up to 2,051 rows can contribute.
+`attend` consumes transformed Q/K and FP32 values, sharing each KV group
+among eight query heads. It computes a stable online softmax with scale
+1/16 over the selected rows only. The caller supplies a causal prefix.
+This tests scoring, selection and aggregation independently of key pooling,
+rotary transforms, the output gate and projections.
+
 ## Experimental CLI chat
 
 On Apple Silicon with Xcode Command Line Tools, build from source:

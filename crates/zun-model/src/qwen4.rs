@@ -74,6 +74,12 @@ impl Model {
                     || a["num_groups"] != 2
                     || a["head_dim"] != 256
                     || a["is_causal"] != true
+                    || a["has_gate"] != true
+                    || a["has_sinks"] != false
+                    || a["normalize_values"] != false
+                    || !a["scale"].is_null()
+                    || !a["logit_soft_cap"].is_null()
+                    || !a["log_scaling_config"].is_null()
                     || a["is_kv_sharing"] != false
                     || !a["sliding_window_size"].is_null()
                     || index["num_heads"] != 4
@@ -102,12 +108,17 @@ impl Model {
                     || body["head_dim"] != 128
                     || body["value_head_dim"] != 128
                     || body["kernel_size"] != 4
+                    || body["conv_config"]["has_biases"] != false
+                    || body["output_gate"]["type"] != "Sigmoid"
+                    || body["norm_config"]["epsilon"] != 1e-6
+                    || !body["norm_config"]["scale_offset"].is_null()
                 {
                     return Err(unsupported());
                 }
                 tensor("mixer.body.conv.weights", "F32", &[8192, 4])?;
                 tensor("mixer.body.a_log", "F32", &[32])?;
                 tensor("mixer.body.dt_bias", "F32", &[32])?;
+                tensor("mixer.body.norm.scales", "F32", &[128])?;
                 tensor(
                     "mixer.body.in_proj.weights.quantized.weights",
                     "U8",
@@ -139,7 +150,10 @@ mod tests {
         let original = model.config.clone();
         for key in [
             "/0/mixer/body_config/kernel_size",
+            "/1/mixer/body_config/output_gate/type",
+            "/2/mixer/body_config/norm_config/epsilon",
             "/3/mixer/body_config/attention_config/num_groups",
+            "/7/mixer/body_config/attention_config/scale",
             "/39/mixer/body_config/indexer_config/compression_ratio",
             "/38/mlp/body_config/num_active_routed_experts",
         ] {

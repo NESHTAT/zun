@@ -1,4 +1,6 @@
-//! Byte layout for one Qwen4 35B-A3B text sequence. No weights or GPU allocation.
+//! State planning and CPU references for one Qwen4 35B-A3B text sequence.
+pub mod delta;
+pub mod sparse;
 use serde::Serialize;
 use zun_model::Qwen4Layout;
 
@@ -74,8 +76,8 @@ impl Schedule {
             } else {
                 Visit::DeltaNet {
                     layer,
-                    recurrent: reserve(32 * 128 * 128 * 4, &mut breakdown.recurrent),
-                    convolution: reserve(3 * 8192 * 4, &mut breakdown.convolution),
+                    recurrent: reserve(delta::MATRIX_LEN as u64 * 4, &mut breakdown.recurrent),
+                    convolution: reserve(delta::HISTORY_LEN as u64 * 4, &mut breakdown.convolution),
                 }
             });
         }

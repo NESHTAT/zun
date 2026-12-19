@@ -1,0 +1,191 @@
+//! CPU reference for Qwen4 attention after position selection and Q/K transforms.
+const WIDTH: usize = 256;
+const GROUPS: usize = 2;
+const HEADS: usize = 16;
+const ROW: usize = GROUPS * WIDTH;
+const OUTPUT: usize = HEADS * WIDTH;
+const BLOCK: usize = 4;
+const BUDGET: usize = 512;
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum Error {
+    Shape,
+    Selection,
+    NonFinite,
+}
+
+/// Four transformed index queries and one prepared key per complete block.
+/// Rectify each head separately, before summing. No quantization here.
+pub fn block_scores(query: &[f32], keys: &[f32]) -> Result<Vec<f32>, Error> {
+    const D: usize = 128;
+    if query.len() != 4 * D || !keys.len().is_multiple_of(D) || keys.len() / D > 131072 / BLOCK {
+        return Err(Error::Shape);
+    }
+    if query.iter().chain(keys).any(|x| !x.is_finite()) {
+        return Err(Error::NonFinite);
+    }
+    keys.as_chunks::<D>()
+        .0
+        .iter()
+        .map(|key| {
+            let score = query
+                .as_chunks::<D>()
+                .0
+                .iter()
+                .map(|head| {
+                    head.iter()
+                        .zip(key)
+                        .map(|(&a, &b)| f64::from(a) * f64::from(b))
+                        .sum::<f64>()
+                        .max(0.)
+                })
+                .sum::<f64>() as f32;
+            score.is_finite().then_some(score).ok_or(Error::NonFinite)
+        })
+        .collect()
+}
+
+/// One score per complete block. A partial causal tail is always visible.
+/// Short prefixes do not require index scores.
+pub fn positions(tokens: usize, scores: &[f32]) -> Result<Vec<usize>, Error> {
+    let full = tokens / BLOCK;
+    if !(1..=131072).contains(&tokens) || (scores.len() != full && !(full <= BUDGET && scores.is_empty())) {
+        return Err(Error::Shape);
+    }
+    if scores.iter().any(|x| !x.is_finite()) {
+        return Err(Error::NonFinite);
+    }
+    if full <= BUDGET {
+        return Ok((0..tokens).collect());
+    }
+    let mut ids: Vec<_> = (0..full).collect();
+    ids.select_nth_unstable_by(BUDGET, |&a, &b| {
+        scores[b].partial_cmp(&scores[a]).unwrap().then(a.cmp(&b))
+    });
+    ids.truncate(BUDGET);
+    ids.sort_unstable();
+    Ok(ids
+        .into_iter()
+        .flat_map(|i| i * BLOCK..(i + 1) * BLOCK)
+        .chain(full * BLOCK..tokens)
+        .collect())
+}
+
+/// Chronological FP32 rows [token, group, channel] ending at the current token.
+/// `selected` is a strictly increasing list of visible token indices, not block IDs.
+/// Returns the ungated attention vector. Unselected rows are never read.
+pub fn attend(query: &[f32], keys: &[f32], values: &[f32], selected: &[usize]) -> Result<Vec<f32>, Error> {
+    if query.len() != OUTPUT || keys.len() != values.len() || !keys.len().is_multiple_of(ROW) {
+        return Err(Error::Shape);
+    }
+    if selected.is_empty()
+        || selected.len() > BUDGET * BLOCK + (keys.len() / ROW) % BLOCK
+        || selected.windows(2).any(|p| p[0] >= p[1])
+        || selected[selected.len() - 1] >= keys.len() / ROW
+    {
+        return Err(Error::Selection);
+    }
+    let mut output = Vec::with_capacity(OUTPUT);
+    for (head, q) in query.as_chunks::<WIDTH>().0.iter().enumerate() {
+        let group = head / (HEADS / GROUPS);
+        let mut peak = f64::NEG_INFINITY;
+        let mut mass = 0.;
+        let mut sum = [0f64; WIDTH];
+        for &token in selected {
+            let start = token * ROW + group * WIDTH;
+            let key = &keys[start..start + WIDTH];
+            let value = &values[start..start + WIDTH];
+            let score = q
+                .iter()
+                .zip(key)
+                .map(|(&a, &b)| f64::from(a) * f64::from(b))
+                .sum::<f64>()
+                / (WIDTH as f64).sqrt();
+            if !score.is_finite() {
+                return Err(Error::NonFinite);
+            }
+            // Online softmax: rescale prior terms only when a new maximum arrives.
+            let next = peak.max(score);
+            let prior = (peak - next).exp();
+            let weight = (score - next).exp();
+            mass = prior * mass + weight;
+            for (s, &x) in sum.iter_mut().zip(value) {
+                *s = prior * *s + weight * f64::from(x);
+            }
+            peak = next;
+        }
+        output.extend(sum.map(|x| (x / mass) as f32));
+    }
+    if output.iter().any(|x| !x.is_finite()) {
+        return Err(Error::NonFinite);
+    }
+    Ok(output)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn negative_heads_cannot_cancel_positive_evidence() {
+        let mut q = [0.; 512];
+        q[0] = 2.;
+        q[128] = -9.;
+        q[256 + 1] = 3.;
+        q[384 + 1] = 1.;
+        let mut k = [0.; 256];
+        k[0] = 1.;
+        k[1] = 2.;
+        k[128] = -1.;
+        assert_eq!(block_scores(&q, &k).unwrap(), [10., 9.]);
+        k[2] = f32::NAN;
+        assert_eq!(block_scores(&q, &k), Err(Error::NonFinite));
+    }
+
+    #[test]
+    fn distant_rows_share_kv_but_not_query_scores() {
+        let mut q = vec![0.; OUTPUT];
+        let mut k = vec![f32::NAN; 2050 * ROW];
+        let mut v = k.clone();
+        for t in [0, 2049] {
+            k[t * ROW..][..ROW].fill(0.);
+            v[t * ROW..][..ROW].fill(0.);
+        }
+        q[7 * WIDTH] = 16.;
+        q[8 * WIDTH] = -16.;
+        k[2049 * ROW] = 3f32.ln();
+        k[WIDTH] = 10000.;
+        k[2049 * ROW + WIDTH] = -10000.;
+        v[2049 * ROW + 5] = 4.;
+        v[2049 * ROW + WIDTH + 5] = 10.;
+        let y = attend(&q, &k, &v, &[0, 2049]).unwrap();
+        assert_eq!(y.len(), OUTPUT);
+        assert_eq!(y[5], 2.);
+        assert!((y[7 * WIDTH + 5] - 3.).abs() < 1e-6);
+        assert_eq!(y[8 * WIDTH + 5], 10.);
+        assert_eq!(y[15 * WIDTH + 5], 5.);
+        assert_eq!(attend(&q, &k, &v, &[1]), Err(Error::NonFinite));
+    }
+
+    #[test]
+    fn ranking_starts_at_the_513th_complete_block() {
+        assert_eq!(positions(2051, &[]).unwrap(), (0..2051).collect::<Vec<_>>());
+        assert_eq!(positions(2052, &[]), Err(Error::Shape));
+        let mut scores = [0.; 513];
+        assert_eq!(positions(2052, &scores).unwrap(), (0..2048).collect::<Vec<_>>());
+        scores[0] = -1.;
+        assert_eq!(positions(2055, &scores).unwrap(), (4..2055).collect::<Vec<_>>());
+        scores[0] = f32::NAN;
+        assert_eq!(positions(2055, &scores), Err(Error::NonFinite));
+    }
+
+    #[test]
+    fn rejects_invalid_prefix_and_duplicate_votes() {
+        let q = [0.; OUTPUT];
+        let rows = [0.; ROW * 2];
+        for selection in [&[][..], &[1, 0], &[1, 1], &[2], &[usize::MAX]] {
+            assert_eq!(attend(&q, &rows, &rows, selection), Err(Error::Selection));
+        }
+        assert_eq!(attend(&q, &rows, &rows[1..], &[0]), Err(Error::Shape));
+    }
+}
