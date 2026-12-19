@@ -126,6 +126,13 @@ matrix and convolution history. Default swap policy is zero. The test
 accepts `ZUN_TEST_STABLE_SWAP=1` for an explicitly selected single run
 under the same 512 MiB ceiling and no-growth policy as the CLI.
 
+One synthetic M5 Max run compared 20,480 output values across five steps
+(maximum absolute error 4.172325e-7), 524,288 final matrix entries
+(8.940697e-8) and 24,576 final history entries (exact). Peak sampled
+temperature was 55.45 °C, fans 0 rpm and swap stable at 589,824 bytes.
+The test excludes weight projections and model loading. It measures
+numerical agreement, not sustained thermals or decoder throughput.
+
 ### Qwen4 sparse attention CPU reference
 
 `qwen4::sparse::Index` holds a running sum of raw 128-channel keys and
