@@ -112,6 +112,7 @@ func inklingPrefix(_ cases: [Request.Sample], library: PipelineCache,
     else { throw CheckError.allocation }
     let file = try MappedWeights(path: path, expected: identity, device: device,
                                  sessionMapping: !preferred.isEmpty, preferred: preferred, sharedWindows: windows)
+    file.timeBindings = profile != nil
     let experts = try SelectedExperts(library: library)
     let embedding = try library.pipeline("inkling_embedding")
     let prompt = cases.last?.prefix?.prompt ?? [token.token]
@@ -440,7 +441,9 @@ private func runBatch(_ cases: [Request.Sample], library: PipelineCache, queue: 
             command = try begin()
         }
         let state = states[i]
+        if inputs.count == 2 { file.beginPair() }
         for (lane, normalized) in inputs.enumerated() {
+            if lane == 1 { file.nextLane() }
             guard let buffers = lane == 0 ? state.route : state.second,
                   let mid = residuals[lane].last else { throw CheckError.invalidDispatch }
             let ids = buffers.ids, weights = buffers.weights
@@ -459,6 +462,7 @@ private func runBatch(_ cases: [Request.Sample], library: PipelineCache, queue: 
             let last = residuals[lane].count - 1
             residuals[lane][last] = next
         }
+        if inputs.count == 2 { file.endPair() }
         if profile != nil {
             try finish(command, stage: layer.layer < 20 ? .nvfp4 : .int4)
             if i + 1 < cases.count || !prefill { command = try begin() }

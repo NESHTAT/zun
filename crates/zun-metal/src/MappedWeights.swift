@@ -1,4 +1,5 @@
 import Darwin
+import Dispatch
 import Metal
 
 /// Read-only, page-aligned views of a stable local checkpoint on Apple Silicon.
@@ -53,6 +54,43 @@ final class MappedWeights {
     private(set) var hits = 0
     private(set) var mappedBytes = 0
     private(set) var reusedBytes = 0
+    var timeBindings = false
+    private(set) var bindingNanos: UInt64 = 0
+    private(set) var pairHits = 0
+    private(set) var pairBytes = 0
+    private struct Slice: Hashable {
+        let start, count: Int
+    }
+    private var pair: [Slice: View] = [:]
+    private var pairSize = 0
+    private var pairLane: Int?
+
+    // At most 2 × (8 experts × 4 arrays + shared signs) for one position.
+    // Only borrow views that the current command already retains.
+    func beginPair() { pairLane = 0 }
+    func nextLane() { pairLane = 1 }
+    func endPair() {
+        pairLane = nil
+        pair.removeAll(keepingCapacity: true)
+        pairSize = 0
+    }
+
+    func expertView(start: Int, count: Int) throws -> View {
+        guard let pairLane else { return try cachedView(start: start, count: count) }
+        let key = Slice(start: start, count: count)
+        if pairLane == 1, let hit = pair[key] {
+            pairHits += 1
+            pairBytes += hit.buffer.length
+            return hit
+        }
+        let result = try cachedView(start: start, count: count)
+        if pairLane == 0, pair.count < 66, result.buffer.length <= (40 << 20) - pairSize,
+           pair[key] == nil {
+            pair[key] = result
+            pairSize += result.buffer.length
+        }
+        return result
+    }
 
     // Single-encoder session cache. Larger working sets can still stream
     // through view() without pinning every expert for the file's lifetime.
@@ -147,10 +185,12 @@ final class MappedWeights {
             mappingCount += 1
             mappedBytes += span
         }
+        let before = timeBindings ? DispatchTime.now().uptimeNanoseconds : 0
         guard let buffer = device.makeBuffer(bytesNoCopy: address, length: span,
                                              options: .storageModeShared,
                                              deallocator: { [owner] _, _ in withExtendedLifetime(owner) {} })
         else { throw Failure.buffer }
+        if timeBindings { bindingNanos += DispatchTime.now().uptimeNanoseconds - before }
         guard buffer.contents() == address else { throw Failure.notShared }
         bufferCount += 1
         bufferBytes += span

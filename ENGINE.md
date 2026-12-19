@@ -557,6 +557,41 @@ between submit/wait and GPU intervals motivates measuring resource binding
 and scheduling separately. It does not identify a cause or estimate the
 cost of those stages under the ordinary 675-wait paired schedule.
 
+### Sharing expert bindings within a pair
+
+The first position records exact `(file offset, byte count)` views for
+the current visit's selected experts. The second looks them up independent
+of router rank. The table borrows at most 66 views and 40 MiB of spans
+already retained by the command. Extra slices stream normally. References
+are cleared after both mixtures are encoded, before the next visit. No
+prefetch or cross-token retention is needed during single-position decode.
+
+`pair_hits` includes shared scale/sign tables as well as expert slices;
+`pair_bytes` counts their page-rounded spans, not physical memory saved.
+`make_buffer_ms` times only the no-copy Metal buffer creation calls inside
+`host_encode_ms`. It excludes subsequent submission and GPU execution.
+
+One repeat of the profiled request above returned `4` with 1,347 waits:
+
+| Metric | Previous | With sharing |
+|---|---:|---:|
+| NVFP4 buffers during prefill | 35,904 | 26,136 |
+| INT4 buffers during prefill | 6,336 | 4,968 |
+| All new weight buffers | 58,493 | 47,357 |
+| Submit through wait, s | 9.462 | 8.150 |
+| GPU interval, s | 3.502 | 3.604 |
+| Engine first token, s | 10.636 | 9.364 |
+
+9,768 NVFP4 hits and 1,368 INT4 hits accounted for the entire reduction.
+All decode counters for pair hits were zero. New weight buffers took
+418.75 ms to create across all stages, including 255.09 ms for NVFP4.
+The NVFP4 submit/wait interval was 3,997.27 ms including 641.28 ms of
+GPU time. Buffer creation happens before submission and cannot explain
+that gap directly. CLI time was 15.116 s including 4.357 s cooldown.
+Peak 60.80 °C, fans 0 rpm, swap stable at 0.5625 MiB with one-run
+permission. These are separate runs with different thermal conditions,
+not a controlled speedup or power measurement.
+
 ### Session buffers for the serial Metal path
 
 The production worker uses a bounded `VisitScratch` pool for transient

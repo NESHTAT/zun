@@ -73,7 +73,7 @@ struct SelectedExperts {
               destination.length == 8 * 2304 * 4 else { throw Failure.invalidLayout }
         func slice(_ base: Int, _ expert: Int, _ bytes: Int) throws -> MappedWeights.View {
             guard base >= 0, base <= Int.max - expert * bytes else { throw Failure.invalidLayout }
-            return try file.cachedView(start: base + expert * bytes, count: bytes)
+            return try file.expertView(start: base + expert * bytes, count: bytes)
         }
         let signs = try slice(ins, 0, width * 4)
         let elements = 2304 * width
@@ -143,7 +143,7 @@ struct SelectedExperts {
             var count: UInt32 = 2304
             func view(_ start: Int, _ index: Int, _ bytes: Int) throws -> MappedWeights.View {
                 guard start >= 0, start <= Int.max - index * bytes else { throw Failure.invalidLayout }
-                return try file.cachedView(start: start + index * bytes, count: bytes)
+                return try file.expertView(start: start + index * bytes, count: bytes)
             }
             guard let global = projection.global else {
                 guard let buffers = storage.rotations else { throw Failure.invalidLayout }
