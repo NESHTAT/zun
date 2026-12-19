@@ -429,7 +429,8 @@ final class Runtime: ObservableObject {
                          Message(role: "assistant", content: answer, reasoning: liveReply.reasoning)]
             draft = ""
             record(prompt: prompt, generated: generated, cached: 0, seconds: timing.request / 1000)
-            updateMetrics(timing: timing, waits: result.host_waits, scratch: result.visit_scratch)
+            updateMetrics(timing: timing, waits: result.host_waits, scratch: result.visit_scratch,
+                          thermal: result.thermal)
             if !chat.thinking && chat.submitted < LocalChat.turns { status.state = "waiting" }
             log(text("Local answer received", "Получен ответ встроенного ядра"))
         }
@@ -437,7 +438,7 @@ final class Runtime: ObservableObject {
     }
 
     private func updateMetrics(timing: LocalChat.Packet.Timing? = nil, waits: Int? = nil,
-                               scratch: LocalChat.Packet.Scratch? = nil) {
+                               scratch: LocalChat.Packet.Scratch? = nil, thermal: LocalChat.Packet.Thermal? = nil) {
         var rows: [Metric] = []
         func add(_ label: String, _ seconds: Double) {
             let value = seconds.formatted(.number.precision(.fractionLength(2))) + text(" s", " с")
@@ -448,6 +449,13 @@ final class Runtime: ObservableObject {
             add(text("First engine token", "Первый токен ядра"), timing.engine_first_token / 1000)
             add(text("Cooldown", "Охлаждение"), timing.cooldown / 1000)
             add(text("CLI request", "Запрос CLI"), timing.request / 1000)
+        }
+        if let thermal {
+            let peak = thermal.peak_c.formatted(.number.precision(.fractionLength(1)))
+            rows.append(Metric(label: text("Peak during inference", "Пик при генерации"), value: "\(peak) °C"))
+            let duration = thermal.pause_ms.formatted(.number.precision(.fractionLength(1)))
+            rows.append(Metric(label: text("Thermal pauses", "Термопаузы"),
+                               value: "\(thermal.pauses) · \(duration)" + text(" ms", " мс")))
         }
         if let waits { rows.append(Metric(label: text("GPU waits", "Ожиданий GPU"), value: "\(waits)")) }
         if let scratch {
@@ -480,6 +488,10 @@ final class Runtime: ObservableObject {
             let detail = error.localizedDescription
             if detail.hasPrefix("chat stopped: swap") { problem = memoryProblem(detail) }
             else if detail.hasPrefix("chat stopped: memory pressure") { problem = memoryProblem("pressure") }
+            else if detail.contains("thermal holds reached") {
+                problem = text("Stopped after 10 seconds of thermal holds. Let your Mac cool down.",
+                               "Паузы для охлаждения достигли 10 секунд. Дайте Mac остыть.")
+            }
             else if detail.contains("temperature exceeded") {
                 problem = text("Paused at 80 °C. Let your Mac cool down before retrying.",
                                "При 80 °C защита остановила ответ. Дайте Mac остыть и повторите запрос.")

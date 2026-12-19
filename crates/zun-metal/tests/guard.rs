@@ -65,6 +65,48 @@ fn cooldown_requires_uninterrupted_safe_samples() {
                 precondition(!changed)
                 do { _ = try record(13200, 80); fatalError() }
                 catch InferenceGuard.Failure.temperature {}
+
+                typealias Pace = InferenceGuard.Pacing
+                var clock: UInt64 = 0
+                func drive(_ pace: Pace, _ temperatures: [Float],
+                           failure: InferenceGuard.Failure = .sensors) throws {
+                    var values = temperatures.makeIterator()
+                    try pace.step(read: {
+                        guard let t = values.next() else { throw failure }
+                        return t
+                    }, now: { clock }, sleep: { clock += $0 * 1_000_000 })
+                    precondition(values.next() == nil)
+                }
+                let paced = Pace()
+                try drive(paced, [59])
+                try drive(paced, [])
+                precondition(paced.pauses == 0)
+                clock += 25_000_000
+                try drive(paced, [60, 61])
+                clock += 20_000_000
+                try drive(paced, [65, 66])
+                precondition(paced.holds == 0 && paced.pauseNanos == 14_000_000)
+                clock += 10_000_000
+                try drive(paced, [70, 63, 64, 62, 61])
+                precondition(paced.holds == 1 && paced.peak == 70 && paced.pauseNanos == 114_000_000)
+                clock += 20_000_000
+                try drive(paced, [66, 63, 63])
+                precondition(paced.holds == 2 && paced.pauses == 8)
+                let surge = Pace()
+                try drive(surge, [60, 68, 61, 62])
+                precondition(surge.holds == 1 && surge.pauseNanos == 54_000_000)
+                for sequence: [Float] in [[80], [65, 80], [72, 63, 80]] {
+                    do { try drive(Pace(), sequence); fatalError() }
+                    catch InferenceGuard.Failure.temperature {}
+                }
+                for reason: InferenceGuard.Failure in [.pressure, .swapGrowth, .sensors, .swapSensor] {
+                    do { try drive(Pace(), [72], failure: reason); fatalError() }
+                    catch let actual as InferenceGuard.Failure { precondition(actual == reason) }
+                }
+                let hot = Pace()
+                do { try drive(hot, Array(repeating: 72, count: 401)); fatalError() }
+                catch InferenceGuard.Failure.thermalTimeout {}
+                precondition(hot.pauseNanos == 10_000_000_000)
                 "#
             ),
         ])

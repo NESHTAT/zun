@@ -14,6 +14,8 @@ final class LocalChat {
         let checked: Bool?
         let prompt_tokens, generated_tokens, tensors, visits, positions, host_waits: Int?
         let timing_ms: Timing?
+        struct Thermal: Decodable { let peak_c, pause_ms: Double; let pauses, holds: Int }
+        let thermal: Thermal?
         struct Scratch: Decodable { let hits, allocations, retained_bytes: Int }
         let visit_scratch: Scratch?
         let lora_percent: Int?

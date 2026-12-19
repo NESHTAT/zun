@@ -5,7 +5,7 @@ import IOKit
 // Read-only AppleSMC telemetry. Fail closed if this Mac does not expose
 // the expected floating-point sensors. Never change power or fan controls.
 final class InferenceGuard {
-    enum Failure: Error { case sensors, temperature, cooldown, pressure, swap, swapLimit, swapGrowth, swapSensor, memory }
+    enum Failure: Error { case sensors, temperature, cooldown, thermalTimeout, pressure, swap, swapLimit, swapGrowth, swapSensor, memory }
     final class MemoryGate {
         let stableSwap: Bool
         private(set) var previous: UInt64?
@@ -36,7 +36,7 @@ final class InferenceGuard {
     private let memory: MemoryGate
     private var connection: io_connect_t = 0
     private var requests: [[UInt8]] = []
-    private var nextSample: UInt64 = 0
+    private(set) var pacing = Pacing()
 
     init(memory: MemoryGate) throws {
         self.memory = memory
@@ -83,7 +83,7 @@ final class InferenceGuard {
         return hottest
     }
 
-    // A warm reading resets the streak. Only the preflight may wait:
+    // A warm reading resets the streak. During preflight and generation,
     // memory, telemetry and hard temperature failures stop immediately.
     static func awaitCool(read: () throws -> Float, wait: () -> Void,
                           swap: () -> UInt64? = { nil }) throws {
@@ -134,6 +134,7 @@ final class InferenceGuard {
     }
 
     func start() throws {
+        pacing = Pacing()
         var window = idle
         idle = IdleWindow()
         if window.primed {
@@ -143,11 +144,59 @@ final class InferenceGuard {
         try Self.awaitCool(read: sample, wait: { Thread.sleep(forTimeInterval: 1) }, swap: { memory.previous })
     }
 
-    func step() throws {
-        let now = DispatchTime.now().uptimeNanoseconds
-        if now >= nextSample {
-            guard try sample() < 80 else { throw Failure.temperature }
-            nextSample = now + 50_000_000
+    // Back off only between submissions. No power, GPU or fan settings change.
+    final class Pacing {
+        private var nextSample: UInt64 = 0
+        private var previous: Float?
+        private var holdsNanos: UInt64 = 0
+        private(set) var peak: Float = 0
+        private(set) var pauseNanos: UInt64 = 0
+        private(set) var pauses = 0
+        private(set) var holds = 0
+
+        func step(read: () throws -> Float, now: () -> UInt64, sleep: (UInt64) -> Void) throws {
+            guard now() >= nextSample else { return }
+            func measure() throws -> Float {
+                let t = try read()
+                guard t > 0, t < 125 else { throw Failure.sensors }
+                peak = max(peak, t)
+                guard t < 80 else { throw Failure.temperature }
+                return t
+            }
+            func pause(_ ms: UInt64) -> UInt64 {
+                let start = now()
+                sleep(ms)
+                let elapsed = now() - start
+                pauseNanos += elapsed
+                pauses += 1
+                return elapsed
+            }
+            var t = try measure()
+            let delay: UInt64 = t >= 65 ? 10 : (t >= 60 ? 4 : 0)
+            var rising = t >= 65 && t - (previous ?? t) >= 5
+            if delay > 0 && t < 70 && !rising {
+                _ = pause(delay)
+                let after = try measure()
+                rising = after >= 65 && after - t >= 5
+                t = after
+            }
+            if t >= 70 || rising {
+                holds += 1
+                var cool = 0
+                while cool < 2 {
+                    holdsNanos += pause(25)
+                    t = try measure()
+                    guard holdsNanos < 10_000_000_000 else { throw Failure.thermalTimeout }
+                    cool = t < 64 ? cool + 1 : 0
+                }
+            }
+            previous = t
+            nextSample = now() + (t >= 65 ? 10_000_000 : (t >= 60 ? 20_000_000 : 25_000_000))
         }
+    }
+
+    func step() throws {
+        try pacing.step(read: sample, now: { DispatchTime.now().uptimeNanoseconds },
+                        sleep: { Thread.sleep(forTimeInterval: Double($0) / 1000) })
     }
 }

@@ -330,6 +330,7 @@ fn receive(reader: &mut impl io::BufRead) -> io::Result<Value> {
             Some("swapSensor") => "chat stopped: swap sensor unavailable",
             Some("pressure") => "chat stopped: memory pressure is elevated or unavailable",
             Some("temperature") => "chat stopped: temperature exceeded the limit",
+            Some("thermalTimeout") => "chat stopped: thermal holds reached 10 seconds",
             Some("cooldown") => "chat stopped: no five consecutive readings below 55 C within 60 seconds",
             Some("sensors") => "chat stopped: required temperature sensors unavailable",
             Some("memory") => "chat stopped: model exceeds the Metal working set budget",
@@ -390,6 +391,9 @@ fn decode(
               "host_waits":result["host_waits"],"timing_ms":timing});
     if let Some(stats) = result.get("visit_scratch") {
         report["visit_scratch"] = stats.clone();
+    }
+    if let Some(thermal) = result.get("thermal") {
+        report["thermal"] = thermal.clone();
     }
     if let Some(count) = result.get("paired_int8_dispatches") {
         report["paired_int8_dispatches"] = count.clone();

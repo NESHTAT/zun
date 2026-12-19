@@ -104,9 +104,28 @@ the checkpoint plus 3 GiB in the recommended working set and supported
 AppleSMC sensors. Before generation the worker waits up to 60 seconds for
 five consecutive readings below 55 °C, one second apart. A reading at
 55–79.99 °C resets the streak. A reading at or above 80 °C or a failed
-memory or sensor check stops the worker immediately. Between GPU
-submissions the worker samples at most once per 50 ms and stops at 80 °C
-or on missing telemetry. Single-turn mode allows 64 input tokens including
+memory or sensor check stops the worker immediately. During generation
+the worker checks the hottest sensor at submission boundaries. Below 60 °C
+the next check is due after 25 ms. At 60–64.99 °C it sleeps 4 ms and
+rechecks, with a 20 ms interval after a warm reading. At 65–69.99 °C
+the sleep is 10 ms and the interval is 10 ms. An in-flight command can
+delay the next reading; this is not a hardware temperature limiter.
+
+At 70 °C or a jump of at least 5 °C to 65 °C or higher, new submissions
+pause until two consecutive readings below 64 °C, 25 ms apart. Every
+reading includes the memory checks. Ten cumulative seconds in these
+holds end the turn with `thermalTimeout`. A reading of 80 °C or higher
+or unavailable telemetry always stops the request, including during
+a hold. The worker changes neither fan settings nor system power limits.
+`cargo test -p zun-metal --test guard -- --ignored` exercises these paths
+with synthetic temperatures and time, without running a model.
+
+The per-turn `thermal` report includes `peak_c` (hottest sampled sensor
+during active generation), `pauses` (sleep calls), `holds` (extended
+cooling events), and `pause_ms` (observed time in all sleeps). These
+pauses are already inside engine timings, separate from startup cooldown.
+
+Single-turn mode allows 64 input tokens including
 headers and defaults to 12 generated tokens including EOS. Append
 `--max-tokens N` after all other flags to set a limit of 3–64 in either mode.
 Truncation is an error.

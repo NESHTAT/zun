@@ -84,6 +84,8 @@ func chat() throws {
         guard (1...request.limit).contains(ids.count), samples.count == ids.count,
               let first = samples.first, let last = samples.last else { throw CheckError.execution }
         var report: [String: Any] = ["ids": ids.map { Int($0) }, "host_waits": waits,
+                   "thermal": ["peak_c": monitor.pacing.peak, "pauses": monitor.pacing.pauses,
+                               "holds": monitor.pacing.holds, "pause_ms": Double(monitor.pacing.pauseNanos) / 1e6],
                   "paired_int8_dispatches": workspace.pairedDispatches,
                   "visit_scratch": ["hits": workspace.hits - beforeHits,
                                     "allocations": workspace.allocations - beforeAllocations,
