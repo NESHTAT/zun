@@ -32,6 +32,7 @@ struct ChatWindow: View {
     private var external: Bool { runtime.child != nil && runtime.local == nil }
     private var ended: Bool { runtime.child == nil && !runtime.messages.isEmpty }
     private var model: String {
+        if catalog.serverMode { return catalog.serverTitle }
         if let name = runtime.status.model, external { return name }
         return catalog.localModel != nil
             ? runtime.persona?.name ?? catalog.localTitle : text("Choose model", "Выбрать модель")
@@ -88,10 +89,12 @@ struct ChatWindow: View {
         }
         .onChange(of: theme) { applyTheme() }
         .onChange(of: catalog.selection) {
+            runtime.clearServerNote()
             if let selected = catalog.selection, selected != InklingSource.folder, runtime.persona?.lora != nil {
                 runtime.apply(nil)
             }
         }
+        .onChange(of: catalog.serverMode) { runtime.clearServerNote() }
         .onChange(of: runtime.asking) { if !runtime.asking { focused = true } }
     }
 
@@ -123,8 +126,9 @@ struct ChatWindow: View {
                 icon("square.and.pencil", text("New chat", "Новый чат"), action: fresh)
             }
             Spacer()
-            if runtime.local != nil && !runtime.asking {
+            if runtime.child != nil && !runtime.asking {
                 Button(runtime.stopTitle) { runtime.stop() }.buttonStyle(.plain).foregroundStyle(.secondary)
+                    .disabled(runtime.status.state == "stopping")
             }
             icon("slider.horizontal.3", text("Chat parameters", "Параметры чата")) { inspector.toggle() }
             icon("gearshape", text("Settings", "Настройки")) { settings = true }
@@ -198,8 +202,27 @@ struct ChatWindow: View {
                     Text(".").foregroundStyle(.orange)
                 }.font(.system(size: 33, weight: .semibold, design: .serif))
             }
-            Text(text("What would you like to ask?", "О чём хотите спросить?"))
-                .font(.system(size: 16)).foregroundStyle(.secondary)
+            if runtime.child == nil && runtime.helper != nil && catalog.models.contains(where: {
+                Runtime.models.contains($0.name) && $0.missing.isEmpty
+            }) {
+                HStack(spacing: 10) {
+                    ForEach(Runtime.models, id: \.self) { name in
+                        if catalog.models.contains(where: { $0.name == name && $0.missing.isEmpty }) {
+                            let selected = catalog.serverMode && catalog.selection == name
+                            Button {
+                                catalog.select(name, server: true)
+                            } label: {
+                                Label(name == Runtime.models[1] ? "Qwen4 35B A3B" : "Inkling Mini Q4",
+                                      systemImage: selected ? "checkmark.circle.fill" : "cube")
+                            }.buttonStyle(.bordered).tint(selected ? .orange : .secondary)
+                                .disabled(catalog.busy)
+                        }
+                    }
+                }
+            } else {
+                Text(text("What would you like to ask?", "О чём хотите спросить?"))
+                    .font(.system(size: 16)).foregroundStyle(.secondary)
+            }
             Label(text("Local to this Mac", "Обработка на этом Mac"), systemImage: "checkmark.shield")
                 .font(.callout).foregroundStyle(.secondary).padding(.horizontal, 14).padding(.vertical, 9)
                 .background(.primary.opacity(0.045), in: Capsule())
@@ -303,9 +326,13 @@ struct ChatWindow: View {
                         icon("xmark", text("Dismiss", "Закрыть")) { runtime.problem = "" }
                     }.font(.callout).padding(.horizontal, 8).transition(lift)
                 }
+                if catalog.serverMode || external { serverControls }
                 composer
                 HStack {
-                    if ended {
+                    if external || catalog.serverMode {
+                        Text(runtime.cooling ? text("Waiting for <55 °C", "Ждём охлаждения до <55 °C") :
+                            text("Local · \(runtime.limit) tokens per reply", "Локально · до \(runtime.limit) токенов на ответ"))
+                    } else if ended {
                         Text(text("Your next message starts a new chat", "Следующее сообщение начнёт новый чат"))
                     } else if runtime.status.state == "waiting", let chat = runtime.local {
                         Text(text("Next question: \(chat.submitted + 1)/\(LocalChat.turns) · 60 s",
@@ -321,6 +348,57 @@ struct ChatWindow: View {
                         Button(text("Details", "Подробности")) { metrics = true; inspector = true }
                     }
                 }.font(.caption).foregroundStyle(.secondary).padding(.horizontal, 8)
+            }
+        }
+    }
+
+    private var serverControls: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 10) {
+                if external && !runtime.ready { ProgressView().controlSize(.small) }
+                else { Circle().fill(runtime.ready ? Color.green : .secondary).frame(width: 7, height: 7) }
+                Text("ZUN 0.1 · \(runtime.profile.capitalized)").fontWeight(.medium).lineLimit(1)
+                Spacer()
+                if external {
+                    Text(runtime.label).foregroundStyle(.secondary)
+                } else if runtime.helper == nil {
+                    Button(text("Connect ZUN 0.1…", "Подключить ZUN 0.1…")) { runtime.chooseRuntime() }
+                } else {
+                    Button(text("Check memory", "Проверить память")) { runtime.start(catalog, checkOnly: true) }
+                        .disabled(!runtime.canStart(catalog))
+                    Button { runtime.start(catalog) } label: {
+                        Label(text("Start model", "Запустить модель"), systemImage: "play.fill")
+                    }.buttonStyle(.borderedProminent).disabled(!runtime.canStart(catalog))
+                }
+            }
+            if !runtime.serverNote.isEmpty && !external {
+                Text(runtime.serverNote).font(.caption).foregroundStyle(.secondary)
+            }
+            if !external && runtime.helper != nil {
+                Toggle(text("Stable swap · up to 512 MiB", "Swap без роста · до 512 МиБ"), isOn: $runtime.stableSwap)
+                    .toggleStyle(.checkbox).font(.caption).foregroundStyle(.secondary)
+            }
+            if let message = catalog.message { Text(message).font(.caption).foregroundStyle(.orange) }
+        }.font(.callout).padding(.horizontal, 8)
+    }
+
+    @ViewBuilder private var modelChoices: some View {
+        Section(text("Local server · ZUN 0.1", "Локальный сервер · ZUN 0.1")) {
+            ForEach(Runtime.models.reversed(), id: \.self) { name in
+                if catalog.models.contains(where: { $0.name == name && $0.missing.isEmpty }) {
+                    Button(name == Runtime.models[1] ? "Qwen4 35B A3B · Uncensored" : "Inkling Mini · ZUN Q4") {
+                        catalog.select(name, server: true)
+                    }.disabled(runtime.child != nil || catalog.busy)
+                }
+            }
+        }
+        Section(text("Built-in · Alpha", "Встроенное ядро · Альфа")) {
+            ForEach([Runtime.models[0], InklingSource.folder], id: \.self) { name in
+                if catalog.models.contains(where: { $0.name == name && $0.missing.isEmpty }) {
+                    Button(name == InklingSource.folder ? "Inkling Mini · M" : "Inkling Mini · ZUN Q4") {
+                        catalog.select(name)
+                    }.disabled(runtime.child != nil || catalog.busy)
+                }
             }
         }
     }
@@ -348,7 +426,7 @@ struct ChatWindow: View {
                 }.padding(.horizontal, 6).padding(.top, 5)
             HStack(spacing: 9) {
                 icon("slider.horizontal.3", text("Parameters", "Параметры")) { inspector.toggle() }
-                if !external && runtime.local == nil && !ended {
+                if !catalog.serverMode && !external && runtime.local == nil && !ended {
                     icon("checkmark.shield", text("Check without GPU", "Проверить без GPU")) {
                         metrics = true
                         inspector = true
@@ -358,8 +436,9 @@ struct ChatWindow: View {
                 Spacer(minLength: 0)
                 if catalog.busy || runtime.local?.checking == true { ProgressView().controlSize(.small) }
                 Menu {
+                    modelChoices
                     Button(text("Models & profiles…", "Модели и профили…")) { catalog.libraryOpen = true }
-                    if !runtime.personas.isEmpty {
+                    if !catalog.serverMode && !runtime.personas.isEmpty {
                         Divider()
                         Button(text("Default", "По умолчанию")) { runtime.apply(nil) }.disabled(runtime.child != nil)
                         ForEach(runtime.personas) { profile in
@@ -373,7 +452,7 @@ struct ChatWindow: View {
                 } label: {
                     Label(model, systemImage: "cube").lineLimit(1).truncationMode(.middle)
                 }.menuStyle(.borderlessButton).fixedSize(horizontal: false, vertical: true).frame(maxWidth: 205)
-                if external {
+                if external || catalog.serverMode {
                     Menu {
                         Picker(text("Reasoning", "Рассуждения"), selection: $runtime.effort) {
                             Text(text("Auto", "Авто")).tag("default")
@@ -428,7 +507,15 @@ struct ChatWindow: View {
                 }
             } else {
                 Label(model, systemImage: "cube").font(.headline)
-                if external {
+                if external || catalog.serverMode {
+                    Picker(text("Mode", "Режим"), selection: $runtime.profile) {
+                        ForEach(Runtime.profiles, id: \.self) { Text($0.capitalized).tag($0) }
+                    }.disabled(runtime.child != nil)
+                    Toggle(text("Stable swap", "Swap без роста"), isOn: $runtime.stableSwap)
+                        .toggleStyle(.switch).disabled(runtime.child != nil)
+                    Text(text("Until Studio quits. Up to 512 MiB, stop on any increase.",
+                              "До выхода из Studio. До 512 МиБ, остановка при любом росте."))
+                        .font(.caption).foregroundStyle(.secondary)
                     Stepper(text("Tokens: ", "Токены: ") + "\(runtime.limit)", value: $runtime.limit,
                             in: 64...1024, step: 64).disabled(runtime.asking)
                     Button(text("Server settings…", "Настройки сервера…")) { show(.server) }

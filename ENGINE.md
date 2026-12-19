@@ -399,6 +399,15 @@ and reads deltas followed by a validated answer. The menu can stop this session;
 window also ends it. The external server cannot be started from Studio
 while the bundled session is active.
 
+The chat's local-server selector uses a separately installed ZUN 0.1.
+`start --dry-run` reports the server's own 4K memory plan. Studio checks
+the requested model, profile and loopback endpoint before launch. The
+server session owns one memory gate. A four-second cold window sampled at
+200 ms or faster gates launch and Studio requests, with another sample at
+submission. A watchdog samples during loading, generation and idle time.
+The server has its own additional checks. Other local clients contacting
+the server directly do not pass through Studio's request preflight.
+
 On M5 Max, a SwiftUI integration harness exercised the Studio chat controller
 and the packaged release helpers with the same two prompts as the CLI.
 Inkling returned `4` and `5`. The request times were 20.68 and 14.21 s,

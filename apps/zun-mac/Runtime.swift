@@ -103,6 +103,10 @@ final class Runtime: ObservableObject {
     private var pending = ""
     @Published private(set) var child: Process?
     private var monitor: Task<Void, Never>?
+    private var watchdog: Task<Void, Never>?
+    private var safety: ServerGuard?
+    @Published private(set) var serverNote = ""
+    @Published private(set) var cooling = false
     private var request: Task<Void, Never>?
     private var token = UUID()
     private let http: URLSession = {
@@ -120,6 +124,7 @@ final class Runtime: ObservableObject {
     var label: String {
         switch status.state {
         case "checking": return text("Checking", "Проверка")
+        case "cooling": return text("Waiting for <55 °C", "Ждём охлаждения до <55 °C")
         case "generating": return text("Preparing answer", "Подготовка ответа")
         case "waiting": return text("Waiting for follow-up", "Ожидает следующий вопрос")
         case "ready": return text("Running", "Запущен")
@@ -159,7 +164,7 @@ final class Runtime: ObservableObject {
     }
 
     func canStart(_ catalog: Catalog) -> Bool {
-        child == nil && helper != nil && catalog.inspection != nil && !catalog.busy &&
+        child == nil && !asking && helper != nil && catalog.inspection != nil && !catalog.busy &&
             Self.models.contains(catalog.selection ?? "") && catalog.root != nil
     }
 
@@ -194,20 +199,65 @@ final class Runtime: ObservableObject {
         }.value
     }
 
-    func start(_ catalog: Catalog) {
+    func clearServerNote() {
+        serverNote = ""
+        if child == nil { problem = "" }
+    }
+
+    private nonisolated static func preflight(_ url: URL, root: URL, model: String, profile: String) async throws -> ServerPlan {
+        try await Task.detached(priority: .utility) {
+            let p = process(url, ["start", model, "--" + profile, "--dry-run"])
+            p.environment?["ZUN_MODELS"] = root.path
+            let pipe = Pipe()
+            p.standardOutput = pipe
+            try p.run()
+            let data = pipe.fileHandleForReading.readDataToEndOfFile()
+            p.waitUntilExit()
+            let plan = try ServerPlan.parse(data, model: model, profile: profile)
+            guard p.terminationStatus == 0 || plan.status == "BLOCKED" else { throw URLError(.badServerResponse) }
+            return plan
+        }.value
+    }
+
+    private func protectionMessage(_ error: Error) -> String {
+        guard let failure = error as? InferenceGuard.Failure else { return error.localizedDescription }
+        switch failure {
+        case .sensors: return text("Temperature sensors unavailable.", "Нет данных датчиков температуры.")
+        case .temperature, .thermalTimeout: return text("Stopped at 80 °C.", "Защита остановила запуск или работу при 80 °C.")
+        case .cooldown: return text("Wait for the Mac to cool below 55 °C.", "Дождитесь охлаждения Mac ниже 55 °C.")
+        default: return memoryProblem(String(describing: failure))
+        }
+    }
+
+    func start(_ catalog: Catalog, checkOnly: Bool = false) {
         guard canStart(catalog), let model = catalog.selection, let root = catalog.root, let url = helper,
               Self.profiles.contains(profile) else { return }
-        clearChat()
-        let p = Self.process(url, ["start", model, "--" + profile])
+        let mode = profile
+        let stable = stableSwap
+        let p = Self.process(url, ["start", model, "--" + mode])
         p.environment?["ZUN_MODELS"] = root.path
         let errors = Pipe()
         p.standardError = errors
         problem = ""
+        serverNote = ""
         child = p
-        status = RuntimeStatus(state: "loading", model: model, profile: profile)
-        log(label + " · " + profile)
+        status = RuntimeStatus(state: "checking", model: model, profile: mode)
+        log(label + " · " + mode)
         monitor = Task { [self] in
             do {
+                let plan = try await Self.preflight(url, root: root, model: model, profile: mode)
+                guard child === p, !Task.isCancelled else { return }
+                serverNote = plan.summary
+                guard plan.status == "PREFLIGHT_OK", plan.problems.isEmpty else {
+                    problem = text("Launch blocked. ", "Запуск заблокирован. ") + plan.summary
+                    if let cause = plan.problems.first, !cause.contains("estimated memory") {
+                        problem += " " + String(cause.prefix(160))
+                    }
+                    serverNote = ""
+                    reset()
+                    return
+                }
+                if checkOnly { reset(); return }
                 let existing = try await Self.readStatus(url)
                 guard self.child === p, !Task.isCancelled else { return }
                 guard existing.state == "stopped" else {
@@ -215,7 +265,28 @@ final class Runtime: ObservableObject {
                     reset()
                     return
                 }
+                let guardrail = try ServerGuard(stable: stable)
+                status.state = "cooling"
+                try await guardrail.awaitCold()
+                guard child === p, !Task.isCancelled else { return }
+                guard catalog.selection == model, catalog.root == root, !catalog.busy else { reset(); return }
                 try p.run()
+                let saved = draft
+                clearChat()
+                draft = saved
+                status.state = "loading"
+                safety = guardrail
+                watchdog = Task.detached(priority: .userInitiated) { [weak self] in
+                    do {
+                        while !Task.isCancelled && p.isRunning {
+                            _ = try await guardrail.sample()
+                            try await Task.sleep(for: .milliseconds(100))
+                        }
+                    } catch {
+                        guard !Task.isCancelled else { return }
+                        await self?.protectionStopped(p, error: error)
+                    }
+                }
                 let diagnostic = Task.detached(priority: .utility) {
                     var tail = Data()
                     while true {
@@ -250,10 +321,16 @@ final class Runtime: ObservableObject {
                 }
             } catch {
                 guard self.child === p, !Task.isCancelled else { return }
-                problem = error.localizedDescription
+                problem = protectionMessage(error)
                 reset()
             }
         }
+    }
+
+    private func protectionStopped(_ process: Process, error: Error) {
+        guard child === process else { return }
+        problem = protectionMessage(error)
+        stop()
     }
 
     static func serverProblem(_ detail: String, code: Int32) -> String {
@@ -271,12 +348,16 @@ final class Runtime: ObservableObject {
     }
 
     private func reset() {
+        watchdog?.cancel()
+        watchdog = nil
+        safety = nil
+        cooling = false
         monitor?.cancel()
         monitor = nil
         child = nil
         status = RuntimeStatus(state: "stopped")
         log(problem.isEmpty ? label : problem)
-        clearChat()
+        if asking { cancelAnswer() }
     }
 
     func stop() {
@@ -289,13 +370,15 @@ final class Runtime: ObservableObject {
         }
         status.state = "stopping"
         monitor?.cancel()
-        clearChat()
+        watchdog?.cancel()
+        if asking { cancelAnswer() }
         // Only signal the process started here, never a server owned by another app.
         if p.isRunning { p.terminate() } else { reset() }
     }
 
     func clearChat() {
         guard local == nil else { return }
+        cooling = false
         liveReply.reset()
         interrupted = ""
         if !messages.isEmpty {
@@ -321,6 +404,7 @@ final class Runtime: ObservableObject {
 
     func cancelAnswer() {
         if local != nil { stop(); return }
+        cooling = false
         interrupted = liveReply.visible
         liveReply.stop()
         token = UUID()
@@ -531,7 +615,7 @@ final class Runtime: ObservableObject {
 
     func send() {
         let prompt = draft.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard ready, !asking, !prompt.isEmpty, let model = status.model, let url = helper else { return }
+        guard ready, !asking, !prompt.isEmpty, let model = status.model, let url = helper, let safety else { return }
         let id = token
         let turns = messages + [Message(role: "user", content: prompt)]
         turnMetrics = []
@@ -541,11 +625,15 @@ final class Runtime: ObservableObject {
         asking = true
         problem = ""
         request = Task {
-            defer { if token == id { asking = false } }
+            defer { if token == id { asking = false; cooling = false } }
             do {
+                cooling = true
                 let live = try await Self.readStatus(url)
                 guard token == id, ready, live.state == "ready", live.model == model, live.port == 8003
                 else { throw URLError(.cannotConnectToHost) }
+                try await safety.awaitCold()
+                guard token == id, ready, !Task.isCancelled else { return }
+                cooling = false
                 var req = URLRequest(url: URL(string: Self.endpoint + "/chat/completions")!)
                 req.httpMethod = "POST"
                 req.setValue("application/json", forHTTPHeaderField: "Content-Type")
@@ -595,7 +683,8 @@ final class Runtime: ObservableObject {
                 if token == id {
                     interrupted = liveReply.visible
                     liveReply.stop()
-                    problem = error.localizedDescription
+                    problem = protectionMessage(error)
+                    if let failure = error as? InferenceGuard.Failure, failure != .cooldown { stop() }
                 }
             }
         }

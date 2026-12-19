@@ -48,7 +48,7 @@ struct ModelLibrary: View {
             switch tab {
             case 1: discovery
             case 2: editor
-            default: models
+            default: ScrollView { models }
             }
             Spacer(minLength: 0)
             if locked {
@@ -144,14 +144,16 @@ struct ModelLibrary: View {
                 Spacer()
                 Text(memory(Int64(catalog.capacity) * gib)).foregroundStyle(.secondary)
             }
-            ForEach([Runtime.models[0], InklingSource.folder], id: \.self) { folder in
+            ForEach([Runtime.models[1], Runtime.models[0], InklingSource.folder], id: \.self) { folder in
                 let base = folder == InklingSource.folder
+                let qwen = folder == Runtime.models[1]
                 let entry = catalog.models.first { $0.name == folder }
                 HStack(spacing: 12) {
                     Image(systemName: "cube").font(.title2).foregroundStyle(.orange)
                     VStack(alignment: .leading, spacing: 4) {
-                        Text(base ? "Inkling Mini · M" : "Inkling Mini · ZUN Q4").font(.headline)
-                        Text(base ? "trymirai · Hugging Face · \(memory(InklingSource.total))" :
+                        Text(qwen ? "Qwen4 35B A3B · Uncensored" : base ? "Inkling Mini · M" : "Inkling Mini · ZUN Q4").font(.headline)
+                        Text(qwen ? text("Mirai-M · Local server ZUN 0.1", "Mirai-M · Локальный сервер ZUN 0.1") :
+                            base ? "trymirai · Hugging Face · \(memory(InklingSource.total))" :
                             text("Local edition · Uncensored", "Локальная сборка · Uncensored"))
                             .font(.caption).foregroundStyle(.secondary)
                     }
@@ -164,7 +166,10 @@ struct ModelLibrary: View {
                         } else if catalog.selection == folder && catalog.inspection != nil {
                             Image(systemName: "checkmark.circle.fill").foregroundStyle(.green)
                         } else {
-                            Button(text("Use", "Выбрать")) { catalog.select(folder) }.disabled(locked || catalog.busy)
+                            Button(text("Use", "Выбрать")) {
+                                catalog.select(folder)
+                                if qwen { catalog.libraryOpen = false }
+                            }.disabled(locked || catalog.busy)
                         }
                     } else if base {
                         Button(text("Download", "Скачать")) { catalog.download() }

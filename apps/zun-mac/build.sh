@@ -33,7 +33,7 @@ cp target/release/zun-metal-worker "$contents/Helpers/zun-metal-worker"
 sdk=$(xcrun --sdk macosx --show-sdk-path)
 bin=$(dirname "$(xcrun --find swift-frontend)")
 target=arm64-apple-macosx14.0
-build "$bin/swift-frontend" -frontend -c apps/zun-mac/*.swift -parse-as-library \
+build "$bin/swift-frontend" -frontend -c apps/zun-mac/*.swift crates/zun-metal/src/InferenceGuard.swift -parse-as-library \
     -module-name ZunStudio -target "$target" -sdk "$sdk" -enable-objc-interop \
     -whole-module-optimization -Onone -o "$stage/Studio.o"
 build "$bin/clang" "$stage/Studio.o" -isysroot "$sdk" -target "$target" \

@@ -128,9 +128,10 @@ final class InferenceGuard {
     }
 
     private var idle = IdleWindow()
-    func idleSample() throws {
+    @discardableResult
+    func idleSample() throws -> Bool {
         let temperature = try sample()
-        _ = try idle.record(temperature, used: memory.previous)
+        return try idle.record(temperature, used: memory.previous)
     }
 
     func start() throws {

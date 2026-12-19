@@ -100,8 +100,12 @@ final class Catalog: ObservableObject {
     }
 
     var current: ModelFolder? { models.first { $0.name == selection } }
+    @Published private(set) var serverMode = false
+    var serverTitle: String {
+        selection == Runtime.models[1] ? "Qwen4 · 35B A3B" : "Inkling Mini · ZUN Q4"
+    }
     var localModel: String? {
-        guard let selection, selection == Runtime.models[0] || selection == InklingSource.folder else { return nil }
+        guard !serverMode, let selection, selection == Runtime.models[0] || selection == InklingSource.folder else { return nil }
         return selection
     }
     var localTitle: String {
@@ -154,6 +158,7 @@ final class Catalog: ObservableObject {
     func refresh(directory: URL? = nil) {
         let cli = ModelCLI(directory: directory ?? root)
         let previous = selection
+        let server = serverMode
         revision += 1
         let id = revision
         busy = true
@@ -162,6 +167,7 @@ final class Catalog: ObservableObject {
         models = []
         hasAdapter = false
         selection = nil
+        serverMode = false
         Task {
             do {
                 let path = try await Task.detached(priority: .utility) { try cli.root() }.value
@@ -181,7 +187,7 @@ final class Catalog: ObservableObject {
                 let preferred = entries.first { $0.name == previous }
                     ?? entries.first { $0.name == Runtime.models[0] && $0.missing.isEmpty }
                     ?? entries.first { $0.missing.isEmpty } ?? entries.first
-                if let preferred { select(preferred.name) }
+                if let preferred { select(preferred.name, server: previous == preferred.name && server) }
             } catch {
                 guard id == revision else { return }
                 message = error.localizedDescription
@@ -190,10 +196,11 @@ final class Catalog: ObservableObject {
         }
     }
 
-    func select(_ name: String) {
+    func select(_ name: String, server: Bool = false) {
         guard let entry = models.first(where: { $0.name == name }) else { return }
         revision += 1
         let id = revision
+        serverMode = name == Runtime.models[1] || (server && name == Runtime.models[0])
         selection = name
         inspection = nil
         message = nil
