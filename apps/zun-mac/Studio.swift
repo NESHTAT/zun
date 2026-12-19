@@ -124,7 +124,7 @@ final class Studio: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDel
         menu.addItem(.separator())
         if runtime.child != nil {
             add(runtime.stopTitle, #selector(toggle), icon: "stop.circle").isEnabled = runtime.status.state != "stopping"
-        } else if runtime.helper == nil {
+        } else if runtime.helper == nil && catalog.gguf == nil {
             add(text("Connect runtime…", "Подключить движок…"), #selector(server), icon: "point.3.connected.trianglepath.dotted")
         } else {
             add(text("Start server", "Запустить сервер"), #selector(toggle), icon: "play.circle").isEnabled = runtime.canStart(catalog)

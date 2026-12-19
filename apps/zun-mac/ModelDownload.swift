@@ -82,7 +82,11 @@ enum InklingSource {
         }
     }
 
-    static func install(at root: URL, progress: @escaping @Sendable (Double) -> Void) async throws {
+    static func install(at root: URL, variant: GGUFVariant? = nil,
+                        progress: @escaping @Sendable (Double) -> Void) async throws {
+        let folder = variant?.folder ?? Self.folder
+        let assets = variant.map { [$0.asset] } ?? Self.assets
+        let total = variant?.asset.size ?? Self.total
         let fs = FileManager.default
         try fs.createDirectory(at: root, withIntermediateDirectories: true)
         let target = root.appendingPathComponent(folder)
@@ -105,7 +109,11 @@ enum InklingSource {
         for asset in assets {
             try Task.checkCancellation()
             let base = done
-            let url = URL(string: "https://huggingface.co/trymirai/\(folder)/resolve/\(revision)/\(asset.name)")!
+            let repo = variant?.repo ?? "trymirai/\(folder)"
+            let ref = variant?.revision ?? revision
+            let url = URL(string: "https://huggingface.co")!.appendingPathComponent(repo)
+                .appendingPathComponent("resolve").appendingPathComponent(ref)
+                .appendingPathComponent(variant?.path ?? asset.name)
             let destination = stage.appendingPathComponent(asset.name)
             let task = session.downloadTask(with: url)
             try await withTaskCancellationHandler {
@@ -118,6 +126,7 @@ enum InklingSource {
                 }
             } onCancel: { task.cancel() }
             try asset.verify(destination)
+            if variant != nil { _ = try GGUFModel.inspect(destination) }
             done += asset.size
             progress(Double(done) / Double(total))
         }

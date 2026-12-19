@@ -20,6 +20,9 @@ struct ModelLibrary: View {
     @ViewState private var tab = 0
     @ViewState private var query = ""
     @ViewState private var matches: [HubModel] = []
+    @ViewState private var ggufOnly = true
+    @ViewState private var repository: HubModel?
+    @ViewState private var variants: [GGUFVariant] = []
     @ViewState private var searching = false
     @ViewState private var searchNote = ""
     @ViewState private var searchTask: Task<Void, Never>?
@@ -45,6 +48,18 @@ struct ModelLibrary: View {
                 Button(text("Done", "Готово")) { catalog.libraryOpen = false }.keyboardShortcut(.cancelAction)
             }
             Divider()
+            if let progress = catalog.progress {
+                HStack {
+                    Text(catalog.downloadName).lineLimit(1).truncationMode(.middle)
+                    Spacer()
+                    Text(progress >= 1 ? text("Checking SHA-256…", "Проверка SHA-256…") :
+                        "\(memory(Int64(Double(catalog.downloadSize) * progress))) / \(memory(catalog.downloadSize))")
+                    Button(text("Cancel", "Отменить")) { catalog.cancelDownload() }
+                }.font(.caption.monospacedDigit())
+                ProgressView(value: progress)
+            } else if !catalog.downloadError.isEmpty {
+                Text(catalog.downloadError).foregroundStyle(.orange).lineLimit(2)
+            }
             switch tab {
             case 1: discovery
             case 2: editor
@@ -55,23 +70,41 @@ struct ModelLibrary: View {
                 Text(text("End the session to make changes.", "Для изменений завершите сессию."))
                     .foregroundStyle(.secondary)
             }
-        }.padding(24).frame(width: 570, height: 464).tint(.orange)
-        .onAppear { edit(runtime.persona) }
+        }.padding(24).frame(width: 660, height: 510).tint(.orange)
+        .onAppear {
+            edit(runtime.persona)
+            if catalog.openSearch { tab = 1; catalog.openSearch = false }
+        }
         .onDisappear { searchTask?.cancel() }
     }
 
     private var term: String { query.trimmingCharacters(in: .whitespacesAndNewlines) }
     private func search() {
         let name = term
-        guard (2...100).contains(name.count) else { return }
+        guard (2...256).contains(name.count) else { return }
         searchTask?.cancel()
-        searching = true
+        repository = nil
         searchNote = ""
         matches = []
+        if name.contains("://") {
+            searching = false
+            guard let url = URL(string: name), url.scheme == "https", url.host == "huggingface.co",
+                  url.user == nil, url.password == nil, url.port == nil,
+                  url.pathComponents.count >= 3 else {
+                searchNote = text("Paste a Hugging Face model link.", "Вставьте ссылку на модель Hugging Face.")
+                return
+            }
+            let id = url.pathComponents[1...2].joined(separator: "/")
+            let item = HubModel(id: id, downloads: nil, tags: nil, safetensors: nil)
+            guard item.link != nil else { searchNote = text("Invalid link.", "Некорректная ссылка."); return }
+            showFiles(item)
+            return
+        }
+        searching = true
         searchTask = Task {
             defer { if !Task.isCancelled { searching = false } }
             do {
-                let result = try await ModelSearch.find(name)
+                let result = try await ModelSearch.find(name, gguf: ggufOnly)
                 try Task.checkCancellation()
                 matches = result
                 if matches.isEmpty { searchNote = text("No models found", "Модели не найдены") }
@@ -82,26 +115,100 @@ struct ModelLibrary: View {
         }
     }
 
+    private func showFiles(_ item: HubModel) {
+        searchTask?.cancel()
+        repository = item
+        variants = []
+        searchNote = ""
+        searching = true
+        searchTask = Task {
+            defer { if !Task.isCancelled { searching = false } }
+            do {
+                let result = try await GGUFVariant.list(item)
+                try Task.checkCancellation()
+                variants = result
+                if result.isEmpty {
+                    searchNote = text("No standalone GGUF with a checksum.", "Нет отдельных GGUF с контрольной суммой.")
+                }
+            } catch {
+                if !Task.isCancelled { searchNote = text("Cannot read public files.", "Не удалось получить публичные файлы.") }
+            }
+        }
+    }
+
+    private func use(_ model: GGUFModel) {
+        catalog.selectGGUF(model)
+        catalog.libraryOpen = false
+    }
+
+    private var fileChoices: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Button(text("Back", "Назад")) {
+                    searchTask?.cancel()
+                    searching = false
+                    repository = nil
+                    searchNote = ""
+                }
+                Text(repository?.id ?? "").font(.headline).lineLimit(1).truncationMode(.middle)
+                Spacer()
+                if searching { ProgressView().controlSize(.small) }
+            }
+            Text(text("Select one GGUF file. Q4_K_M is a good starting point.",
+                      "Выберите один файл GGUF. Для начала подойдёт Q4_K_M.")).foregroundStyle(.secondary)
+            if !searchNote.isEmpty { Text(searchNote) }
+            ScrollView {
+                LazyVStack(spacing: 12) {
+                    ForEach(variants) { variant in
+                        HStack {
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text(verbatim: variant.path).lineLimit(2).truncationMode(.middle)
+                                let big = variant.asset.size + 5 * gib > Int64(catalog.capacity) * gib
+                                Text(memory(variant.asset.size) + (big ? text(" · May not fit", " · Может не поместиться") : ""))
+                                    .font(.caption).foregroundStyle(big ? Color.orange : .secondary)
+                            }
+                            Spacer()
+                            if let existing = catalog.ggufs.first(where: {
+                                $0.file.deletingLastPathComponent().lastPathComponent == variant.folder ||
+                                ($0.file.lastPathComponent == variant.asset.name && $0.size == variant.asset.size)
+                            }) {
+                                Button(text("Select local", "Выбрать локальную")) { use(existing) }
+                                    .disabled(locked || catalog.busy)
+                            } else {
+                                Button(text("Download", "Скачать")) { catalog.download(variant) }
+                                    .disabled(locked || catalog.busy || catalog.progress != nil || catalog.root == nil)
+                            }
+                        }
+                        Divider()
+                    }
+                }
+            }
+        }
+    }
+
     private var discovery: some View {
         VStack(alignment: .leading, spacing: 12) {
+            if repository != nil { fileChoices } else {
             HStack {
                 Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
-                TextField(text("Search Hugging Face", "Поиск на Hugging Face"), text: $query)
+                TextField(text("Model name or Hugging Face URL", "Название или ссылка Hugging Face"), text: $query)
                     .textFieldStyle(.plain).onSubmit { search() }
                 if searching { ProgressView().controlSize(.small) }
+                Toggle("GGUF", isOn: $ggufOnly).toggleStyle(.checkbox)
+                    .onChange(of: ggufOnly) { if term.count >= 2 { search() } }
                 Button(text("Search", "Найти")) { search() }
-                    .disabled(!(2...100).contains(term.count) || searching)
+                    .disabled(!(2...256).contains(term.count) || searching)
             }.padding(10).background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: 12))
             if matches.isEmpty && !searching {
                 Text(searchNote.isEmpty ? text("Try a model name", "Попробуйте название модели") : searchNote)
                     .font(.headline)
                 HStack {
-                    ForEach(["trymirai/Inkling", "Qwen4", "Inkling LoRA"], id: \.self) { name in
-                        Button(name) { query = name }
+                    ForEach(["Qwen", "Gemma", "Llama", "Mistral", "DeepSeek"], id: \.self) { name in
+                        Button(name) { query = name; search() }
                     }
                 }
-                Text(text("Search sends the name to Hugging Face. Only verified builds can be installed from Studio.",
-                          "По кнопке «Найти» название отправится на Hugging Face. Установка доступна для проверенных сборок."))
+                Text(text("Search sends the name to Hugging Face. Choose public single-file GGUF models for llama.cpp.",
+                          "Поиск отправляет название на Hugging Face. Для llama.cpp выбирайте публичные модели в одном файле GGUF."))
                     .font(.callout).foregroundStyle(.secondary)
             }
             ScrollView {
@@ -121,7 +228,9 @@ struct ModelLibrary: View {
                                 }.font(.caption).foregroundStyle(.secondary)
                             }
                             Spacer()
-                            if item.supported {
+                            if item.format == "GGUF" || ggufOnly {
+                                Button(text("Choose file", "Выбрать файл")) { showFiles(item) }
+                            } else if item.supported {
                                 Button(text("In Studio", "В Studio")) { tab = 0 }.buttonStyle(.borderedProminent)
                             } else if let url = item.link {
                                 Link(text("View ↗", "На сайт ↗"), destination: url)
@@ -134,6 +243,7 @@ struct ModelLibrary: View {
             Text(text("Mac · \(catalog.capacity) GiB RAM. File sizes only, not runtime memory.",
                       "Mac · \(catalog.capacity) ГиБ памяти. Указан размер файлов, а не расход памяти."))
                 .font(.caption).foregroundStyle(.secondary)
+            }
         }
     }
 
@@ -142,7 +252,19 @@ struct ModelLibrary: View {
             HStack {
                 Text(text("On this Mac", "На этом Mac")).font(.title2.bold())
                 Spacer()
+                Button(text("Refresh", "Обновить")) { catalog.refresh() }
+                    .disabled(locked || catalog.busy || catalog.progress != nil)
                 Text(memory(Int64(catalog.capacity) * gib)).foregroundStyle(.secondary)
+            }
+            ForEach(catalog.ggufs) { model in
+                HStack {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(verbatim: model.title).font(.headline).lineLimit(2)
+                        Text("GGUF · llama.cpp · \(memory(model.size))").font(.caption).foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                    Button(text("Use", "Выбрать")) { use(model) }.disabled(locked || catalog.busy)
+                }.padding(14).background(.quaternary.opacity(0.45), in: RoundedRectangle(cornerRadius: 14))
             }
             ForEach([Runtime.models[1], Runtime.models[0], InklingSource.folder], id: \.self) { folder in
                 let base = folder == InklingSource.folder
@@ -158,9 +280,7 @@ struct ModelLibrary: View {
                             .font(.caption).foregroundStyle(.secondary)
                     }
                     Spacer()
-                    if base, catalog.progress != nil {
-                        Button(text("Cancel", "Отменить")) { catalog.cancelDownload() }
-                    } else if let entry {
+                    if let entry {
                         if !entry.missing.isEmpty {
                             Text(text("Incomplete", "Не все файлы")).foregroundStyle(.secondary)
                         } else if catalog.selection == folder && catalog.inspection != nil {
@@ -173,18 +293,13 @@ struct ModelLibrary: View {
                         }
                     } else if base {
                         Button(text("Download", "Скачать")) { catalog.download() }
-                            .disabled(locked || catalog.busy || catalog.root == nil)
+                            .disabled(locked || catalog.busy || catalog.root == nil || catalog.progress != nil)
                     } else {
                         Text(text("Not installed", "Не установлена")).foregroundStyle(.secondary)
                     }
                 }.padding(14).background(.quaternary.opacity(0.45), in: RoundedRectangle(cornerRadius: 14))
             }
-            if let progress = catalog.progress {
-                ProgressView(value: progress)
-                Text(progress >= 1 ? text("Checking SHA-256…", "Проверка SHA-256…") :
-                    "\(memory(Int64(Double(InklingSource.total) * progress))) / \(memory(InklingSource.total))")
-                    .font(.caption.monospacedDigit())
-            } else if catalog.localModel != nil, let plan = catalog.inspection?.estimate {
+            if catalog.localModel != nil, let plan = catalog.inspection?.estimate {
                 VStack(alignment: .leading, spacing: 6) {
                     LabeledContent(text("Memory estimate · 4K", "Оценка памяти · 4K"),
                                    value: "\(memory(plan.totalBytes)) / \(catalog.capacity) \(text("GiB", "ГиБ"))")
@@ -195,8 +310,8 @@ struct ModelLibrary: View {
                         .font(.caption).foregroundStyle(.secondary)
                 }
             }
-            if !catalog.downloadError.isEmpty || catalog.message != nil {
-                Text(catalog.downloadError.isEmpty ? catalog.message ?? "" : catalog.downloadError)
+            if let message = catalog.message {
+                Text(message)
                     .lineLimit(2).foregroundStyle(.secondary)
             }
             HStack {

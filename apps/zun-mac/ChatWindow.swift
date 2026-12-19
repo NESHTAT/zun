@@ -126,6 +126,15 @@ struct ChatWindow: View {
                 icon("square.and.pencil", text("New chat", "Новый чат"), action: fresh)
             }
             Spacer()
+            if let progress = catalog.progress {
+                Button { catalog.libraryOpen = true } label: {
+                    HStack(spacing: 7) {
+                        Image(systemName: "arrow.down.circle")
+                        ProgressView(value: progress).frame(width: 80)
+                        Text(progress, format: .percent.precision(.fractionLength(0))).monospacedDigit()
+                    }.font(.caption)
+                }.buttonStyle(.plain).help(catalog.downloadName)
+            }
             if runtime.child != nil && !runtime.asking {
                 Button(runtime.stopTitle) { runtime.stop() }.buttonStyle(.plain).foregroundStyle(.secondary)
                     .disabled(runtime.status.state == "stopping")
@@ -206,6 +215,11 @@ struct ChatWindow: View {
                 Label(runtime.ready ? text("Ready for your question", "Можно задать вопрос") : runtime.label,
                       systemImage: runtime.ready ? "checkmark.circle.fill" : "clock")
                     .foregroundStyle(runtime.ready ? Color.green : .secondary)
+            } else if let file = catalog.gguf {
+                VStack(spacing: 5) {
+                    Text(verbatim: file.title).font(.headline).lineLimit(2).truncationMode(.middle)
+                    Text("GGUF · llama.cpp · \(memory(file.size))").font(.callout).foregroundStyle(.secondary)
+                }.padding(.horizontal, 24)
             } else if runtime.child == nil && !quickModels.isEmpty {
                 ViewThatFits(in: .horizontal) {
                     HStack(spacing: 12) { quickChoices }
@@ -224,6 +238,11 @@ struct ChatWindow: View {
             } else {
                 Text(text("What would you like to ask?", "О чём хотите спросить?"))
                     .font(.system(size: 16)).foregroundStyle(.secondary)
+            }
+            if runtime.child == nil {
+                Button { catalog.openSearch = true; catalog.libraryOpen = true } label: {
+                    Label(text("Browse and download models", "Найти и скачать модели"), systemImage: "arrow.down.circle")
+                }.buttonStyle(.plain).foregroundStyle(.orange)
             }
             Label(text("Local to this Mac", "Обработка на этом Mac"), systemImage: "checkmark.shield")
                 .font(.callout).foregroundStyle(.secondary)
@@ -390,11 +409,14 @@ struct ChatWindow: View {
             HStack(spacing: 10) {
                 if external && !runtime.ready { ProgressView().controlSize(.small) }
                 else { Circle().fill(runtime.ready ? Color.green : .secondary).frame(width: 7, height: 7) }
-                Text("ZUN 0.1 · \(runtime.profile.capitalized)").fontWeight(.medium).lineLimit(1)
+                Text(catalog.gguf == nil ? "ZUN 0.1 · \(runtime.profile.capitalized)" : "llama.cpp · GGUF")
+                    .fontWeight(.medium).lineLimit(1)
                 Spacer()
                 if external {
                     Text(runtime.label).foregroundStyle(.secondary)
-                } else if runtime.helper == nil {
+                } else if catalog.gguf != nil && GGUFModel.executable == nil {
+                    Text(text("Install llama-server b13521", "Установите llama-server b13521"))
+                } else if catalog.gguf == nil && runtime.helper == nil {
                     Button(text("Connect ZUN 0.1…", "Подключить ZUN 0.1…")) { runtime.chooseRuntime() }
                 } else {
                     Button(text("Check memory", "Проверить память")) { runtime.start(catalog, checkOnly: true) }
@@ -407,7 +429,7 @@ struct ChatWindow: View {
             if !runtime.serverNote.isEmpty && !external {
                 Text(runtime.serverNote).font(.caption).foregroundStyle(.secondary)
             }
-            if !external && runtime.helper != nil {
+            if !external && (runtime.helper != nil || catalog.gguf != nil) {
                 Toggle(text("Stable swap · up to 512 MiB", "Swap без роста · до 512 МиБ"), isOn: $runtime.stableSwap)
                     .toggleStyle(.checkbox).font(.caption).foregroundStyle(.secondary)
             }
@@ -416,6 +438,13 @@ struct ChatWindow: View {
     }
 
     @ViewBuilder private var modelChoices: some View {
+        if !catalog.ggufs.isEmpty {
+            Section("GGUF · llama.cpp") {
+                ForEach(catalog.ggufs) { file in
+                    Button(file.title) { catalog.selectGGUF(file) }.disabled(runtime.child != nil || catalog.busy)
+                }
+            }
+        }
         Section(text("Local server · ZUN 0.1", "Локальный сервер · ZUN 0.1")) {
             ForEach(Runtime.models.reversed(), id: \.self) { name in
                 if catalog.models.contains(where: { $0.name == name && $0.missing.isEmpty }) {
@@ -487,7 +516,7 @@ struct ChatWindow: View {
                 } label: {
                     Label(model, systemImage: "cube").lineLimit(1).truncationMode(.middle)
                 }.menuStyle(.borderlessButton).fixedSize(horizontal: false, vertical: true).frame(maxWidth: 205)
-                if external || catalog.serverMode {
+                if (external || catalog.serverMode) && catalog.gguf == nil {
                     Menu {
                         Picker(text("Reasoning", "Рассуждения"), selection: $runtime.effort) {
                             Text(text("Auto", "Авто")).tag("default")
@@ -543,9 +572,15 @@ struct ChatWindow: View {
             } else {
                 Label(model, systemImage: "cube").font(.headline)
                 if external || catalog.serverMode {
-                    Picker(text("Mode", "Режим"), selection: $runtime.profile) {
-                        ForEach(Runtime.profiles, id: \.self) { Text($0.capitalized).tag($0) }
-                    }.disabled(runtime.child != nil)
+                    if catalog.gguf != nil {
+                        Text(text("llama.cpp · 4K · estimated RAM: file + 5 GiB",
+                                  "llama.cpp · 4K · оценка памяти: файл + 5 ГиБ"))
+                            .font(.caption).foregroundStyle(.secondary)
+                    } else {
+                        Picker(text("Mode", "Режим"), selection: $runtime.profile) {
+                            ForEach(Runtime.profiles, id: \.self) { Text($0.capitalized).tag($0) }
+                        }.disabled(runtime.child != nil)
+                    }
                     Toggle(text("Stable swap", "Swap без роста"), isOn: $runtime.stableSwap)
                         .toggleStyle(.switch).disabled(runtime.child != nil)
                     Text(text("Until Studio quits. Up to 512 MiB, stop on any increase.",

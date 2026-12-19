@@ -105,6 +105,7 @@ final class Runtime: ObservableObject {
     private var monitor: Task<Void, Never>?
     private var watchdog: Task<Void, Never>?
     private var safety: ServerGuard?
+    private var ggufSession: (alias: String, key: String)?
     @Published private(set) var serverNote = ""
     @Published private(set) var cooling = false
     private var request: Task<Void, Never>?
@@ -164,8 +165,9 @@ final class Runtime: ObservableObject {
     }
 
     func canStart(_ catalog: Catalog) -> Bool {
-        child == nil && !asking && helper != nil && catalog.inspection != nil && !catalog.busy &&
-            Self.models.contains(catalog.selection ?? "") && catalog.root != nil
+        guard child == nil, !asking, !catalog.busy, catalog.root != nil, catalog.progress == nil else { return false }
+        if catalog.gguf != nil { return GGUFModel.executable != nil }
+        return helper != nil && catalog.inspection != nil && Self.models.contains(catalog.selection ?? "")
     }
 
     private func log(_ value: String) {
@@ -229,13 +231,40 @@ final class Runtime: ObservableObject {
         }
     }
 
+    private func liveStatus(_ url: URL, model: String) async throws -> RuntimeStatus {
+        guard let session = ggufSession else { return try await Self.readStatus(url) }
+        if status.state == "loading" {
+            let health = URLRequest(url: URL(string: "http://127.0.0.1:8003/health")!, timeoutInterval: 3)
+            let (_, response) = try await http.data(for: health)
+            guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw URLError(.cannotConnectToHost) }
+        }
+        var req = URLRequest(url: URL(string: Self.endpoint + "/models")!, timeoutInterval: 3)
+        req.setValue("Bearer " + session.key, forHTTPHeaderField: "Authorization")
+        let (data, response) = try await http.data(for: req)
+        struct Models: Decodable {
+            struct Item: Decodable { let id: String }
+            let data: [Item]
+        }
+        guard (response as? HTTPURLResponse)?.statusCode == 200,
+              try JSONDecoder().decode(Models.self, from: data).data.contains(where: { $0.id == session.alias })
+        else { throw URLError(.badServerResponse) }
+        return RuntimeStatus(state: "ready", model: model, port: 8003, profile: "GGUF")
+    }
+
     func start(_ catalog: Catalog, checkOnly: Bool = false) {
-        guard canStart(catalog), let model = catalog.selection, let root = catalog.root, let url = helper,
+        let gguf = catalog.gguf
+        guard canStart(catalog), let model = catalog.selection, let root = catalog.root,
+              let url = gguf == nil ? helper : GGUFModel.executable,
               Self.profiles.contains(profile) else { return }
         let mode = profile
         let stable = stableSwap
-        let p = Self.process(url, ["start", model, "--" + mode])
-        p.environment?["ZUN_MODELS"] = root.path
+        let alias = "zun-" + UUID().uuidString
+        let p = Self.process(url, gguf?.arguments(alias: alias) ?? ["start", model, "--" + mode])
+        if gguf != nil {
+            ggufSession = (alias, UUID().uuidString)
+            p.environment?["LLAMA_API_KEY"] = ggufSession?.key
+            p.qualityOfService = .utility
+        } else { p.environment?["ZUN_MODELS"] = root.path }
         let errors = Pipe()
         p.standardError = errors
         problem = ""
@@ -245,7 +274,9 @@ final class Runtime: ObservableObject {
         log(label + " · " + mode)
         monitor = Task { [self] in
             do {
-                let plan = try await Self.preflight(url, root: root, model: model, profile: mode)
+                let plan: ServerPlan
+                if let gguf { plan = try gguf.plan() }
+                else { plan = try await Self.preflight(url, root: root, model: model, profile: mode) }
                 guard child === p, !Task.isCancelled else { return }
                 serverNote = plan.summary
                 guard plan.status == "PREFLIGHT_OK", plan.problems.isEmpty else {
@@ -258,18 +289,31 @@ final class Runtime: ObservableObject {
                     return
                 }
                 if checkOnly { reset(); return }
-                let existing = try await Self.readStatus(url)
-                guard self.child === p, !Task.isCancelled else { return }
-                guard existing.state == "stopped" else {
-                    problem = text("Another ZUN server is active.", "Уже запущен другой сервер ZUN.")
-                    reset()
-                    return
+                if let helper {
+                    let existing = try await Self.readStatus(helper)
+                    guard self.child === p, !Task.isCancelled else { return }
+                    guard existing.state == "stopped" else {
+                        problem = text("Another ZUN server is active.", "Уже запущен другой сервер ZUN.")
+                        reset()
+                        return
+                    }
                 }
                 let guardrail = try ServerGuard(stable: stable)
                 status.state = "cooling"
                 try await guardrail.awaitCold()
                 guard child === p, !Task.isCancelled else { return }
-                guard catalog.selection == model, catalog.root == root, !catalog.busy else { reset(); return }
+                guard catalog.selection == model, catalog.gguf?.id == gguf?.id, catalog.root == root,
+                      !catalog.busy else { reset(); return }
+                if let gguf {
+                    let current = try gguf.plan()
+                    guard current.status == "PREFLIGHT_OK" else { problem = current.summary; reset(); return }
+                    guard GGUFModel.portAvailable(8003), GGUFModel.portAvailable(8001) else {
+                        problem = text("Local port 8001 or 8003 in use. Stop the other server first.",
+                                       "Порт 8001 или 8003 занят. Сначала остановите другой сервер.")
+                        reset()
+                        return
+                    }
+                }
                 try p.run()
                 let saved = draft
                 clearChat()
@@ -303,18 +347,27 @@ final class Runtime: ObservableObject {
                     guard let self, self.child === p else { return }
                     if p.terminationStatus != 0 && self.status.state != "stopping" {
                         self.problem = Self.serverProblem(detail, code: p.terminationStatus)
+                        if gguf != nil {
+                            self.problem += text(" Check GGUF compatibility and memory.",
+                                                 " Проверьте совместимость GGUF и доступную память.")
+                        }
                     }
                     self.reset()
                 }
                 session = Totals()
+                let deadline = Date().addingTimeInterval(120)
                 while !Task.isCancelled && p.isRunning {
                     try await Task.sleep(for: .seconds(ready ? 4 : 1))
-                    let next = try? await Self.readStatus(url)
+                    let next = try? await liveStatus(url, model: model)
                     guard self.child === p, !Task.isCancelled, status.state != "stopping" else { return }
                     if let next, next.model == model, next.port == 8003 {
                         let changed = status.state != next.state
                         status = next
                         if changed { log(label) }
+                    } else if gguf != nil && (status.state != "loading" || Date() > deadline) {
+                        problem = text("GGUF server unavailable.", "Сервер GGUF не отвечает.")
+                        stop()
+                        return
                     } else if status.state != "loading" {
                         status.state = "unknown"
                     }
@@ -348,6 +401,7 @@ final class Runtime: ObservableObject {
     }
 
     private func reset() {
+        ggufSession = nil
         watchdog?.cancel()
         watchdog = nil
         safety = nil
@@ -373,7 +427,16 @@ final class Runtime: ObservableObject {
         watchdog?.cancel()
         if asking { cancelAnswer() }
         // Only signal the process started here, never a server owned by another app.
-        if p.isRunning { p.terminate() } else { reset() }
+        if p.isRunning {
+            p.terminate()
+            if ggufSession != nil {
+                Task { [weak self] in
+                    try? await Task.sleep(for: .seconds(2))
+                    guard self?.child === p, p.isRunning else { return }
+                    kill(p.processIdentifier, SIGKILL)
+                }
+            }
+        } else { reset() }
     }
 
     func clearChat() {
@@ -420,7 +483,7 @@ final class Runtime: ObservableObject {
 
     func canChatLocally(_ catalog: Catalog) -> Bool {
         if local != nil { return status.state == "waiting" }
-        return child == nil && messages.isEmpty && catalog.localModel != nil &&
+        return child == nil && messages.isEmpty && catalog.localModel != nil && catalog.progress == nil &&
             catalog.root != nil && catalog.inspection != nil && !catalog.busy
     }
 
@@ -615,7 +678,8 @@ final class Runtime: ObservableObject {
 
     func send() {
         let prompt = draft.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard ready, !asking, !prompt.isEmpty, let model = status.model, let url = helper, let safety else { return }
+        guard ready, !asking, !prompt.isEmpty, let model = status.model,
+              let url = ggufSession == nil ? helper : GGUFModel.executable, let safety else { return }
         let id = token
         let turns = messages + [Message(role: "user", content: prompt)]
         turnMetrics = []
@@ -628,7 +692,7 @@ final class Runtime: ObservableObject {
             defer { if token == id { asking = false; cooling = false } }
             do {
                 cooling = true
-                let live = try await Self.readStatus(url)
+                let live = try await liveStatus(url, model: model)
                 guard token == id, ready, live.state == "ready", live.model == model, live.port == 8003
                 else { throw URLError(.cannotConnectToHost) }
                 try await safety.awaitCold()
@@ -640,12 +704,16 @@ final class Runtime: ObservableObject {
                 struct Body: Encodable {
                     let model: String
                     let messages: [Message]
-                    let reasoning_effort: String
+                    let reasoning_effort: String?
                     let max_tokens: Int
                     let stream = true
                 }
-                req.httpBody = try JSONEncoder().encode(Body(model: model, messages: turns,
-                                                            reasoning_effort: effort, max_tokens: limit))
+                if let session = ggufSession {
+                    req.setValue("Bearer " + session.key, forHTTPHeaderField: "Authorization")
+                }
+                req.httpBody = try JSONEncoder().encode(Body(model: ggufSession?.alias ?? model, messages: turns,
+                                                            reasoning_effort: ggufSession == nil ? effort : nil,
+                                                            max_tokens: limit))
                 let start = Date()
                 let (bytes, response) = try await http.bytes(for: req)
                 guard id == token, (response as? HTTPURLResponse)?.statusCode == 200 else {

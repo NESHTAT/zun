@@ -11,6 +11,12 @@ private struct Processor {
     let total: UInt64
 }
 
+func estimatedFreeRAM() -> Int64? {
+    let counts = Snapshot.ram()
+    guard counts.count == 4 else { return nil }
+    return max(0, Int64(ProcessInfo.processInfo.physicalMemory) - counts.prefix(3).reduce(0, +))
+}
+
 private struct Snapshot {
     static let clusters: [Int: String] = {
         let root = IORegistryEntryFromPath(kIOMainPortDefault, "IODeviceTree:/cpus")

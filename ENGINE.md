@@ -423,6 +423,17 @@ submission. A watchdog samples during loading, generation and idle time.
 The server has its own additional checks. Other local clients contacting
 the server directly do not pass through Studio's request preflight.
 
+Single-file GGUF chat uses a separate, optional llama.cpp b13521
+installation. Discovery pins the Hub revision, file size and LFS SHA-256.
+Studio installs verified data under `GGUF-<sha256>` without fetching
+repository scripts. The GGUF header check is only a format filter; actual
+architecture support is determined by the server. The preflight uses file
+size plus 5 GiB as a heuristic for a 4K context, not a KV calculation.
+The child has one slot, two CPU threads, no built-in UI or agent tools,
+and an ephemeral API key. Studio checks health and session-specific model
+alias before sending a chat request. The server shares the temperature and
+swap gate with the ZUN 0.1 path, not its power profiles.
+
 On M5 Max, a SwiftUI integration harness exercised the Studio chat controller
 and the packaged release helpers with the same two prompts as the CLI.
 Inkling returned `4` and `5`. The request times were 20.68 and 14.21 s,
