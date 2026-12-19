@@ -3,3 +3,4 @@ pub mod backend;
 pub mod inkling;
 pub mod kv;
 pub mod memory;
+pub mod qwen4;

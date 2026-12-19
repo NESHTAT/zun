@@ -1,5 +1,14 @@
 use serde::Serialize;
-use zun_model::InklingLayout;
+use zun_model::{InklingLayout, Qwen4Layout};
+
+#[derive(Debug, Serialize)]
+pub struct Qwen4State {
+    pub sparse_layers: [usize; 10],
+    pub delta_layers: usize,
+    pub recurrent_bytes: u64,
+    pub convolution_bytes: u64,
+    pub index_bytes: u64,
+}
 
 #[derive(Debug, Serialize)]
 pub struct Estimate {
@@ -9,6 +18,8 @@ pub struct Estimate {
     pub history_bytes: u64,
     pub reserve_bytes: u64,
     pub total_bytes: u64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub qwen4: Option<Qwen4State>,
 }
 
 impl Estimate {
@@ -30,12 +41,42 @@ impl Estimate {
         let reserve_bytes = 3 << 30;
         let total_bytes = weights_bytes.checked_add(kv_bytes + history_bytes + reserve_bytes)?;
         Some(Self {
+            qwen4: None,
             context: CONTEXT,
             weights_bytes,
             kv_bytes,
             history_bytes,
             reserve_bytes,
             total_bytes,
+        })
+    }
+
+    /// Text-only scenario. Sparse selection does not bound the historical KV store.
+    pub fn qwen4(layout: &Qwen4Layout, weights_bytes: u64, context: u32) -> Option<Self> {
+        let schedule = crate::qwen4::Schedule::new(layout, context)?;
+        let sparse_layers = *layout.sparse_layers();
+        let delta_layers = schedule.visits.len() - sparse_layers.len();
+        let kv_bytes = schedule.breakdown.kv;
+        let index_bytes = schedule.breakdown.index;
+        let recurrent_bytes = schedule.breakdown.recurrent;
+        let convolution_bytes = schedule.breakdown.convolution;
+        let history_bytes = recurrent_bytes + convolution_bytes + index_bytes;
+        let reserve_bytes = 3 << 30;
+        let total_bytes = weights_bytes.checked_add(schedule.state_bytes + reserve_bytes)?;
+        Some(Self {
+            context,
+            weights_bytes,
+            kv_bytes,
+            history_bytes,
+            reserve_bytes,
+            total_bytes,
+            qwen4: Some(Qwen4State {
+                sparse_layers,
+                delta_layers,
+                recurrent_bytes,
+                convolution_bytes,
+                index_bytes,
+            }),
         })
     }
 

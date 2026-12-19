@@ -5,6 +5,7 @@ mod encoder;
 mod header;
 mod inkling;
 mod lora;
+mod qwen4;
 
 use std::fs::{self, File};
 use std::io::{self, ErrorKind, Read};
@@ -16,6 +17,7 @@ pub use encoder::InklingEncoder;
 pub use header::Weights;
 pub use inkling::{InklingLayout, InklingOrder};
 pub use lora::inkling_lora;
+pub use qwen4::Qwen4Layout;
 use serde::Serialize;
 
 fn invalid(message: &'static str) -> io::Error {

@@ -22,6 +22,11 @@ struct Weights: Decodable {
 }
 
 struct Estimate: Decodable {
+    struct Hybrid: Decodable {
+        let sparseLayers: [Int]
+        let deltaLayers: Int
+    }
+    let qwen4: Hybrid?
     let context: Int
     let weightsBytes, kvBytes, historyBytes, reserveBytes, totalBytes: Int64
 }

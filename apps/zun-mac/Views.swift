@@ -108,8 +108,8 @@ private struct Report: View {
                 MemoryPlan(plan: plan, budget: $catalog.budget, capacity: catalog.capacity, compact: compact)
             } else {
                 LabeledContent(text("Weight file", "Файл весов"), value: memory(inspection.weights.fileBytes))
-                Text(text("Memory planning is available for Inkling 4K only.",
-                          "Расчёт памяти доступен только для Inkling 4K.")).foregroundStyle(.secondary)
+                Text(text("No memory plan for this layout.",
+                          "Для этой архитектуры пока нет расчёта памяти.")).foregroundStyle(.secondary)
             }
         } else {
             Text(text("Choose a directory with model folders.", "Выберите каталог с папками моделей."))
@@ -139,6 +139,13 @@ private struct MemoryPlan: View {
             Text(text("ESTIMATE  /  ", "РАСЧЁТ  /  ") + "\(plan.context)" + text(" TOKENS", " ТОКЕНОВ"))
                 .font(.caption.monospaced()).foregroundStyle(.secondary)
             Text(memory(plan.totalBytes)).font(.system(size: compact ? 25 : 35, weight: .medium))
+            if let hybrid = plan.qwen4 {
+                Text("Qwen4 · \(hybrid.deltaLayers) DeltaNet · \(hybrid.sparseLayers.count) Sparse Attention")
+                    .font(.callout)
+                Text(text("Text memory estimate only. No built-in Qwen4 generation yet.",
+                          "Оценка для текста. Встроенное ядро пока не генерирует ответы Qwen4."))
+                    .font(.caption).foregroundStyle(.secondary)
+            }
             GeometryReader { geo in
                 let factor = geo.size.width / CGFloat(plan.totalBytes)
                 HStack(spacing: 0) {
@@ -148,7 +155,8 @@ private struct MemoryPlan: View {
                 }
             }.frame(height: 10).clipShape(Capsule())
             item(text("Weights", "Веса"), plan.weightsBytes, .primary)
-            item(text("KV + history", "KV + история"), plan.kvBytes + plan.historyBytes, .orange)
+            item(plan.qwen4 == nil ? text("KV + history", "KV + история") : text("KV + state + index", "KV + состояние + индекс"),
+                 plan.kvBytes + plan.historyBytes, .orange)
             item(text("Reserve", "Резерв"), plan.reserveBytes, .secondary)
             Divider()
             LabeledContent(text("Model budget", "Бюджет модели"), value: memory(Int64(budget) * gib))

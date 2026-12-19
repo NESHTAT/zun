@@ -31,12 +31,46 @@ to an absolute path to use a different model root. Tests use synthetic data.
   The split expression is fixed in Rust and checked against the bundle.
   Whole vocabulary pieces take precedence over ranked pair merges. Input
   is ordinary text: no chat template, control tokens or implicit BOS.
-- `plan` currently estimates the Inkling 4K layout only. Available bytes are
-  optional and supplied by the caller, not measured by the tool.
-- `schedule` validates the fixed Inkling Mini loop configuration and prints
-  48 visits for a 4K context without executing the model. `kv_start` is in
+- `plan` estimates Inkling at 4K or Qwen4 35B-A3B at `--context N`
+  (1 through 131072, default 4096). Available bytes are optional and
+  supplied by the caller, not measured by the tool.
+- `schedule` supports both layouts without executing the model. For
+  Inkling Mini it validates the fixed loop and prints 48 visits for a
+  context of 1–4096 positions (default 4096). `kv_start` is in
   rows per K or V arena; `history_start` is in FP32 elements. These live
   ranges exclude the extra uncommitted block budgeted by `plan`.
+
+## Qwen4 hybrid memory plan
+
+The planner recognizes the single-file Mirai-M text layout by configuration
+and selected tensor names, shapes and dtypes rather than the folder name.
+Each group of four layers has three DeltaNet blocks followed by one sparse
+attention block. All 40 have 256 routed experts (8 active) and one shared
+expert. The planner checks router and expert projections as well as key
+mixer tensors; it does not validate every operator or read tensor payloads.
+
+For one text sequence, 30 DeltaNet blocks retain FP32 recurrent matrices
+(`32 × 128 × 128` each) and three previous convolution rows (`3 × 8192`
+each). The ten attention blocks retain FP16 K and V for two groups of
+width 256. The index budget allows one uncompressed 128-element FP32 key
+per token per attention layer. The 2,048-token selection budget does not
+cap historical storage. Thus fixed state is 65,863,680 bytes and each
+position adds 25,600 bytes. `history_bytes` includes the index and both
+DeltaNet terms. `estimate.qwen4` breaks these down without double counting.
+
+The plan adds the entire checkpoint and a 3 GiB reserve. No vision input,
+speculative branches or extra sequences are modeled. The context limit is
+a planning range, not a supported generation length. The Metal working-set
+limit and memory pressure are independent constraints.
+
+`schedule <folder> --context N` lays out one contiguous logical arena in
+layer order. The 30 DeltaNet visits each have two spans and the ten sparse
+visits each have three. Offsets and lengths are bytes, with exclusive end
+`offset + bytes`. All 90 spans are 512-byte aligned. `state_bytes` equals
+`estimate.kv_bytes + estimate.history_bytes`; both commands use the same
+schedule. No arena is allocated. To check a local header and exercise
+rejection of modified in-memory metadata, set `ZUN_QWEN4_DIR` to the model
+folder and run `cargo test -p zun-model hybrid_layout -- --ignored`.
 
 ## Experimental CLI chat
 
