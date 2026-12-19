@@ -102,3 +102,32 @@ kernel void int8_gemv(
     const float dot = simd_sum(sum);
     if (lane == 0) output[row] = dot;
 }
+
+// Two independent reductions share the same packed row and BF16 scale.
+kernel void int8_gemv_pair(
+    device const uchar *codes [[buffer(0)]],
+    device const float *x [[buffer(1)]],
+    device float *y [[buffer(2)]],
+    constant uint &width [[buffer(3)]],
+    constant uint &stride [[buffer(4)]],
+    device const ushort *scales [[buffer(5)]],
+    device const float *other [[buffer(6)]],
+    device float *result [[buffer(7)]],
+    uint tid [[thread_position_in_grid]],
+    uint lane [[thread_index_in_simdgroup]])
+{
+    // The host dispatches exact multiples of four rows, including split K/V.
+    const size_t row = tid / 32;
+    const size_t base = row * width;
+    float left = 0, right = 0;
+    for (size_t g = 0; g < width / 64; ++g) {
+        const size_t col = g * 64 + lane;
+        const float scale = as_type<float>(uint(scales[g * stride + row]) << 16);
+        const float a = float(codes[base + col]) - 128.0f;
+        const float b = float(codes[base + col + 32]) - 128.0f;
+        left = fma(scale, fma(a, x[col], b * x[col + 32]), left);
+        right = fma(scale, fma(a, other[col], b * other[col + 32]), right);
+    }
+    const float l = simd_sum(left), r = simd_sum(right);
+    if (!lane) { y[row] = l; result[row] = r; }
+}

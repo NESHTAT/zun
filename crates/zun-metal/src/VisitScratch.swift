@@ -13,8 +13,13 @@ final class VisitScratch {
     private(set) var bytes = 0
     private(set) var allocations = 0
     private(set) var hits = 0
+    var pairedDispatches = 0
 
-    init(_ device: MTLDevice) { self.device = device }
+    let pairedInt8: Bool
+    init(_ device: MTLDevice, pairedInt8: Bool = false) {
+        self.device = device
+        self.pairedInt8 = pairedInt8
+    }
 
     // All consumers of the previous visit must have been encoded first.
     // Encoders are serial, with tracked hazards on a single command queue.

@@ -500,6 +500,27 @@ one-run permission. Cooldown accounts for 8.65 s of the 9.01 s difference.
 One sample per mode does not establish a speed or energy advantage.
 Odd input lengths were checked for scheduling only.
 
+### Shared INT8 projections (CLI experiment)
+
+`--paired-int8` replaces `--paired` and uses the same two-position schedule.
+Each SIMD group loads one row of codes and BF16 scales and accumulates two
+independent dot products. The host dispatches exact multiples of four rows.
+Split local Q/K/V ranges retain the full scale stride (8,600). Both inputs
+are projected before advancing the attention rings in order. The two
+attention outputs share a projection before the ordered mixer updates.
+Odd tails and decode use single-vector kernels. Studio uses separate
+matrix products even when paired input is enabled.
+
+One M5 Max run of the shared kernel on the same Inkling ZUN Q4 prompt
+returned `4` with 675 waits, 82 scratch allocations and 763,264 retained
+bytes. `paired_int8_dispatches` counted 1,824 launches across 12 pairs
+(`12 × (48 × 2 + 8 × 2 + 20 × 2)`, including full and split local K/V).
+Engine first token was 10.336 s versus 8.621 s in the previous paired run.
+CLI time was 16.860 s including 4.366 s cooldown. Peak sampled temperature
+was 53.91 °C, fans 2,513 rpm, swap stable at 114.375 MiB under a one-run
+allowance. This is a short answer check, not numerical equivalence or a
+controlled throughput comparison. The CLI switch was separated after this run.
+
 ### Session buffers for the serial Metal path
 
 The production worker uses a bounded `VisitScratch` pool for transient

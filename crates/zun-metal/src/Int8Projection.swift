@@ -7,8 +7,10 @@ struct Int8Projection {
     let wide: MTLComputePipelineState
     let projection: MTLComputePipelineState
     let affine: MTLComputePipelineState
+    let library: PipelineCache
 
     init(library: PipelineCache) throws {
+        self.library = library
         affine = try library.pipeline("int4_gemv")
         transform = try library.pipeline("hadamard32")
         wide = try library.pipeline("hadamard128_input")
@@ -18,13 +20,47 @@ struct Int8Projection {
                projection.maxTotalThreadsPerThreadgroup >= 128 else { throw Failure.unsupported }
     }
 
+    struct Input {
+        let row: MTLBuffer
+        let kv: (MTLBuffer, MTLBuffer)?
+    }
+
     func encode(command: MTLCommandBuffer, input: MTLBuffer, rows: Int,
                 codes: MappedWeights.View, scales: MappedWeights.View,
                 signs: MappedWeights.View, outputSigns: MappedWeights.View?,
                 zeros: MappedWeights.View? = nil, inputOffset: Int = 0,
                 destination: MTLBuffer? = nil, outputOffset: Int = 0,
                 localKV: (MTLBuffer, MTLBuffer)? = nil, wideInput: Bool = false,
-                scaleStride: Int? = nil, scratch: VisitScratch? = nil) throws -> MTLBuffer {
+                 scaleStride: Int? = nil, scratch: VisitScratch? = nil) throws -> MTLBuffer {
+        try encodeRows(command: command, inputs: [Input(row: input, kv: localKV)], rows: rows,
+                       codes: codes, scales: scales, signs: signs, outputSigns: outputSigns,
+                       zeros: zeros, inputOffset: inputOffset, destination: destination,
+                       outputOffset: outputOffset, wideInput: wideInput, scaleStride: scaleStride, scratch: scratch)[0]
+    }
+
+    func encodeRows(command: MTLCommandBuffer, inputs: [Input], rows: Int,
+                    codes: MappedWeights.View, scales: MappedWeights.View,
+                    signs: MappedWeights.View, outputSigns: MappedWeights.View?,
+                    zeros: MappedWeights.View? = nil, inputOffset: Int = 0,
+                    destination: MTLBuffer? = nil, outputOffset: Int = 0,
+                    wideInput: Bool = false, scaleStride: Int? = nil,
+                    scratch: VisitScratch? = nil) throws -> [MTLBuffer] {
+        guard let first = inputs.first, inputs.count <= 2 else { throw Failure.invalidShape }
+        let input = first.row, localKV = first.kv
+        let paired = inputs.count == 2
+        if paired {
+            guard zeros == nil, destination == nil, rows % 4 == 0, inputOffset == 0,
+                  inputs[1].row.length == signs.count, (inputs[1].kv == nil) == (localKV == nil)
+            else { throw Failure.invalidShape }
+            if scratch?.pairedInt8 != true {
+                return try inputs.map { source in
+                    try encode(command: command, input: source.row, rows: rows, codes: codes,
+                               scales: scales, signs: signs, outputSigns: outputSigns,
+                               outputOffset: outputOffset, localKV: source.kv, wideInput: wideInput,
+                               scaleStride: scaleStride, scratch: scratch)
+                }
+            }
+        }
         let stride = scaleStride ?? rows
         guard signs.count > 0, signs.count % (64 * 4) == 0,
               inputOffset >= 0, inputOffset % 4 == 0, inputOffset <= input.length - signs.count,
@@ -59,19 +95,28 @@ struct Int8Projection {
             pass.endEncoding()
             return result
         }
-        var inputs = [try rotate(input, signs, inverse: false)]
-        if let (k,v) = localKV {
-            guard rows == 8600, width == 2304, zeros == nil, outputSigns == nil,
-                  inputOffset == 0, k.length == signs.count, v.length == signs.count
-            else { throw Failure.invalidShape }
-            inputs.append(try rotate(k, signs, inverse: false))
-            inputs.append(try rotate(v, signs, inverse: false))
+        let rotated = try inputs.map { source -> [MTLBuffer] in
+            var parts = [try rotate(source.row, signs, inverse: false)]
+            if let (k,v) = source.kv {
+                guard rows == 8600, width == 2304, zeros == nil, outputSigns == nil,
+                      inputOffset == 0, k.length == signs.count, v.length == signs.count
+                else { throw Failure.invalidShape }
+                parts.append(try rotate(k, signs, inverse: false))
+                parts.append(try rotate(v, signs, inverse: false))
+            }
+            return parts
         }
-        guard let output = try scratch?.take(rows * 4, privateStorage: outputSigns != nil)
+        let outputs = try inputs.map { _ -> MTLBuffer in
+            guard let output = try scratch?.take(rows * 4, privateStorage: outputSigns != nil)
                 ?? command.device.makeBuffer(length: rows * 4,
-                options: outputSigns == nil ? .storageModeShared : .storageModePrivate),
+                options: outputSigns == nil ? .storageModeShared : .storageModePrivate)
+            else { throw Failure.allocation }
+            return output
+        }
+        let pipeline = paired ? try library.pipeline("int8_gemv_pair") : (zeros == nil ? projection : affine)
+        guard pipeline.threadExecutionWidth == 32, pipeline.maxTotalThreadsPerThreadgroup >= 128,
               let second = command.makeComputeCommandEncoder() else { throw Failure.allocation }
-        second.setComputePipelineState(zeros == nil ? projection : affine)
+        second.setComputePipelineState(pipeline)
         if let zeros {
             second.setBuffer(zeros.buffer, offset: zeros.offset, index: 6)
             second.setBytes(&pitch, length: 4, index: 7)
@@ -82,17 +127,22 @@ struct Int8Projection {
         // binding but retain the full group-major stride for BF16 scales.
         var start = 0
         let sizes = localKV == nil ? [rows] : [6552, 1024, 1024]
-        for (src, size) in zip(inputs, sizes) {
+        for (part, size) in sizes.enumerated() {
             second.setBuffer(codes.buffer, offset: codes.offset + start * Int(width), index: 0)
-            second.setBuffer(src, offset: 0, index: 1)
-            second.setBuffer(output, offset: start * 4, index: 2)
+            second.setBuffer(rotated[0][part], offset: 0, index: 1)
+            second.setBuffer(outputs[0], offset: start * 4, index: 2)
+            if paired {
+                second.setBuffer(rotated[1][part], offset: 0, index: 6)
+                second.setBuffer(outputs[1], offset: start * 4, index: 7)
+            }
             second.setBuffer(scales.buffer, offset: scales.offset + start * 2, index: 5)
             second.dispatchThreadgroups(MTLSize(width: (size + 3) / 4, height: 1, depth: 1),
                                         threadsPerThreadgroup: MTLSize(width: 128, height: 1, depth: 1))
             start += size
         }
         second.endEncoding()
-        if let outputSigns { return try rotate(output, outputSigns, inverse: true) }
-        return output
+        if paired { scratch?.pairedDispatches += sizes.count }
+        if let outputSigns { return try outputs.map { try rotate($0, outputSigns, inverse: true) } }
+        return outputs
     }
 }

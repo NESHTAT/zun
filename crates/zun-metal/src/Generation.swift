@@ -274,16 +274,16 @@ private func runBatch(_ cases: [Request.Sample], library: PipelineCache, queue: 
         other.token = second
         originals.append(try other.encode(file: file, pipeline: embedding, command: command))
     }
-    func project(_ p: Request.Projection, _ x: MTLBuffer, rows: Int, inverse: Bool,
-                 localKV: (MTLBuffer, MTLBuffer)? = nil) throws -> MTLBuffer {
-        guard p.file == identity, p.rows == rows, let signs = p.signs,
+    func project(_ p: Request.Projection, _ inputs: [Int8Projection.Input], rows: Int,
+                 inverse: Bool) throws -> [MTLBuffer] {
+        guard let x = inputs.first?.row, p.file == identity, p.rows == rows, let signs = p.signs,
               (p.outputSigns != nil) == inverse else { throw CheckError.invalidDispatch }
         let n = rows * x.length / 4
         let out = try p.outputSigns.map { try file.cachedView(start: $0, count: rows * 4) }
-        return try int8.encode(command: command, input: x, rows: rows,
+        return try int8.encodeRows(command: command, inputs: inputs, rows: rows,
             codes: file.cachedView(start: p.packed, count: n),
             scales: file.cachedView(start: p.scales, count: n / 32),
-            signs: file.cachedView(start: signs, count: x.length), outputSigns: out, localKV: localKV,
+            signs: file.cachedView(start: signs, count: x.length), outputSigns: out,
             scratch: workspace)
     }
     var residuals = originals.map { [$0] }
@@ -318,7 +318,7 @@ private func runBatch(_ cases: [Request.Sample], library: PipelineCache, queue: 
     var checks: [(MTLBuffer, MTLBuffer, MTLBuffer)] = []
     // Both positions share the layer's causal history, but retain separate
     // residuals, previous-pass messages and routes until the expert passes.
-    func route(_ i: Int, _ sample: Request.Sample, lane: Int, at position: Int) throws -> MTLBuffer {
+    func prepare(_ i: Int, _ layer: PrefixLayer, lane: Int) throws -> [Int8Projection.Input] {
         var blocks = residuals[lane]
         var previous = messages[lane]
         let id = i >= 42 ? i - 24 : (i < 18 ? i : 6 + (i - 6) % 12)
@@ -329,22 +329,20 @@ private func runBatch(_ cases: [Request.Sample], library: PipelineCache, queue: 
             blocks.removeLast(2)
         }
         let rows = i % 6 == 5 ? [6552, 1056, 1056] : [8600]
-        guard let layer = sample.prefix, layer.layer == id, layer.inputs.count == rows.count,
+        guard layer.layer == id, layer.inputs.count == rows.count,
               layer.gates.count == (previous.isEmpty ? 0 : 3),
               (layer.mlpGate == nil) == previous.isEmpty,
               layer.queries.count == (i == 0 ? 0 : rows.count * 2304),
               vectors[i].inputs.count == layer.queries.count / 2304,
-              let output = sample.mapped, let template = sample.block, template.stack == 0,
-              template.position == 0, template.stride == 1, template.step.capacity == 1,
-              let router = sample.router, router.file == identity, (router.signs != nil) == (id >= 20),
-              (layer.scale != nil) == (id < 20), (layer.head != nil) == (i == 47),
-              router.experts != nil else { throw CheckError.invalidDispatch }
-        var inputs: [(MTLBuffer, Int)] = []
+              (layer.scale != nil) == (id < 20), (layer.head != nil) == (i == 47)
+        else { throw CheckError.invalidDispatch }
+        residuals[lane] = blocks
+        messages[lane] = previous
         func gatedInput(_ x: MTLBuffer, _ slot: Int) throws -> MTLBuffer {
             let y = try layer.gates[slot].encode(file, library, command, input: x, previous: previous, scratch: workspace)
             return try layerNorm(y, scale: nil, library: library, command: command, scratch: workspace)
         }
-        for (j, p) in layer.inputs.enumerated() {
+        return try layer.inputs.indices.map { j in
             let x: MTLBuffer
             if i != 0 {
                 x = try read(vectors[i].inputs[j], blocks: blocks, scratch: workspace)
@@ -356,8 +354,11 @@ private func runBatch(_ cases: [Request.Sample], library: PipelineCache, queue: 
             if !previous.isEmpty && rows.count == 1 {
                 kv = try (gatedInput(x, 1), gatedInput(x, 2))
             }
-            inputs.append((try project(p, normalized, rows: rows[j], inverse: j != 0, localKV: kv), rows[j]))
+            return Int8Projection.Input(row: normalized, kv: kv)
         }
+    }
+    func attend(_ i: Int, _ layer: PrefixLayer, template: Request.Block, inputs: [(MTLBuffer, Int)],
+                lane: Int, at position: Int) throws -> MTLBuffer {
         let step = MetalKV.Step(capacity: UInt32(capacity), written: UInt32(position),
                                 first: 0, count: UInt32(position + 1))
         let block = Request.Block(stack: 0, stride: 1, position: UInt32(position), step: step,
@@ -371,10 +372,16 @@ private func runBatch(_ cases: [Request.Sample], library: PipelineCache, queue: 
         }
         if lane == 1 && states[i].second == nil { states[i].second = try RouteBuffers(device) }
         let state = states[i]
-        let (_, gated) = try sequenceAttention(block, state: state.attention, results: inputs, library: library,
-                                               command: command, scratch: workspace)
-        let attention = try project(output, gated, rows: 2304, inverse: true)
-        try adapter?.apply(layer: id, input: gated, output: attention, command: command)
+        return try sequenceAttention(block, state: state.attention, results: inputs, library: library,
+                                     command: command, scratch: workspace).1
+    }
+    func route(_ i: Int, _ sample: Request.Sample, layer: PrefixLayer, lane: Int,
+               gated: MTLBuffer, attention: MTLBuffer, at position: Int) throws -> MTLBuffer {
+        guard let router = sample.router, router.file == identity, (router.signs != nil) == (layer.layer >= 20)
+        else { throw CheckError.invalidDispatch }
+        var blocks = residuals[lane]
+        let previous = messages[lane], state = states[i]
+        try adapter?.apply(layer: layer.layer, input: gated, output: attention, command: command)
         let starts = i % 6 == 0
         let mid = try update(starts ? nil : blocks.last, attention, state.mixer, at: position)
         if starts { blocks.append(mid) } else { blocks[blocks.count - 1] = mid }
@@ -400,14 +407,27 @@ private func runBatch(_ cases: [Request.Sample], library: PipelineCache, queue: 
                                   threadsPerThreadgroup: MTLSize(width: 128, height: 1, depth: 1))
         pass.endEncoding()
         residuals[lane] = blocks
-        messages[lane] = previous
         return normalized
     }
     for (i, sample) in cases.enumerated() {
-        guard let layout = sample.router?.experts else { throw CheckError.invalidDispatch }
+        guard let layout = sample.router?.experts, let layer = sample.prefix, let output = sample.mapped,
+              let template = sample.block, template.stack == 0, template.position == 0,
+              template.stride == 1, template.step.capacity == 1 else { throw CheckError.invalidDispatch }
         workspace?.beginVisit()
+        let sources = try originals.indices.map { try prepare(i, layer, lane: $0) }
+        let rows = i % 6 == 5 ? [6552, 1056, 1056] : [8600]
+        let projected = try layer.inputs.indices.map { j in
+            try project(layer.inputs[j], sources.map { $0[j] }, rows: rows[j], inverse: j != 0)
+        }
+        // Only the dense projections are independent. Advance KV and filter rings in order.
+        let gated = try originals.indices.map { lane in
+            try attend(i, layer, template: template, inputs: rows.indices.map { (projected[$0][lane], rows[$0]) },
+                       lane: lane, at: position + lane)
+        }
+        let attention = try project(output, gated.map { .init(row: $0, kv: nil) }, rows: 2304, inverse: true)
         let inputs = try originals.indices.map { lane in
-            try route(i, sample, lane: lane, at: position + lane)
+            try route(i, sample, layer: layer, lane: lane, gated: gated[lane],
+                      attention: attention[lane], at: position + lane)
         }
         if indexed == nil {
             try finish(command)

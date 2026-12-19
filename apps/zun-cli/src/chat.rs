@@ -43,7 +43,8 @@ pub fn run(root: &Path, folder: &str, args: &[String]) -> io::Result<Value> {
     let args = &args[usize::from(stable_swap)..];
     let system = args.first().is_some_and(|s| s == "--system-stdin");
     let args = &args[usize::from(system)..];
-    let paired = args.first().is_some_and(|s| s == "--paired");
+    let paired_int8 = args.first().is_some_and(|s| s == "--paired-int8");
+    let paired = paired_int8 || args.first().is_some_and(|s| s == "--paired");
     let args = &args[usize::from(paired)..];
     let (strength, args) = if args.first().is_some_and(|s| s == "--lora") {
         if folder != "Inkling-2-Mini-M" {
@@ -103,6 +104,7 @@ pub fn run(root: &Path, folder: &str, args: &[String]) -> io::Result<Value> {
     request["limit"] = json!(limit);
     request["interactive"] = json!(interactive);
     request["paired"] = json!(paired);
+    request["pairedInt8"] = json!(paired_int8);
     request["stream"] = json!(stream);
     request["stableSwap"] = json!(stable_swap);
     request["check"] = json!(check);
@@ -158,6 +160,12 @@ pub fn run(root: &Path, folder: &str, args: &[String]) -> io::Result<Value> {
                     return Err(io::Error::other("unexpected prefill schedule"));
                 }
                 report["prefill_batches"] = first["prefill_batches"].clone();
+                if paired_int8 {
+                    if first["paired_int8"] != true {
+                        return Err(io::Error::other("worker lacks paired INT8 support"));
+                    }
+                    report["paired_int8"] = json!(true);
+                }
             }
             if let Some(percent) = strength {
                 let scale = first["lora"]
@@ -370,6 +378,9 @@ fn decode(
               "host_waits":result["host_waits"],"timing_ms":timing});
     if let Some(stats) = result.get("visit_scratch") {
         report["visit_scratch"] = stats.clone();
+    }
+    if let Some(count) = result.get("paired_int8_dispatches") {
+        report["paired_int8_dispatches"] = count.clone();
     }
     if thinking {
         report["reasoning_content"] = json!(reasoning);

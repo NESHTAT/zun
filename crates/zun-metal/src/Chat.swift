@@ -34,6 +34,8 @@ func chat() throws {
     if !request.check { try memory.check() }
     let cases = try Checkpoint(request, path: path).prepare()
     let paired = request.paired == true
+    let pairedInt8 = request.pairedInt8 == true
+    guard !pairedInt8 || paired else { throw CheckError.invalidDispatch }
     try request.adapter?.validate()
     if request.check {
         let positions = try ChatBudget.positions(prompt: request.prompt.count, limit: request.limit,
@@ -47,6 +49,7 @@ func chat() throws {
         }
         if let adapter = request.adapter { result["lora"] = adapter.scale }
         result["prefill_batches"] = paired ? (request.prompt.count + 1) / 2 : request.prompt.count
+        result["paired_int8"] = pairedInt8
         try emit(result)
         if request.interactive {
             for _ in 1..<ChatBudget.turns {
@@ -66,7 +69,7 @@ func chat() throws {
     var ready = DispatchTime.now().uptimeNanoseconds
     let library = PipelineCache(try device.makeLibrary(source: request.source, options: nil))
     let adapter = try request.adapter.map { try Adapter($0, library: library) }
-    let workspace = VisitScratch(device)
+    let workspace = VisitScratch(device, pairedInt8: pairedInt8)
     var beforeHits = 0, beforeAllocations = 0
     var samples: [UInt64] = []
     var waits = 0
@@ -76,6 +79,7 @@ func chat() throws {
         guard (1...request.limit).contains(ids.count), samples.count == ids.count,
               let first = samples.first, let last = samples.last else { throw CheckError.execution }
         try emit(["ids": ids.map { Int($0) }, "host_waits": waits,
+                  "paired_int8_dispatches": workspace.pairedDispatches,
                   "visit_scratch": ["hits": workspace.hits - beforeHits,
                                     "allocations": workspace.allocations - beforeAllocations,
                                     "retained_bytes": workspace.bytes],
@@ -96,6 +100,7 @@ func chat() throws {
         start = ready
         samples.removeAll(keepingCapacity: true)
         waits = 0
+        workspace.pairedDispatches = 0
         beforeHits = workspace.hits
         beforeAllocations = workspace.allocations
         return suffix
