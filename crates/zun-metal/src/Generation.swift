@@ -82,9 +82,10 @@ func inklingPrefix(_ cases: [Request.Sample], library: PipelineCache,
                    guardStep: () throws -> Void = {}, sampled: (UInt32) throws -> Void = { _ in },
                    nextTurn: (([Float]) throws -> [Int]?)? = nil,
                    didWait: () -> Void = {}, adapter: Adapter? = nil,
-                   workspace: VisitScratch? = nil, paired: Bool = false) throws -> [[Float]] {
+                   workspace: VisitScratch? = nil, paired: Bool = false,
+                   profile: MetalProfile? = nil) throws -> [[Float]] {
     let device = queue.device
-    guard !diagnostics || (workspace == nil && !paired) else { throw CheckError.invalidDispatch }
+    guard !diagnostics || (workspace == nil && !paired && profile == nil) else { throw CheckError.invalidDispatch }
     guard [6, 18, 30, 42, 48].contains(cases.count), let identity = cases.first?.mapped?.file,
           let path = ProcessInfo.processInfo.environment["ZUN_INKLING_FILE"],
           var token = cases.first?.embedding
@@ -150,6 +151,7 @@ func inklingPrefix(_ cases: [Request.Sample], library: PipelineCache,
             let second = paired && offset + 1 < input.count ? input[offset + 1] : nil
             let width = second == nil ? 1 : 2
             let prefill = offset + width < input.count
+            profile?.decoding = offset >= input.count
             try guardStep()
             let check = diagnostics && (position == 0 || (prompt.count == 1 && position == 1))
             let before = file.bufferCount
@@ -160,7 +162,7 @@ func inklingPrefix(_ cases: [Request.Sample], library: PipelineCache,
                                 useBanks: indexed, embedding: embedding, token: token, states: &states,
                                  position: position, capacity: steps, check: check, prefill: prefill,
                                  tail: &tail, guardStep: guardStep, didWait: didWait, adapter: adapter,
-                                 workspace: workspace, second: second)
+                                 workspace: workspace, second: second, profile: profile)
             }
             if check {
                 let info = "position=\(position) new weight buffers=\(file.bufferCount - before) window hits=\(file.windowHits - views)\n"
@@ -232,28 +234,32 @@ private func runBatch(_ cases: [Request.Sample], library: PipelineCache, queue: 
                          capacity: Int, check: Bool, prefill: Bool,
                          tail: inout MTLCommandBuffer?, guardStep: () throws -> Void,
                          didWait: () -> Void, adapter: Adapter?, workspace: VisitScratch?,
-                         second: Int?) throws -> ([[Float]], UInt32?) {
+                         second: Int?, profile: MetalProfile?) throws -> ([[Float]], UInt32?) {
     let device = queue.device
     let int8 = experts.integer
     guard let identity = cases.first?.mapped?.file else { throw CheckError.invalidDispatch }
     let indexed = useBanks ? IndexedExperts(file: file, library: library) : nil
     var waits = 0
     func begin() throws -> MTLCommandBuffer {
+        profile?.begin(file)
         guard let c = queue.makeCommandBuffer() else { throw CheckError.allocation }
         return c
     }
-    func finish(_ c: MTLCommandBuffer) throws {
+    func finish(_ c: MTLCommandBuffer, stage: MetalProfile.Stage) throws {
         try guardStep()
+        profile?.submit()
         c.commit()
         c.waitUntilCompleted()
+        profile?.finish(stage, c, file)
         waits += 1
         didWait()
         if let error = c.error { throw error }
         guard c.status == .completed else { throw CheckError.execution }
     }
     func complete(_ c: MTLCommandBuffer) throws {
-        try finish(c)
-        guard waits == (useBanks ? 1 : cases.count + 1),
+        try finish(c, stage: .vocabulary)
+        let perVisit = profile == nil ? 1 : 2
+        guard waits == (useBanks ? 1 : cases.count * perVisit + 1),
               !useBanks || indexed?.routes == cases.count else { throw CheckError.execution }
         if check {
             let stats = "position=\(position) GPU routes=\(indexed?.routes ?? 0) transient bank bytes=\(indexed?.bytes ?? 0) host waits=\(waits)\n"
@@ -430,7 +436,7 @@ private func runBatch(_ cases: [Request.Sample], library: PipelineCache, queue: 
                       attention: attention[lane], at: position + lane)
         }
         if indexed == nil {
-            try finish(command)
+            try finish(command, stage: .attention_router)
             command = try begin()
         }
         let state = states[i]
@@ -453,10 +459,16 @@ private func runBatch(_ cases: [Request.Sample], library: PipelineCache, queue: 
             let last = residuals[lane].count - 1
             residuals[lane][last] = next
         }
+        if profile != nil {
+            try finish(command, stage: layer.layer < 20 ? .nvfp4 : .int4)
+            if i + 1 < cases.count || !prefill { command = try begin() }
+        }
     }
     // Intermediate prompt positions need only the persistent histories.
     if prefill && !check {
-        if useBanks {
+        if profile != nil {
+            guard waits == cases.count * 2 else { throw CheckError.execution }
+        } else if useBanks {
             try complete(command)
         } else {
             // The input ID is known. Append the next embedding and first

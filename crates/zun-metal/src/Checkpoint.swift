@@ -24,6 +24,7 @@ struct Request: Decodable {
     let adapter: AdapterData?
     let paired: Bool?
     let pairedInt8: Bool?
+    let profile: Bool?
 }
 
 final class Checkpoint {

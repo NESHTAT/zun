@@ -521,6 +521,42 @@ was 53.91 °C, fans 2,513 rpm, swap stable at 114.375 MiB under a one-run
 allowance. This is a short answer check, not numerical equivalence or a
 controlled throughput comparison. The CLI switch was separated after this run.
 
+### Metal stage profiling
+
+`--profile` follows the optional pairing flag and precedes `--lora`.
+It serializes attention/router and expert commands separately, including
+the last expert pass before a new batch or vocabulary projection. Normal
+execution keeps its joined command buffers. `prefill` includes sampling
+the first token; `decode` processes subsequent generated inputs. Counters
+reset per turn. The first attention command includes embedding, and
+expert commands include the MLP residual update. Weight unpacking is
+fused into the kernels. The profiler does not time it separately.
+
+`host_encode_ms` measures wall time from command creation through the
+pre-commit guard. `submit_wait_ms` spans commit and synchronous completion;
+it includes the GPU interval, not just synchronization overhead. `gpu_ms`
+sums Metal end minus start timestamps, and is omitted for a stage with
+missing timestamps (`missing_gpu_times`). `bound_bytes` sums the lengths
+of newly created weight buffers, including repeated or overlapping ranges.
+It is neither physical memory nor traffic. Setup outside commands is excluded.
+
+One profiled M5 Max run, Inkling Mini ZUN Q4, `--paired --profile`,
+24 prompt IDs, answer `4` and two control IDs. Totals across both phases:
+
+| Stage | Commands | Host encode, ms | Submit through wait, ms | GPU, ms | New weight buffers |
+|---|---:|---:|---:|---:|---:|
+| Attention + router | 672 | 619.39 | 3512.46 | 2806.86 | 12709 |
+| NVFP4 experts | 616 | 554.70 | 4942.74 | 613.04 | 38896 |
+| INT4 experts | 56 | 81.00 | 862.89 | 72.03 | 6864 |
+| Vocabulary | 3 | 1.98 | 143.75 | 9.77 | 24 |
+
+All 1,347 commands had GPU timestamps (`14 × 96 + 3` waits). CLI time
+was 20.789 s including 8.438 s cooldown; engine first token 10.636 s,
+peak 56.64 °C, fans 2,510 rpm, zero swap. The 4.330 s NVFP4 difference
+between submit/wait and GPU intervals motivates measuring resource binding
+and scheduling separately. It does not identify a cause or estimate the
+cost of those stages under the ordinary 675-wait paired schedule.
+
 ### Session buffers for the serial Metal path
 
 The production worker uses a bounded `VisitScratch` pool for transient

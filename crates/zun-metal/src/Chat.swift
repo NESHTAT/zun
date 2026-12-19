@@ -50,6 +50,7 @@ func chat() throws {
         if let adapter = request.adapter { result["lora"] = adapter.scale }
         result["prefill_batches"] = paired ? (request.prompt.count + 1) / 2 : request.prompt.count
         result["paired_int8"] = pairedInt8
+        result["profile"] = request.profile == true
         try emit(result)
         if request.interactive {
             for _ in 1..<ChatBudget.turns {
@@ -70,6 +71,7 @@ func chat() throws {
     let library = PipelineCache(try device.makeLibrary(source: request.source, options: nil))
     let adapter = try request.adapter.map { try Adapter($0, library: library) }
     let workspace = VisitScratch(device, pairedInt8: pairedInt8)
+    let profile = request.profile == true ? MetalProfile() : nil
     var beforeHits = 0, beforeAllocations = 0
     var samples: [UInt64] = []
     var waits = 0
@@ -78,7 +80,7 @@ func chat() throws {
         try memory.check()
         guard (1...request.limit).contains(ids.count), samples.count == ids.count,
               let first = samples.first, let last = samples.last else { throw CheckError.execution }
-        try emit(["ids": ids.map { Int($0) }, "host_waits": waits,
+        var report: [String: Any] = ["ids": ids.map { Int($0) }, "host_waits": waits,
                   "paired_int8_dispatches": workspace.pairedDispatches,
                   "visit_scratch": ["hits": workspace.hits - beforeHits,
                                     "allocations": workspace.allocations - beforeAllocations,
@@ -86,7 +88,9 @@ func chat() throws {
                   "timing_ms": ["cooldown": Double(ready - beforeCooldown) / 1e6,
                                 "library": Double(start - ready) / 1e6,
                                 "engine_first_token": Double(first - start) / 1e6,
-                                "remaining_tokens": Double(last - first) / 1e6]])
+                                "remaining_tokens": Double(last - first) / 1e6]]
+        if let profile { report["profile"] = try profile.takeReport(waits: waits) }
+        try emit(report)
     }
     var completed = 0
     func followUp(_ ids: [Float]) throws -> [Int]? {
@@ -113,7 +117,8 @@ func chat() throws {
                                        if request.stream { try emit(["token": id]) }
                                    },
                                    nextTurn: request.interactive ? followUp : nil,
-                                   didWait: { waits += 1 }, adapter: adapter, workspace: workspace, paired: paired)
+                                   didWait: { waits += 1 }, adapter: adapter, workspace: workspace,
+                                   paired: paired, profile: profile)
     if !request.interactive { try respond(result[0]) }
 }
 
