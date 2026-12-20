@@ -4,7 +4,7 @@ const $ = selector => document.querySelector(selector);
 const main = $('main'), feed = $('#feed'), input = $('textarea'), send = $('#send');
 const key = location.hash.slice(1);
 history.replaceState(null, '', '/');
-let state, sending = false, follow = true, submitted = '';
+let state, sending = false, follow = true, submitted = '', transaction = '', prior = '';
 
 function theme(dark) {
   document.documentElement.classList.toggle('dark', dark);
@@ -63,13 +63,14 @@ function message(index, row) {
 }
 
 function controls() {
-  const idle = state?.ready && !sending;
+  const idle = state?.ready && !sending && !submitted;
   const prompt = input.value.trim();
   input.disabled = !idle;
   send.disabled = sending || (!state?.busy && (!idle || !prompt));
   send.classList.toggle('stop', !!state?.busy);
   send.querySelector('use').setAttribute('href', state?.busy ? '#square' : '#up');
-  send.title = state?.busy ? 'Остановить' : 'Отправить';
+  send.title = state?.starting ? 'Отменить запуск' : state?.busy ? 'Остановить' :
+    state?.startable ? 'Запустить и отправить' : 'Отправить';
   send.setAttribute('aria-label', send.title);
   $('#check').hidden = !state?.check;
   $('#check').disabled = !idle || !prompt;
@@ -81,7 +82,7 @@ function update(next) {
   const previous = state;
   state = next;
   const rows = [...next.messages];
-  if (next.busy && !next.checking) {
+  if (next.busy && !next.checking && !next.starting) {
     rows.push({role:'user', content:next.prompt}, {live:true, content:next.answer, reasoning:next.reasoning});
   } else if (next.partial) {
     if (submitted) rows.push({role:'user', content:submitted});
@@ -93,11 +94,11 @@ function update(next) {
   $('#welcome').hidden = rows.length > 0;
   feed.hidden = !rows.length;
   rows.forEach((row, i) => message(i, row));
-  if (!next.busy && submitted) {
-    if (next.error || next.partial || next.messages.length <= (previous?.messages.length ?? 0)) input.value = submitted;
+  if (!next.busy && submitted && next.transaction !== prior) {
+    if (next.transaction !== transaction || next.retry) input.value = submitted;
     submitted = '';
   }
-  put($('#model'), next.model || 'Выберите Inkling Mini в Studio');
+  put($('#model'), next.model || 'Выберите модель в Studio');
   $('#thinking').hidden = next.external;
   $('#thinking input').checked = next.thinking;
   $('#thinking input').disabled = !next.adjustable;
@@ -122,12 +123,15 @@ function update(next) {
     }));
   }
   put($('#timing'), next.note);
-  put($('#status'), next.checking ? 'Проверка…' : next.busy ? 'Генерация' : 'На этом Mac');
+  put($('#status'), next.starting ? next.note || 'Запуск…' :
+    next.checking ? 'Проверка…' : next.busy ? 'Генерация' : 'На этом Mac');
   $('#status').classList.add('online');
   put($('#notice'), next.error || (next.draft ? 'В Studio есть черновик. Отправьте или очистите его.' :
     !next.ready && !next.busy ? 'Выберите доступную модель в ZUN Studio.' :
     next.note && !next.messages.length ? next.note : ''));
-  put($('#hint'), next.ended ? 'Следующее сообщение начнёт новый чат' :
+  put($('#hint'), next.starting ? 'Запуск можно отменить' :
+    next.startable ? (next.ended ? 'Enter запустит модель в новом чате' : 'Enter — запустить и отправить · Shift+Enter — новая строка') :
+    next.ended ? 'Следующее сообщение начнёт новый чат' :
     next.thinking ? 'Размышления · Один вопрос · 64 токена' :
     `До ${next.limit} токенов на ответ · ${next.external ? 'Локальный сервер' : 'ZUN Metal'}`);
   controls();
@@ -138,7 +142,7 @@ function update(next) {
 async function post(action, prompt = '', value = '') {
   const result = await fetch('/chat', {
     method:'POST', headers:{'X-ZUN':key,'Content-Type':'application/json'},
-    body:JSON.stringify({action,prompt,value}), credentials:'omit', redirect:'error'
+    body:JSON.stringify({action,prompt,value,selection:state?.selection,transaction}), credentials:'omit', redirect:'error'
   });
   if (!result.ok) throw new Error(String(result.status));
   return result;
@@ -148,8 +152,14 @@ async function act(action) {
   if (sending || !state) return;
   const prompt = input.value.trim();
   if (action === 'send' || action === 'check') {
-    if (!prompt || !state.ready) return;
-    if (new TextEncoder().encode(prompt).length >= 4096 || !state.external && (/[\r\n]/.test(prompt) || prompt === '/exit')) {
+    if (!prompt || !state.ready || submitted) return;
+    prior = state.transaction;
+    transaction = crypto.randomUUID();
+    if (new TextEncoder().encode(prompt).length >= 4096) {
+      put($('#notice'), 'Сократите сообщение до 4095 байт.');
+      return;
+    }
+    if (!state.external && (/[\r\n]/.test(prompt) || prompt === '/exit')) {
       put($('#notice'), 'Введите одну короткую строку.');
       return;
     }
@@ -215,6 +225,7 @@ async function connect() {
     }
   } finally {
     state = null;
+    if (submitted) input.value = submitted;
     controls();
     $('#status').classList.remove('online');
     put($('#status'), 'Нет связи');

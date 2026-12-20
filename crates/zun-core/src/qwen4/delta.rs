@@ -75,6 +75,16 @@ impl State {
     /// Input order: Q, K, V, output gate, update logits, time logits.
     /// Only commit the FP32 state and output after every head succeeds.
     pub fn step(&mut self, input: &[f32], p: &Parameters<'_>, output: &mut [f32]) -> Result<(), Error> {
+        *self = self.preview(input, p, output)?;
+        Ok(())
+    }
+
+    pub(super) fn preview(
+        &self,
+        input: &[f32],
+        p: &Parameters<'_>,
+        output: &mut [f32],
+    ) -> Result<Self, Error> {
         if input.len() != INPUT
             || output.len() != OUTPUT
             || p.filter.len() != FILTERED * 4
@@ -137,11 +147,14 @@ impl State {
         if next.iter().chain(&result).any(|x| !x.is_finite()) {
             return Err(Error::NonFinite);
         }
-        self.matrix = next;
-        self.history.rotate_left(FILTERED);
-        self.history[2 * FILTERED..].copy_from_slice(&input[..FILTERED]);
+        let mut history = Vec::with_capacity(HISTORY_LEN);
+        history.extend_from_slice(&self.history[FILTERED..]);
+        history.extend_from_slice(&input[..FILTERED]);
         output.copy_from_slice(&result);
-        Ok(())
+        Ok(Self {
+            matrix: next,
+            history,
+        })
     }
 }
 

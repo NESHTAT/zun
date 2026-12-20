@@ -9,6 +9,7 @@ contents="$app/Contents"
 mkdir -p "$contents/MacOS" "$contents/Helpers" "$contents/Resources"
 cp apps/zun-mac/Info.plist "$contents/Info.plist"
 cp LICENSE "$contents/Resources/LICENSE"
+cp apps/zun-mac/mlx_worker.py "$contents/Resources/"
 mkdir "$contents/Resources/Web"
 cp apps/zun-web/index.html apps/zun-web/chat.css apps/zun-web/chat.js docs/mark.svg "$contents/Resources/Web/"
 plutil -lint "$contents/Info.plist"
@@ -33,10 +34,9 @@ cp target/release/zun-metal-worker "$contents/Helpers/zun-metal-worker"
 sdk=$(xcrun --sdk macosx --show-sdk-path)
 bin=$(dirname "$(xcrun --find swift-frontend)")
 target=arm64-apple-macosx14.0
-build "$bin/swift-frontend" -frontend -c apps/zun-mac/*.swift crates/zun-metal/src/InferenceGuard.swift -parse-as-library \
-    -module-name ZunStudio -target "$target" -sdk "$sdk" -enable-objc-interop \
-    -whole-module-optimization -Onone -o "$stage/Studio.o"
-build "$bin/clang" "$stage/Studio.o" -isysroot "$sdk" -target "$target" \
+. scripts/studio-object.sh
+studio_object ZunStudio apps/zun-mac/*.swift crates/zun-metal/src/InferenceGuard.swift
+build "$bin/clang" "$stage"/objects/*.o -isysroot "$sdk" -target "$target" \
     -L "$bin/../lib/swift/macosx" -L "$sdk/usr/lib/swift" -rpath /usr/lib/swift \
     -o "$contents/MacOS/ZunStudio"
 

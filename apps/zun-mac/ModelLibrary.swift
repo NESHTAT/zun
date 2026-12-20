@@ -1,13 +1,5 @@
 import SwiftUI
 
-struct Persona: Codable, Identifiable {
-    let id: UUID
-    let name, instruction: String
-    let limit: Int
-    let thinking: Bool
-    let lora: Int?
-}
-
 struct ModelLibrary: View {
     @ObservedObject var catalog: Catalog
     @ObservedObject var runtime: Runtime
@@ -20,9 +12,11 @@ struct ModelLibrary: View {
     @ViewState private var tab = 0
     @ViewState private var query = ""
     @ViewState private var matches: [HubModel] = []
-    @ViewState private var ggufOnly = true
+    @ViewState private var ggufOnly = false
+    @ViewState private var bundle: MLXBundle?
     @ViewState private var repository: HubModel?
     @ViewState private var variants: [GGUFVariant] = []
+    @ViewState private var fitsRAM = false
     @ViewState private var searching = false
     @ViewState private var searchNote = ""
     @ViewState private var searchTask: Task<Void, Never>?
@@ -52,13 +46,40 @@ struct ModelLibrary: View {
                 HStack {
                     Text(catalog.downloadName).lineLimit(1).truncationMode(.middle)
                     Spacer()
-                    Text(progress >= 1 ? text("Checking SHA-256…", "Проверка SHA-256…") :
+                    Text(progress >= 1 ? text("Verifying files…", "Проверка файлов…") :
                         "\(memory(Int64(Double(catalog.downloadSize) * progress))) / \(memory(catalog.downloadSize))")
+                    if progress < 1 {
+                        Button(text("Pause", "Пауза")) { catalog.pauseDownload() }
+                    }
                     Button(text("Cancel", "Отменить")) { catalog.cancelDownload() }
                 }.font(.caption.monospacedDigit())
                 ProgressView(value: progress)
+            } else if let saved = catalog.resumableDownload {
+                HStack {
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(verbatim: catalog.downloadName).lineLimit(1).truncationMode(.middle)
+                        Text(memory(saved) + " / " + memory(catalog.downloadSize))
+                            .font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                    Button(text("Resume", "Продолжить")) { catalog.resumeDownload() }
+                        .buttonStyle(.borderedProminent).disabled(locked || catalog.busy)
+                    Button(text("Cancel", "Отменить"), role: .destructive) { catalog.discardDownload() }
+                        .disabled(locked || catalog.busy)
+                }
+                if !catalog.downloadError.isEmpty {
+                    Text(catalog.downloadError).foregroundStyle(.orange).lineLimit(2)
+                }
             } else if !catalog.downloadError.isEmpty {
                 Text(catalog.downloadError).foregroundStyle(.orange).lineLimit(2)
+            } else if let title = catalog.installedTitle {
+                HStack {
+                    Image(systemName: "checkmark.circle.fill").foregroundStyle(.green)
+                    Text(verbatim: title).lineLimit(1).truncationMode(.middle)
+                    Spacer()
+                    Button(text("Open in chat", "Открыть в чате")) { catalog.openInstalled() }
+                        .buttonStyle(.borderedProminent).disabled(locked || catalog.busy)
+                }
             }
             switch tab {
             case 1: discovery
@@ -79,25 +100,22 @@ struct ModelLibrary: View {
     }
 
     private var term: String { query.trimmingCharacters(in: .whitespacesAndNewlines) }
+    private var validTerm: Bool { (2...(term.contains("://") ? 2048 : 256)).contains(term.count) }
     private func search() {
         let name = term
-        guard (2...256).contains(name.count) else { return }
+        guard validTerm else { return }
         searchTask?.cancel()
         repository = nil
         searchNote = ""
         matches = []
         if name.contains("://") {
             searching = false
-            guard let url = URL(string: name), url.scheme == "https", url.host == "huggingface.co",
-                  url.user == nil, url.password == nil, url.port == nil,
-                  url.pathComponents.count >= 3 else {
-                searchNote = text("Paste a Hugging Face model link.", "Вставьте ссылку на модель Hugging Face.")
+            guard let selection = HubSelection(link: name) else {
+                searchNote = text("Use a Hugging Face repository or single GGUF link (main or full commit ID).",
+                                  "Вставьте ссылку на репозиторий Hugging Face или отдельный GGUF (main или полный хеш коммита).")
                 return
             }
-            let id = url.pathComponents[1...2].joined(separator: "/")
-            let item = HubModel(id: id, downloads: nil, tags: nil, safetensors: nil)
-            guard item.link != nil else { searchNote = text("Invalid link.", "Некорректная ссылка."); return }
-            showFiles(item)
+            showFiles(selection)
             return
         }
         searching = true
@@ -115,20 +133,27 @@ struct ModelLibrary: View {
         }
     }
 
-    private func showFiles(_ item: HubModel) {
+    private func showFiles(_ selection: HubSelection) {
         searchTask?.cancel()
-        repository = item
+        repository = selection.model
+        fitsRAM = false
+        bundle = nil
         variants = []
         searchNote = ""
         searching = true
         searchTask = Task {
             defer { if !Task.isCancelled { searching = false } }
             do {
-                let result = try await GGUFVariant.list(item)
+                let (result, mlx) = try await GGUFVariant.choices(selection)
                 try Task.checkCancellation()
                 variants = result
-                if result.isEmpty {
-                    searchNote = text("No standalone GGUF with a checksum.", "Нет отдельных GGUF с контрольной суммой.")
+                bundle = mlx
+                if result.isEmpty && selection.file != nil {
+                    searchNote = text("This GGUF is missing or has no verified checksum at the selected revision.",
+                                      "В выбранной ревизии нет этого GGUF или его контрольной суммы.")
+                } else if result.isEmpty && mlx == nil {
+                    searchNote = text("No supported MLX bundle or standalone GGUF with checksums.",
+                                      "Нет поддерживаемой сборки MLX или отдельного GGUF с контрольными суммами.")
                 }
             } catch {
                 if !Task.isCancelled { searchNote = text("Cannot read public files.", "Не удалось получить публичные файлы.") }
@@ -154,34 +179,97 @@ struct ModelLibrary: View {
                 Spacer()
                 if searching { ProgressView().controlSize(.small) }
             }
-            Text(text("Select one GGUF file. Q4_K_M is a good starting point.",
-                      "Выберите один файл GGUF. Для начала подойдёт Q4_K_M.")).foregroundStyle(.secondary)
+            if let bundle { mlxChoice(bundle) }
             if !searchNote.isEmpty { Text(searchNote) }
+            if !variants.isEmpty {
+                TimelineView(.periodic(from: .now, by: 5)) { _ in
+                    ggufChoices(available: estimatedFreeRAM())
+                }
+            }
+        }
+    }
+
+    private func ggufChoices(available: Int64?) -> some View {
+        let visible = variants.filter { variant in
+            guard fitsRAM, let available else { return true }
+            return GGUFModel.budget(variant.asset.size) <= available
+        }
+        return VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                if let available {
+                    Text(text("Available: ", "Доступно: ") + memory(available))
+                    Spacer()
+                    Toggle(text("Within RAM estimate", "Хватает памяти по оценке"), isOn: $fitsRAM)
+                        .toggleStyle(.checkbox)
+                } else {
+                    Text(text("RAM estimate unavailable", "Нет данных о доступной памяти"))
+                }
+            }.font(.callout)
+            if visible.isEmpty {
+                Text(text("No variant fits right now. Turn off the filter to see all files.",
+                          "Сейчас ни одна сборка не помещается. Снимите фильтр, чтобы увидеть все файлы."))
+                    .foregroundStyle(.secondary)
+            }
             ScrollView {
                 LazyVStack(spacing: 12) {
-                    ForEach(variants) { variant in
+                    ForEach(visible) { variant in
                         HStack {
                             VStack(alignment: .leading, spacing: 4) {
                                 Text(verbatim: variant.path).lineLimit(2).truncationMode(.middle)
-                                let big = variant.asset.size + 5 * gib > Int64(catalog.capacity) * gib
-                                Text(memory(variant.asset.size) + (big ? text(" · May not fit", " · Может не поместиться") : ""))
-                                    .font(.caption).foregroundStyle(big ? Color.orange : .secondary)
+                                GGUFMemoryLabel(size: variant.asset.size, available: available)
                             }
                             Spacer()
-                            if let existing = catalog.ggufs.first(where: {
-                                $0.file.deletingLastPathComponent().lastPathComponent == variant.folder ||
-                                ($0.file.lastPathComponent == variant.asset.name && $0.size == variant.asset.size)
-                            }) {
+                            if let existing = variant.installed(in: catalog.ggufs) {
                                 Button(text("Select local", "Выбрать локальную")) { use(existing) }
                                     .disabled(locked || catalog.busy)
                             } else {
-                                Button(text("Download", "Скачать")) { catalog.download(variant) }
+                                if catalog.ggufs.contains(where: {
+                                    $0.file.lastPathComponent == variant.asset.name && $0.size == variant.asset.size
+                                }) {
+                                    Button(text("Same name on Mac", "Есть одноимённая")) { tab = 0 }
+                                        .help(text("Same size and name. Revision unverified.", "Имя и размер совпадают. Ревизия не проверена."))
+                                }
+                                downloadButton([variant.asset], title: text("Download", "Скачать")) { catalog.download(variant) }
                                     .disabled(locked || catalog.busy || catalog.progress != nil || catalog.root == nil)
                             }
                         }
                         Divider()
                     }
                 }
+            }
+        }
+    }
+
+    @ViewBuilder private func downloadButton(_ assets: [InklingSource.Asset], title: String,
+                                             action: @escaping () -> Void) -> some View {
+        let saved = catalog.savedBytes(assets)
+        if saved > 0 {
+            Button(text("Resume", "Продолжить"), action: action)
+                .help(text("Saved: ", "Уже скачано: ") + memory(saved))
+            Button(role: .destructive) { catalog.discardPartial(assets) } label: {
+                Image(systemName: "trash")
+            }.help(text("Delete partial download", "Удалить недокачанные файлы"))
+        } else {
+            Button(title, action: action)
+        }
+    }
+
+    private func mlxChoice(_ bundle: MLXBundle) -> some View {
+        HStack {
+            VStack(alignment: .leading, spacing: 4) {
+                Text("MLX · \(bundle.architecture) · \(memory(bundle.total))").font(.headline)
+                Text(text("Chat compatibility checked separately.", "Совместимость с чатом проверяется отдельно."))
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+            Spacer()
+            if let name = catalog.indexed.first(where: { $0 == bundle.folder || $0 == (bundle.repo as NSString).lastPathComponent }) {
+                Button(text("Select local", "Выбрать локальную")) {
+                    catalog.select(name)
+                    catalog.libraryOpen = false
+                }.disabled(locked || catalog.busy)
+            } else {
+                downloadButton(bundle.assets, title: text("Download MLX", "Скачать MLX")) { catalog.download(bundle: bundle) }
+                    .disabled(locked || catalog.busy || catalog.progress != nil || catalog.root == nil)
             }
         }
     }
@@ -197,7 +285,7 @@ struct ModelLibrary: View {
                 Toggle("GGUF", isOn: $ggufOnly).toggleStyle(.checkbox)
                     .onChange(of: ggufOnly) { if term.count >= 2 { search() } }
                 Button(text("Search", "Найти")) { search() }
-                    .disabled(!(2...256).contains(term.count) || searching)
+                    .disabled(!validTerm || searching)
             }.padding(10).background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: 12))
             if matches.isEmpty && !searching {
                 Text(searchNote.isEmpty ? text("Try a model name", "Попробуйте название модели") : searchNote)
@@ -207,8 +295,8 @@ struct ModelLibrary: View {
                         Button(name) { query = name; search() }
                     }
                 }
-                Text(text("Search sends the name to Hugging Face. Choose public single-file GGUF models for llama.cpp.",
-                          "Поиск отправляет название на Hugging Face. Для llama.cpp выбирайте публичные модели в одном файле GGUF."))
+                Text(text("Search sends the name to Hugging Face. Choose MLX or a single GGUF file.",
+                          "Поиск отправляет название на Hugging Face. Выберите сборку MLX или один файл GGUF."))
                     .font(.callout).foregroundStyle(.secondary)
             }
             ScrollView {
@@ -228,8 +316,8 @@ struct ModelLibrary: View {
                                 }.font(.caption).foregroundStyle(.secondary)
                             }
                             Spacer()
-                            if item.format == "GGUF" || ggufOnly {
-                                Button(text("Choose file", "Выбрать файл")) { showFiles(item) }
+                            if item.format == "GGUF" || item.format == "MLX" || ggufOnly {
+                                Button(text("Files", "Файлы")) { showFiles(HubSelection(item)) }
                             } else if item.supported {
                                 Button(text("In Studio", "В Studio")) { tab = 0 }.buttonStyle(.borderedProminent)
                             } else if let url = item.link {
@@ -256,16 +344,64 @@ struct ModelLibrary: View {
                     .disabled(locked || catalog.busy || catalog.progress != nil)
                 Text(memory(Int64(catalog.capacity) * gib)).foregroundStyle(.secondary)
             }
+            ForEach(catalog.indexed, id: \.self) { name in
+                HStack {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(verbatim: name).font(.headline).lineLimit(2)
+                        Text(text("Safetensors · MLX check", "Safetensors · проверка MLX"))
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                    Button(text("Use", "Выбрать")) {
+                        catalog.select(name)
+                        catalog.libraryOpen = false
+                    }.disabled(locked || catalog.busy)
+                }
+            }
+            if !catalog.ggufs.isEmpty {
+                TimelineView(.periodic(from: .now, by: 5)) { _ in
+                    localGGUFs(available: locked ? nil : estimatedFreeRAM())
+                }
+            }
+            standardModels
+        }
+    }
+
+    private struct GGUFMemoryLabel: View {
+        let size: Int64
+        let available: Int64?
+
+        var body: some View {
+            let budget = GGUFModel.budget(size)
+            let caption = "GGUF · \(memory(size)) · RAM ≈ \(memory(budget))"
+            Group {
+                if let available, available < budget {
+                    Text(caption + text(" · Short by ", " · Не хватает ") + memory(budget - available))
+                        .foregroundStyle(.orange)
+                } else {
+                    Text(caption).foregroundStyle(.secondary)
+                }
+            }.font(.caption).monospacedDigit()
+        }
+    }
+
+    private func localGGUFs(available: Int64?) -> some View {
+        VStack(spacing: 12) {
             ForEach(catalog.ggufs) { model in
                 HStack {
                     VStack(alignment: .leading, spacing: 4) {
                         Text(verbatim: model.title).font(.headline).lineLimit(2)
-                        Text("GGUF · llama.cpp · \(memory(model.size))").font(.caption).foregroundStyle(.secondary)
+                        GGUFMemoryLabel(size: model.size, available: available)
                     }
                     Spacer()
                     Button(text("Use", "Выбрать")) { use(model) }.disabled(locked || catalog.busy)
                 }.padding(14).background(.quaternary.opacity(0.45), in: RoundedRectangle(cornerRadius: 14))
             }
+        }
+    }
+
+    private var standardModels: some View {
+        VStack(alignment: .leading, spacing: 18) {
             ForEach([Runtime.models[1], Runtime.models[0], InklingSource.folder], id: \.self) { folder in
                 let base = folder == InklingSource.folder
                 let qwen = folder == Runtime.models[1]
@@ -292,7 +428,7 @@ struct ModelLibrary: View {
                             }.disabled(locked || catalog.busy)
                         }
                     } else if base {
-                        Button(text("Download", "Скачать")) { catalog.download() }
+                        downloadButton(InklingSource.assets, title: text("Download", "Скачать")) { catalog.download() }
                             .disabled(locked || catalog.busy || catalog.root == nil || catalog.progress != nil)
                     } else {
                         Text(text("Not installed", "Не установлена")).foregroundStyle(.secondary)

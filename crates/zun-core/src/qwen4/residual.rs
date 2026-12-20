@@ -37,6 +37,11 @@ pub fn activate(low: &mut [f32]) -> Result<(), Error> {
 pub struct Streams(Vec<f32>);
 
 impl Streams {
+    pub(super) fn from_rows(rows: Vec<f32>) -> Result<Self, Error> {
+        check(&rows, WIDTH * STREAMS)?;
+        Ok(Self(rows))
+    }
+
     pub fn expand(embedding: &[f32]) -> Result<Self, Error> {
         check(embedding, WIDTH)?;
         Ok(Self(embedding.repeat(STREAMS)))

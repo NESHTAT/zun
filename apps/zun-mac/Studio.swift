@@ -124,17 +124,28 @@ final class Studio: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDel
         menu.addItem(.separator())
         if runtime.child != nil {
             add(runtime.stopTitle, #selector(toggle), icon: "stop.circle").isEnabled = runtime.status.state != "stopping"
-        } else if runtime.helper == nil && catalog.gguf == nil {
+        } else if runtime.helper == nil && catalog.gguf == nil && !catalog.mlx {
             add(text("Connect runtime…", "Подключить движок…"), #selector(server), icon: "point.3.connected.trianglepath.dotted")
         } else {
             add(text("Start server", "Запустить сервер"), #selector(toggle), icon: "play.circle").isEnabled = runtime.canStart(catalog)
         }
         let models = NSMenu()
+        models.autoenablesItems = false
+        let selectable = runtime.child == nil && !catalog.busy && catalog.progress == nil
+        for file in catalog.ggufs {
+            let entry = models.addItem(withTitle: file.title, action: #selector(selectGGUF(_:)), keyEquivalent: "")
+            entry.target = self
+            entry.representedObject = file.id
+            entry.toolTip = file.file.deletingLastPathComponent().lastPathComponent
+            entry.isEnabled = selectable
+            entry.state = catalog.gguf?.id == file.id ? .on : .off
+        }
+        if !catalog.ggufs.isEmpty && !catalog.models.isEmpty { models.addItem(.separator()) }
         for model in catalog.models {
             let entry = models.addItem(withTitle: model.name, action: #selector(selectModel(_:)), keyEquivalent: "")
             entry.target = self
-            entry.isEnabled = runtime.child == nil && !catalog.busy
-            entry.state = catalog.selection == model.name ? .on : .off
+            entry.isEnabled = selectable
+            entry.state = catalog.gguf == nil && catalog.selection == model.name ? .on : .off
         }
         models.addItem(.separator())
         models.addItem(withTitle: text("Manage models…", "Управление моделями…"), action: #selector(library), keyEquivalent: "").target = self
@@ -186,8 +197,16 @@ final class Studio: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDel
         if runtime.child == nil { runtime.start(catalog); show(.status) } else { runtime.stop() }
     }
     @objc private func selectModel(_ sender: NSMenuItem) {
+        guard runtime.child == nil, !catalog.busy, catalog.progress == nil else { return }
         catalog.select(sender.title)
-        show(.server)
+        if catalog.mlx { chat() } else { show(.server) }
+    }
+    @objc private func selectGGUF(_ sender: NSMenuItem) {
+        guard runtime.child == nil, !catalog.busy, catalog.progress == nil,
+              let id = sender.representedObject as? String,
+              let file = catalog.ggufs.first(where: { $0.id == id }) else { return }
+        catalog.selectGGUF(file)
+        chat()
     }
     @objc private func settings() { show(.status) }
     @objc private func browser() { web.open() }

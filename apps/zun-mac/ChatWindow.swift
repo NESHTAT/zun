@@ -1,13 +1,6 @@
 import SwiftUI
 import UniformTypeIdentifiers
 
-struct ChatRecord: Codable, Identifiable {
-    let id = UUID()
-    let messages: [Message]
-    enum CodingKeys: String, CodingKey { case messages }
-    var title: String { messages.first?.content ?? "" }
-}
-
 struct ChatWindow: View {
     @ObservedObject var catalog: Catalog
     @ObservedObject var runtime: Runtime
@@ -38,9 +31,8 @@ struct ChatWindow: View {
             ? runtime.persona?.name ?? catalog.localTitle : text("Choose model", "Выбрать модель")
     }
     private var canSend: Bool {
-        !runtime.asking && !runtime.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty &&
-            (runtime.ready || runtime.canChatLocally(catalog) ||
-             (ended && catalog.localModel != nil && catalog.inspection != nil && !catalog.busy))
+        archive == nil && !runtime.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty &&
+            runtime.canSubmit(catalog)
     }
     private var busy: Bool { archive == nil && runtime.asking && runtime.local?.checking != true }
     private var partial: Bool { archive == nil && !runtime.interrupted.isEmpty && !busy }
@@ -215,10 +207,32 @@ struct ChatWindow: View {
                 Label(runtime.ready ? text("Ready for your question", "Можно задать вопрос") : runtime.label,
                       systemImage: runtime.ready ? "checkmark.circle.fill" : "clock")
                     .foregroundStyle(runtime.ready ? Color.green : .secondary)
+            } else if catalog.mlx {
+                Text(verbatim: catalog.serverTitle).font(.headline).lineLimit(2).truncationMode(.middle)
+                if let info = catalog.inspection, let parts = info.weights.shards {
+                    Text("Safetensors · \(parts) × · \(memory(info.weights.fileBytes))")
+                        .font(.callout).foregroundStyle(.secondary)
+                    TimelineView(.periodic(from: .now, by: 5)) { _ in
+                        if let plan = try? MLXChat.plan(inspection: info, name: catalog.serverTitle, free: estimatedFreeRAM()) {
+                            Text(plan.problems.first ?? plan.summary)
+                                .font(.callout)
+                                .foregroundStyle(plan.status == "BLOCKED" ? Color.orange : Color.secondary)
+                                .multilineTextAlignment(.center)
+                        }
+                    }
+                }
             } else if let file = catalog.gguf {
                 VStack(spacing: 5) {
                     Text(verbatim: file.title).font(.headline).lineLimit(2).truncationMode(.middle)
                     Text("GGUF · llama.cpp · \(memory(file.size))").font(.callout).foregroundStyle(.secondary)
+                    TimelineView(.periodic(from: .now, by: 5)) { _ in
+                        if let available = estimatedFreeRAM() {
+                            let plan = file.estimate(available: available)
+                            Text(plan.summary).font(.callout)
+                                .foregroundStyle(plan.status == "BLOCKED" ? Color.orange : Color.secondary)
+                                .multilineTextAlignment(.center)
+                        }
+                    }
                 }.padding(.horizontal, 24)
             } else if runtime.child == nil && !quickModels.isEmpty {
                 ViewThatFits(in: .horizontal) {
@@ -409,17 +423,24 @@ struct ChatWindow: View {
             HStack(spacing: 10) {
                 if external && !runtime.ready { ProgressView().controlSize(.small) }
                 else { Circle().fill(runtime.ready ? Color.green : .secondary).frame(width: 7, height: 7) }
-                Text(catalog.gguf == nil ? "ZUN 0.1 · \(runtime.profile.capitalized)" : "llama.cpp · GGUF")
+                Text(catalog.mlx ? "MLX · β" : catalog.gguf == nil ? "ZUN 0.1 · \(runtime.profile.capitalized)" : "llama.cpp · GGUF")
                     .fontWeight(.medium).lineLimit(1)
                 Spacer()
-                if external {
+                if runtime.pendingQuestion != nil {
+                    Text(runtime.label).foregroundStyle(.secondary)
+                    Button(text("Cancel launch", "Отменить запуск")) { runtime.stop() }
+                } else if external {
                     Text(runtime.label).foregroundStyle(.secondary)
                 } else if catalog.gguf != nil && GGUFModel.executable == nil {
                     Text(text("Install llama-server b13521", "Установите llama-server b13521"))
-                } else if catalog.gguf == nil && runtime.helper == nil {
+                } else if catalog.mlx && MLXChat.executable == nil {
+                    Text(text("Compatible MLX runtime missing.", "Нет совместимого движка MLX."))
+                } else if !catalog.mlx && catalog.gguf == nil && runtime.helper == nil {
                     Button(text("Connect ZUN 0.1…", "Подключить ZUN 0.1…")) { runtime.chooseRuntime() }
                 } else {
-                    Button(text("Check memory", "Проверить память")) { runtime.start(catalog, checkOnly: true) }
+                    Button(catalog.mlx ? text("Check MLX", "Проверить MLX") : text("Check memory", "Проверить память")) {
+                        runtime.start(catalog, checkOnly: true)
+                    }
                         .disabled(!runtime.canStart(catalog))
                     Button { runtime.start(catalog) } label: {
                         Label(text("Start model", "Запустить модель"), systemImage: "play.fill")
@@ -429,7 +450,7 @@ struct ChatWindow: View {
             if !runtime.serverNote.isEmpty && !external {
                 Text(runtime.serverNote).font(.caption).foregroundStyle(.secondary)
             }
-            if !external && (runtime.helper != nil || catalog.gguf != nil) {
+            if !external && (runtime.helper != nil || catalog.gguf != nil || catalog.mlx) {
                 Toggle(text("Stable swap · up to 512 MiB", "Swap без роста · до 512 МиБ"), isOn: $runtime.stableSwap)
                     .toggleStyle(.checkbox).font(.caption).foregroundStyle(.secondary)
             }
@@ -438,6 +459,13 @@ struct ChatWindow: View {
     }
 
     @ViewBuilder private var modelChoices: some View {
+        if !catalog.indexed.isEmpty {
+            Section("Safetensors · MLX β") {
+                ForEach(catalog.indexed, id: \.self) { name in
+                    Button(name) { catalog.select(name) }.disabled(runtime.child != nil || catalog.busy)
+                }
+            }
+        }
         if !catalog.ggufs.isEmpty {
             Section("GGUF · llama.cpp") {
                 ForEach(catalog.ggufs) { file in
@@ -467,24 +495,26 @@ struct ChatWindow: View {
 
     private func submit() {
         guard canSend else { return }
-        if ended {
-            let draft = runtime.draft
-            fresh()
-            runtime.draft = draft
-        }
-        if runtime.ready { runtime.send() } else { runtime.sendLocal(catalog) }
+        if ended { search = ""; focused = true }
+        runtime.submitDraft(catalog)
+    }
+
+    private var sendTitle: String {
+        if runtime.asking { return text("Stop", "Остановить") }
+        if catalog.serverMode && !external { return text("Start and send", "Запустить и отправить") }
+        return text("Send", "Отправить")
     }
 
     private var composer: some View {
         VStack(alignment: .leading, spacing: 13) {
-            TextField(catalog.serverMode && !runtime.ready
-                      ? text("Draft a message while the model is offline…", "Можно написать вопрос до запуска модели…")
+            TextField(catalog.serverMode && !external
+                      ? text("Enter a question and press Return to start the model…", "Напишите вопрос и нажмите Enter для запуска модели…")
                       : text("Message ZUN…", "Напишите сообщение…"),
                       text: busy ? .constant("") : $runtime.draft, axis: .vertical)
                 .lineLimit(1...5).textFieldStyle(.plain).font(.system(size: 15))
-                .focused($focused).disabled(runtime.asking)
+                .focused($focused).disabled(runtime.asking || runtime.pendingQuestion != nil)
                 .onKeyPress(.return, phases: .down) { key in
-                    if external && key.modifiers.contains(.shift) { return .ignored }
+                    if (external || catalog.serverMode) && key.modifiers.contains(.shift) { return .ignored }
                     submit()
                     return .handled
                 }.padding(.horizontal, 6).padding(.top, 5)
@@ -516,7 +546,17 @@ struct ChatWindow: View {
                 } label: {
                     Label(model, systemImage: "cube").lineLimit(1).truncationMode(.middle)
                 }.menuStyle(.borderlessButton).fixedSize(horizontal: false, vertical: true).frame(maxWidth: 205)
-                if (external || catalog.serverMode) && catalog.gguf == nil {
+                if catalog.gguf?.museGlimmer == true {
+                    Menu {
+                        Picker(text("Reasoning", "Рассуждения"), selection: $runtime.museEffort) {
+                            Text(text("Low", "Низкий")).tag("low")
+                            Text(text("Medium", "Средний")).tag("medium")
+                            Text(text("High", "Высокий")).tag("high")
+                            Text(text("Extra high", "Максимальный")).tag("xhigh")
+                        }
+                    } label: { Image(systemName: "brain") }
+                    .menuStyle(.borderlessButton).fixedSize().disabled(runtime.asking)
+                } else if (external || catalog.serverMode) && catalog.gguf == nil && !catalog.mlx {
                     Menu {
                         Picker(text("Reasoning", "Рассуждения"), selection: $runtime.effort) {
                             Text(text("Auto", "Авто")).tag("default")
@@ -537,7 +577,8 @@ struct ChatWindow: View {
                         .foregroundStyle(runtime.asking ? Color.red : (canSend ? .white : .secondary))
                         .background(canSend ? Color.orange : Color.primary.opacity(0.075), in: Circle())
                 }.buttonStyle(.plain).disabled(!runtime.asking && !canSend)
-                    .accessibilityLabel(runtime.asking ? text("Stop", "Остановить") : text("Send", "Отправить"))
+                    .accessibilityLabel(sendTitle)
+                    .help(sendTitle)
             }
         }.padding(14).background(.primary.opacity(0.024), in: RoundedRectangle(cornerRadius: 22))
             .overlay(RoundedRectangle(cornerRadius: 22).stroke(.primary.opacity(focused ? 0.34 : 0.19)))
@@ -572,7 +613,9 @@ struct ChatWindow: View {
             } else {
                 Label(model, systemImage: "cube").font(.headline)
                 if external || catalog.serverMode {
-                    if catalog.gguf != nil {
+                    if catalog.mlx {
+                        Text(text("MLX · 4K · local process", "MLX · 4K · локальный процесс"))
+                    } else if catalog.gguf != nil {
                         Text(text("llama.cpp · 4K · estimated RAM: file + 5 GiB",
                                   "llama.cpp · 4K · оценка памяти: файл + 5 ГиБ"))
                             .font(.caption).foregroundStyle(.secondary)

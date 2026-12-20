@@ -1,13 +1,15 @@
-//! Read-only catalog of local, single-file model bundles.
+//! Read-only catalog of local model bundles.
 mod chat;
 mod decoder;
 mod encoder;
+mod gguf;
 mod header;
 mod inkling;
 mod lora;
 mod qwen4;
 mod qwen4_head;
 mod qwen4_input;
+mod shards;
 
 use std::fs::{self, File};
 use std::io::{self, ErrorKind, Read};
@@ -15,7 +17,8 @@ use std::path::Path;
 
 pub use chat::InklingChat;
 pub use decoder::InklingDecoder;
-pub use encoder::InklingEncoder;
+pub use encoder::{InklingEncoder, Qwen4Codec, Qwen4Effort};
+pub use gguf::{GgufQ4K, GgufTensor};
 pub use header::Weights;
 pub use inkling::{InklingLayout, InklingOrder};
 pub use lora::inkling_lora;
@@ -23,6 +26,7 @@ pub use qwen4::Qwen4Layout;
 pub use qwen4_head::{Qwen4Head, Qwen4Linear};
 pub use qwen4_input::{Qwen4Input, Qwen4Row};
 use serde::Serialize;
+pub use shards::Sharded;
 
 fn invalid(message: &'static str) -> io::Error {
     io::Error::new(ErrorKind::InvalidData, message)
@@ -43,6 +47,8 @@ fn regular(path: &Path) -> io::Result<File> {
 pub struct Entry {
     pub name: String,
     pub missing: Vec<&'static str>,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub mlx: bool,
 }
 
 const REQUIRED: [&str; 3] = ["config.json", "model.safetensors", "tokenizer.json"];
@@ -58,14 +64,19 @@ pub fn list(root: &Path) -> io::Result<Vec<Entry>> {
             continue;
         }
         let dir = item.path();
-        if !dir.join("model.safetensors").try_exists()? && !dir.join("config.json").try_exists()? {
+        let indexed = regular(&dir.join(shards::INDEX)).is_ok();
+        if !indexed
+            && !dir.join("model.safetensors").try_exists()?
+            && !dir.join("config.json").try_exists()?
+        {
             continue;
         }
         let missing = REQUIRED
             .into_iter()
-            .filter(|file| regular(&dir.join(file)).is_err())
+            .filter(|file| (*file != "model.safetensors" || !indexed) && regular(&dir.join(file)).is_err())
             .collect();
-        entries.push(Entry { name, missing });
+        let mlx = indexed || Sharded::candidate(root, &name);
+        entries.push(Entry { name, missing, mlx });
     }
     entries.sort_by(|a, b| a.name.cmp(&b.name));
     Ok(entries)
@@ -81,7 +92,7 @@ impl Model {
         Self::open_bundle(root, name).map(|(model, _)| model)
     }
 
-    fn open_bundle(root: &Path, name: &str) -> io::Result<(Self, File)> {
+    fn config(root: &Path, name: &str) -> io::Result<serde_json::Value> {
         if name.is_empty() || name.starts_with('.') || name.contains('/') {
             return Err(invalid("expected a model folder name, not a path"));
         }
@@ -102,7 +113,12 @@ impl Model {
         if !config.is_object() {
             return Err(invalid("expected configuration object"));
         }
-        let file = regular(&dir.join("model.safetensors"))?;
+        Ok(config)
+    }
+
+    fn open_bundle(root: &Path, name: &str) -> io::Result<(Self, File)> {
+        let config = Self::config(root, name)?;
+        let file = regular(&root.join(name).join("model.safetensors"))?;
         let weights = header::read(file.try_clone()?)?;
         Ok((Self { weights, config }, file))
     }

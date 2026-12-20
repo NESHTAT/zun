@@ -95,6 +95,10 @@ fn project<const N: usize>(input: &[f32], p: Projection<'_>) -> Result<[f64; N],
 pub fn route(input: &[f32], router: Projection<'_>, gate: Projection<'_>) -> Result<Routing, RouterError> {
     let [g] = project(input, gate)?;
     let scores = project::<EXPERTS>(input, router)?;
+    Ok(select(scores, g))
+}
+
+pub(super) fn select(scores: [f64; EXPERTS], g: f64) -> Routing {
     let mut ids: [usize; EXPERTS] = std::array::from_fn(|i| i);
     ids.sort_unstable_by(|&a, &b| scores[b].partial_cmp(&scores[a]).unwrap().then(a.cmp(&b)));
     let peak = scores[ids[0]];
@@ -102,13 +106,13 @@ pub fn route(input: &[f32], router: Projection<'_>, gate: Projection<'_>) -> Res
         .iter()
         .map(|&i| (scores[i] - peak).exp())
         .sum::<f64>();
-    Ok(Routing {
+    Routing {
         selected: std::array::from_fn(|i| Route {
             expert: ids[i],
             weight: ((scores[ids[i]] - peak).exp() / mass) as f32,
         }),
         shared: (1. / (1. + (-g).exp())) as f32,
-    })
+    }
 }
 
 impl Routing {

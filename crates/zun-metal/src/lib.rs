@@ -42,7 +42,14 @@ pub const CHAT_WORKER: &str = concat!(
 );
 
 pub const LORA: &str = include_str!("../kernels/lora.metal");
+pub const Q4K: &str = include_str!("../kernels/q4k.metal");
 pub const QWEN4_DELTA: &str = include_str!("../kernels/qwen4_delta.metal");
+pub const QWEN4_AFFINE: &str = include_str!("../kernels/qwen4_affine.metal");
+pub const QWEN4_MOE: &str = include_str!("../kernels/qwen4_moe.metal");
+
+pub fn qwen4_kernels() -> String {
+    [QWEN4_AFFINE, QWEN4_MOE, QWEN4_DELTA].join("\n")
+}
 
 pub fn inkling_kernels() -> String {
     [

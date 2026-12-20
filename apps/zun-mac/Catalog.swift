@@ -1,4 +1,5 @@
 import AppKit
+import CryptoKit
 import SwiftUI
 
 private let russian = Locale.preferredLanguages.first?.hasPrefix("ru") == true
@@ -13,12 +14,16 @@ func memory(_ bytes: Int64) -> String {
 struct ModelFolder: Decodable, Identifiable {
     let name: String
     let missing: [String]
+    let mlx: Bool?
     var id: String { name }
 }
 
 struct Weights: Decodable {
     let fileBytes: Int64
     let tensors: Int
+    let shards: Int?
+    let modelType: String?
+    let bits: Int?
 }
 
 struct Estimate: Decodable {
@@ -83,8 +88,42 @@ struct ModelCLI {
     }
 }
 
+// Match only freshly scanned entries. A saved preference is never a path to open.
+struct LastModel {
+    let defaults: UserDefaults
+    private let key = "LastChatModel"
+
+    private func identifier(_ url: URL, mode: String) -> Data {
+        Data(SHA256.hash(data: Data((mode + "\0" + url.standardizedFileURL.path).utf8)))
+    }
+
+    func remember(_ url: URL, mode: String) {
+        defaults.set(identifier(url, mode: mode), forKey: key)
+    }
+
+    enum Choice: Equatable {
+        case gguf(String)
+        case folder(String, server: Bool)
+    }
+
+    func restore(root: URL, files: [GGUFModel], entries: [ModelFolder]) -> Choice? {
+        guard let saved = defaults.data(forKey: key) else { return nil }
+        for file in files where identifier(file.file, mode: "gguf") == saved {
+            return .gguf(file.id)
+        }
+        for entry in entries where entry.missing.isEmpty {
+            let url = root.appendingPathComponent(entry.name)
+            for server in [false, true] where identifier(url, mode: server ? "server" : "local") == saved {
+                return .folder(entry.name, server: server)
+            }
+        }
+        return nil
+    }
+}
+
 @MainActor
 final class Catalog: ObservableObject {
+    private let lastModel = LastModel(defaults: .standard)
     @Published private(set) var root: URL?
     @Published private(set) var models: [ModelFolder] = []
     @Published private(set) var selection: String?
@@ -101,19 +140,26 @@ final class Catalog: ObservableObject {
 
     var current: ModelFolder? { models.first { $0.name == selection } }
     @Published private(set) var serverMode = false
+    // Reject browser commands composed against a previous selection, even for identical display names.
+    private(set) var selectionID = UUID()
     @Published private(set) var ggufs: [GGUFModel] = []
+    @Published private(set) var indexed: [String] = []
+    var mlx: Bool { gguf == nil && indexed.contains(selection ?? "") }
     @Published private(set) var gguf: GGUFModel?
-    func selectGGUF(_ model: GGUFModel) {
-        guard !busy, ggufs.contains(where: { $0.id == model.id }) else { return }
+    func selectGGUF(_ requested: GGUFModel, remember: Bool = true) {
+        guard !busy, let model = ggufs.first(where: { $0.id == requested.id }) else { return }
+        if remember { lastModel.remember(model.file, mode: "gguf") }
         revision += 1
         gguf = model
+        selectionID = UUID()
         serverMode = true
         selection = model.title + ".gguf"
         inspection = nil
         message = nil
     }
     var serverTitle: String {
-        gguf?.title ?? (selection == Runtime.models[1] ? "Qwen4 · 35B A3B" : "Inkling Mini · ZUN Q4")
+        if mlx { return selection ?? "MLX" }
+        return gguf?.title ?? (selection == Runtime.models[1] ? "Qwen4 · 35B A3B" : "Inkling Mini · ZUN Q4")
     }
     var localModel: String? {
         guard !serverMode, let selection, selection == Runtime.models[0] || selection == InklingSource.folder else { return nil }
@@ -129,22 +175,74 @@ final class Catalog: ObservableObject {
     @Published private(set) var progress: Double?
     @Published private(set) var downloadError = ""
     private var transfer: Task<Void, Never>?
+    private var pause: InklingSource.Pause?
     private var transferID = UUID()
 
     @Published private(set) var downloadName = ""
+    private struct SuspendedDownload {
+        let root: URL
+        let variant: GGUFVariant?
+        let bundle: MLXBundle?
+        var assets: [InklingSource.Asset] {
+            bundle?.assets ?? variant.map { [$0.asset] } ?? InklingSource.assets
+        }
+    }
+    @Published private var suspended: SuspendedDownload?
+    var resumableDownload: Int64? {
+        guard let suspended, suspended.root == root, transfer == nil else { return nil }
+        return savedBytes(suspended.assets)
+    }
+
+    func resumeDownload() {
+        guard let suspended, suspended.root == root else { return }
+        download(suspended.variant, bundle: suspended.bundle)
+    }
+
+    func discardDownload() {
+        guard let suspended, suspended.root == root, transfer == nil else { return }
+        discardPartial(suspended.assets)
+    }
+
+    private enum Installed { case gguf(String), folder(String) }
+    @Published private var installed: Installed?
+    var installedTitle: String? {
+        switch installed {
+        case .gguf(let id): return ggufs.first { $0.id == id }?.title
+        case .folder(let name): return models.first { $0.name == name && $0.missing.isEmpty }?.name
+        case nil: return nil
+        }
+    }
+
+    func openInstalled() {
+        guard !busy, transfer == nil, installedTitle != nil else { return }
+        switch installed {
+        case .gguf(let id):
+            guard let file = ggufs.first(where: { $0.id == id }) else { return }
+            selectGGUF(file)
+        case .folder(let name): select(name)
+        case nil: return
+        }
+        installed = nil
+        libraryOpen = false
+    }
+
     private(set) var downloadSize = InklingSource.total
-    func download(_ variant: GGUFVariant? = nil) {
+    func download(_ variant: GGUFVariant? = nil, bundle: MLXBundle? = nil) {
         guard let root, transfer == nil, !busy else { return }
         let id = UUID()
         transferID = id
-        downloadName = variant?.asset.name ?? InklingSource.folder
-        downloadSize = variant?.asset.size ?? InklingSource.total
+        suspended = nil
+        installed = nil
+        downloadName = bundle?.repo ?? variant?.asset.name ?? InklingSource.folder
+        downloadSize = bundle?.total ?? variant?.asset.size ?? InklingSource.total
         progress = 0
         downloadError = ""
+        let intent = InklingSource.Pause()
+        pause = intent
         transfer = Task(priority: .utility) {
-            defer { transfer = nil; progress = nil }
+            defer { transfer = nil; pause = nil; progress = nil }
             do {
-                try await InklingSource.install(at: root, variant: variant) { value in
+                try await InklingSource.install(at: root, variant: variant, bundle: bundle, pause: intent) { value in
                     Task { @MainActor in
                         guard self.transferID == id, let old = self.progress else { return }
                         self.progress = max(old, value)
@@ -156,14 +254,46 @@ final class Catalog: ObservableObject {
                         let model = try GGUFModel.inspect(file)
                         ggufs.removeAll { $0.id == model.id }
                         ggufs.insert(model, at: 0)
-                    } else { refresh() }
+                        installed = .gguf(model.id)
+                    } else {
+                        installed = .folder(bundle?.folder ?? InklingSource.folder)
+                        refresh()
+                    }
                 }
             } catch {
+                guard self.root == root else { return }
+                if intent.requested || (!Task.isCancelled && error is URLError) {
+                    suspended = SuspendedDownload(root: root, variant: variant, bundle: bundle)
+                }
                 if !Task.isCancelled { downloadError = error.localizedDescription }
             }
         }
     }
     func cancelDownload() { transfer?.cancel() }
+
+    func pauseDownload() {
+        guard let transfer, !transfer.isCancelled else { return }
+        pause?.request()
+        transfer.cancel()
+    }
+
+    func savedBytes(_ assets: [InklingSource.Asset]) -> Int64 {
+        guard let root, transfer == nil else { return 0 }
+        return assets.filter(\.resumable).reduce(0) { total, asset in
+            total + ((try? WeightTransfer.saved(WeightTransfer.path(root, asset), size: asset.size)) ?? 0)
+        }
+    }
+
+    func discardPartial(_ assets: [InklingSource.Asset]) {
+        guard let root, transfer == nil else { return }
+        do {
+            for asset in assets where asset.resumable {
+                try WeightTransfer.discard(root, asset: asset)
+            }
+            if suspended?.assets.map(\.hash) == assets.map(\.hash) { suspended = nil }
+            downloadError = ""
+        } catch { downloadError = error.localizedDescription }
+    }
 
     func chooseDirectory() {
         let panel = NSOpenPanel()
@@ -179,7 +309,13 @@ final class Catalog: ObservableObject {
     }
 
     func refresh(directory: URL? = nil) {
+        if let directory, directory != root {
+            installed = nil
+            suspended = nil
+            downloadError = ""
+        }
         let cli = ModelCLI(directory: directory ?? root)
+        let previousRoot = root?.standardizedFileURL.path
         let previous = selection
         let previousFile = gguf?.id
         let server = serverMode
@@ -191,7 +327,9 @@ final class Catalog: ObservableObject {
         models = []
         gguf = nil
         ggufs = []
+        indexed = []
         hasAdapter = false
+        selectionID = UUID()
         selection = nil
         serverMode = false
         Task {
@@ -199,26 +337,49 @@ final class Catalog: ObservableObject {
                 let path = try await Task.detached(priority: .utility) { try cli.root() }.value
                 guard id == revision else { return }
                 root = path
-                let (entries, adapter, files) = try await Task.detached(priority: .utility) {
+                let (entries, adapter, files, bundles) = try await Task.detached(priority: .utility) {
                     let dir = path.appendingPathComponent("Inkling-2-Mini-Uncensored-LoRA")
                     let found = ["adapter_model.safetensors", "adapter_config.json"].allSatisfy {
                         FileManager.default.isReadableFile(atPath: dir.appendingPathComponent($0).path)
                     }
-                    return (try cli.list(), found, GGUFModel.scan(path))
+                    let entries = try cli.list()
+                    let bundles = entries.filter { $0.missing.isEmpty && $0.mlx == true }.map(\.name)
+                    return (entries, found, GGUFModel.scan(path), bundles)
                 }.value
                 guard id == revision else { return }
                 hasAdapter = adapter
                 models = entries
                 ggufs = files
+                indexed = bundles
                 busy = false
-                if let previous = files.first(where: { $0.id == previousFile }) {
-                    selectGGUF(previous)
+                let sameRoot = previousRoot == path.standardizedFileURL.path
+                if sameRoot, let previous = files.first(where: { $0.id == previousFile }) {
+                    selectGGUF(previous, remember: false)
                     return
                 }
-                let preferred = entries.first { $0.name == previous }
-                    ?? entries.first { $0.name == Runtime.models[0] && $0.missing.isEmpty }
-                    ?? entries.first { $0.missing.isEmpty } ?? entries.first
-                if let preferred { select(preferred.name, server: previous == preferred.name && server) }
+                if sameRoot, let previous, previousFile == nil,
+                   entries.contains(where: { $0.name == previous && $0.missing.isEmpty }) {
+                    select(previous, server: server, remember: false)
+                    return
+                }
+                switch lastModel.restore(root: path, files: files, entries: entries) {
+                case .gguf(let id):
+                    if let file = files.first(where: { $0.id == id }) { selectGGUF(file, remember: false) }
+                case .folder(let name, let server):
+                    select(name, server: server, remember: false)
+                case nil:
+                    if previous != nil {
+                        message = text("Choose a model in this folder.", "Выберите модель в этом каталоге.")
+                        return
+                    }
+                    if let preferred = entries.first(where: { $0.name == Runtime.models[0] && $0.missing.isEmpty }) {
+                        select(preferred.name, remember: false)
+                    } else if let file = files.first {
+                        selectGGUF(file, remember: false)
+                    } else if let entry = entries.first(where: { $0.missing.isEmpty }) ?? entries.first {
+                        select(entry.name, remember: false)
+                    }
+                }
             } catch {
                 guard id == revision else { return }
                 message = error.localizedDescription
@@ -227,17 +388,21 @@ final class Catalog: ObservableObject {
         }
     }
 
-    func select(_ name: String, server: Bool = false) {
+    func select(_ name: String, server: Bool = false, remember: Bool = true) {
         guard let entry = models.first(where: { $0.name == name }) else { return }
         gguf = nil
         revision += 1
         let id = revision
-        serverMode = name == Runtime.models[1] || (server && name == Runtime.models[0])
+        selectionID = UUID()
+        serverMode = indexed.contains(name) || name == Runtime.models[1] || (server && name == Runtime.models[0])
         selection = name
         inspection = nil
         message = nil
         busy = entry.missing.isEmpty
         guard busy else { return }
+        if remember, let root {
+            lastModel.remember(root.appendingPathComponent(name), mode: serverMode ? "server" : "local")
+        }
         let cli = ModelCLI(directory: root)
         Task {
             do {

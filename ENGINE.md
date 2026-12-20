@@ -72,6 +72,234 @@ schedule. No arena is allocated. To check a local header and exercise
 rejection of modified in-memory metadata, set `ZUN_QWEN4_DIR` to the model
 folder and run `cargo test -p zun-model hybrid_layout -- --ignored`.
 
+### Indexed MLX bundles
+
+Indexed MLX bundles use a separate `Sharded` reader. It matches every
+tensor to exactly one shard and validates the offset ranges per file.
+`metadata.total_size` may count either payload alone or all bytes including
+headers. `read_range` reads only within one tensor via its original file
+descriptor. The planner assumes full residency; PLE offload is excluded.
+The experimental MLX worker uses a standalone isolated Python interpreter
+and `generate_step` with a 64-token prefill chunk. It never uses the
+high-level generation wrapper that adjusts wired-memory limits. No model
+scripts are imported. The process receives one JSON request at a time
+through a private pipe, with no listening socket.
+
+The reviewed Qwen3.8 text template is identified by its SHA-256 and
+architecture. Its text-only path uses a tokenizer without added tokens
+for message bodies and supplies role and thinking delimiters separately.
+The same ByteLevel vocabulary decodes the response, buffering incomplete
+UTF-8 across token boundaries. The reviewed path calls `load_model`
+directly so that a second tokenizer and a Python token table are not
+needed. Both configured EOS IDs stop the stream. Unexpected control
+or padding IDs fail the request. It does not evaluate Jinja.
+`mlx_worker.py <absolute-model-dir> --check`
+with the isolated runtime (`-I -S -B`) validates this path before importing
+MLX. For other templates `runtime` denotes metadata checks only. Run
+`python3 -I -S -B apps/zun-mac/tests/mlx_worker_test.py` to test the
+protocol. With `ZUN_QWEN38_DIR` and the matching Python 3.11 runtime,
+the same test also checks the local tokenizer without loading weights.
+
+Studio can run `--check` with a valid plan even if the full weight budget
+does not fit. The memory pressure and swap checks still apply. Launch
+requires the full budget and a fresh plan after cooldown.
+The check owns a separate child process with a 20-second deadline. It
+accepts only a successful exit and a report with `checked: true`,
+`inference: false` and a recognized template status. A check does not
+clear the draft or start an inference session.
+
+### Qwen4 MLX N-gram row reader
+
+`qwen4::ple::Table` validates 128 partitions with affine INT4 codes,
+signed BF16 scales and BF16 biases in groups of 32. For one global
+N-gram row ID, a cold lookup requests 64 + 8 + 8 bytes via positional
+reads and reconstructs 128 FP32 values. These are logical bytes; actual
+storage traffic depends on page size, readahead and the OS cache. A
+four-way cache holds 4,096 decoded rows per table and replaces a slot
+only after a complete, finite decode. `Table::step` reads the checkpoint's
+three multipliers and 16 disjoint head ranges via the validated lookup,
+combines the current ID with up to two previous IDs and gathers eight
+bigram and eight trigram rows. Only the sequence owns the two-token history;
+the EOS from `text_config` resets it after a successful gather. The table
+stays read-only. `local_ple_rows` checks boundary rows against an independent
+reference with `ZUN_QWEN4_DIR` pointing at the MLX oQ4e bundle.
+
+`ple::Block` is the CPU reference for the second layer's residual input.
+It holds the two affine 8-bit projections in packed form, uses groupwise
+RMS normalization and computes a signed square-root gate for each stream.
+The four convolution taps read positions t−9, t−6, t−3 and t. The per-sequence
+FP32 ring costs 288 KiB. Token history and the ring advance together only
+after all 8,192 resulting channels pass finiteness checks. This block uses
+the MLX checkpoint layout, separate from the rotated linear weights.
+
+`ple::AttentionEntry` extends that transaction through the attention
+hyper-connection. Its 8192 → 256 → 8192 affine path produces channel
+gates for the 2048-channel mixer input. A separate 8192 → 4 projection
+returns raw logits for `Streams::inject`, which applies the sigmoid once.
+The PLE history commits only when both branches succeed. The local
+`local_ple_attention_entry` test corrupts the final bias in memory and
+retries the same synthetic input with the original coefficient.
+
+`ple::Layer` extends this CPU reference through DeltaNet, a second
+hyper-connection, the BF16 router, eight affine INT4 experts and one
+shared affine INT8 expert. `open_at` selects one of the 30 DeltaNet or
+10 sparse attention layers by zero-based index. Only index 1 owns PLE.
+Sparse query and gate halves are interleaved per head on disk; the CPU
+reference consumes all queries first and all gates last. The KV append
+is rolled back if an expert read or residual write fails. For the oQ4e
+layout, eight sets of gate/up/down slices request 13.5 MiB of logical
+payload out of a 432 MiB routed bank; this is not physical I/O or RSS.
+`delta::State::preview` computes the candidate matrix directly from the
+old state without cloning it. In single-layer `step` the residual,
+convolution window and recurrent state commit after the last projection.
+
+On the seven-shard 35B-A3B oQ4e checkpoint, isolated CPU tests with
+synthetic residuals retried a failed expert read at indices 1 and 39.
+The output L1 sums were 3259.1128211824034 and 6544.120281955271,
+respectively. At index 39 two identical inputs produced 16 selections
+and 8 distinct expert loads. Both 8,192-channel results matched the
+single-position result exactly. This repeated-input case exercises
+reuse, not typical routing overlap or end-to-end throughput. To reproduce
+with `ZUN_QWEN4_DIR` pointing to the MLX checkpoint:
+
+```sh
+cargo +stable test --locked -j 1 -p zun-core -- --ignored --nocapture --test-threads=1 local_ple_delta_moe local_sparse_moe
+```
+
+`ple::TextGraph` connects the 40 CPU layer references in order. It reads
+one affine INT8 embedding, replicates it across four streams, and keeps
+the PLE layer and sequence state between steps. Other layers are reopened
+once per chunk of up to 16 prompt positions. Each layer visits positions
+in chronological order before the next layer opens. The chunk uses up to
+512 KiB for four-stream rows. A single 576 KiB buffer receives the packed
+codes, scales and biases of each routed projection in turn. Cancellation
+is checked between positions and before each selected expert. A cold
+prompt of N tokens requires 1 + 39 × ceil(N / 16) layer loads.
+
+Within a chunk the mixer advances in token order, then MoE groups the
+selected positions by expert ID. Each distinct expert loads the packed
+up, gate and down projections once per layer chunk. Results scatter into
+the original per-token rank slots before reduction (up to 1 MiB of FP32
+rows for 16 positions). A failed chunk invalidates all sequence states.
+`Completion` reports selections and distinct loads separately. Each
+avoided load saves 1,769,472 logical bytes for this checkpoint; the OS
+cache determines physical traffic. Single-token decode has no such reuse.
+The final hyper-connection feeds an affine INT6 vocabulary projection.
+Four codes occupy three bytes. Greedy selection scans 256 rows at a time
+(416 KiB of packed weights and parameters); prefill can skip the scan.
+Interruption inside a step discards the sequence to avoid mixed positions.
+This is a numerical reference, not a measured generation backend.
+
+`generation::Request` binds the codec, checkpoint and token budget for
+one raw continuation or text-only chat. The last prompt step predicts the first output.
+The decoder buffers split UTF-8 bytes, stops on ID 248044 or 248046 and
+rejects unhandled controls or padding. The CPU loop requires a caller
+guard and an external watchdog. The CLI exposes only preparation through
+`complete --check` and does not invoke this loop.
+
+`Qwen4Codec::chat_prompt` builds a separate effort system message,
+optional system instructions, visible history pairs and a final user
+turn. Each data segment is encoded without interpreting special markers.
+Historical assistant turns have empty reasoning blocks. With `off` the
+generation prefix closes the reasoning block immediately. Otherwise the
+CPU loop counts reasoning tokens until ID 248069 without emitting their
+bytes. The same token limit covers reasoning, controls and visible output.
+The CLI checks one user turn; history and system input are library-only.
+
+`Qwen4Codec` reads ordinary ByteLevel BPE text using the fixed Qwen4
+split rule. It shares the ranked merge queue with Inkling but accepts
+the Qwen4 string-pair merge format and a distinct 248,044-entry byte
+vocabulary. Decoder slices must be concatenated before UTF-8 conversion.
+Control IDs and unused LM-head padding are not ordinary text. No custom
+tokenizer code is executed. Run `cargo test -p zun-model local_qwen4_text
+-- --ignored` with `ZUN_QWEN4_DIR` set to the MLX oQ4e folder.
+
+`residency` reports two planning scenarios for the requested maximum
+context and the occupied prefix. The optional text-only scenario subtracts
+only the validated packed N-gram payload and the `vision_tower.` tensors,
+then adds the row cache. It retains all other weights, metadata, history
+and reserve. It does not account for OS file cache or actual backend
+temporaries. The token reader is not wired into end-to-end generation;
+Studio still gates launches using the full-residency plan.
+
+### OptiQ input rows
+
+`qwen38::Embedding` uses three positional reads per token on the validated
+shard descriptors. Each of 248,320 rows stores 5,120 unsigned codes, 80 BF16
+scales and 80 BF16 biases. The group size and bit width are per-tensor
+overrides: the 4-bit checkpoint has 8-bit embeddings. The reference returns
+the original packed bytes or expands one row to FP32. With `ZUN_QWEN38_DIR`
+set to the local OptiQ folder, run `cargo +stable test --locked -j 1 -p zun-core
+qwen38:: -- --include-ignored --test-threads=1` to check four rows.
+
+The `residency` scenario replaces 1,350,860,800 input bytes with 25,920
+bytes for one packed and one decoded row. It retains all output weights,
+KV, recurrent history and the reserve. It excludes OS file cache and
+backend-specific transient allocations. `Head::scores` streams the untied
+output projection in blocks of 64 rows, accumulating in f64 and reporting
+FP32 logits to a cancellable visitor. The separate `vocabulary_offload`
+estimate counts both buffers (374,336 bytes). It requires 1,350,860,800
+logical output weight bytes per full prediction, regardless of OS caching.
+The local test compares six scores to an independent reference, interrupts
+after the second block and checks bounds. The MLX worker does not use these
+readers; neither scenario is a launch budget.
+
+### Qwen4 affine Metal projections
+
+`QWEN4_AFFINE` accepts MLX row-major INT4 and INT6 with 64-column
+groups, and INT8 with 64- or 128-column groups. The shader decodes
+four codes per lane and shares that vector across up to four positions.
+The Swift encoder accepts 1–16 positions. `Qwen4DeltaProjection` writes
+QKV, Z, B and A into consecutive slices of the 12,352-float input for
+`Qwen4Delta`, then projects its readout without a host synchronization.
+This is an experimental encoder outside the Studio path. The opt-in
+`qwen4_affine` test compares against an independent bitwise CPU reference
+and checks guard regions around output slices.
+
+### Qwen4 CPU KV pages
+
+The sparse CPU state allocates one 64 KiB FP32 page per 16 positions
+per attention layer. Each position stores 512 keys followed by 512
+values. Attention reads selected rows directly; growth moves page
+pointers only. A failed layer step drops a newly added page and rolls
+back the index. Uncommitted slots in an existing page are overwritten
+on retry. `complete --check` reports a payload ceiling for ten layers,
+excluding the separate index, recurrent state and allocator overhead.
+The final generated token is never fed back. This CPU figure is distinct
+from the FP16 residency estimate.
+
+The CPU-only `KvFormat::Q8` option stores signed symmetric codes with
+one FP32 scale per 64 consecutive channels. It quantizes keys after
+normalization and rotation, and raw values separately. A page is 17,408
+bytes including scales. The FP32 block index and FP64 pending sum are
+unchanged. Attention decodes each selected pair into a single 4 KiB
+scratch row shared across all 16 query heads, retaining chronological
+online softmax order within each head. FP32 remains the default.
+`Request::with_kv` fixes the format before allocating sequence state.
+The synthetic 17-position comparison tests numerical error and rollback,
+not answer quality or long-context recall.
+
+For long prefixes, the index scores complete blocks in order and keeps
+at most 1,024 `(f32, u32)` candidates, trimming to the best 512 before
+continuing. Lower block IDs break ties. The final IDs are sorted by
+position before adding the partial tail. At 128K, the candidate payload
+is 8 KiB instead of 384 KiB for all scores and 64-bit IDs. These figures
+exclude the returned positions, historical index keys and KV pages.
+
+### Qwen4 single-token Metal experts
+
+`Layer::pack_routed` validates eight distinct IDs and their gains before
+reading into a caller-owned 13.5 MiB buffer. Each rank stores up, gate,
+then down, each with packed codes, BF16 scales and BF16 biases. The
+separate `pack_shared` buffer holds 3,244,032 bytes of INT8 weights.
+Discard incomplete buffers on cancellation or I/O errors. Keep submitted
+buffers immutable until the GPU completes.
+
+`Qwen4Experts` encodes fused up/gate/SiLU, down and rank-ordered mixing
+in three dispatches, with 90 KiB of private intermediate storage. The
+shared sigmoid gain is applied separately from the eight normalized
+router gains. This encoder is experimental and has no Studio binding.
+
 ### Qwen4 input vocabulary
 
 `Qwen4Input::open` validates the hybrid input specification, tensor
@@ -422,6 +650,92 @@ server session owns one memory gate. A four-second cold window sampled at
 submission. A watchdog samples during loading, generation and idle time.
 The server has its own additional checks. Other local clients contacting
 the server directly do not pass through Studio's request preflight.
+
+Weight downloads stream into hidden `.zun-<sha256>.partial` files on the
+model volume. A retry resolves a fresh URL at the pinned revision and
+requires HTTP 206 with an exact `Content-Range` for nonempty prefixes.
+An ignored range never appends a second copy. Studio checks the entire
+file against the LFS SHA-256, including the saved prefix. A mismatched
+digest resets that file. Verified earlier shards move back from staging
+on a subsequent transfer failure. Cancellation discards partials.
+Run `sh scripts/check-studio.sh` on Apple Silicon to test the transfer
+delegate offline with a mock URL protocol, malformed ranges, a corrupt
+prefix, a cached file, and a symlink. The script accepts `ZUN_BUILD_GUARD`.
+It compiles the model and chat controllers without the window, settings
+and menu sources. Run `sh apps/zun-mac/build.sh` to check the full UI.
+Both scripts keep separate Swift objects in `target/.studio-*.o` so an
+interrupted link or packaging step need not recompile Swift. Reuse requires
+matching source paths and contents, build scripts, toolchain, SDK, target,
+deployment setting and object digest. The offline tests still run on cache hits.
+For short compilation windows, set `ZUN_SWIFT_PARTS=1` on either command.
+Swift compiles one primary file per invocation, serially. A subsequent run
+can reuse completed objects from the same module snapshot after interruption.
+This trades additional parsing work for a shorter restart interval.
+
+For the official `Muse-Glimmer-1.5-30B-INT4-Q4_K.gguf` text checkpoint,
+Studio recognizes `muse-glimmer`, 52 blocks and embedding length 6656
+in the leading scalar metadata (up to 16 KiB, 128 fields, before arrays).
+This probe selects a preset, not a file integrity check. Other layouts
+keep generic GGUF settings. Set `ZUN_MUSE_GGUF_ROOT` to a models directory
+containing the official checkpoint to exercise catalog detection and
+preflight without inference in `sh scripts/check-studio.sh`.
+
+Studio requests temperature 1, top-p 0.95 and top-k 64. The effort control
+starts at `low` rather than the template's `xhigh` because the default
+reply budget is small. Companion DFlash and mmproj files are not chat
+models. The separate Rust Safetensors planner recognizes `muse_glimmer`
+with 13 global layers and 39 local layers. Its FP16 KV payload for N
+positions is `1024 * (13*N + 39*min(N,2048))` bytes. This does not change
+the GGUF launch budget or enable Muse in the Python MLX adapter.
+
+The separate `zun_core::muse::Embedding` reader targets the official
+`Muse-Glimmer-1.5-30B-INT4` Safetensors checkpoint. Each token reads 3328
+packed bytes and two sets of 26 FP16 values (3432 bytes total). Even
+channels use the low nibble. Reconstruct `(code + offset) * scale` in
+FP32, then round to BF16, ties to even. This is a distilled checkpoint:
+the original BF16 model is not a bitwise reference for this operation.
+To check the decoder, set `ZUN_MUSE_SAMPLE` to a directory containing
+one raw row each of `weight_packed`, `weight_scale`, `weight_offset`
+and an independently reconstructed little-endian `decoded.bf16`, then
+run `cargo +stable test --locked -j 1 -p zun-core muse::tests::local_embedding_row -- --ignored`.
+This test bypasses the file index and does not run inference.
+
+The GGUF CPU reference `backend::cpu::q4k_gemv` consumes type 12 rows
+directly. A 144-byte block expands to 256 FP32 values at a time; the dot
+product uses FP64 accumulation. This is separate from the fractional Q4
+reader. For an offline cross-check set `ZUN_Q4K_SAMPLE` to a binary stream
+of little-endian records: `u32 width`, `width/256 * 144` packed bytes,
+then `width` FP32 values from an independent decoder, e.g. ggml's
+`dequantize_row_q4_K`. Run `cargo +stable test --locked -j 1 -p zun-core
+local_q4k_rows -- --ignored --nocapture`. Keep these weight samples outside
+the repository. This compares decoded values and a deterministic projection,
+not the performance of a complete model.
+
+`zun_model::GgufQ4K` indexes single-file GGUF v3 with FP32 and Q4_K
+tensors of rank 1–2. It streams past tokenizer metadata, caps the header
+at 64 MiB, checks aligned tensor spans and reads exact rows from the
+original descriptor. This narrow reader does not limit the separate
+llama.cpp adapter. `GgufQ4K::open_muse` additionally checks the 1.5 30B
+text preset, including the 52-entry sliding/full attention schedule, token
+table length, and the names, ranks, dimensions and storage types of all 731
+tensors. This checks layout, not the contents of weights or tokenizer strings.
+The ignored `local_gguf_ranges` test uses this stricter path and expects
+`ZUN_MUSE_GGUF` and `ZUN_Q4K_SAMPLE` containing these rows in order:
+`token_embd` 0 and 200000, `output` 202047, `blk.0.attn_q` 123,
+`blk.3.attn_output` 0, `blk.25.ffn_gate` 19967, `blk.51.ffn_down`
+6655 and `blk.51.attn_k` 255 (all `.weight`).
+
+Experimental `zun_q4k` assigns one SIMD group to one output row. Eight
+lanes read 32 packed bytes for a pair of 32-value groups. Each lane uses
+both nibbles of four bytes and reuses the weights for up to four positions.
+The host encoder accepts 1–16 positions and a contiguous matrix buffer.
+It is not connected to the Studio runtime. The ignored `q4k` Metal test
+requires explicit approval and an independent watchdog. It uses synthetic
+rows of widths 256, 4096, 6656 and 19968, checks output guards and compares
+175 projections against Rust. Swift type checking alone does not compile
+the Metal shader. A guarded Apple Silicon run of this dyadic fixture
+matched all 175 Rust outputs exactly and preserved all 32 sentinel values.
+This tests indexing and arithmetic, not real-weight error or throughput.
 
 Single-file GGUF chat uses a separate, optional llama.cpp b13521
 installation. Discovery pins the Hub revision, file size and LFS SHA-256.

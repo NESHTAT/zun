@@ -17,6 +17,8 @@ final class WebChat {
     private var pending = Set<UUID>()
     private var observation: AnyCancellable?
     private var submitted: String?
+    private var submissionID = ""
+    private var retry = false
     var running: Bool { listener != nil }
 
     init(runtime: Runtime, catalog: Catalog) {
@@ -59,9 +61,10 @@ final class WebChat {
                 .sink { [weak self] _ in
                     Task { @MainActor in
                         guard let self else { return }
-                        if !self.runtime.asking, let prompt = self.submitted {
+                        if !self.busy, let prompt = self.submitted {
                             self.submitted = nil
-                            if self.runtime.draft == prompt { self.runtime.draft = "" }
+                            self.retry = self.runtime.draft == prompt
+                            if self.retry { self.runtime.draft = "" }
                         }
                         for id in self.streams { self.publish(id) }
                     }
@@ -85,6 +88,8 @@ final class WebChat {
     func stop() {
         observation = nil
         submitted = nil
+        submissionID = ""
+        retry = false
         listener?.cancel()
         listener = nil
         for id in Array(clients.keys) { close(id) }
@@ -161,42 +166,50 @@ final class WebChat {
                 Task { @MainActor in self?.close(id) }
             }
             return
+        case "stop" where runtime.pendingQuestion != nil: runtime.stop()
         case "stop" where runtime.asking: runtime.cancelAnswer()
         case "library":
             NSApp.activate(ignoringOtherApps: true)
             NSApp.windows.first { $0.frameAutosaveName == "StudioChat" }?.makeKeyAndOrderFront(nil)
             catalog.libraryOpen = true
-        case "new" where !runtime.asking && runtime.draft.isEmpty: runtime.newChat()
+        case "new" where !busy && runtime.draft.isEmpty: runtime.newChat()
         case "thinking":
-            guard runtime.child == nil, !runtime.asking,
+            guard !catalog.serverMode, runtime.child == nil, !runtime.asking,
                   let value = command["value"], ["on", "off"].contains(value)
             else { reply(id, "409 Conflict"); return }
             runtime.localThinking = value == "on"
         case "limit":
-            guard runtime.child == nil, !runtime.asking, !runtime.localThinking,
+            guard !catalog.serverMode, runtime.child == nil, !runtime.asking, !runtime.localThinking,
                   let n = Int(command["value"] ?? ""), [8, 16, 32, 64].contains(n)
             else { reply(id, "409 Conflict"); return }
             runtime.localLimit = n
         case "send", "check":
             let check = command["action"] == "check"
-            guard available, !check || (runtime.child == nil && runtime.messages.isEmpty),
+            guard available, command["selection"] == catalog.selectionID.uuidString,
+                  !check || (!catalog.serverMode && runtime.child == nil && runtime.messages.isEmpty),
+                  let transaction = command["transaction"], UUID(uuidString: transaction) != nil,
+                  transaction != submissionID,
                   let prompt = command["prompt"]?.trimmingCharacters(in: .whitespacesAndNewlines),
                   !prompt.isEmpty, prompt.utf8.count < 4096,
-                  runtime.ready || (!prompt.contains(where: \.isNewline) && prompt != "/exit")
+                  runtime.ready || catalog.serverMode || (!prompt.contains(where: \.isNewline) && prompt != "/exit")
             else { reply(id, "409 Conflict"); return }
-            if runtime.child == nil && !runtime.messages.isEmpty { runtime.newChat() }
+            submissionID = transaction
+            retry = false
             submitted = prompt
             runtime.draft = prompt
-            if runtime.ready { runtime.send() } else { runtime.sendLocal(catalog, check: check) }
-            if check { runtime.draft = "" }
+            if check {
+                runtime.sendLocal(catalog, check: true)
+                runtime.draft = ""
+            } else { runtime.submitDraft(catalog) }
         default: reply(id, "409 Conflict"); return
         }
         reply(id, "204 No Content")
     }
 
+    private var busy: Bool { runtime.asking || runtime.pendingQuestion != nil }
+
     private var available: Bool {
-        !runtime.asking && runtime.draft.isEmpty && (runtime.ready || runtime.canChatLocally(catalog) ||
-            (runtime.child == nil && catalog.localModel != nil && catalog.inspection != nil && !catalog.busy))
+        submitted == nil && runtime.draft.isEmpty && runtime.canSubmit(catalog)
     }
 
     private func reply(_ id: UUID, _ status: String, _ type: String = "text/plain", _ data: Data = Data(),
@@ -219,23 +232,26 @@ final class WebChat {
         guard sending.insert(id).inserted else { pending.insert(id); return }
         let checking = runtime.local?.checking == true
         let active = runtime.asking && !checking
-        let external = runtime.child != nil && runtime.local == nil
+        let external = catalog.serverMode || (runtime.child != nil && runtime.local == nil)
+        let starting = runtime.pendingQuestion != nil
         let state: [String:Any] = [
             "messages": runtime.messages.map { ["role": $0.role, "content": $0.content, "reasoning": $0.reasoning] },
-            "busy": runtime.asking, "checking": checking, "ready": available,
-            "draft": !runtime.asking && !runtime.draft.isEmpty,
+            "selection": catalog.selectionID.uuidString, "transaction": submissionID, "retry": retry,
+            "busy": busy, "checking": checking, "ready": available, "starting": starting,
+            "startable": catalog.serverMode && runtime.canStart(catalog),
+            "draft": !busy && !runtime.draft.isEmpty,
             "prompt": active ? runtime.draft : "", "partial": runtime.interrupted,
             "answer": active ? runtime.liveReply.visible : "", "reasoning": active ? runtime.liveReply.reasoning : "",
-            "model": external ? (runtime.status.model ?? "ZUN") :
+            "model": external ? (runtime.status.model ?? catalog.serverTitle) :
                 (catalog.localModel != nil ? runtime.persona?.name ?? catalog.localTitle : ""),
             "limit": external ? runtime.limit : runtime.replyBudget, "external": external,
             "thinking": !external && runtime.localThinking,
-            "adjustable": runtime.child == nil && !runtime.asking,
+            "adjustable": !external && runtime.child == nil && !busy,
             "requests": runtime.session.requests, "input": runtime.session.prompt, "output": runtime.session.generated,
             "metrics": runtime.turnMetrics.map { ["label": $0.label, "value": $0.value] },
-            "check": available && runtime.child == nil && runtime.messages.isEmpty,
+            "check": !external && available && runtime.child == nil && runtime.messages.isEmpty,
             "ended": runtime.child == nil && !runtime.messages.isEmpty,
-            "note": runtime.localNote, "error": runtime.problem
+            "note": starting ? runtime.label : (external ? "" : runtime.localNote), "error": runtime.problem
         ]
         guard var packet = try? JSONSerialization.data(withJSONObject: state) else { close(id); return }
         packet.append(10)
