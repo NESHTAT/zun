@@ -6,12 +6,25 @@ mod attention;
 pub use attention::{Attention, AttentionError, RelativeBias};
 mod int4;
 mod int8;
+mod q4k;
 pub use int4::{Int4Error, int4_gemv};
 pub use int8::{Int8Error, hadamard32, hadamard128, int8_gemv, inverse_hadamard32, inverse_hadamard128};
+pub use q4k::{Q4KError, q4k_block, q4k_gemv};
 mod conv;
 pub use conv::{ConvError, conv4, conv4_dynamic};
 mod router;
 pub use router::{Route, RouterError, route_inkling};
+
+pub(crate) fn finite_half(bits: u16) -> Option<f32> {
+    let exponent = u32::from((bits >> 10) & 31);
+    let fraction = u32::from(bits & 1023);
+    let magnitude = match exponent {
+        31 => return None,
+        0 => fraction as f32 / 16_777_216.,
+        e => f32::from_bits(((e + 112) << 23) | (fraction << 13)),
+    };
+    Some(if bits & 0x8000 == 0 { magnitude } else { -magnitude })
+}
 
 /// Compute `output = matrix * vector` for a contiguous row-major matrix.
 /// The vector length defines the column count; the output length defines the rows.

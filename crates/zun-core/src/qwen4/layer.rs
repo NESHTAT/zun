@@ -150,9 +150,9 @@ impl DeltaLayer<'_> {
     ) -> Result<moe::Routing, Error> {
         let (x, gates) = self.mixer.read(streams)?;
         let projected = self.input.apply(&x, delta::INPUT)?;
-        let mut next = state.clone();
         let mut y = vec![0.; delta::OUTPUT];
-        next.step(&projected, &self.parameters, &mut y)
+        let next = state
+            .preview(&projected, &self.parameters, &mut y)
             .map_err(Error::Delta)?;
         let routing = self.finish(streams, &y, &gates, lookup)?;
         *state = next;

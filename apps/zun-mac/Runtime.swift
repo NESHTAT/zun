@@ -15,6 +15,21 @@ struct RuntimeStatus: Decodable {
     var telemetry: Sensors?
 }
 
+struct Persona: Codable, Identifiable {
+    let id: UUID
+    let name, instruction: String
+    let limit: Int
+    let thinking: Bool
+    let lora: Int?
+}
+
+struct ChatRecord: Codable, Identifiable {
+    let id = UUID()
+    let messages: [Message]
+    enum CodingKeys: String, CodingKey { case messages }
+    var title: String { messages.first?.content ?? "" }
+}
+
 struct Message: Codable, Identifiable {
     let role: String
     let content: String
@@ -24,8 +39,40 @@ struct Message: Codable, Identifiable {
 }
 
 struct Completion: Decodable {
+    // Never echo raw server errors: they can include prompt fragments and local paths.
+    static func failure(status: Int, data: Data) -> ModelCLI.Failure {
+        struct Payload: Decodable {
+            struct Detail: Decodable { let type: String?; let message: String? }
+            let error: Detail
+        }
+        let detail = (try? JSONDecoder().decode(Payload.self, from: data))?.error
+        let message = detail?.message?.lowercased() ?? ""
+        if detail?.type == "exceed_context_size_error" || detail?.type == "context_length_exceeded" ||
+            message.contains("exceeds the available context") || message.contains("exceeds the context size") {
+            return ModelCLI.Failure(error: text(
+                "The conversation exceeds the model context. Shorten your question or start a new chat.",
+                "Диалог не помещается в контекст модели. Сократите вопрос или начните новый чат."))
+        }
+        return ModelCLI.Failure(error: text("The model rejected the request (HTTP \(status)).",
+                                           "Модель отклонила запрос (HTTP \(status))."))
+    }
+
+    struct Timings: Decodable {
+        let prompt_ms: Double?
+        let predicted_n: Int?
+        let predicted_per_second: Double?
+
+        var decodeRate: Double? {
+            guard let count = predicted_n, count > 1, let rate = predicted_per_second,
+                  rate.isFinite, rate > 0 else { return nil }
+            return rate
+        }
+    }
     struct Delta: Decodable { let content, reasoning_content: String? }
-    struct Choice: Decodable { let delta: Delta }
+    struct Choice: Decodable {
+        let delta: Delta?
+        let finish_reason: String?
+    }
     struct Usage: Decodable {
         struct Details: Decodable { let cached_tokens: Int? }
         let prompt_tokens: Int
@@ -34,6 +81,7 @@ struct Completion: Decodable {
     }
     let choices: [Choice]
     let usage: Usage?
+    let timings: Timings?
 }
 
 private final class LocalOnly: NSObject, URLSessionTaskDelegate {
@@ -62,6 +110,7 @@ final class Runtime: ObservableObject {
     @Published var location = UserDefaults.standard.string(forKey: "RuntimePath") ?? ""
     @Published var profile = "eco"
     @Published var effort = "default"
+    @Published var museEffort = "low"
     @Published var limit = 256
     @Published var stableSwap = false
     @Published var localLimit = 32
@@ -92,6 +141,7 @@ final class Runtime: ObservableObject {
     @Published private(set) var startedAt = Date()
     private var resetAfterStop = false
     @Published var draft = ""
+    @Published private(set) var pendingQuestion: String?
     @Published var asking = false
     @Published private(set) var local: LocalChat?
     @Published private(set) var localNote = ""
@@ -105,7 +155,8 @@ final class Runtime: ObservableObject {
     private var monitor: Task<Void, Never>?
     private var watchdog: Task<Void, Never>?
     private var safety: ServerGuard?
-    private var ggufSession: (alias: String, key: String)?
+    private var ggufSession: (alias: String, key: String, muse: Bool)?
+    private var mlxSession: MLXChat?
     @Published private(set) var serverNote = ""
     @Published private(set) var cooling = false
     private var request: Task<Void, Never>?
@@ -118,9 +169,9 @@ final class Runtime: ObservableObject {
         return URLSession(configuration: config, delegate: LocalOnly(), delegateQueue: nil)
     }()
 
-    var ready: Bool { child?.isRunning == true && status.state == "ready" && status.port == 8003 }
+    var ready: Bool { child?.isRunning == true && status.state == "ready" && (mlxSession != nil || status.port == 8003) }
     var stopTitle: String {
-        local == nil ? text("Stop server", "Остановить сервер") : text("Stop session", "Остановить сессию")
+        local == nil && mlxSession == nil ? text("Stop server", "Остановить сервер") : text("Stop session", "Остановить сессию")
     }
     var label: String {
         switch status.state {
@@ -167,6 +218,7 @@ final class Runtime: ObservableObject {
     func canStart(_ catalog: Catalog) -> Bool {
         guard child == nil, !asking, !catalog.busy, catalog.root != nil, catalog.progress == nil else { return false }
         if catalog.gguf != nil { return GGUFModel.executable != nil }
+        if catalog.mlx { return MLXChat.executable != nil && catalog.inspection?.weights.shards != nil }
         return helper != nil && catalog.inspection != nil && Self.models.contains(catalog.selection ?? "")
     }
 
@@ -251,17 +303,28 @@ final class Runtime: ObservableObject {
         return RuntimeStatus(state: "ready", model: model, port: 8003, profile: "GGUF")
     }
 
-    func start(_ catalog: Catalog, checkOnly: Bool = false) {
+    func start(_ catalog: Catalog, checkOnly: Bool = false, sendDraft: Bool = false) {
+        let submittedAt = sendDraft ? ContinuousClock.now : nil
         let gguf = catalog.gguf
+        let mlx = catalog.mlx ? MLXChat() : nil
         guard canStart(catalog), let model = catalog.selection, let root = catalog.root,
-              let url = gguf == nil ? helper : GGUFModel.executable,
+              let url = mlx != nil ? MLXChat.executable : (gguf == nil ? helper : GGUFModel.executable),
               Self.profiles.contains(profile) else { return }
+        if sendDraft {
+            guard !checkOnly, catalog.serverMode,
+                  !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+            pendingQuestion = draft
+        }
         let mode = profile
+        let selectionID = catalog.selectionID
         let stable = stableSwap
         let alias = "zun-" + UUID().uuidString
         let p = Self.process(url, gguf?.arguments(alias: alias) ?? ["start", model, "--" + mode])
-        if gguf != nil {
-            ggufSession = (alias, UUID().uuidString)
+        if let mlx {
+            mlxSession = mlx
+            mlx.configure(p, folder: root.appendingPathComponent(model))
+        } else if let gguf {
+            ggufSession = (alias, UUID().uuidString, gguf.museGlimmer)
             p.environment?["LLAMA_API_KEY"] = ggufSession?.key
             p.qualityOfService = .utility
         } else { p.environment?["ZUN_MODELS"] = root.path }
@@ -273,12 +336,29 @@ final class Runtime: ObservableObject {
         status = RuntimeStatus(state: "checking", model: model, profile: mode)
         log(label + " · " + mode)
         monitor = Task { [self] in
+            guard child === p, !Task.isCancelled else { return }
             do {
                 let plan: ServerPlan
-                if let gguf { plan = try gguf.plan() }
+                if mlx != nil { plan = try await MLXChat.plan(root: root, name: model) }
+                else if let gguf { plan = try gguf.plan() }
                 else { plan = try await Self.preflight(url, root: root, model: model, profile: mode) }
                 guard child === p, !Task.isCancelled else { return }
                 serverNote = plan.summary
+                if checkOnly, let mlx, plan.problems.isEmpty {
+                    // This child exits before importing MLX or opening weights.
+                    // A full model budget is still mandatory on every launch.
+                    do {
+                        try InferenceGuard.MemoryGate(stableSwap: stable).check()
+                        let detail = try await mlx.check(p)
+                        guard child === p, !Task.isCancelled else { return }
+                        serverNote = detail + " " + plan.summary
+                    } catch {
+                        guard child === p else { return }
+                        if !Task.isCancelled { problem = protectionMessage(error) }
+                    }
+                    reset()
+                    return
+                }
                 guard plan.status == "PREFLIGHT_OK", plan.problems.isEmpty else {
                     problem = text("Launch blocked. ", "Запуск заблокирован. ") + plan.summary
                     if let cause = plan.problems.first, !cause.contains("estimated memory") {
@@ -302,10 +382,22 @@ final class Runtime: ObservableObject {
                 status.state = "cooling"
                 try await guardrail.awaitCold()
                 guard child === p, !Task.isCancelled else { return }
-                guard catalog.selection == model, catalog.gguf?.id == gguf?.id, catalog.root == root,
-                      !catalog.busy else { reset(); return }
-                if let gguf {
-                    let current = try gguf.plan()
+                // Inspecting MLX can take long enough to invalidate the cold window.
+                // Finish all asynchronous work before sampling free RAM and ports.
+                var inspected: Inspection?
+                if mlx != nil {
+                    inspected = try await MLXChat.inspect(root: root, name: model)
+                    try await guardrail.awaitCold()
+                }
+                guard child === p, !Task.isCancelled else { return }
+                guard catalog.selectionID == selectionID, catalog.root == root, !catalog.busy,
+                      catalog.progress == nil else { reset(); return }
+                if gguf != nil || mlx != nil {
+                    let current: ServerPlan
+                    if let gguf { current = try gguf.plan() }
+                    else if let inspected {
+                        current = try MLXChat.plan(inspection: inspected, name: model, free: estimatedFreeRAM())
+                    } else { reset(); return }
                     guard current.status == "PREFLIGHT_OK" else { problem = current.summary; reset(); return }
                     guard GGUFModel.portAvailable(8003), GGUFModel.portAvailable(8001) else {
                         problem = text("Local port 8001 or 8003 in use. Stop the other server first.",
@@ -314,10 +406,8 @@ final class Runtime: ObservableObject {
                         return
                     }
                 }
+                let runAt = ContinuousClock.now
                 try p.run()
-                let saved = draft
-                clearChat()
-                draft = saved
                 status.state = "loading"
                 safety = guardrail
                 watchdog = Task.detached(priority: .userInitiated) { [weak self] in
@@ -350,11 +440,46 @@ final class Runtime: ObservableObject {
                         if gguf != nil {
                             self.problem += text(" Check GGUF compatibility and memory.",
                                                  " Проверьте совместимость GGUF и доступную память.")
+                        } else if mlx != nil {
+                            self.problem = text("MLX stopped. Check model, tokenizer and runtime compatibility.",
+                                                "MLX остановлен. Проверьте совместимость модели, токенизатора и движка.")
                         }
                     }
                     self.reset()
                 }
                 session = Totals()
+                var firstReady = true
+                @MainActor func didBecomeReady() {
+                    guard firstReady, self.child === p, self.ready else { return }
+                    let readyAt = ContinuousClock.now
+                    firstReady = false
+                    guard catalog.selectionID == selectionID, catalog.root == root else {
+                        self.stop()
+                        return
+                    }
+                    let saved = self.draft
+                    let question = self.pendingQuestion
+                    self.clearChat()
+                    self.draft = saved
+                    if let question, question == saved, let submittedAt {
+                        self.send(coldStart: ColdStart(submittedAt: submittedAt, runAt: runAt, readyAt: readyAt))
+                    }
+                }
+                if let mlx {
+                    let timeout = Task { [weak self] in
+                        try await Task.sleep(for: .seconds(120))
+                        guard let self, self.child === p, self.status.state == "loading" else { return }
+                        self.problem = text("MLX load timeout.", "Превышено время загрузки MLX.")
+                        self.stop()
+                    }
+                    defer { timeout.cancel() }
+                    try await mlx.waitReady()
+                    guard child === p, !Task.isCancelled, p.isRunning else { return }
+                    status = RuntimeStatus(state: "ready", model: model, profile: "MLX")
+                    log(label)
+                    didBecomeReady()
+                    return
+                }
                 let deadline = Date().addingTimeInterval(120)
                 while !Task.isCancelled && p.isRunning {
                     try await Task.sleep(for: .seconds(ready ? 4 : 1))
@@ -364,6 +489,7 @@ final class Runtime: ObservableObject {
                         let changed = status.state != next.state
                         status = next
                         if changed { log(label) }
+                        didBecomeReady()
                     } else if gguf != nil && (status.state != "loading" || Date() > deadline) {
                         problem = text("GGUF server unavailable.", "Сервер GGUF не отвечает.")
                         stop()
@@ -375,7 +501,7 @@ final class Runtime: ObservableObject {
             } catch {
                 guard self.child === p, !Task.isCancelled else { return }
                 problem = protectionMessage(error)
-                reset()
+                if p.isRunning { stop() } else { reset() }
             }
         }
     }
@@ -401,6 +527,8 @@ final class Runtime: ObservableObject {
     }
 
     private func reset() {
+        pendingQuestion = nil
+        mlxSession = nil
         ggufSession = nil
         watchdog?.cancel()
         watchdog = nil
@@ -416,6 +544,7 @@ final class Runtime: ObservableObject {
 
     func stop() {
         guard let p = child else { return }
+        pendingQuestion = nil
         if let local {
             liveReply.stop()
             local.stop()
@@ -429,7 +558,7 @@ final class Runtime: ObservableObject {
         // Only signal the process started here, never a server owned by another app.
         if p.isRunning {
             p.terminate()
-            if ggufSession != nil {
+            if ggufSession != nil || mlxSession != nil {
                 Task { [weak self] in
                     try? await Task.sleep(for: .seconds(2))
                     guard self?.child === p, p.isRunning else { return }
@@ -439,8 +568,9 @@ final class Runtime: ObservableObject {
         } else { reset() }
     }
 
-    func clearChat() {
+    private func clearChat() {
         guard local == nil else { return }
+        pendingQuestion = nil
         cooling = false
         liveReply.reset()
         interrupted = ""
@@ -462,13 +592,19 @@ final class Runtime: ObservableObject {
         if local != nil {
             resetAfterStop = true
             stop()
-        } else { clearChat() }
+        } else {
+            // MLX streams all turns through one pipe without request IDs.
+            // Never let an unfinished turn feed packets into a new conversation.
+            if pendingQuestion != nil || (mlxSession != nil && asking) { stop() }
+            clearChat()
+        }
     }
 
     func cancelAnswer() {
         if local != nil { stop(); return }
+        if mlxSession != nil && status.state != "stopping" && child != nil { stop(); return }
         cooling = false
-        interrupted = liveReply.visible
+        interrupted = liveReply.interruptedText
         liveReply.stop()
         token = UUID()
         request?.cancel()
@@ -584,14 +720,44 @@ final class Runtime: ObservableObject {
         asking = false
     }
 
+    struct ColdStart {
+        let submittedAt, runAt, readyAt: ContinuousClock.Instant
+
+        func durations(firstTextAt: ContinuousClock.Instant?) -> (ready: Double, launch: Double, first: Double?) {
+            (readyAt.seconds(since: submittedAt), readyAt.seconds(since: runAt),
+             firstTextAt?.seconds(since: submittedAt))
+        }
+    }
+
     private func updateMetrics(timing: LocalChat.Packet.Timing? = nil, waits: Int? = nil,
+                               server: Completion.Timings? = nil, usage: Completion.Usage? = nil,
+                               coldStart: ColdStart? = nil,
                                scratch: LocalChat.Packet.Scratch? = nil, thermal: LocalChat.Packet.Thermal? = nil) {
         var rows: [Metric] = []
         func add(_ label: String, _ seconds: Double) {
             let value = seconds.formatted(.number.precision(.fractionLength(2))) + text(" s", " с")
             rows.append(Metric(label: label, value: value))
         }
+        if let start = coldStart {
+            let elapsed = start.durations(firstTextAt: liveReply.firstTextAt)
+            add(text("Enter → ready", "Enter → готовность"), elapsed.ready)
+            add(text("Process launch → ready", "Запуск процесса → готовность"), elapsed.launch)
+            if let first = elapsed.first {
+                add(text("Enter → first text", "Enter → первый текст"), first)
+            }
+        }
         if let first = liveReply.firstTextSeconds { add(text("First text in Studio", "До текста в Studio"), first) }
+        if let usage {
+            rows.append(Metric(label: text("Input / output", "Вход / выход"),
+                               value: "\(usage.prompt_tokens) / \(usage.completion_tokens)"))
+        }
+        if let ms = server?.prompt_ms, ms.isFinite, ms >= 0 {
+            add(text("Prompt processing", "Обработка ввода"), ms / 1000)
+        }
+        if let rate = server?.decodeRate {
+            let value = rate.formatted(.number.precision(.fractionLength(1)))
+            rows.append(Metric(label: text("Generation", "Генерация"), value: value + text(" tok/s", " ток/с")))
+        }
         if let timing {
             add(text("First engine token", "Первый токен ядра"), timing.engine_first_token / 1000)
             add(text("Cooldown", "Охлаждение"), timing.cooldown / 1000)
@@ -629,7 +795,7 @@ final class Runtime: ObservableObject {
 
     private func finishLocal(_ chat: LocalChat, error: Error?) {
         guard local === chat else { return }
-        if asking { interrupted = liveReply.visible }
+        if asking { interrupted = liveReply.interruptedText }
         liveReply.stop()
         if status.state != "stopping", let error {
             let detail = error.localizedDescription
@@ -676,10 +842,34 @@ final class Runtime: ObservableObject {
         UserDefaults.standard.set(try? JSONEncoder().encode(lifetime), forKey: "Totals")
     }
 
-    func send() {
+    func canSubmit(_ catalog: Catalog) -> Bool {
+        guard !asking, pendingQuestion == nil else { return false }
+        if ready { return true }
+        if catalog.serverMode { return canStart(catalog) }
+        if child != nil { return canChatLocally(catalog) }
+        return catalog.localModel != nil && catalog.inspection != nil && catalog.root != nil &&
+            catalog.progress == nil && !catalog.busy
+    }
+
+    // Both chat surfaces enter the same launch path. Keep the previous conversation
+    // until the new server is ready; local sessions require an empty transcript.
+    func submitDraft(_ catalog: Catalog) {
+        guard canSubmit(catalog),
+              !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+        if ready { send(); return }
+        if catalog.serverMode { start(catalog, sendDraft: true); return }
+        if child == nil && !messages.isEmpty {
+            let saved = draft
+            newChat()
+            draft = saved
+        }
+        sendLocal(catalog)
+    }
+
+    private func send(coldStart: ColdStart? = nil) {
         let prompt = draft.trimmingCharacters(in: .whitespacesAndNewlines)
         guard ready, !asking, !prompt.isEmpty, let model = status.model,
-              let url = ggufSession == nil ? helper : GGUFModel.executable, let safety else { return }
+              let url = child?.executableURL, let safety else { return }
         let id = token
         let turns = messages + [Message(role: "user", content: prompt)]
         turnMetrics = []
@@ -689,57 +879,88 @@ final class Runtime: ObservableObject {
         asking = true
         problem = ""
         request = Task {
+            guard token == id, !Task.isCancelled else { return }
             defer { if token == id { asking = false; cooling = false } }
             do {
                 cooling = true
-                let live = try await liveStatus(url, model: model)
-                guard token == id, ready, live.state == "ready", live.model == model, live.port == 8003
-                else { throw URLError(.cannotConnectToHost) }
+                if mlxSession == nil {
+                    let live = try await liveStatus(url, model: model)
+                    guard token == id, ready, live.state == "ready", live.model == model, live.port == 8003
+                    else { throw URLError(.cannotConnectToHost) }
+                }
                 try await safety.awaitCold()
                 guard token == id, ready, !Task.isCancelled else { return }
                 cooling = false
-                var req = URLRequest(url: URL(string: Self.endpoint + "/chat/completions")!)
-                req.httpMethod = "POST"
-                req.setValue("application/json", forHTTPHeaderField: "Content-Type")
-                struct Body: Encodable {
-                    let model: String
-                    let messages: [Message]
-                    let reasoning_effort: String?
-                    let max_tokens: Int
-                    let stream = true
-                }
-                if let session = ggufSession {
-                    req.setValue("Bearer " + session.key, forHTTPHeaderField: "Authorization")
-                }
-                req.httpBody = try JSONEncoder().encode(Body(model: ggufSession?.alias ?? model, messages: turns,
-                                                            reasoning_effort: ggufSession == nil ? effort : nil,
-                                                            max_tokens: limit))
                 let start = Date()
-                let (bytes, response) = try await http.bytes(for: req)
-                guard id == token, (response as? HTTPURLResponse)?.statusCode == 200 else {
-                    throw URLError(.badServerResponse)
-                }
                 var usage: Completion.Usage?
+                var serverTimings: Completion.Timings?
                 var complete = false
-                let decoder = JSONDecoder()
-                for try await line in bytes.lines {
-                    guard id == token, !Task.isCancelled else { return }
-                    guard line.hasPrefix("data:") else { continue }
-                    let payload = line.dropFirst(5).trimmingCharacters(in: .whitespaces)
-                    if payload == "[DONE]" { complete = true; break }
-                    let chunk = try decoder.decode(Completion.self, from: Data(payload.utf8))
-                    if let stats = chunk.usage { usage = stats }
-                    if let delta = chunk.choices.first?.delta {
-                        if let reasoning = delta.reasoning_content { liveReply.reasoning += reasoning }
-                        if let content = delta.content { liveReply.append(content) }
+                if let mlxSession {
+                    usage = try await mlxSession.send(turns, limit: limit) { value in
+                        if id == self.token { self.liveReply.append(value) }
+                    }
+                    complete = true
+                } else {
+                    var req = URLRequest(url: URL(string: Self.endpoint + "/chat/completions")!)
+                    req.httpMethod = "POST"
+                    req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+                    struct Body: Encodable {
+                        let model: String
+                        let messages: [Message]
+                        let reasoning_effort: String?
+                        let temperature, top_p: Double?
+                        let top_k: Int?
+                        let max_tokens: Int
+                        let stream_options: [String: Bool]?
+                        let stream = true
+                    }
+                    if let session = ggufSession {
+                        req.setValue("Bearer " + session.key, forHTTPHeaderField: "Authorization")
+                    }
+                    let muse = ggufSession?.muse == true
+                    req.httpBody = try JSONEncoder().encode(Body(model: ggufSession?.alias ?? model, messages: turns,
+                                                                reasoning_effort: muse ? museEffort : (ggufSession == nil ? effort : nil),
+                                                                temperature: muse ? 1.0 : nil, top_p: muse ? 0.95 : nil,
+                                                                top_k: muse ? 64 : nil,
+                                                                max_tokens: limit,
+                                                                stream_options: ggufSession != nil ? ["include_usage": true] : nil))
+                    let (bytes, response) = try await http.bytes(for: req)
+                    guard id == token, let status = (response as? HTTPURLResponse)?.statusCode else {
+                        throw URLError(.badServerResponse)
+                    }
+                    if status != 200 {
+                        var data = Data()
+                        for try await byte in bytes.prefix(8192) { data.append(byte) }
+                        throw Completion.failure(status: status, data: data)
+                    }
+                    let decoder = JSONDecoder()
+                    var hitLimit = false
+                    for try await line in bytes.lines {
+                        guard id == token, !Task.isCancelled else { return }
+                        guard line.hasPrefix("data:") else { continue }
+                        let payload = line.dropFirst(5).trimmingCharacters(in: .whitespaces)
+                        if payload == "[DONE]" { complete = true; break }
+                        let chunk = try decoder.decode(Completion.self, from: Data(payload.utf8))
+                        if chunk.choices.first?.finish_reason == "length" { hitLimit = true }
+                        if let stats = chunk.usage { usage = stats }
+                        if ggufSession != nil, let timings = chunk.timings { serverTimings = timings }
+                        if let delta = chunk.choices.first?.delta {
+                            if let reasoning = delta.reasoning_content { liveReply.reasoning += reasoning }
+                            if let content = delta.content { liveReply.append(content) }
+                        }
+                    }
+                    if complete && hitLimit && !liveReply.hasAnswerText && !liveReply.reasoning.isEmpty {
+                        throw ModelCLI.Failure(error: text(
+                            "Reasoning used all \(limit) tokens. Raise the reply limit or reduce reasoning.",
+                            "Все \(limit) токенов ушли на размышления. Увеличьте лимит ответа или снизьте уровень рассуждений."))
                     }
                 }
-                guard id == token, complete, !liveReply.received.isEmpty else { throw URLError(.badServerResponse) }
+                guard id == token, complete, liveReply.hasAnswerText else { throw URLError(.badServerResponse) }
                 let seconds = Date().timeIntervalSince(start)
                 await liveReply.finish()
                 guard id == token else { return }
                 messages = turns + [Message(role: "assistant", content: liveReply.received, reasoning: liveReply.reasoning)]
-                updateMetrics()
+                updateMetrics(server: serverTimings, usage: usage, coldStart: coldStart)
                 draft = ""
                 if let usage {
                     record(prompt: usage.prompt_tokens, generated: usage.completion_tokens,
@@ -749,10 +970,11 @@ final class Runtime: ObservableObject {
                 log(text("Chat response received", "Ответ получен"))
             } catch {
                 if token == id {
-                    interrupted = liveReply.visible
+                    interrupted = liveReply.interruptedText
                     liveReply.stop()
                     problem = protectionMessage(error)
                     if let failure = error as? InferenceGuard.Failure, failure != .cooldown { stop() }
+                    else if mlxSession != nil && !(error is ModelCLI.Failure) && !(error is InferenceGuard.Failure) { stop() }
                 }
             }
         }

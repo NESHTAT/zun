@@ -17,6 +17,7 @@ final class Studio: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDel
     private lazy var web = WebChat(runtime: runtime, catalog: catalog)
     private let route = Route()
     private let menu = NSMenu()
+    private let panel = NSPopover()
     private let system = NSMenu()
     private let service = NSMenu()
     private var item: NSStatusItem!
@@ -55,16 +56,70 @@ final class Studio: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDel
         chatWindow.setFrameAutosaveName("StudioChat")
         item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
         item.button?.image = fox
-        item.button?.toolTip = "ZUN Studio"
+        item.button?.toolTip = text("ZUN Studio · Right-click for all commands",
+                                    "ZUN Studio · Все команды по правому клику")
+        item.button?.setAccessibilityLabel("ZUN Studio")
+        item.button?.target = self
+        item.button?.action = #selector(statusClick(_:))
+        item.button?.sendAction(on: [.leftMouseUp, .rightMouseUp])
+        panel.behavior = .transient
+        panel.animates = false
         menu.minimumWidth = 264
         for list in [menu, system, service] {
             list.delegate = self
             list.autoenablesItems = false
         }
-        item.menu = menu
         installCommands()
         catalog.refresh()
         chat()
+    }
+
+    @objc private func statusClick(_ sender: NSStatusBarButton) {
+        if let event = NSApp.currentEvent,
+           event.type == .rightMouseUp || event.modifierFlags.contains(.control) {
+            allCommands()
+            return
+        }
+        if panel.isShown { panel.close(); return }
+        let view = StudioPanel(runtime: runtime, catalog: catalog, web: web) { [weak self] action in
+            self?.performPanelAction(action)
+        }
+        let host = NSHostingController(rootView: view)
+        host.sizingOptions = [.preferredContentSize]
+        panel.contentViewController = host
+        panel.contentSize = host.view.fittingSize
+        panel.show(relativeTo: sender.bounds, of: sender, preferredEdge: .minY)
+        host.view.window?.makeKey()
+    }
+
+    private func allCommands() {
+        panel.close()
+        guard let button = item.button else { return }
+        menu.popUp(positioning: nil, at: NSPoint(x: button.bounds.minX, y: button.bounds.maxY), in: button)
+    }
+
+    private func performPanelAction(_ action: StudioPanel.Action) {
+        switch action {
+        case .start:
+            guard catalog.serverMode, runtime.canStart(catalog) else { return }
+            runtime.start(catalog)
+            return
+        case .stop:
+            if runtime.child != nil && runtime.status.state != "stopping" { runtime.stop() }
+            return
+        default: panel.close()
+        }
+        switch action {
+        case .chat: chat()
+        case .browser: browser()
+        case .disableWeb: disableWeb()
+        case .library: library()
+        case .server: server()
+        case .settings: settings()
+        case .more: allCommands()
+        case .quit: quit()
+        case .start, .stop: break
+        }
     }
 
     private func installCommands() {
@@ -100,6 +155,7 @@ final class Studio: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDel
     func applicationWillTerminate(_ notification: Notification) { web.stop(); runtime.stop() }
 
     private func show(_ page: Page) {
+        panel.close()
         route.search = ""
         route.page = page
         if window.isMiniaturized { window.deminiaturize(nil) }
@@ -124,17 +180,31 @@ final class Studio: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDel
         menu.addItem(.separator())
         if runtime.child != nil {
             add(runtime.stopTitle, #selector(toggle), icon: "stop.circle").isEnabled = runtime.status.state != "stopping"
-        } else if runtime.helper == nil && catalog.gguf == nil {
+        } else if runtime.helper == nil && catalog.gguf == nil && !catalog.mlx {
             add(text("Connect runtime…", "Подключить движок…"), #selector(server), icon: "point.3.connected.trianglepath.dotted")
         } else {
             add(text("Start server", "Запустить сервер"), #selector(toggle), icon: "play.circle").isEnabled = runtime.canStart(catalog)
         }
         let models = NSMenu()
+        models.autoenablesItems = false
+        let selectable = runtime.child == nil && !catalog.busy && catalog.progress == nil
+        for file in catalog.ggufs {
+            let entry = models.addItem(withTitle: file.title, action: #selector(selectGGUF(_:)), keyEquivalent: "")
+            entry.target = self
+            entry.representedObject = file.id
+            entry.toolTip = file.file.deletingLastPathComponent().lastPathComponent
+            entry.isEnabled = selectable
+            entry.state = catalog.gguf?.id == file.id ? .on : .off
+        }
+        if !catalog.ggufs.isEmpty && !catalog.models.isEmpty { models.addItem(.separator()) }
         for model in catalog.models {
             let entry = models.addItem(withTitle: model.name, action: #selector(selectModel(_:)), keyEquivalent: "")
             entry.target = self
-            entry.isEnabled = runtime.child == nil && !catalog.busy
-            entry.state = catalog.selection == model.name ? .on : .off
+            entry.isEnabled = selectable && model.missing.isEmpty
+            if !model.missing.isEmpty {
+                entry.toolTip = text("Missing model files", "Не хватает файлов модели")
+            }
+            entry.state = catalog.gguf == nil && catalog.selection == model.name ? .on : .off
         }
         models.addItem(.separator())
         models.addItem(withTitle: text("Manage models…", "Управление моделями…"), action: #selector(library), keyEquivalent: "").target = self
@@ -186,14 +256,23 @@ final class Studio: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDel
         if runtime.child == nil { runtime.start(catalog); show(.status) } else { runtime.stop() }
     }
     @objc private func selectModel(_ sender: NSMenuItem) {
+        guard runtime.child == nil, !catalog.busy, catalog.progress == nil else { return }
         catalog.select(sender.title)
-        show(.server)
+        if catalog.mlx { chat() } else { show(.server) }
+    }
+    @objc private func selectGGUF(_ sender: NSMenuItem) {
+        guard runtime.child == nil, !catalog.busy, catalog.progress == nil,
+              let id = sender.representedObject as? String,
+              let file = catalog.ggufs.first(where: { $0.id == id }) else { return }
+        catalog.selectGGUF(file)
+        chat()
     }
     @objc private func settings() { show(.status) }
     @objc private func browser() { web.open() }
     @objc private func disableWeb() { web.stop() }
     @objc private func server() { show(.server) }
     @objc private func chat() {
+        panel.close()
         if chatWindow.isMiniaturized { chatWindow.deminiaturize(nil) }
         chatWindow.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
@@ -201,6 +280,116 @@ final class Studio: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDel
     @objc private func library() { show(.models) }
     @objc private func about() { NSApp.orderFrontStandardAboutPanel(nil) }
     @objc private func quit() { NSApp.terminate(nil) }
+}
+
+@MainActor
+struct StudioPanel: View {
+    enum Action { case chat, browser, disableWeb, start, stop, library, server, settings, more, quit }
+
+    @ObservedObject var runtime: Runtime
+    @ObservedObject var catalog: Catalog
+    @ObservedObject var web: WebChat
+    let action: (Action) -> Void
+
+    private var running: Bool { runtime.child != nil }
+    private var model: String {
+        if running, let active = runtime.status.model { return active }
+        if catalog.localModel != nil { return catalog.localTitle }
+        return catalog.gguf?.title ?? catalog.selection ?? text("Choose a model", "Выберите модель")
+    }
+    private var status: String {
+        if runtime.status.state == "stopping" { return runtime.label }
+        if runtime.cooling { return text("Cooling down", "Охлаждение") }
+        if runtime.asking { return text("Generating", "Генерация") }
+        return running ? runtime.label : text("Idle", "В покое")
+    }
+    private var needsRuntime: Bool {
+        catalog.serverMode && catalog.gguf == nil && !catalog.mlx && runtime.helper == nil
+    }
+    private var issue: String? {
+        if !runtime.problem.isEmpty { return runtime.problem }
+        guard !running else { return nil }
+        if catalog.current?.missing.isEmpty == false {
+            return text("Missing model files", "Не хватает файлов модели")
+        }
+        return catalog.message
+    }
+
+    var body: some View {
+        VStack(spacing: 13) {
+            HStack(spacing: 10) {
+                Image(nsImage: fox).renderingMode(.template).resizable()
+                    .frame(width: 34, height: 34).foregroundStyle(.orange).accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("ZUN Studio").font(.system(size: 16, weight: .semibold))
+                    HStack(spacing: 5) {
+                        Circle().fill(runtime.asking || runtime.cooling ? Color.orange :
+                                      runtime.ready ? .green : .secondary)
+                            .frame(width: 7, height: 7).accessibilityHidden(true)
+                        Text(status).font(.caption).foregroundStyle(.secondary)
+                    }
+                }
+                Spacer(minLength: 0)
+                icon("gearshape", text("Settings", "Настройки"), .settings)
+                icon("ellipsis.circle", text("All commands", "Все команды"), .more)
+            }
+            VStack(alignment: .leading, spacing: 10) {
+                Button { action(.library) } label: {
+                    HStack(spacing: 8) {
+                        Image(systemName: "cube").foregroundStyle(.orange)
+                        Text(verbatim: model).fontWeight(.medium).lineLimit(1).truncationMode(.middle)
+                        Spacer(minLength: 0)
+                        Image(systemName: "chevron.right").font(.caption).foregroundStyle(.secondary)
+                    }.contentShape(Rectangle())
+                }.buttonStyle(.plain).help(model)
+                    .accessibilityLabel(text("Models", "Модели")).accessibilityValue(model)
+                if let issue {
+                    Text(verbatim: issue).font(.caption).foregroundStyle(.secondary)
+                        .lineLimit(2).help(issue)
+                }
+                if running {
+                    command(runtime.stopTitle, "stop.fill", .stop).disabled(runtime.status.state == "stopping")
+                } else if needsRuntime {
+                    command(text("Connect runtime…", "Подключить движок…"), "link", .server)
+                } else if catalog.serverMode {
+                    command(text("Start model", "Запустить модель"), "play.fill", .start)
+                        .disabled(!runtime.canStart(catalog))
+                } else if issue == nil {
+                    Text(catalog.busy ? text("Checking…", "Проверка…") :
+                         runtime.canChatLocally(catalog) ? text("Starts with the first question", "Запуск с первым вопросом") :
+                         text("Select a model in the library", "Выберите модель в библиотеке"))
+                        .font(.caption).foregroundStyle(.secondary).lineLimit(2)
+                }
+            }.padding(12).background(.thinMaterial, in: RoundedRectangle(cornerRadius: 12))
+            command(text("Open chat", "Открыть чат"), "bubble.left.fill", .chat)
+                .buttonStyle(.borderedProminent).tint(.orange).controlSize(.large)
+            HStack(spacing: 12) {
+                Button { action(.library) } label: {
+                    Label(text("Models", "Модели"), systemImage: "square.stack.3d.up")
+                }
+                Button { action(.browser) } label: {
+                    Label(text("Browser chat", "Чат в браузере"), systemImage: "safari")
+                }
+                Spacer(minLength: 0)
+                if web.running {
+                    icon("network.slash", text("Disable web access", "Отключить веб-доступ"), .disableWeb)
+                }
+                icon("power", text("Quit ZUN", "Выйти из ZUN"), .quit)
+            }.buttonStyle(.borderless).font(.callout)
+        }.padding(15).frame(width: 332).fixedSize(horizontal: false, vertical: true)
+            .background(.ultraThinMaterial)
+    }
+
+    private func command(_ title: String, _ symbol: String, _ command: Action) -> some View {
+        Button { action(command) } label: {
+            Label(title, systemImage: symbol).frame(maxWidth: .infinity)
+        }
+    }
+
+    private func icon(_ symbol: String, _ title: String, _ command: Action) -> some View {
+        Button { action(command) } label: { Image(systemName: symbol).frame(width: 20, height: 20) }
+            .buttonStyle(.borderless).help(title).accessibilityLabel(title)
+    }
 }
 
 struct MenuIdentity: View {

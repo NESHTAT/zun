@@ -3,18 +3,44 @@ import CryptoKit
 
 // Only data files from a fixed revision. No repository scripts or remote templates.
 enum InklingSource {
+    // Cancellation stops URLSession immediately; only an explicit pause keeps data.
+    final class Pause: @unchecked Sendable {
+        private let lock = NSLock()
+        private var value = false
+        func request() { lock.withLock { value = true } }
+        var requested: Bool { lock.withLock { value } }
+    }
+
     static let folder = "Inkling-2-Mini-M"
     static let revision = "24a59330a7ca7a67bd88d061a6f1e48f4209c387"
     struct Asset {
         let name: String
         let size: Int64
         let hash: String
+        var resumable: Bool {
+            hash.count == 64 && hash.allSatisfy({ $0.isASCII && $0.isHexDigit }) &&
+                (name.hasSuffix(".safetensors") || name.lowercased().hasSuffix(".gguf"))
+        }
 
         func verify(_ url: URL) throws {
             let file = try FileHandle(forReadingFrom: url)
             defer { try? file.close() }
             guard try file.seekToEnd() == UInt64(size) else { throw Failure.integrity }
             try file.seek(toOffset: 0)
+            // Hub uses Git blob IDs for small non-LFS metadata, never for weights.
+            if hash.count == 40 {
+                guard size <= 64 << 20, !name.hasSuffix(".safetensors"), !name.hasSuffix(".gguf")
+                else { throw Failure.integrity }
+                var git = Insecure.SHA1()
+                git.update(data: Data("blob \(size)\0".utf8))
+                while let data = try file.read(upToCount: 1 << 20), !data.isEmpty {
+                    try Task.checkCancellation()
+                    git.update(data: data)
+                }
+                guard git.finalize().map({ String(format: "%02x", $0) }).joined() == hash
+                else { throw Failure.integrity }
+                return
+            }
             var digest = SHA256()
             while let data = try file.read(upToCount: 1 << 20), !data.isEmpty {
                 try Task.checkCancellation()
@@ -43,15 +69,23 @@ enum InklingSource {
         }
     }
 
+    static func trusted(_ request: URLRequest) -> Bool {
+        guard let url = request.url, url.scheme == "https", url.user == nil, url.password == nil,
+              url.port == nil || url.port == 443, let host = url.host?.lowercased() else { return false }
+        return host == "huggingface.co" || host.hasSuffix(".huggingface.co") || host.hasSuffix(".hf.co")
+    }
+
     // URLSession serializes callbacks for this single file on its delegate queue.
     final class Transfer: NSObject, URLSessionDownloadDelegate, @unchecked Sendable {
         let expected: Int64
         let report: @Sendable (Int64) -> Void
         let destination: URL
+        let runtimeArchive: Bool
         let completion: CheckedContinuation<Void, Error>
         private var result: Result<Void, Error>?
         init(_ size: Int64, destination: URL, completion: CheckedContinuation<Void, Error>,
-             report: @escaping @Sendable (Int64) -> Void) {
+             runtimeArchive: Bool = false, report: @escaping @Sendable (Int64) -> Void) {
+            self.runtimeArchive = runtimeArchive
             expected = size
             self.destination = destination
             self.completion = completion
@@ -60,9 +94,8 @@ enum InklingSource {
         func urlSession(_ session: URLSession, task: URLSessionTask,
                         willPerformHTTPRedirection response: HTTPURLResponse, newRequest request: URLRequest,
                         completionHandler: @escaping (URLRequest?) -> Void) {
-            let host = request.url?.host?.lowercased() ?? ""
-            let trusted = host == "huggingface.co" || host.hasSuffix(".huggingface.co") || host.hasSuffix(".hf.co")
-            completionHandler(trusted && request.url?.scheme == "https" ? request : nil)
+            let trusted = runtimeArchive ? StarterRuntime.trusted(request) : InklingSource.trusted(request)
+            completionHandler(trusted ? request : nil)
         }
         func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask,
                         didFinishDownloadingTo location: URL) {
@@ -82,23 +115,40 @@ enum InklingSource {
         }
     }
 
-    static func install(at root: URL, variant: GGUFVariant? = nil,
+    static func install(at root: URL, variant: GGUFVariant? = nil, bundle: MLXBundle? = nil, pause: Pause,
                         progress: @escaping @Sendable (Double) -> Void) async throws {
-        let folder = variant?.folder ?? Self.folder
-        let assets = variant.map { [$0.asset] } ?? Self.assets
-        let total = variant?.asset.size ?? Self.total
+        guard variant == nil || bundle == nil else { throw Failure.integrity }
+        let folder = bundle?.folder ?? variant?.folder ?? Self.folder
+        let assets = bundle?.assets ?? variant.map { [$0.asset] } ?? Self.assets
+        let total = bundle?.total ?? variant?.asset.size ?? Self.total
         let fs = FileManager.default
         try fs.createDirectory(at: root, withIntermediateDirectories: true)
         let target = root.appendingPathComponent(folder)
         guard !fs.fileExists(atPath: target.path) else { throw Failure.exists }
-        let temp = fs.temporaryDirectory
-        guard try [root, temp].allSatisfy({
-            let free = try $0.resourceValues(forKeys: [.volumeAvailableCapacityKey]).volumeAvailableCapacity ?? 0
-            return Int64(free) > total + (2 << 30)
-        }) else { throw Failure.space }
-        let stage = root.appendingPathComponent(".zun-\(UUID().uuidString)")
+        let weights = assets.filter(\.resumable)
+        let partials = weights.map { WeightTransfer.path(root, $0) }
+        guard Set(partials).count == weights.count else { throw Failure.integrity }
+        var remaining = total
+        for (asset, partial) in zip(weights, partials) {
+            remaining -= try WeightTransfer.saved(partial, size: asset.size)
+        }
+        let free = try root.resourceValues(forKeys: [.volumeAvailableCapacityKey]).volumeAvailableCapacity ?? 0
+        guard Int64(free) > remaining + (2 << 30) else { throw Failure.space }
+        let stagingRoot = root.appendingPathComponent(".zun-\(UUID().uuidString)")
+        try fs.createDirectory(at: stagingRoot, withIntermediateDirectories: false)
+        defer { try? fs.removeItem(at: stagingRoot) }
+        let stage = stagingRoot.appendingPathComponent(folder)
         try fs.createDirectory(at: stage, withIntermediateDirectories: false)
-        defer { try? fs.removeItem(at: stage) }
+        var completed: [(URL, URL)] = []
+        var installed = false
+        defer {
+            if Task.isCancelled && !pause.requested && !installed {
+                for asset in weights { try? WeightTransfer.discard(root, asset: asset) }
+            } else if !installed {
+                // Preserve verified earlier shards when a later download fails.
+                for (file, partial) in completed { try? fs.moveItem(at: file, to: partial) }
+            }
+        }
         let config = URLSessionConfiguration.ephemeral
         config.urlCache = nil
         config.httpCookieStorage = nil
@@ -106,31 +156,62 @@ enum InklingSource {
         let session = URLSession(configuration: config)
         defer { session.invalidateAndCancel() }
         var done: Int64 = 0
+        var checked = false
         for asset in assets {
             try Task.checkCancellation()
+            if let bundle, !checked, asset.name.hasSuffix(".safetensors") {
+                try bundle.validateMetadata(stage)
+                checked = true
+            }
             let base = done
-            let repo = variant?.repo ?? "trymirai/\(folder)"
-            let ref = variant?.revision ?? revision
+            let repo = bundle?.repo ?? variant?.repo ?? "trymirai/\(folder)"
+            let ref = bundle?.revision ?? variant?.revision ?? revision
             let url = URL(string: "https://huggingface.co")!.appendingPathComponent(repo)
                 .appendingPathComponent("resolve").appendingPathComponent(ref)
                 .appendingPathComponent(variant?.path ?? asset.name)
             let destination = stage.appendingPathComponent(asset.name)
-            let task = session.downloadTask(with: url)
-            try await withTaskCancellationHandler {
-                try await withCheckedThrowingContinuation { (completion: CheckedContinuation<Void, Error>) in
-                    guard !Task.isCancelled else { completion.resume(throwing: CancellationError()); return }
-                    task.delegate = Transfer(asset.size, destination: destination, completion: completion) { bytes in
-                        progress(Double(base + bytes) / Double(total))
-                    }
-                    task.resume()
+            if asset.resumable {
+                let partial = WeightTransfer.path(root, asset)
+                try await WeightTransfer.fetch(session: session, url: url, asset: asset, partial: partial) { bytes in
+                    progress(Double(base + bytes) / Double(total))
                 }
-            } onCancel: { task.cancel() }
+                try fs.moveItem(at: partial, to: destination)
+                completed.append((destination, partial))
+                if variant != nil { _ = try GGUFModel.inspect(destination) }
+                done += asset.size
+                continue
+            }
+            let retries = bundle != nil && !asset.name.hasSuffix(".safetensors") ? 2 : 0
+            for attempt in 0...retries {
+                let task = session.downloadTask(with: url)
+                do {
+                    try await withTaskCancellationHandler {
+                        try await withCheckedThrowingContinuation { (completion: CheckedContinuation<Void, Error>) in
+                            guard !Task.isCancelled else { completion.resume(throwing: CancellationError()); return }
+                            task.delegate = Transfer(asset.size, destination: destination, completion: completion) { bytes in
+                                progress(Double(base + bytes) / Double(total))
+                            }
+                            task.resume()
+                        }
+                    } onCancel: { task.cancel() }
+                    break
+                } catch let error as URLError where attempt < retries && !fs.fileExists(atPath: destination.path)
+                    && [.secureConnectionFailed, .timedOut, .networkConnectionLost, .cannotConnectToHost].contains(error.code) {
+                    try await Task.sleep(for: .milliseconds(500 << attempt))
+                }
+            }
             try asset.verify(destination)
             if variant != nil { _ = try GGUFModel.inspect(destination) }
             done += asset.size
             progress(Double(done) / Double(total))
         }
         try Task.checkCancellation()
+        if bundle != nil {
+            let inspection = try ModelCLI(directory: stagingRoot).inspect(folder)
+            guard inspection.weights.shards != nil, inspection.estimate != nil else { throw Failure.integrity }
+            try Task.checkCancellation()
+        }
         try fs.moveItem(at: stage, to: target)
+        installed = true
     }
 }

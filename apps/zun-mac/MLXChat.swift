@@ -1,0 +1,130 @@
+import Foundation
+import Darwin
+
+@MainActor
+final class MLXChat {
+    static func inspect(root: URL, name: String) async throws -> Inspection {
+        try await Task.detached(priority: .utility) {
+            try ModelCLI(directory: root).inspect(name)
+        }.value
+    }
+
+    static func plan(root: URL, name: String) async throws -> ServerPlan {
+        let inspection = try await inspect(root: root, name: name)
+        return try plan(inspection: inspection, name: name, free: estimatedFreeRAM())
+    }
+
+    static func plan(inspection: Inspection, name: String, free: Int64?) throws -> ServerPlan {
+        guard inspection.weights.shards != nil, inspection.weights.bits != nil,
+              let estimate = inspection.estimate, let free, free >= 0 else {
+            throw ModelCLI.Failure(error: text("Unsupported MLX layout.", "Нет проверенного плана для этой сборки MLX."))
+        }
+        let unsupported = inspection.weights.modelType == "qwen4_moe"
+        let ok = !unsupported && free >= estimate.totalBytes
+        let reason = text("The MLX adapter cannot run Qwen4 with PLE yet.",
+                          "Адаптер MLX пока не запускает Qwen4 с PLE.")
+        return ServerPlan(status: ok ? "PREFLIGHT_OK" : "BLOCKED", model: name, server: nil,
+            memory_estimate: .init(estimated_available_gib: Double(free) / Double(gib),
+                scenarios: [.init(context: 4096, budget_gib: Double(estimate.totalBytes) / Double(gib),
+                                  margin_gib: Double(free - estimate.totalBytes) / Double(gib))]),
+            problems: unsupported ? [reason] : [])
+    }
+
+    static var executable: URL? {
+        let url = URL(fileURLWithPath: "/Applications/oMLX.app/Contents/Resources/Python/cpython-3.11/bin/python3")
+        return FileManager.default.isExecutableFile(atPath: url.path) ? url : nil
+    }
+
+    private let input = Pipe()
+    private let output = Pipe()
+    private var lines: AsyncLineSequence<FileHandle.AsyncBytes>.AsyncIterator?
+    private struct Reply: Decodable {
+        let ready: Bool?
+        let delta, error: String?
+        let prompt_tokens, completion_tokens: Int?
+    }
+
+    private struct Check: Decodable {
+        let checked, inference: Bool
+        let template: String
+    }
+
+    /// Use the configured child so Studio's Stop action also owns this check.
+    func check(_ p: Process) async throws -> String {
+        guard let args = p.arguments, !p.isRunning else { throw URLError(.badURL) }
+        p.arguments = args + ["--check"]
+        p.standardError = FileHandle.nullDevice
+        p.standardInput = FileHandle.nullDevice
+        let pipe = Pipe()
+        p.standardOutput = pipe
+        try Task.checkCancellation()
+        try p.run()
+        let timeout = Task {
+            try await Task.sleep(for: .seconds(20))
+            if p.isRunning { kill(p.processIdentifier, SIGKILL) }
+        }
+        defer { timeout.cancel() }
+        let data = await Task.detached(priority: .utility) {
+            let result = pipe.fileHandleForReading.readDataToEndOfFile()
+            p.waitUntilExit()
+            return result
+        }.value
+        try Task.checkCancellation()
+        guard p.terminationStatus == 0, data.count <= 1024,
+              let report = try? JSONDecoder().decode(Check.self, from: data),
+              report.checked, !report.inference, ["qwen-text", "runtime"].contains(report.template)
+        else {
+            throw ModelCLI.Failure(error: text(
+                "MLX check failed. Verify the model files, chat template and tokenizer.",
+                "Проверка MLX не пройдена. Проверьте файлы модели, шаблон чата и токенизатор."))
+        }
+        return report.template == "qwen-text"
+            ? text("Qwen text template and tokenizer verified.", "Шаблон чата и токенизатор Qwen проверены.")
+            : text("MLX metadata verified. Chat template not tested.", "Метаданные MLX проверены. Шаблон чата не тестировался.")
+    }
+
+    func configure(_ p: Process, folder: URL) {
+        let script = Bundle.main.bundleURL.appendingPathComponent("Contents/Resources/mlx_worker.py")
+        p.arguments = ["-I", "-S", "-B", "-u", script.path, folder.path]
+        p.standardInput = input
+        p.standardOutput = output
+        p.qualityOfService = .utility
+        lines = output.fileHandleForReading.bytes.lines.makeAsyncIterator()
+    }
+
+    private func next() async throws -> Reply {
+        guard var iterator = lines else { throw URLError(.cannotDecodeContentData) }
+        lines = nil
+        guard let line = try await iterator.next() else { throw URLError(.networkConnectionLost) }
+        lines = iterator
+        return try JSONDecoder().decode(Reply.self, from: Data(line.utf8))
+    }
+
+    func waitReady() async throws {
+        guard try await next().ready == true else { throw URLError(.cannotDecodeContentData) }
+    }
+
+    func send(_ messages: [Message], limit: Int, delta: (String) -> Void) async throws -> Completion.Usage {
+        struct Request: Encodable { let messages: [Message]; let max_tokens: Int }
+        var data = try JSONEncoder().encode(Request(messages: messages, max_tokens: limit))
+        data.append(10)
+        guard data.count <= 256 * 1024 else { throw URLError(.dataLengthExceedsMaximum) }
+        let writer = input.fileHandleForWriting
+        try await Task.detached(priority: .utility) { [data] in
+            guard fcntl(writer.fileDescriptor, F_SETNOSIGPIPE, 1) == 0 else { throw CocoaError(.fileWriteUnknown) }
+            try writer.write(contentsOf: data)
+        }.value
+        while true {
+            let reply = try await next()
+            try Task.checkCancellation()
+            if reply.error == "context" {
+                throw ModelCLI.Failure(error: text("Context exceeds 4096 tokens.", "Контекст превышает 4096 токенов."))
+            }
+            if let value = reply.delta { delta(value); continue }
+            guard let prompt = reply.prompt_tokens, let generated = reply.completion_tokens,
+                  (1...limit).contains(generated), (1...4096-limit).contains(prompt)
+            else { throw URLError(.cannotDecodeContentData) }
+            return Completion.Usage(prompt_tokens: prompt, completion_tokens: generated, prompt_tokens_details: nil)
+        }
+    }
+}

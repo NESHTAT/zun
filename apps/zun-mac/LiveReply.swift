@@ -1,21 +1,31 @@
 import SwiftUI
 import QuartzCore
 
+extension ContinuousClock.Instant {
+    func seconds(since start: Self) -> Double {
+        let elapsed = (self - start).components
+        return Double(elapsed.seconds) + Double(elapsed.attoseconds) / 1e18
+    }
+}
+
 // Only the active answer observes the frame clock. Completed turns are plain text.
 @MainActor
 final class LiveReply: NSObject, ObservableObject {
     @Published private(set) var frame = AttributedString() {
         didSet {
-            guard firstTextSeconds == nil, frame.characters.contains(where: { !$0.isWhitespace }) else { return }
-            let elapsed = (ContinuousClock.now - started).components
-            firstTextSeconds = Double(elapsed.seconds) + Double(elapsed.attoseconds) / 1e18
+            guard firstTextAt == nil, frame.characters.contains(where: { !$0.isWhitespace }) else { return }
+            firstTextAt = .now
         }
     }
     private var started = ContinuousClock.now
-    private(set) var firstTextSeconds: Double?
+    private(set) var firstTextAt: ContinuousClock.Instant?
+    var firstTextSeconds: Double? { firstTextAt?.seconds(since: started) }
     @Published var reasoning = ""
     private(set) var received = ""
+    // The animation can lag behind the received stream at completion.
+    var hasAnswerText: Bool { received.contains { !$0.isWhitespace } }
     private(set) var visible = ""
+    var interruptedText: String { visible.contains { !$0.isWhitespace } ? visible : "" }
     private var queue = ""
     private var ticker: CADisplayLink?
     private var revision = 0
@@ -26,7 +36,7 @@ final class LiveReply: NSObject, ObservableObject {
     func reset() {
         stop()
         started = .now
-        firstTextSeconds = nil
+        firstTextAt = nil
         frame = AttributedString()
         visible = ""
         received = ""

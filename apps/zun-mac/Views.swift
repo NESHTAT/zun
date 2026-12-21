@@ -13,18 +13,30 @@ private struct Brand: View {
 
 struct LibraryView: View {
     @ObservedObject var catalog: Catalog
+    @ObservedObject var runtime: Runtime
+    private var locked: Bool { runtime.child != nil || catalog.busy || catalog.progress != nil }
 
     var body: some View {
         HStack(spacing: 0) {
             VStack(alignment: .leading, spacing: 16) {
                 Brand().padding(.horizontal, 12)
                 HStack {
-                    Text(text("MODEL FOLDERS", "ПАПКИ МОДЕЛЕЙ"))
+                    Text(text("LOCAL MODELS", "ЛОКАЛЬНЫЕ МОДЕЛИ"))
                     Spacer()
-                    Text("\(catalog.models.count)")
+                    Text("\(catalog.models.count + catalog.ggufs.count)")
                 }.font(.caption.monospaced()).foregroundStyle(.secondary).padding(.horizontal, 12)
                 ScrollView {
                     LazyVStack(spacing: 4) {
+                        ForEach(catalog.ggufs) { file in
+                            Button { catalog.selectGGUF(file) } label: {
+                                Label(file.title, systemImage: "doc")
+                                    .lineLimit(3).multilineTextAlignment(.leading)
+                                    .frame(maxWidth: .infinity, alignment: .leading).padding(11)
+                                    .background(.orange.opacity(catalog.gguf?.id == file.id ? 0.16 : 0),
+                                                in: RoundedRectangle(cornerRadius: 8))
+                                    .contentShape(Rectangle())
+                            }.buttonStyle(.plain)
+                        }
                         ForEach(catalog.models) { model in
                             Button {
                                 catalog.select(model.name)
@@ -36,7 +48,7 @@ struct LibraryView: View {
                                         .frame(maxWidth: .infinity, alignment: .leading)
                                 }
                                 .padding(11)
-                                .background(.orange.opacity(catalog.selection == model.name ? 0.16 : 0),
+                                .background(.orange.opacity(catalog.gguf == nil && catalog.selection == model.name ? 0.16 : 0),
                                             in: RoundedRectangle(cornerRadius: 8))
                                 .contentShape(Rectangle())
                             }.buttonStyle(.plain)
@@ -48,7 +60,7 @@ struct LibraryView: View {
                     Label(text("Choose directory…", "Выбрать каталог…"), systemImage: "folder")
                 }.buttonStyle(.plain).padding(.horizontal, 12)
             }
-            .padding(14).frame(width: 256).background(.bar)
+            .padding(14).frame(width: 256).background(.bar).disabled(locked)
             Divider()
             VStack(alignment: .leading, spacing: 0) {
                 HStack {
@@ -57,7 +69,7 @@ struct LibraryView: View {
                     Spacer()
                     Button { catalog.refresh() } label: {
                         Label(text("Refresh", "Обновить"), systemImage: "arrow.clockwise")
-                    }.keyboardShortcut("r").disabled(catalog.busy)
+                    }.keyboardShortcut("r").disabled(locked)
                 }.padding(.horizontal, 28).padding(.vertical, 16)
                 Divider()
                 ScrollView {
@@ -74,8 +86,8 @@ struct LibraryView: View {
                     Spacer()
                     if let root = catalog.root {
                         Button(text("Show in Finder", "Показать в Finder")) {
-                            let folder = catalog.selection.map { root.appendingPathComponent($0) } ?? root
-                            NSWorkspace.shared.activateFileViewerSelecting([folder])
+                            let selected = catalog.gguf?.file ?? catalog.selection.map { root.appendingPathComponent($0) } ?? root
+                            NSWorkspace.shared.activateFileViewerSelecting([selected])
                         }.buttonStyle(.link)
                     }
                 }.font(.callout).foregroundStyle(.secondary).padding(.horizontal, 28).padding(.vertical, 14)
@@ -93,6 +105,15 @@ private struct Report: View {
             ProgressView(text("Checking files…", "Проверка файлов…")).controlSize(.small)
         } else if let message = catalog.message {
             Label(message, systemImage: "exclamationmark.triangle").textSelection(.enabled)
+        } else if let file = catalog.gguf {
+            Label("GGUF · llama.cpp · \(memory(file.size))", systemImage: "doc")
+            if file.museGlimmer { Text("Muse Glimmer · 52 " + text("layers", "слоя")) }
+            TimelineView(.periodic(from: .now, by: 5)) { _ in
+                if let free = estimatedFreeRAM() {
+                    let plan = file.estimate(available: free)
+                    Text(plan.summary).foregroundStyle(plan.status == "BLOCKED" ? Color.orange : Color.secondary)
+                }
+            }
         } else if let model = catalog.current, !model.missing.isEmpty {
             Label(text("Missing or unreadable files", "Нет файлов или они недоступны"),
                   systemImage: "exclamationmark.triangle")

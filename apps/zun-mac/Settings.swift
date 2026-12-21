@@ -104,7 +104,7 @@ struct SettingsWindow: View {
             VStack(alignment: .leading, spacing: 0) {
                 Text(route.page.title).font(.system(size: 16, weight: .semibold)).padding(.horizontal, 22).frame(height: 54)
                 if route.page == .models {
-                    LibraryView(catalog: catalog)
+                    LibraryView(catalog: catalog, runtime: runtime)
                 } else {
                     ScrollView {
                         VStack(alignment: .leading, spacing: 18) {
@@ -241,17 +241,21 @@ struct SettingsWindow: View {
     }
 
     private var modelPicker: some View {
-        let supported = catalog.models.filter { $0.missing.isEmpty && Runtime.models.contains($0.name) }
+        let supported = catalog.models.filter { $0.missing.isEmpty && (Runtime.models.contains($0.name) || $0.mlx == true) }
         return VStack(alignment: .leading, spacing: 12) {
             Picker(text("Local model", "Локальная модель"), selection: Binding(
-                get: { supported.contains(where: { $0.name == catalog.selection }) ? catalog.selection ?? "" : "" },
-                set: { catalog.select($0) })) {
+                get: { catalog.gguf?.id ?? (supported.contains(where: { $0.name == catalog.selection }) ? catalog.selection ?? "" : "") },
+                set: { value in
+                    if let file = catalog.ggufs.first(where: { $0.id == value }) { catalog.selectGGUF(file) }
+                    else { catalog.select(value, server: true) }
+                })) {
                 Text(text("Select…", "Выберите…")).tag("")
+                ForEach(catalog.ggufs) { Text($0.title).tag($0.id) }
                 ForEach(supported) { Text($0.name).tag($0.name) }
-            }.disabled(runtime.child != nil)
+            }.disabled(runtime.child != nil || catalog.busy || catalog.progress != nil)
             if let error = catalog.message { Text(error).foregroundStyle(.orange) }
-            Text(text("ZUN 0.1 supports Inkling 2 Mini ZUN Q4 and Qwen4 35B A3B Mirai-M. Start is manual.",
-                      "ZUN 0.1 поддерживает Inkling 2 Mini ZUN Q4 и Qwen4 35B A3B Mirai-M. Запуск только вручную."))
+            Text(text("GGUF uses llama.cpp, MLX uses the local MLX runtime. ZUN 0.1 supports Inkling Mini ZUN Q4 and Qwen4 Mirai-M.",
+                      "GGUF использует llama.cpp, MLX — локальный движок MLX. ZUN 0.1 поддерживает Inkling Mini ZUN Q4 и Qwen4 Mirai-M."))
                 .foregroundStyle(.secondary)
             Button(text("Model library", "Библиотека моделей")) { route.page = .models }
         }.tile()
