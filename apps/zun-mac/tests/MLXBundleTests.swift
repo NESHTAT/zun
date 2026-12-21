@@ -37,8 +37,12 @@ enum MLXBundleTests {
     }
 
     static func checkUpdates() throws {
+        precondition(StudioUpdate.currentTag("ZUN 0.1.0-alpha.3") == "v0.1.0-alpha.3")
+        precondition(StudioUpdate.currentTag("ZUN Studio 0.1.0-alpha.2") == "v0.1.0-alpha.2")
+        precondition(StudioUpdate.currentTag("Other v0.1.0") == nil)
+        precondition(StudioUpdate.currentTag("ZUN v0.1.0/../../other") == nil)
         func entry(_ version: String, draft: Bool = false, complete: Bool = true, preview: Bool = false) -> [String: Any] {
-            let names = ["ZUN-Studio-\(version)-macos-arm64.zip"] + (complete ? ["SHA256SUMS.txt"] : [])
+            let names = ["ZUN-\(version)-macos-arm64.zip", "ZUN-Studio-\(version)-macos-arm64.zip"] + (complete ? ["SHA256SUMS.txt"] : [])
             return ["tag_name": "v" + version, "draft": draft, "prerelease": preview,
                     "assets": names.map { ["state": "uploaded", "name": $0] }]
         }
@@ -48,7 +52,7 @@ enum MLXBundleTests {
         ])
         let update = try StudioUpdate.newest(feed, current: "v0.1.0-alpha.2", skipped: nil)
         precondition(update?.download?.absoluteString ==
-            "https://github.com/NESHTAT/zun/releases/download/v0.1.0-alpha.10/ZUN-Studio-0.1.0-alpha.10-macos-arm64.zip")
+            "https://github.com/NESHTAT/zun/releases/download/v0.1.0-alpha.10/ZUN-0.1.0-alpha.10-macos-arm64.zip")
         let skipped = try StudioUpdate.newest(feed, current: "v0.1.0-alpha.2", skipped: update?.tag_name)
         let same = try StudioUpdate.newest(feed, current: "v0.1.0-alpha.10", skipped: nil)
         let stable = try StudioUpdate.newest(feed, current: "v0.0.9", skipped: nil)

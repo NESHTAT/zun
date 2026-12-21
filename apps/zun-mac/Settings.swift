@@ -64,7 +64,7 @@ struct ServiceSummary: View {
             StatRow("ZUN", value: runtime.label)
             StatRow(text("Tokens returned", "Выдано токенов"), value: runtime.status.returned_tokens?.formatted() ?? "—")
             Divider()
-            heading(text("Studio chat · session", "Чат Studio · сессия"))
+            heading(text("ZUN chat · session", "Чат ZUN · сессия"))
             StatRow(text("Requests", "Запросы"), value: runtime.session.requests.formatted())
             StatRow(text("Input", "Вход"), value: runtime.session.prompt.formatted())
             StatRow(text("Output", "Выход"), value: runtime.session.generated.formatted())
@@ -161,7 +161,7 @@ struct SettingsWindow<Preferences: View>: View {
             Image(nsImage: fox).resizable().frame(width: 40, height: 40)
             VStack(alignment: .leading, spacing: 5) {
                 HStack {
-                    Text("ZUN Studio").font(.title2.bold())
+                    Text("ZUN").font(.title2.bold())
                     Text(runtime.label).font(.caption.bold()).padding(.horizontal, 9).padding(.vertical, 4)
                         .background((runtime.ready ? Color.green : Color.secondary).opacity(0.2), in: Capsule())
                 }
@@ -194,7 +194,7 @@ struct SettingsWindow<Preferences: View>: View {
         let hasData = totals.requests > 0
         return VStack(alignment: .leading, spacing: 12) {
             HStack {
-                heading(text("Studio chat statistics", "Статистика чата Studio"))
+                heading(text("Chat statistics", "Статистика чата"))
                 Spacer()
                 Picker("", selection: $lifetime) {
                     Text(text("Session", "Сессия")).tag(false)
@@ -231,7 +231,7 @@ struct SettingsWindow<Preferences: View>: View {
                         LabeledContent("Swap", value: t.swap_bytes.map(memory) ?? "—")
                     }
                 } else {
-                    Text(text("No model loaded by Studio", "В Studio нет загруженных моделей"))
+                    Text(text("No model loaded", "Нет загруженных моделей"))
                         .foregroundStyle(.secondary).frame(maxWidth: .infinity).padding(.vertical, 12)
                 }
             }.tile()

@@ -1,4 +1,4 @@
-name: Studio
+name: ZUN
 on:
   push:
     branches: [main, 'feat/**', 'docs/**', 'fix/**']
@@ -33,17 +33,23 @@ jobs:
       - name: Package and verify
         run: |
           ZUN_PACKAGE=1 sh apps/zun-mac/build.sh
-          python3 -I scripts/verify-studio.py "target/ZUN Studio.app"
+          python3 -I scripts/verify-studio.py target/ZUN.app
           version=$(plutil -extract CFBundleGetInfoString raw apps/zun-mac/Info.plist | awk '{print $NF}')
           mkdir dist
-          zip="ZUN-Studio-$version-macos-arm64.zip"
-          ditto -c -k --keepParent "target/ZUN Studio.app" "dist/$zip"
-          (cd dist && shasum -a 256 "$zip" > SHA256SUMS.txt && shasum -a 256 -c SHA256SUMS.txt)
+          zip="ZUN-$version-macos-arm64.zip"
+          ditto -c -k --keepParent target/ZUN.app "dist/$zip"
+          # alpha.2 discovers releases using the previous archive name.
+          cp "dist/$zip" "dist/ZUN-Studio-$version-macos-arm64.zip"
+          (cd dist && shasum -a 256 *.zip > SHA256SUMS.txt && shasum -a 256 -c SHA256SUMS.txt)
           ditto -x -k "dist/$zip" target/unpacked
-          python3 -I scripts/verify-studio.py "target/unpacked/ZUN Studio.app"
+          python3 -I scripts/verify-studio.py target/unpacked/ZUN.app
+      - name: Check macOS app name on clean launch
+        run: |
+          mkdir target/empty-models
+          xcrun swift scripts/check-brand.swift
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: Studio-arm64
+          name: ZUN-arm64
           path: dist/
           if-no-files-found: error
           retention-days: 7

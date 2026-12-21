@@ -910,8 +910,8 @@ struct ChatWindow: View {
                     }
                     Toggle(text("Stable swap", "Swap без роста"), isOn: $runtime.stableSwap)
                         .toggleStyle(.switch).disabled(runtime.child != nil)
-                    Text(text("Until Studio quits. Up to 512 MiB, stop on any increase.",
-                              "До выхода из Studio. До 512 МиБ, остановка при любом росте."))
+                    Text(text("Until ZUN quits. Up to 512 MiB, stop on any increase.",
+                              "До выхода из ZUN. До 512 МиБ, остановка при любом росте."))
                         .font(.caption).foregroundStyle(.secondary)
                     Stepper(text("Tokens: ", "Токены: ") + "\(runtime.limit)", value: $runtime.limit,
                             in: 64...1024, step: 64).disabled(runtime.asking)
@@ -937,8 +937,8 @@ struct ChatWindow: View {
                     } }
                     Toggle(text("Stable swap", "Swap без роста"), isOn: $runtime.stableSwap)
                         .toggleStyle(.switch).disabled(runtime.child != nil)
-                    Text(text("Until Studio quits. Up to 512 MiB after five stable readings. Any increase stops generation.",
-                              "До выхода из Studio. До 512 МиБ после пяти стабильных замеров. Любой рост остановит генерацию."))
+                    Text(text("Until ZUN quits. Up to 512 MiB after five stable readings. Any increase stops generation.",
+                              "До выхода из ZUN. До 512 МиБ после пяти стабильных замеров. Любой рост остановит генерацию."))
                         .font(.caption).foregroundStyle(.secondary)
                     Button(text("Check without GPU", "Проверить без GPU")) {
                         metrics = true
@@ -947,7 +947,7 @@ struct ChatWindow: View {
                 }
             }
             Spacer()
-            Button(text("Studio settings…", "Настройки Studio…")) { show(.status) }.buttonStyle(.link)
+            Button(text("ZUN settings…", "Настройки ZUN…")) { show(.status) }.buttonStyle(.link)
         }.padding(18).padding(.top, 20)
     }
 

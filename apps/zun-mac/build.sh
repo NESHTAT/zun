@@ -4,7 +4,7 @@ cd "$(dirname "$0")/../.."
 mkdir -p target
 stage=$(mktemp -d target/studio.XXXXXXXX)
 trap 'rm -rf "$stage"' EXIT
-app="$stage/ZUN Studio.app"
+app="$stage/ZUN.app"
 contents="$app/Contents"
 mkdir -p "$contents/MacOS" "$contents/Helpers" "$contents/Resources"
 cp apps/zun-mac/Info.plist "$contents/Info.plist"
@@ -59,7 +59,7 @@ fi
 codesign --force --sign - "$contents/Helpers/zun"
 codesign --force --sign - "$app"
 codesign --verify --deep --strict "$app"
-dest="target/ZUN Studio.app"
+dest="target/ZUN.app"
 if [ -e "$dest" ]; then
     test "$(plutil -extract CFBundleIdentifier raw "$dest/Contents/Info.plist")" = ru.neshtat.zun.studio
     mv "$dest" "$stage/previous.app"

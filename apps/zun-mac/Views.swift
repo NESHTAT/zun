@@ -6,7 +6,6 @@ private struct Brand: View {
             Image(nsImage: fox).resizable().frame(width: 30, height: 30)
             (Text("zun") + Text(".").foregroundColor(.orange))
                 .font(.system(size: 30, weight: .medium, design: .serif))
-            Text("STUDIO").font(.caption.monospaced()).foregroundStyle(.secondary)
         }
     }
 }

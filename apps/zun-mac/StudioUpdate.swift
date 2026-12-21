@@ -8,10 +8,19 @@ struct StudioUpdate: Decodable {
     let assets: [Asset]
 
     var version: String { String(tag_name.dropFirst()) }
-    var filename: String { "ZUN-Studio-\(version)-macos-arm64.zip" }
+    var filename: String { "ZUN-\(version)-macos-arm64.zip" }
     var download: URL? {
         guard Self.key(tag_name) != nil else { return nil }
         return URL(string: "https://github.com/NESHTAT/zun/releases/download/\(tag_name)/\(filename)")
+    }
+
+    static func currentTag(_ info: String) -> String? {
+        for prefix in ["ZUN Studio ", "ZUN "] where info.hasPrefix(prefix) {
+            let version = String(info.dropFirst(prefix.count))
+            let tag = version.hasPrefix("v") ? version : "v" + version
+            return key(tag) == nil ? nil : tag
+        }
+        return nil
     }
 
     // Only canonical ZUN tags. Compare numeric parts, not strings (alpha.10 > alpha.9).
@@ -55,7 +64,7 @@ struct StudioUpdate: Decodable {
         config.httpCookieStorage = nil
         config.urlCredentialStorage = nil
         config.urlCache = nil
-        config.httpAdditionalHeaders = ["User-Agent": "ZUN-Studio"]
+        config.httpAdditionalHeaders = ["User-Agent": "ZUN"]
         config.timeoutIntervalForResource = 20
         let session = URLSession(configuration: config, delegate: NoRedirect(), delegateQueue: nil)
         defer { session.invalidateAndCancel() }

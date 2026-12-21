@@ -100,7 +100,7 @@ MLX. For other templates `runtime` denotes metadata checks only. Run
 protocol. With `ZUN_QWEN38_DIR` and the matching Python 3.11 runtime,
 the same test also checks the local tokenizer without loading weights.
 
-Studio can run `--check` with a valid plan even if the full weight budget
+ZUN can run `--check` with a valid plan even if the full weight budget
 does not fit. The memory pressure and swap checks still apply. Launch
 requires the full budget and a fresh plan after cooldown.
 The check owns a separate child process with a 20-second deadline. It
@@ -220,7 +220,7 @@ only the validated packed N-gram payload and the `vision_tower.` tensors,
 then adds the row cache. It retains all other weights, metadata, history
 and reserve. It does not account for OS file cache or actual backend
 temporaries. The token reader is not wired into end-to-end generation;
-Studio still gates launches using the full-residency plan.
+ZUN still gates launches using the full-residency plan.
 
 ### OptiQ input rows
 
@@ -252,7 +252,7 @@ four codes per lane and shares that vector across up to four positions.
 The Swift encoder accepts 1–16 positions. `Qwen4DeltaProjection` writes
 QKV, Z, B and A into consecutive slices of the 12,352-float input for
 `Qwen4Delta`, then projects its readout without a host synchronization.
-This is an experimental encoder outside the Studio path. The opt-in
+This is an experimental encoder outside the ZUN path. The opt-in
 `qwen4_affine` test compares against an independent bitwise CPU reference
 and checks guard regions around output slices.
 
@@ -298,7 +298,7 @@ buffers immutable until the GPU completes.
 `Qwen4Experts` encodes fused up/gate/SiLU, down and rank-ordered mixing
 in three dispatches, with 90 KiB of private intermediate storage. The
 shared sigmoid gain is applied separately from the eight normalized
-router gains. This encoder is experimental and has no Studio binding.
+router gains. This encoder is experimental and has no ZUN binding.
 
 ### Qwen4 input vocabulary
 
@@ -463,7 +463,7 @@ and 48 visits on the local Mini Q4 bundle. The English example used 24
 prompt tokens. `memory` reports the swap/pressure check independently;
 `checked` is not a readiness or generation guarantee.
 
-The Studio build packages a signed `zun-metal-worker` alongside its CLI.
+The ZUN build packages a signed `zun-metal-worker` alongside its CLI.
 For a standalone macOS arm64 debug build with the same helper:
 
 ```sh
@@ -496,13 +496,13 @@ effort (0.1) and prefills the assistant thinking header. The codec requires
 END → ASSISTANT → TEXT between channels, a nonempty answer and sampling EOS.
 UTF-8 fragments cannot cross a channel boundary. Stream packets carry
 `reasoning_delta` or `delta`; the final CLI report includes both
-`reasoning_content` and `answer`. Studio excludes reasoning from exports.
+`reasoning_content` and `answer`. ZUN excludes reasoning from exports.
 Its 64-token budget includes both channels and control tokens. This path
 has been checked with the real tokenizer and simulated worker output only.
 
 With `--stable-swap` the worker accepts at most 512 MiB of existing swap,
 requires five identical cool readings and stops on any observed increase
-over the preceding sample. Studio's opt-in resets on quit. A `--check`
+over the preceding sample. ZUN's opt-in resets on quit. A `--check`
 only samples memory once. By default generation requires zero swap, normal memory pressure, room for
 the checkpoint plus 3 GiB in the recommended working set and supported
 AppleSMC sensors. Before generation the worker waits up to 60 seconds for
@@ -560,7 +560,7 @@ not grow. The normal build requires zero swap. This one-digit answer is
 not a throughput benchmark.
 
 `chat <folder> --interactive` accepts at most four turns and defaults to
-eight sampled tokens per turn (Studio selects 32). Each input has a
+eight sampled tokens per turn (ZUN selects 32). Each input has a
 64-token budget, including 15 control and system tokens for the first
 message and five control tokens for each follow-up. `--check` reports planned KV
 positions: `prompt + limit - 1` for one turn, plus `3 × (64 + limit)` for interactive
@@ -594,12 +594,12 @@ same pre-existing 1.1875 MiB of swap and stopped on any increase; swap
 stayed constant. The last two samples in each turn are control tokens.
 The different input lengths preclude attributing the timing gap to caching alone.
 
-## ZUN Studio for macOS
+## ZUN for macOS
 
-[ZUN Studio 0.1.0-alpha.2](https://github.com/NESHTAT/zun/releases/tag/v0.1.0-alpha.2)
+[ZUN 0.1.0-alpha.3](https://github.com/NESHTAT/zun/releases/tag/v0.1.0-alpha.3)
 includes Smart Select, chat, the catalog and memory planner. The ZIP is ad-hoc signed, not
-notarized by Apple. Verify it with `shasum -a 256 -c SHA256SUMS.txt` in
-the download directory. The CLI is inside `ZUN Studio.app/Contents/Helpers/zun`.
+notarized by Apple. Compare `shasum -a 256 ZUN-0.1.0-alpha.3-macos-arm64.zip`
+against its entry in `SHA256SUMS.txt`. The CLI is inside `ZUN.app/Contents/Helpers/zun`.
 No weights are bundled. Smart Select installs a pinned llama.cpp build separately for GGUF.
 
 On Apple Silicon with macOS 14 or newer, stable Rust and Xcode Command Line
@@ -607,7 +607,7 @@ Tools, build and open the locally signed app:
 
 ```sh
 sh apps/zun-mac/build.sh
-open "target/ZUN Studio.app"
+open "target/ZUN.app"
 ```
 
 Use `ZUN_PACKAGE=1 sh apps/zun-mac/build.sh` for distribution builds
@@ -619,7 +619,7 @@ Use Models to select a parent directory for this session. The bundled CLI
 inspects the index; the memory slider changes only the estimate.
 
 **Chat in browser** starts an opt-in Network.framework listener on a
-dynamic IPv4 loopback port. Studio opens the system browser with a random
+dynamic IPv4 loopback port. ZUN opens the system browser with a random
 session capability in the fragment. The page immediately removes it from
 the current URL. The listener serves four fixed assets, checks the host,
 and requires both the exact origin and the capability for POST requests.
@@ -628,33 +628,33 @@ NDJSON stream. It shares the native controller, generation guard and stop
 action. Archived conversations are not sent. Disabling access closes the
 listener and all streams, and invalidates the capability.
 
-The last-turn panel uses a monotonic clock from Studio submission to the
+The last-turn panel uses a monotonic clock from ZUN submission to the
 first published answer frame containing a non-whitespace character. This
 includes preparation, cooldown and any preceding reasoning time. Reasoning
-alone never triggers the metric. The browser reports that same Studio
+alone never triggers the metric. The browser reports that same ZUN
 measurement; it does not include transport to the browser or screen paint.
 
 Source builds open a standalone chat window. With the server stopped,
 select Inkling Mini ZUN Q4 in the composer. The shield button validates the first question
 and reports the memory gate. **Send** starts the bundled CLI and compiled
-worker in interactive streaming mode. Studio passes questions over stdin
+worker in interactive streaming mode. ZUN passes questions over stdin
 and reads deltas followed by a validated answer. The menu can stop this session; closing the
-window also ends it. The external server cannot be started from Studio
+window also ends it. The external server cannot be started from ZUN
 while the bundled session is active.
 
 The chat's local-server selector uses a separately installed ZUN 0.1.
-`start --dry-run` reports the server's own 4K memory plan. Studio checks
+`start --dry-run` reports the server's own 4K memory plan. ZUN checks
 the requested model, profile and loopback endpoint before launch. The
 server session owns one memory gate. A four-second cold window sampled at
-200 ms or faster gates launch and Studio requests, with another sample at
+200 ms or faster gates launch and ZUN requests, with another sample at
 submission. A watchdog samples during loading, generation and idle time.
 The server has its own additional checks. Other local clients contacting
-the server directly do not pass through Studio's request preflight.
+the server directly do not pass through ZUN's request preflight.
 
 Weight downloads stream into hidden `.zun-<sha256>.partial` files on the
 model volume. A retry resolves a fresh URL at the pinned revision and
 requires HTTP 206 with an exact `Content-Range` for nonempty prefixes.
-An ignored range never appends a second copy. Studio checks the entire
+An ignored range never appends a second copy. ZUN checks the entire
 file against the LFS SHA-256, including the saved prefix. A mismatched
 digest resets that file. Verified earlier shards move back from staging
 on a subsequent transfer failure. Cancellation discards partials.
@@ -673,14 +673,14 @@ can reuse completed objects from the same module snapshot after interruption.
 This trades additional parsing work for a shorter restart interval.
 
 For the official `Muse-Glimmer-1.5-30B-INT4-Q4_K.gguf` text checkpoint,
-Studio recognizes `muse-glimmer`, 52 blocks and embedding length 6656
+ZUN recognizes `muse-glimmer`, 52 blocks and embedding length 6656
 in the leading scalar metadata (up to 16 KiB, 128 fields, before arrays).
 This probe selects a preset, not a file integrity check. Other layouts
 keep generic GGUF settings. Set `ZUN_MUSE_GGUF_ROOT` to a models directory
 containing the official checkpoint to exercise catalog detection and
 preflight without inference in `sh scripts/check-studio.sh`.
 
-Studio requests temperature 1, top-p 0.95 and top-k 64. The effort control
+ZUN requests temperature 1, top-p 0.95 and top-k 64. The effort control
 starts at `low` rather than the template's `xhigh` because the default
 reply budget is small. Companion DFlash and mmproj files are not chat
 models. The separate Rust Safetensors planner recognizes `muse_glimmer`
@@ -729,7 +729,7 @@ Experimental `zun_q4k` assigns one SIMD group to one output row. Eight
 lanes read 32 packed bytes for a pair of 32-value groups. Each lane uses
 both nibbles of four bytes and reuses the weights for up to four positions.
 The host encoder accepts 1–16 positions and a contiguous matrix buffer.
-It is not connected to the Studio runtime. The ignored `q4k` Metal test
+It is not connected to the ZUN runtime. The ignored `q4k` Metal test
 requires explicit approval and an independent watchdog. It uses synthetic
 rows of widths 256, 4096, 6656 and 19968, checks output guards and compares
 175 projections against Rust. Swift type checking alone does not compile
@@ -739,16 +739,16 @@ This tests indexing and arithmetic, not real-weight error or throughput.
 
 Single-file GGUF chat uses a separate, optional llama.cpp b13521
 installation. Discovery pins the Hub revision, file size and LFS SHA-256.
-Studio installs verified data under `GGUF-<sha256>` without fetching
+ZUN installs verified data under `GGUF-<sha256>` without fetching
 repository scripts. The GGUF header check is only a format filter; actual
 architecture support is determined by the server. The preflight uses file
 size plus 5 GiB as a heuristic for a 4K context, not a KV calculation.
 The child has one slot, two CPU threads, no built-in UI or agent tools,
-and an ephemeral API key. Studio checks health and session-specific model
+and an ephemeral API key. ZUN checks health and session-specific model
 alias before sending a chat request. The server shares the temperature and
 swap gate with the ZUN 0.1 path, not its power profiles.
 
-For a question that starts a server, Studio timestamps submission, the call
+For a question that starts a server, ZUN timestamps submission, the call
 to `Process.run()` and the first confirmed ready state with `ContinuousClock`.
 Readiness includes status polling latency. Only the matching pending question
 receives these timestamps. Both first-text intervals end at the same first
@@ -756,7 +756,7 @@ non-whitespace `LiveReply` answer frame, excluding reasoning frames and
 browser delivery. The shorter interval starts at reply reset after readiness.
 Neither interval measures server decode throughput.
 
-On M5 Max, a SwiftUI integration harness exercised the Studio chat controller
+On M5 Max, a SwiftUI integration harness exercised the ZUN chat controller
 and the packaged release helpers with the same two prompts as the CLI.
 Inkling returned `4` and `5`. The request times were 20.68 and 14.21 s,
 including 4.51 and 4.76 s of cooldown. Time from engine start to the first
@@ -765,17 +765,17 @@ sample was 14.03 and 8.42 s. The external monitor recorded 49.61 °C peak,
 the debug CLI session; elapsed times are not a controlled speed comparison.
 
 For server-backed chat, select a trusted, separately installed ZUN 0.1 application
-under Server. Studio runs its helpers on manual start only, with the selected
+under Server. ZUN runs its helpers on manual start only, with the selected
 model and profile (Eco by default). This optional runtime serves on
 `127.0.0.1:8003`. It is not part of the standalone Rust engine.
 Closing the window keeps the menu and any running server available.
-Stop or Quit ends the server launched by Studio. Chat history stays in
-memory; aggregate chat counters are saved locally and can be reset in Status.
-The chat settings sheet exports the current and archived conversations as
+Stop or Quit ends the server launched by ZUN. Chat history stays in
+memory unless local JSON storage is enabled. Counters can be reset in Status.
+Chat settings export the current and archived conversations as
 a JSON array of message lists. Imported records are read-only and never
-enter the inference context. Closing the settings window does not stop chat.
+enter the inference context. Returning from settings does not stop chat.
 
-Studio uses the same display buffer for local JSON lines and the optional
+ZUN uses the same display buffer for local JSON lines and the optional
 server's SSE content deltas. A display link advances the visible prefix
 by whole characters, with larger steps when a backlog builds. Only the
 new suffix fades in. The link is invalidated when the suffix settles,
@@ -1045,7 +1045,7 @@ independent dot products. The host dispatches exact multiples of four rows.
 Split local Q/K/V ranges retain the full scale stride (8,600). Both inputs
 are projected before advancing the attention rings in order. The two
 attention outputs share a projection before the ordered mixer updates.
-Odd tails and decode use single-vector kernels. Studio uses separate
+Odd tails and decode use single-vector kernels. ZUN uses separate
 matrix products even when paired input is enabled.
 
 One M5 Max run of the shared kernel on the same Inkling ZUN Q4 prompt
@@ -1370,7 +1370,7 @@ planning scenario in `zun plan`.
 | --- | --- |
 | `apps/zun-cli` | Command line, JSON output and integration tests |
 | `apps/zun-mac` | AppKit menu, SwiftUI settings, inspection and optional runtime client |
-| `apps/zun-web` | Browser view of the current Studio conversation, bundled without external dependencies |
+| `apps/zun-web` | Browser view of the current ZUN conversation, bundled without external dependencies |
 | `crates/zun-model` | Model discovery, tensor headers and attention layout |
 | `crates/zun-core` | Memory estimates and reference CPU operations |
 | `crates/zun-metal` | Experimental Metal kernels and numerical checks |
