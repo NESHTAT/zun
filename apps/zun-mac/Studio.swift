@@ -23,6 +23,9 @@ final class Studio: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDel
     private var item: NSStatusItem!
     private var window: NSWindow!
     private var chatWindow: NSWindow!
+    private var updateWindow: NSPanel?
+    private var updates: Task<Void, Never>?
+    private var checksEnabled: Bool { !UserDefaults.standard.bool(forKey: "disableReleaseChecks") }
 
     static func main() {
         let app = NSApplication.shared
@@ -72,6 +75,61 @@ final class Studio: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDel
         installCommands()
         catalog.refresh()
         chat()
+        scheduleUpdates()
+    }
+
+    @objc private func toggleUpdates() {
+        UserDefaults.standard.set(checksEnabled, forKey: "disableReleaseChecks")
+        scheduleUpdates()
+    }
+
+    private func scheduleUpdates() {
+        updates?.cancel()
+        guard checksEnabled else { updateWindow?.close(); return }
+        let prefix = "ZUN Studio "
+        guard let info = Bundle.main.infoDictionary?["CFBundleGetInfoString"] as? String,
+              info.hasPrefix(prefix) else { return }
+        let current = "v" + info.dropFirst(prefix.count)
+        updates = Task { [weak self] in
+            let defaults = UserDefaults.standard
+            while !Task.isCancelled {
+                let last = defaults.object(forKey: "lastReleaseCheck") as? Date
+                let age = last.map { Date().timeIntervalSince($0) } ?? .infinity
+                if age >= 0, age < 86400 {
+                    try? await Task.sleep(for: .seconds(86400 - age))
+                    continue
+                }
+                do {
+                    let data = try await StudioUpdate.fetch()
+                    try Task.checkCancellation()
+                    let release = try StudioUpdate.newest(data, current: current,
+                                                         skipped: defaults.string(forKey: "skippedRelease"))
+                    defaults.set(Date(), forKey: "lastReleaseCheck")
+                    if let release { self?.showUpdate(release) }
+                } catch {
+                    if Task.isCancelled { return }
+                    try? await Task.sleep(for: .seconds(3600))
+                }
+            }
+        }
+    }
+
+    private func showUpdate(_ release: StudioUpdate) {
+        guard updateWindow?.isVisible != true, let url = release.download else { return }
+        let notice = UpdateNotice(version: release.version, notes: release.body ?? "", download: { [weak self] in
+            if NSWorkspace.shared.open(url) { self?.updateWindow?.close() }
+        }, later: { [weak self] in self?.updateWindow?.close() }, skip: { [weak self] in
+            UserDefaults.standard.set(release.tag_name, forKey: "skippedRelease")
+            self?.updateWindow?.close()
+        })
+        let panel = NSPanel(contentViewController: NSHostingController(rootView: notice))
+        panel.title = "ZUN Studio"
+        panel.isReleasedWhenClosed = false
+        panel.styleMask = [.titled, .closable]
+        panel.hidesOnDeactivate = false
+        panel.center()
+        updateWindow = panel
+        panel.orderFront(nil)
     }
 
     @objc private func statusClick(_ sender: NSStatusBarButton) {
@@ -218,6 +276,8 @@ final class Studio: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDel
         add(text("Usage", "Статистика"), nil, icon: "chart.bar").submenu = service
         menu.addItem(.separator())
         add(text("Settings…", "Настройки…"), #selector(settings), ",", icon: "gearshape")
+        add(text("Check GitHub for updates", "Проверять обновления на GitHub"),
+            #selector(toggleUpdates), icon: "arrow.clockwise").state = checksEnabled ? .on : .off
         add(text("About ZUN", "О приложении ZUN"), #selector(about), icon: "info.circle")
         add(text("Quit ZUN", "Выйти из ZUN"), #selector(quit), "q", icon: "power")
     }
@@ -280,6 +340,34 @@ final class Studio: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDel
     @objc private func library() { show(.models) }
     @objc private func about() { NSApp.orderFrontStandardAboutPanel(nil) }
     @objc private func quit() { NSApp.terminate(nil) }
+}
+
+struct UpdateNotice: View {
+    let version, notes: String
+    let download, later, skip: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            HStack(spacing: 12) {
+                Image(nsImage: fox).resizable().scaledToFit().frame(width: 44, height: 44)
+                    .foregroundStyle(.orange).accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(text("Update available", "Доступно обновление")).font(.headline)
+                    Text(verbatim: "ZUN Studio \(version)").foregroundStyle(.secondary)
+                }
+            }
+            if !notes.isEmpty {
+                Text(verbatim: String(notes.prefix(600))).lineLimit(8).fixedSize(horizontal: false, vertical: true)
+            }
+            Divider()
+            HStack {
+                Button(text("Skip Version", "Пропустить версию"), action: skip)
+                Spacer()
+                Button(text("Later", "Позже"), action: later).keyboardShortcut(.cancelAction)
+                Button(text("Download", "Скачать"), action: download).buttonStyle(.borderedProminent)
+            }
+        }.padding(20).frame(width: 420)
+    }
 }
 
 @MainActor
