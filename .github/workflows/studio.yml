@@ -1,0 +1,47 @@
+name: Studio
+on:
+  push:
+    branches: [main, 'feat/**', 'docs/**', 'fix/**']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  studio:
+    runs-on: macos-15
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Toolchain
+        run: |
+          test "$(uname -m)" = arm64
+          rustup toolchain install stable --profile minimal --component rustfmt,clippy,rust-docs
+          cargo +stable fetch --locked
+      - name: Web chat
+        run: node --test --test-concurrency=1 apps/zun-web/tests/submission.test.cjs
+      - name: Swift fixtures and workspace
+        run: |
+          sh scripts/check-studio.sh
+          sh scripts/check-workspace.sh
+      - name: Rust
+        run: sh scripts/check-fast.sh
+      - name: Package and verify
+        run: |
+          ZUN_PACKAGE=1 sh apps/zun-mac/build.sh
+          python3 -I scripts/verify-studio.py "target/ZUN Studio.app"
+          version=$(plutil -extract CFBundleGetInfoString raw apps/zun-mac/Info.plist | awk '{print $NF}')
+          mkdir dist
+          zip="ZUN-Studio-$version-macos-arm64.zip"
+          ditto -c -k --keepParent "target/ZUN Studio.app" "dist/$zip"
+          (cd dist && shasum -a 256 "$zip" > SHA256SUMS.txt && shasum -a 256 -c SHA256SUMS.txt)
+          ditto -x -k "dist/$zip" target/unpacked
+          python3 -I scripts/verify-studio.py "target/unpacked/ZUN Studio.app"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: Studio-arm64
+          path: dist/
+          if-no-files-found: error
+          retention-days: 7

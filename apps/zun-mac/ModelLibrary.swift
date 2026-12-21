@@ -20,6 +20,8 @@ struct ModelLibrary: View {
     @ViewState private var searching = false
     @ViewState private var searchNote = ""
     @ViewState private var searchTask: Task<Void, Never>?
+    @ViewState private var updateNote = ""
+    @ViewState private var updateTask: Task<Void, Never>?
     private var locked: Bool { runtime.child != nil || runtime.asking }
     private var title: String { name.trimmingCharacters(in: .whitespacesAndNewlines) }
     private var valid: Bool {
@@ -31,7 +33,7 @@ struct ModelLibrary: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 18) {
             HStack {
-                Label("ZUN", systemImage: "cube").font(.headline)
+                Label("ZUN Library", systemImage: "cube").font(.headline)
                 Spacer()
                 Picker("", selection: $tab) {
                     Text(text("Models", "Модели")).tag(0)
@@ -39,21 +41,37 @@ struct ModelLibrary: View {
                     Text(text("My profiles", "Мои профили")).tag(2)
                 }.labelsHidden().pickerStyle(.segmented).frame(width: 298)
                 Spacer()
-                Button(text("Done", "Готово")) { catalog.libraryOpen = false }.keyboardShortcut(.cancelAction)
+                Button(text("Back to chat", "Назад в чат")) { catalog.libraryOpen = false }.keyboardShortcut(.cancelAction)
             }
             Divider()
+            if let source = catalog.pendingSource {
+                HStack {
+                    Text(verbatim: source.file ?? source.model.id).lineLimit(1).truncationMode(.middle)
+                    Spacer()
+                    Button(text("Reopen download", "Вернуться к загрузке")) {
+                        tab = 1
+                        showFiles(source)
+                    }.disabled(locked || catalog.busy)
+                    Button(text("Hide", "Скрыть")) { catalog.forgetSource() }
+                }.font(.callout)
+            }
             if let progress = catalog.progress {
                 HStack {
                     Text(catalog.downloadName).lineLimit(1).truncationMode(.middle)
                     Spacer()
                     Text(progress >= 1 ? text("Verifying files…", "Проверка файлов…") :
                         "\(memory(Int64(Double(catalog.downloadSize) * progress))) / \(memory(catalog.downloadSize))")
-                    if progress < 1 {
+                    if progress < 1 && !catalog.preparingRuntime {
                         Button(text("Pause", "Пауза")) { catalog.pauseDownload() }
                     }
                     Button(text("Cancel", "Отменить")) { catalog.cancelDownload() }
                 }.font(.caption.monospacedDigit())
                 ProgressView(value: progress)
+                if catalog.preparingRuntime {
+                    Text(text("Preparing llama.cpp…", "Подготовка llama.cpp…")).font(.caption)
+                } else if !catalog.transferDetail.isEmpty {
+                    Text(verbatim: catalog.transferDetail).font(.caption.monospacedDigit())
+                }
             } else if let saved = catalog.resumableDownload {
                 HStack {
                     VStack(alignment: .leading, spacing: 3) {
@@ -91,19 +109,19 @@ struct ModelLibrary: View {
                 Text(text("End the session to make changes.", "Для изменений завершите сессию."))
                     .foregroundStyle(.secondary)
             }
-        }.padding(24).frame(width: 660, height: 510).tint(.orange)
+        }.padding(24).frame(maxWidth: 920, maxHeight: .infinity, alignment: .topLeading).tint(.orange)
         .onAppear {
             edit(runtime.persona)
             if catalog.openSearch { tab = 1; catalog.openSearch = false }
         }
-        .onDisappear { searchTask?.cancel() }
+        .onDisappear { searchTask?.cancel(); updateTask?.cancel() }
     }
 
     private var term: String { query.trimmingCharacters(in: .whitespacesAndNewlines) }
     private var validTerm: Bool { (2...(term.contains("://") ? 2048 : 256)).contains(term.count) }
-    private func search() {
+    private func search(browse: Bool = false, recent: Bool = false) {
         let name = term
-        guard validTerm else { return }
+        guard validTerm || browse else { return }
         searchTask?.cancel()
         repository = nil
         searchNote = ""
@@ -122,7 +140,7 @@ struct ModelLibrary: View {
         searchTask = Task {
             defer { if !Task.isCancelled { searching = false } }
             do {
-                let result = try await ModelSearch.find(name, gguf: ggufOnly)
+                let result = try await ModelSearch.find(name, gguf: ggufOnly || browse, recent: recent)
                 try Task.checkCancellation()
                 matches = result
                 if matches.isEmpty { searchNote = text("No models found", "Модели не найдены") }
@@ -287,6 +305,18 @@ struct ModelLibrary: View {
                 Button(text("Search", "Найти")) { search() }
                     .disabled(!validTerm || searching)
             }.padding(10).background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: 12))
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack {
+                    Button(text("Popular GGUF", "Популярные GGUF")) { query = ""; search(browse: true) }
+                    Button(text("New GGUF", "Новые GGUF")) { query = ""; search(browse: true, recent: true) }
+                    Button(text("Code", "Код")) { query = "Coder"; search(browse: true) }
+                    Button(text("Chat", "Общение")) { query = "Instruct"; search(browse: true) }
+                    Button(text("Lightweight", "Лёгкие")) { query = "1.5B"; search(browse: true) }
+                    Button("Uncensored") { query = "Uncensored"; search(browse: true) }
+                    Button("ZUN Q4") { tab = 0 }
+                }.controlSize(.small)
+            }
+            .help(text("Search Hugging Face by name or category", "Поиск на Hugging Face по названию или категории"))
             if matches.isEmpty && !searching {
                 Text(searchNote.isEmpty ? text("Try a model name", "Попробуйте название модели") : searchNote)
                     .font(.headline)
@@ -307,6 +337,9 @@ struct ModelLibrary: View {
                                 Text(verbatim: item.id).lineLimit(1).truncationMode(.middle).font(.headline)
                                 HStack(spacing: 10) {
                                     Text(item.format)
+                                    if let license = item.tags?.first(where: { $0.hasPrefix("license:") }) {
+                                        Text(verbatim: String(license.dropFirst(8))).lineLimit(1)
+                                    }
                                     if let size = item.size {
                                         Text(memory(size)).foregroundStyle(size > Int64(catalog.capacity) * gib ? Color.orange : Color.secondary)
                                     }
@@ -359,6 +392,14 @@ struct ModelLibrary: View {
                 }
             }
             if !catalog.ggufs.isEmpty {
+                HStack {
+                    Text("GGUF · " + memory(catalog.ggufs.reduce(Int64(0)) { $0 + $1.size }))
+                    Spacer()
+                    if let root = catalog.root {
+                        Button(text("Manage in Finder", "Открыть в Finder")) { NSWorkspace.shared.open(root) }
+                    }
+                }
+                if !updateNote.isEmpty { Text(updateNote).font(.callout).foregroundStyle(.secondary) }
                 TimelineView(.periodic(from: .now, by: 5)) { _ in
                     localGGUFs(available: locked ? nil : estimatedFreeRAM())
                 }
@@ -394,8 +435,31 @@ struct ModelLibrary: View {
                         GGUFMemoryLabel(size: model.size, available: available)
                     }
                     Spacer()
+                    if let original = SmartSelect.candidates.first(where: { $0.installed(in: [model]) != nil }) {
+                        Button(text("Check revision", "Проверить версию")) { checkRevision(original) }
+                            .help(text("Check this public Qwen3 file on Hugging Face", "Сверить файл Qwen3 с Hugging Face"))
+                            .disabled(locked || catalog.progress != nil)
+                    }
                     Button(text("Use", "Выбрать")) { use(model) }.disabled(locked || catalog.busy)
                 }.padding(14).background(.quaternary.opacity(0.45), in: RoundedRectangle(cornerRadius: 14))
+            }
+        }
+    }
+
+    private func checkRevision(_ original: GGUFVariant) {
+        updateTask?.cancel()
+        let model = HubModel(id: original.repo, downloads: nil, tags: nil, safetensors: nil)
+        updateNote = text("Checking Hugging Face…", "Проверка Hugging Face…")
+        updateTask = Task {
+            do {
+                let (files, _) = try await GGUFVariant.choices(HubSelection(model))
+                try Task.checkCancellation()
+                guard let latest = files.first(where: { $0.path == original.path }) else { throw URLError(.fileDoesNotExist) }
+                updateNote = original.asset.name + (latest.asset.hash == original.asset.hash
+                    ? text(" · Same published checksum", " · Опубликованный хеш не изменился")
+                    : text(" · Different file available. Open Search → ", " · Файл изменился. Откройте Поиск → ") + original.repo)
+            } catch {
+                if !Task.isCancelled { updateNote = text("Unable to compare files.", "Не удалось сравнить файлы.") }
             }
         }
     }

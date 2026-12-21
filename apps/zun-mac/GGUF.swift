@@ -152,10 +152,12 @@ struct GGUFModel: Identifiable {
                           problems: [])
     }
 
-    func arguments(alias: String) -> [String] {
-        ["--model", file.path, "--alias", alias, "--host", "127.0.0.1", "--port", "8003",
+    func arguments(alias: String, mode: SmartSelect.Mode = .balance) -> [String] {
+        let active = mode.resolved
+        let threads = active == .eco ? "1" : "2"
+        return ["--model", file.path, "--alias", alias, "--host", "127.0.0.1", "--port", "8003",
          "--offline", "--no-webui", "--no-agent", "--no-warmup", "--parallel", "1",
-         "--ctx-size", "4096", "--threads", "2", "--threads-batch", "2", "--batch-size", "128",
-         "--ubatch-size", "64", "--cache-ram", "0"]
+         "--ctx-size", "4096", "--threads", threads, "--threads-batch", threads, "--batch-size", "128",
+         "--ubatch-size", active == .eco ? "32" : active == .performance ? "128" : "64", "--cache-ram", "0"]
     }
 }

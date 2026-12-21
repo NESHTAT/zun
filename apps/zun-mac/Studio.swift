@@ -22,7 +22,6 @@ final class Studio: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDel
     private let service = NSMenu()
     private var item: NSStatusItem!
     private var window: NSWindow!
-    private var chatWindow: NSWindow!
     private var updateWindow: NSPanel?
     private var updates: Task<Void, Never>?
     private var checksEnabled: Bool { !UserDefaults.standard.bool(forKey: "disableReleaseChecks") }
@@ -35,7 +34,7 @@ final class Studio: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDel
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        let view = SettingsWindow(catalog: catalog, runtime: runtime, route: route) { [weak self] in self?.chat() }
+        let view = ChatWindow(catalog: catalog, runtime: runtime, route: route) { [weak self] page in self?.show(page) }
         window = NSWindow(contentViewController: NSHostingController(rootView: view))
         window.title = "ZUN Studio"
         window.titleVisibility = .hidden
@@ -43,20 +42,9 @@ final class Studio: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDel
         window.titlebarAppearsTransparent = true
         window.isReleasedWhenClosed = false
         window.delegate = self
-        window.setContentSize(NSSize(width: 978, height: 680))
+        window.setContentSize(NSSize(width: 1160, height: 760))
         window.center()
-        window.setFrameAutosaveName("StudioSettings")
-        let conversation = ChatWindow(catalog: catalog, runtime: runtime) { [weak self] page in self?.show(page) }
-        chatWindow = NSWindow(contentViewController: NSHostingController(rootView: conversation))
-        chatWindow.title = text("ZUN Chat", "Чат с ZUN")
-        chatWindow.titleVisibility = .hidden
-        chatWindow.titlebarAppearsTransparent = true
-        chatWindow.styleMask.insert(.fullSizeContentView)
-        chatWindow.isReleasedWhenClosed = false
-        chatWindow.delegate = self
-        chatWindow.setContentSize(NSSize(width: 1160, height: 760))
-        chatWindow.center()
-        chatWindow.setFrameAutosaveName("StudioChat")
+        window.setFrameAutosaveName("StudioChat")
         item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
         item.button?.image = fox
         item.button?.toolTip = text("ZUN Studio · Right-click for all commands",
@@ -73,6 +61,13 @@ final class Studio: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDel
             list.autoenablesItems = false
         }
         installCommands()
+        if UserDefaults.standard.bool(forKey: "saveLocalChats") { runtime.storeHistory(true) }
+        Task { [weak self] in
+            while self != nil {
+                try? await Task.sleep(for: .seconds(15))
+                self?.runtime.checkIdle(minutes: UserDefaults.standard.integer(forKey: "studioIdle"))
+            }
+        }
         catalog.refresh()
         chat()
         scheduleUpdates()
@@ -80,6 +75,7 @@ final class Studio: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDel
 
     @objc private func toggleUpdates() {
         UserDefaults.standard.set(checksEnabled, forKey: "disableReleaseChecks")
+        if !checksEnabled { catalog.updateAvailable = false }
         scheduleUpdates()
     }
 
@@ -116,10 +112,12 @@ final class Studio: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDel
 
     private func showUpdate(_ release: StudioUpdate) {
         guard updateWindow?.isVisible != true, let url = release.download else { return }
+        catalog.updateAvailable = true
         let notice = UpdateNotice(version: release.version, notes: release.body ?? "", download: { [weak self] in
             if NSWorkspace.shared.open(url) { self?.updateWindow?.close() }
         }, later: { [weak self] in self?.updateWindow?.close() }, skip: { [weak self] in
             UserDefaults.standard.set(release.tag_name, forKey: "skippedRelease")
+            self?.catalog.updateAvailable = false
             self?.updateWindow?.close()
         })
         let panel = NSPanel(contentViewController: NSHostingController(rootView: notice))
@@ -175,6 +173,8 @@ final class Studio: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDel
         case .server: server()
         case .settings: settings()
         case .more: allCommands()
+        case .update:
+            if catalog.updateAvailable { updateWindow?.makeKeyAndOrderFront(nil) }
         case .quit: quit()
         case .start, .stop: break
         }
@@ -197,7 +197,8 @@ final class Studio: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDel
     }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
-        chat()
+        if window.isVisible || window.isMiniaturized { presentWorkspace() }
+        else { chat() }
         return false
     }
 
@@ -207,15 +208,21 @@ final class Studio: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDel
         route.visible = window.occlusionState.contains(.visible)
     }
     func windowWillClose(_ notification: Notification) {
-        if notification.object as? NSWindow === window { route.visible = false }
-        else if runtime.local != nil { runtime.stop() }
+        guard notification.object as? NSWindow === window else { return }
+        route.visible = false
+        if runtime.local != nil { runtime.stop() }
     }
     func applicationWillTerminate(_ notification: Notification) { web.stop(); runtime.stop() }
 
     private func show(_ page: Page) {
         panel.close()
+        catalog.libraryOpen = false
         route.search = ""
         route.page = page
+        presentWorkspace()
+    }
+
+    private func presentWorkspace() {
         if window.isMiniaturized { window.deminiaturize(nil) }
         window.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
@@ -327,17 +334,17 @@ final class Studio: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDel
         catalog.selectGGUF(file)
         chat()
     }
-    @objc private func settings() { show(.status) }
+    @objc private func settings() { show(.preferences) }
     @objc private func browser() { web.open() }
     @objc private func disableWeb() { web.stop() }
     @objc private func server() { show(.server) }
-    @objc private func chat() {
+    @objc private func chat() { show(.chat) }
+    @objc private func library() {
         panel.close()
-        if chatWindow.isMiniaturized { chatWindow.deminiaturize(nil) }
-        chatWindow.makeKeyAndOrderFront(nil)
-        NSApp.activate(ignoringOtherApps: true)
+        route.page = .chat
+        catalog.libraryOpen = true
+        presentWorkspace()
     }
-    @objc private func library() { show(.models) }
     @objc private func about() { NSApp.orderFrontStandardAboutPanel(nil) }
     @objc private func quit() { NSApp.terminate(nil) }
 }
@@ -372,7 +379,8 @@ struct UpdateNotice: View {
 
 @MainActor
 struct StudioPanel: View {
-    enum Action { case chat, browser, disableWeb, start, stop, library, server, settings, more, quit }
+    @Environment(\.accessibilityReduceMotion) private var reducedMotion
+    enum Action { case chat, browser, disableWeb, start, stop, library, server, settings, more, quit, update }
 
     @ObservedObject var runtime: Runtime
     @ObservedObject var catalog: Catalog
@@ -386,6 +394,8 @@ struct StudioPanel: View {
         return catalog.gguf?.title ?? catalog.selection ?? text("Choose a model", "Выберите модель")
     }
     private var status: String {
+        if catalog.progress != nil { return text("Downloading", "Загрузка") }
+        if catalog.completedDownload != nil && !running { return text("Download complete", "Загрузка завершена") }
         if runtime.status.state == "stopping" { return runtime.label }
         if runtime.cooling { return text("Cooling down", "Охлаждение") }
         if runtime.asking { return text("Generating", "Генерация") }
@@ -408,6 +418,17 @@ struct StudioPanel: View {
             HStack(spacing: 10) {
                 Image(nsImage: fox).renderingMode(.template).resizable()
                     .frame(width: 34, height: 34).foregroundStyle(.orange).accessibilityHidden(true)
+                    .rotationEffect(.degrees(runtime.asking ? -9 : running ? 0 : 7))
+                    .opacity(running || catalog.completedDownload != nil ? 1 : 0.7)
+                    .animation(reducedMotion ? nil : .spring(duration: 0.32), value: runtime.asking)
+                    .animation(reducedMotion ? nil : .easeInOut(duration: 0.25), value: running)
+                    .overlay(alignment: .topTrailing) {
+                        if issue != nil || runtime.cooling {
+                            Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
+                        } else if catalog.updateAvailable {
+                            Circle().fill(.orange).frame(width: 8, height: 8)
+                        }
+                    }
                 VStack(alignment: .leading, spacing: 3) {
                     Text("ZUN Studio").font(.system(size: 16, weight: .semibold))
                     HStack(spacing: 5) {
@@ -418,6 +439,9 @@ struct StudioPanel: View {
                     }
                 }
                 Spacer(minLength: 0)
+                if catalog.updateAvailable {
+                    icon("arrow.down.circle.fill", text("View update", "Открыть обновление"), .update)
+                }
                 icon("gearshape", text("Settings", "Настройки"), .settings)
                 icon("ellipsis.circle", text("All commands", "Все команды"), .more)
             }

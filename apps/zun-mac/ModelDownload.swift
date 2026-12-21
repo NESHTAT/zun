@@ -61,10 +61,10 @@ enum InklingSource {
         case integrity, space, exists, server
         var errorDescription: String? {
             switch self {
-            case .integrity: return text("File verification failed", "Ошибка проверки файла")
-            case .space: return text("Not enough disk space", "Недостаточно места на диске")
-            case .exists: return text("Folder already exists", "Папка уже существует")
-            case .server: return text("Download failed", "Не удалось скачать модель")
+            case .integrity: return text("File verification failed. Check the source before retrying.", "Файл не прошёл проверку. Сверьте источник перед повторной загрузкой.")
+            case .space: return text("Free space for the download plus 2 GiB and try again.", "Освободите место для загрузки плюс 2 ГиБ и повторите.")
+            case .exists: return text("Folder already exists. Refresh the library or choose another folder.", "Папка уже существует. Обновите библиотеку или выберите другую папку.")
+            case .server: return text("Download failed. Check your connection and try again.", "Не удалось скачать файл. Проверьте соединение и повторите.")
             }
         }
     }
@@ -129,8 +129,11 @@ enum InklingSource {
         let partials = weights.map { WeightTransfer.path(root, $0) }
         guard Set(partials).count == weights.count else { throw Failure.integrity }
         var remaining = total
+        var saved: [URL: Int64] = [:]
         for (asset, partial) in zip(weights, partials) {
-            remaining -= try WeightTransfer.saved(partial, size: asset.size)
+            let count = try WeightTransfer.saved(partial, size: asset.size)
+            saved[partial] = count
+            remaining -= count
         }
         let free = try root.resourceValues(forKeys: [.volumeAvailableCapacityKey]).volumeAvailableCapacity ?? 0
         guard Int64(free) > remaining + (2 << 30) else { throw Failure.space }
@@ -155,7 +158,8 @@ enum InklingSource {
         config.urlCredentialStorage = nil
         let session = URLSession(configuration: config)
         defer { session.invalidateAndCancel() }
-        var done: Int64 = 0
+        var done = total - remaining
+        progress(Double(done) / Double(total))
         var checked = false
         for asset in assets {
             try Task.checkCancellation()
@@ -172,13 +176,14 @@ enum InklingSource {
             let destination = stage.appendingPathComponent(asset.name)
             if asset.resumable {
                 let partial = WeightTransfer.path(root, asset)
+                let previous = saved[partial] ?? 0
                 try await WeightTransfer.fetch(session: session, url: url, asset: asset, partial: partial) { bytes in
-                    progress(Double(base + bytes) / Double(total))
+                    progress(Double(base + bytes - previous) / Double(total))
                 }
                 try fs.moveItem(at: partial, to: destination)
                 completed.append((destination, partial))
                 if variant != nil { _ = try GGUFModel.inspect(destination) }
-                done += asset.size
+                done += asset.size - previous
                 continue
             }
             let retries = bundle != nil && !asset.name.hasSuffix(".safetensors") ? 2 : 0

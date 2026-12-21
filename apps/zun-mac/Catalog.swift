@@ -171,8 +171,36 @@ final class Catalog: ObservableObject {
     @Published private(set) var hasAdapter = false
     var canAdapt: Bool { localModel == InklingSource.folder && hasAdapter && inspection != nil && !busy }
     @Published var libraryOpen = false
+    @Published var updateAvailable = false
+    @Published var completedDownload: String?
     var openSearch = false
     @Published private(set) var progress: Double?
+    @Published private(set) var transferDetail = ""
+    private var sample: (time: TimeInterval, bytes: Int64)?
+    private var speed = 0.0
+    private func report(_ value: Double, at now: TimeInterval) {
+        guard let old = progress, value.isFinite, value >= old, downloadSize > 0 else { return }
+        let fraction = min(1, value)
+        let bytes = Int64((fraction * Double(downloadSize)).rounded())
+        progress = fraction
+        if let last = sample {
+            let elapsed = now - last.time
+            guard elapsed >= 0.5 || fraction == 1 else { return }
+            if elapsed >= 0.5, bytes > last.bytes {
+                let rate = Double(bytes - last.bytes) / elapsed
+                speed = speed == 0 ? rate : 0.7 * speed + 0.3 * rate
+            }
+        }
+        sample = (now, bytes)
+        let size = { (n: Int64) in ByteCountFormatter.string(fromByteCount: n, countStyle: .file) }
+        var detail = "\(size(bytes)) / \(size(downloadSize))"
+        if speed >= 1, bytes < downloadSize {
+            let seconds = ceil(Double(downloadSize - bytes) / speed)
+            detail += " · " + size(Int64(speed.rounded())) + text("/s", "/с")
+            detail += text(" · ETA ≈ ", " · Осталось ≈ ") + seconds.formatted() + text(" s", " с")
+        }
+        transferDetail = detail
+    }
     @Published private(set) var preparingRuntime = false
     @Published private(set) var downloadError = ""
     private var transfer: Task<Void, Never>?
@@ -190,6 +218,22 @@ final class Catalog: ObservableObject {
         }
     }
     @Published private var suspended: SuspendedDownload?
+    // Keep a public, revision-pinned Hub selector, never request URLs or auth data.
+    // Re-fetch and validate the manifest on explicit user action before resuming.
+    private func bookmarkKey(_ root: URL) -> String {
+        "pausedModel." + Data(SHA256.hash(data: Data(root.standardizedFileURL.path.utf8))).base64EncodedString()
+    }
+    var pendingSource: HubSelection? {
+        guard let root, transfer == nil, suspended == nil,
+              let link = UserDefaults.standard.string(forKey: bookmarkKey(root)),
+              let choice = HubSelection(link: link), choice.revision != nil else { return nil }
+        return choice
+    }
+    func forgetSource() {
+        guard let root, transfer == nil else { return }
+        UserDefaults.standard.removeObject(forKey: bookmarkKey(root))
+        objectWillChange.send()
+    }
     var resumableDownload: Int64? {
         guard let suspended, suspended.root == root, transfer == nil else { return nil }
         return savedBytes(suspended.assets)
@@ -241,22 +285,43 @@ final class Catalog: ObservableObject {
         guard let root, transfer == nil, !busy else { return }
         let id = UUID()
         transferID = id
+        let key = bookmarkKey(root)
+        if recommendedSelection == nil {
+            if let variant {
+                let path = variant.path.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed)
+                if let path {
+                    UserDefaults.standard.set("https://huggingface.co/\(variant.repo)/blob/\(variant.revision)/\(path)", forKey: key)
+                }
+            } else if let bundle {
+                UserDefaults.standard.set("https://huggingface.co/\(bundle.repo)/tree/\(bundle.revision)", forKey: key)
+            }
+        }
         suspended = nil
         installed = nil
         downloadName = bundle?.repo ?? variant?.asset.name ?? InklingSource.folder
+        completedDownload = nil
         downloadSize = bundle?.total ?? variant?.asset.size ?? InklingSource.total
         preparingRuntime = recommendedSelection != nil
+        transferDetail = ""
+        sample = nil
+        speed = 0
         progress = 0
         downloadError = ""
         let intent = InklingSource.Pause()
         pause = intent
         transfer = Task(priority: .utility) {
             var ready = false
+            var finished = false
             defer {
+                if recommendedSelection == nil && (variant != nil || bundle != nil) &&
+                    (finished || (Task.isCancelled && !intent.requested)) {
+                    UserDefaults.standard.removeObject(forKey: key)
+                }
                 transfer = nil
                 pause = nil
                 preparingRuntime = false
                 progress = nil
+                transferDetail = ""
                 if ready, recommendedSelection == selectionID, self.root == root,
                    transferID == id, !Task.isCancelled, !intent.requested {
                     openInstalled()
@@ -277,6 +342,7 @@ final class Catalog: ObservableObject {
                     guard self.root == root, transferID == id, !busy else { return }
                     preparingRuntime = false
                     if let existing {
+                        progress = 1
                         try await Self.verifyExisting(existing.file, asset: variant.asset)
                         try Task.checkCancellation()
                         guard self.root == root, transferID == id else { return }
@@ -286,9 +352,10 @@ final class Catalog: ObservableObject {
                     }
                 }
                 try await InklingSource.install(at: root, variant: variant, bundle: bundle, pause: intent) { value in
+                    let now = ProcessInfo.processInfo.systemUptime
                     Task { @MainActor in
-                        guard self.transferID == id, let old = self.progress else { return }
-                        self.progress = max(old, value)
+                        guard self.transferID == id else { return }
+                        self.report(value, at: now)
                     }
                 }
                 if self.root == root {
@@ -303,6 +370,8 @@ final class Catalog: ObservableObject {
                         installed = .folder(bundle?.folder ?? InklingSource.folder)
                         refresh()
                     }
+                    finished = true
+                    if !Task.isCancelled { completedDownload = downloadName }
                 }
             } catch {
                 guard self.root == root else { return }
@@ -344,7 +413,12 @@ final class Catalog: ObservableObject {
             for asset in assets where asset.resumable {
                 try WeightTransfer.discard(root, asset: asset)
             }
-            if suspended?.assets.map(\.hash) == assets.map(\.hash) { suspended = nil }
+            if suspended?.assets.map(\.hash) == assets.map(\.hash) {
+                if suspended?.recommendedSelection == nil && (suspended?.variant != nil || suspended?.bundle != nil) {
+                    forgetSource()
+                }
+                suspended = nil
+            }
             downloadError = ""
         } catch { downloadError = error.localizedDescription }
     }
@@ -415,6 +489,14 @@ final class Catalog: ObservableObject {
                 indexed = bundles
                 busy = false
                 let sameRoot = previousRoot == path.standardizedFileURL.path
+                if transfer == nil, suspended == nil, pendingSource == nil, let variant = SmartSelect.candidates.first(where: {
+                    $0.installed(in: files) == nil && savedBytes([$0.asset]) > 0
+                }) {
+                    downloadName = variant.asset.name
+                    downloadSize = variant.asset.size
+                    suspended = SuspendedDownload(root: path, variant: variant, bundle: nil,
+                                                  recommendedSelection: selectionID)
+                }
                 if sameRoot, let previous = files.first(where: { $0.id == previousFile }) {
                     selectGGUF(previous, remember: false)
                     return

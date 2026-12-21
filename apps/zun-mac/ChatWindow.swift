@@ -4,13 +4,13 @@ import UniformTypeIdentifiers
 struct ChatWindow: View {
     @ObservedObject var catalog: Catalog
     @ObservedObject var runtime: Runtime
+    @ObservedObject var route: Route
     let show: (Page) -> Void
     @Environment(\.colorScheme) private var scheme
     @Environment(\.accessibilityReduceMotion) private var reducedMotion
     @AppStorage("appearance") private var theme = "system"
     @ViewState private var sidebar = true
     @ViewState private var inspector = false
-    @ViewState private var settings = false
     @ViewState private var metrics = false
     @ViewState private var search = ""
     @ViewState private var archive: ChatRecord?
@@ -19,6 +19,14 @@ struct ChatWindow: View {
     @ViewState private var followBottom = true
     @ViewState private var smartOpen = false
     @ViewState private var snapshot: SmartSelect?
+    @AppStorage("studioGoal") private var goal: SmartSelect.Goal = .chat
+    @AppStorage("studioMode") private var mode: SmartSelect.Mode = .auto
+    @AppStorage("studioIdle") private var idle = 0
+    @AppStorage("studioExpert") private var expert = false
+    @ViewState private var attachment = ""
+    @ViewState private var attachmentError = ""
+    @ViewState private var voiceHelp = false
+    @ViewState private var confirmStorage = false
     @FocusState private var focused: Bool
 
     private var surface: Color { Color(white: scheme == .dark ? 0.115 : 0.99) }
@@ -53,7 +61,34 @@ struct ChatWindow: View {
         reducedMotion ? .identity : .opacity.combined(with: .offset(y: 9))
     }
 
+    private var showingChat: Bool { route.page == .chat && !catalog.libraryOpen }
+
     var body: some View {
+        ZStack {
+            conversation
+                .opacity(showingChat ? 1 : 0)
+                .disabled(!showingChat)
+                .allowsHitTesting(showingChat)
+                .accessibilityHidden(!showingChat)
+            if catalog.libraryOpen {
+                ModelLibrary(catalog: catalog, runtime: runtime)
+                    .padding(.top, 24)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .background(surface)
+            } else if route.page != .chat {
+                SettingsWindow(catalog: catalog, runtime: runtime, route: route,
+                               openChat: { show(.chat) }) { preferences }
+            }
+        }
+        .frame(minWidth: 820, minHeight: 540)
+        .ignoresSafeArea()
+        .tint(.orange)
+        .onChange(of: catalog.libraryOpen) { if catalog.libraryOpen { route.page = .chat } }
+        .onChange(of: showingChat) { focused = showingChat && archive == nil && !choosing }
+        .onChange(of: theme) { applyTheme() }
+    }
+
+    private var conversation: some View {
         GeometryReader { geo in
             let left = sidebar && (!inspector || geo.size.width >= 1050)
             HStack(spacing: 0) {
@@ -87,17 +122,44 @@ struct ChatWindow: View {
         .frame(minWidth: 820, minHeight: 540)
         .ignoresSafeArea()
         .tint(.orange)
-        .sheet(isPresented: $settings) { preferences }
-        .sheet(isPresented: $catalog.libraryOpen) { ModelLibrary(catalog: catalog, runtime: runtime) }
+        .overlay(alignment: .top) {
+            if let name = catalog.completedDownload {
+                HStack {
+                    Label(text("Download complete", "Загрузка завершена"), systemImage: "checkmark.circle.fill")
+                    Text(verbatim: name).lineLimit(1).truncationMode(.middle)
+                    Button(text("Dismiss", "Закрыть")) { catalog.completedDownload = nil }
+                }.padding(12).frame(maxWidth: 470).background(.regularMaterial, in: Capsule())
+                    .padding(.top, 56).task(id: name) {
+                        try? await Task.sleep(for: .seconds(6))
+                        if !Task.isCancelled, catalog.completedDownload == name { catalog.completedDownload = nil }
+                    }
+            }
+        }
+        .sheet(isPresented: Binding(get: { !attachment.isEmpty }, set: { if !$0 { attachment = "" } })) {
+            VStack(alignment: .leading, spacing: 14) {
+                Text(text("Review before inserting", "Проверьте текст перед вставкой")).font(.headline)
+                Text(text("Remove private data and secrets. Nothing is sent until you submit.",
+                          "Уберите личные данные и секреты. Текст попадёт в черновик, не в запрос."))
+                TextEditor(text: $attachment).font(.body.monospaced())
+                HStack {
+                    Button(text("Cancel", "Отменить")) { attachment = "" }
+                    Spacer()
+                    Button(text("Insert in draft", "Вставить в черновик")) {
+                        runtime.draft += (runtime.draft.isEmpty ? "" : "\n\n") + attachment
+                        attachment = ""
+                        focused = true
+                    }.disabled(runtime.asking || runtime.pendingQuestion != nil || attachment.utf8.count > 8192)
+                }
+            }.padding(20).frame(width: 520, height: 380)
+        }
         .onAppear {
             applyTheme()
             focused = true
             withAnimation(reducedMotion ? nil : .easeOut(duration: 0.42)) { entered = true }
         }
-        .onChange(of: theme) { applyTheme() }
         .onChange(of: catalog.selectionID) { if catalog.selection != nil { smartOpen = false } }
         .onChange(of: canChoose) { if !canChoose { smartOpen = false } }
-        .onChange(of: choosing) { if !choosing && canChoose { focused = true } }
+        .onChange(of: choosing) { if showingChat && !choosing && canChoose { focused = true } }
         .onChange(of: catalog.selection) {
             runtime.clearServerNote()
             if let selected = catalog.selection, selected != InklingSource.folder, runtime.persona?.lora != nil {
@@ -105,7 +167,7 @@ struct ChatWindow: View {
             }
         }
         .onChange(of: catalog.serverMode) { runtime.clearServerNote() }
-        .onChange(of: runtime.asking) { if !runtime.asking { focused = true } }
+        .onChange(of: runtime.asking) { if showingChat && !runtime.asking { focused = true } }
     }
 
     private func applyTheme() {
@@ -136,6 +198,12 @@ struct ChatWindow: View {
                 icon("square.and.pencil", text("New chat", "Новый чат"), action: fresh)
             }
             Spacer()
+            if !choosing, archive == nil {
+                Menu { modelChoices } label: {
+                    Label(model, systemImage: "cube").lineLimit(1).truncationMode(.middle)
+                }.menuStyle(.borderlessButton).frame(maxWidth: 200)
+                    .disabled(runtime.child != nil || runtime.asking || catalog.busy || catalog.progress != nil)
+            }
             if let progress = catalog.progress {
                 Button { catalog.libraryOpen = true } label: {
                     HStack(spacing: 7) {
@@ -150,7 +218,7 @@ struct ChatWindow: View {
                     .disabled(runtime.status.state == "stopping")
             }
             icon("slider.horizontal.3", text("Chat parameters", "Параметры чата")) { inspector.toggle() }
-            icon("gearshape", text("Settings", "Настройки")) { settings = true }
+            icon("gearshape", text("Settings", "Настройки")) { show(.preferences) }
         }.padding(.horizontal, 18).frame(height: 60)
     }
 
@@ -188,7 +256,7 @@ struct ChatWindow: View {
                 }
             }
             Divider()
-            Button { settings = true } label: {
+            Button { show(.preferences) } label: {
                 Label(text("Settings", "Настройки"), systemImage: "gearshape")
             }.buttonStyle(.plain).foregroundStyle(.secondary).padding(.bottom, 18)
         }.padding(.horizontal, 14)
@@ -214,24 +282,41 @@ struct ChatWindow: View {
             VStack(alignment: .leading, spacing: 12) {
                 HStack {
                     Image(nsImage: fox).resizable().frame(width: 38, height: 38).foregroundStyle(.orange)
-                    Text("ZUN Smart Select").font(.title2.bold()).accessibilityAddTraits(.isHeader)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(text("Hi! I’m ZUN.", "Привет! Я ZUN.")).font(.title2.bold()).accessibilityAddTraits(.isHeader)
+                        Text(text("Smart Select · Let’s choose a model", "Smart Select · Подберём модель под ваш Mac")).font(.callout)
+                    }
                     Spacer()
                     if !noModels { Button(text("Back to chat", "К чату")) { smartOpen = false } }
                 }
+                Picker(text("Task", "Задача"), selection: $goal) {
+                    ForEach(SmartSelect.Goal.allCases, id: \.self) { Text($0.title).tag($0) }
+                }.disabled(catalog.progress != nil)
+                modePicker
                 if let info = snapshot {
                     let gpu = info.gpuCores.map { " · GPU × \($0)" } ?? ""
                     Text("\(info.chip)\(gpu) · RAM \(memory(info.ram))").font(.headline)
                     Text(text("Available", "Свободно") + " · RAM " + (info.available.map(memory) ?? "—")
                          + text(" · Disk ", " · Диск ") + (info.disk.map(memory) ?? "—")).foregroundStyle(.secondary)
-                    Text(text("Estimated for this Mac. Download GGUF from Hugging Face, then send your first question to start.",
-                              "Подбор по ресурсам Mac. После скачивания GGUF с Hugging Face отправьте первый вопрос для запуска."))
+                    Text(text("Download from Hugging Face, then ask a question to start. Larger models need more memory.",
+                              "Скачайте модель с Hugging Face и задайте вопрос для запуска. Чем крупнее модель, тем больше памяти ей нужно."))
                         .font(.callout)
+                    DisclosureGroup(text("How we choose", "Как устроен подбор")) {
+                        Text(text("All six Qwen3 options are multilingual. Code and reasoning favor larger models. Documents leave more room for other apps. This is an estimate, not a speed test. Chat context: 4096 tokens. No tools are run.",
+                                  "Все шесть Qwen3 многоязычные. Для кода и рассуждений приоритет у крупных моделей, для документов оставляем больше памяти другим программам. Это оценка, не замер скорости. Контекст — 4096 токенов. Инструменты не запускаются."))
+                            .font(.callout).foregroundStyle(.secondary)
+                    }
                     if GGUFModel.executable == nil {
                         Label(text("Also downloads llama.cpp b13521 from GitHub (~18 MB)",
                                    "Также скачается llama.cpp b13521 с GitHub (~18 МБ)"), systemImage: "arrow.down.circle")
                     }
                     smartTransfer
                     let best = info.options.first(where: { $0.fits })?.id
+                    if best == nil {
+                        Label(text("No match right now. Free resources and refresh or choose manually.",
+                                   "Сейчас нет подходящей модели. Освободите ресурсы и обновите оценку или выберите вручную."),
+                              systemImage: "exclamationmark.triangle").foregroundStyle(.orange)
+                    }
                     ForEach(info.options) { option in
                         smartCard(option, recommended: option.id == best)
                     }
@@ -242,11 +327,23 @@ struct ChatWindow: View {
                     }
                     Spacer()
                     Button(text("Refresh estimate", "Обновить оценку")) {
-                        snapshot = SmartSelect.snapshot(root: catalog.root, installed: catalog.ggufs)
+                        refreshSmartSelect()
                     }
                 }
             }.frame(maxWidth: 660, alignment: .leading).padding(24).frame(maxWidth: .infinity)
-        }.task(id: catalog.root) { snapshot = SmartSelect.snapshot(root: catalog.root, installed: catalog.ggufs) }
+        }.task(id: catalog.root) { refreshSmartSelect() }
+            .onChange(of: goal) { refreshSmartSelect() }
+            .onChange(of: mode) { refreshSmartSelect() }
+    }
+
+    private var modePicker: some View {
+        Picker(text("Mode", "Режим"), selection: $mode) {
+            ForEach(SmartSelect.Mode.allCases, id: \.self) { Text($0.title).tag($0) }
+        }.disabled(catalog.progress != nil)
+    }
+
+    private func refreshSmartSelect() {
+        snapshot = SmartSelect.snapshot(root: catalog.root, installed: catalog.ggufs, goal: goal, mode: mode)
     }
 
     private func smartCard(_ option: SmartSelect.Option, recommended: Bool) -> some View {
@@ -260,16 +357,20 @@ struct ChatWindow: View {
                     Label(text("Recommended", "Рекомендуем"), systemImage: "star.fill")
                         .font(.caption.bold()).foregroundStyle(.orange)
                 }
-                Text(option.title).font(.headline)
+                Text(expert ? option.title : option.title.split(separator: "-").prefix(2).joined(separator: " ")).font(.headline)
                 Text(option.purpose)
-                Text(existing == nil ? "GGUF · \(memory(variant.asset.size))" : text("Installed", "Установлено"))
+                Text(existing == nil ? memory(variant.asset.size) : text("Installed", "Установлено"))
                     .font(.caption).foregroundStyle(.secondary)
+                if expert {
+                    Text("GGUF · RAM ≈ \(memory(GGUFModel.budget(variant.asset.size))) · \(variant.revision.prefix(8))")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
                 if let reason = option.reason { Text(reason).font(.callout) }
             }.accessibilityElement(children: .combine)
             Spacer(minLength: 0)
             Button(action) {
                 guard canChoose else { return }
-                let current = SmartSelect.snapshot(root: catalog.root, installed: catalog.ggufs, keeping: option.id)
+                let current = SmartSelect.snapshot(root: catalog.root, installed: catalog.ggufs, keeping: option.id, goal: goal, mode: mode)
                 snapshot = current
                 guard current.options.contains(where: { $0.id == option.id && $0.fits }) else { return }
                 catalog.installRecommended(variant)
@@ -287,11 +388,14 @@ struct ChatWindow: View {
                 Button(text("Cancel", "Отменить")) { catalog.cancelDownload() }
             }
         } else if let progress = catalog.progress {
+            Text(progress >= 1 ? text("Checking files…", "Проверка файлов…") :
+                text("Downloading model", "Скачивание модели")).font(.headline)
+            Text(verbatim: catalog.transferDetail).font(.callout.monospacedDigit()).foregroundStyle(.secondary)
             ProgressView(value: progress) {
                 Text(verbatim: catalog.downloadName)
             } currentValueLabel: { Text(progress, format: .percent) }
             HStack {
-                Button(text("Pause", "Пауза")) { catalog.pauseDownload() }
+                if progress < 1 { Button(text("Pause", "Пауза")) { catalog.pauseDownload() } }
                 Button(text("Cancel", "Отменить"), role: .destructive) { catalog.cancelDownload() }
             }
         } else if let saved = catalog.resumableDownload {
@@ -301,7 +405,14 @@ struct ChatWindow: View {
                 Button(text("Discard partial file", "Удалить частичный файл"), role: .destructive) { catalog.discardDownload() }
             }
         }
-        if !catalog.downloadError.isEmpty { Text(catalog.downloadError).foregroundStyle(.orange).textSelection(.enabled) }
+        if !catalog.downloadError.isEmpty {
+            Text(catalog.downloadError).foregroundStyle(.orange).textSelection(.enabled)
+            if let root = catalog.root {
+                Button(text("Check models folder", "Проверить папку моделей")) {
+                    NSWorkspace.shared.open(root)
+                }
+            }
+        }
         if let message = catalog.message { Text(message).foregroundStyle(.orange) }
     }
 
@@ -420,7 +531,21 @@ struct ChatWindow: View {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 23) {
                     ForEach(messages) { message in
-                        if message.role == "user" { bubble(message.content) }
+                        if message.role == "user" {
+                            bubble(message.content)
+                            if archive == nil, runtime.ready, !runtime.asking, runtime.draft.isEmpty {
+                                HStack {
+                                    Spacer()
+                                    Button(text("Edit as a branch", "Изменить в новой ветке")) {
+                                        runtime.revise(message, again: false, catalog: catalog)
+                                        focused = true
+                                    }
+                                    Button(text("Regenerate", "Ответить заново")) {
+                                        runtime.revise(message, again: true, catalog: catalog)
+                                    }
+                                }.font(.caption).buttonStyle(.borderless)
+                            }
+                        }
                         else { reply(message.content, reasoning: message.reasoning) }
                     }
                     if busy { bubble(runtime.draft); reply(nil) }
@@ -492,7 +617,7 @@ struct ChatWindow: View {
                 }
             }
             ReasoningView(content: reasoning, active: false)
-            if let value { Text(verbatim: value).textSelection(.enabled).font(.system(size: 15)).lineSpacing(4) }
+            if let value { ChatMarkup(source: value).font(.system(size: 15)).lineSpacing(4) }
             else { LiveReplyView(reply: runtime.liveReply) }
         }.padding(.vertical, 6)
     }
@@ -502,6 +627,8 @@ struct ChatWindow: View {
             Button(text("Back to current chat", "Вернуться в текущий чат")) { archive = nil }.controlSize(.large)
         } else {
             VStack(spacing: 10) {
+                if !runtime.historyWarning.isEmpty { Text(runtime.historyWarning).foregroundStyle(.orange) }
+                if !attachmentError.isEmpty { Text(attachmentError).foregroundStyle(.orange) }
                 if !runtime.problem.isEmpty {
                     HStack {
                         Image(systemName: "exclamationmark.triangle").foregroundStyle(.orange)
@@ -568,7 +695,7 @@ struct ChatWindow: View {
             if !runtime.serverNote.isEmpty && !external {
                 Text(runtime.serverNote).font(.caption).foregroundStyle(.secondary)
             }
-            if !external && (runtime.helper != nil || catalog.gguf != nil || catalog.mlx) {
+            if !external && (expert || runtime.stableSwap) && (runtime.helper != nil || catalog.gguf != nil || catalog.mlx) {
                 Toggle(text("Stable swap · up to 512 MiB", "Swap без роста · до 512 МиБ"), isOn: $runtime.stableSwap)
                     .toggleStyle(.checkbox).font(.caption).foregroundStyle(.secondary)
             }
@@ -623,6 +750,16 @@ struct ChatWindow: View {
         return text("Send", "Отправить")
     }
 
+    private func attach(_ url: URL) {
+        guard !runtime.asking, runtime.pendingQuestion == nil, attachment.isEmpty else { return }
+        attachmentError = ""
+        do { attachment = try ChatStorage.readText(url) }
+        catch {
+            attachmentError = text("Choose a local UTF-8 file up to 8 KiB: TXT, MD, CSV, Swift, Rust or Python.",
+                                   "Выберите локальный файл UTF-8 до 8 КиБ: TXT, MD, CSV, Swift, Rust или Python.")
+        }
+    }
+
     private var composer: some View {
         VStack(alignment: .leading, spacing: 13) {
             TextField(catalog.serverMode && !external
@@ -631,6 +768,11 @@ struct ChatWindow: View {
                       text: busy ? .constant("") : $runtime.draft, axis: .vertical)
                 .lineLimit(1...5).textFieldStyle(.plain).font(.system(size: 15))
                 .focused($focused).disabled(runtime.asking || runtime.pendingQuestion != nil)
+                .dropDestination(for: URL.self) { urls, _ in
+                    guard urls.count == 1, let url = urls.first, url.isFileURL else { return false }
+                    attach(url)
+                    return true
+                }
                 .onKeyPress(.return, phases: .down) { key in
                     if (external || catalog.serverMode) && key.modifiers.contains(.shift) { return .ignored }
                     submit()
@@ -638,7 +780,23 @@ struct ChatWindow: View {
                 }.padding(.horizontal, 6).padding(.top, 5)
             HStack(spacing: 9) {
                 icon("slider.horizontal.3", text("Parameters", "Параметры")) { inspector.toggle() }
-                if !catalog.serverMode && !external && runtime.local == nil && !ended {
+                icon("paperclip", text("Insert text file", "Вставить текстовый файл")) {
+                    let picker = NSOpenPanel()
+                    if picker.runModal() == .OK, let url = picker.url { attach(url) }
+                }.disabled(runtime.asking || runtime.pendingQuestion != nil)
+                icon("mic", text("macOS Dictation", "Диктовка macOS")) {
+                    focused = true
+                    DispatchQueue.main.async {
+                        if !NSApp.sendAction(NSSelectorFromString("startDictation:"), to: nil, from: nil) {
+                            voiceHelp = true
+                        }
+                    }
+                }.popover(isPresented: $voiceHelp) {
+                    Text(text("Use the Dictation key in the message field. Dictation is managed by macOS in Keyboard settings.",
+                              "В поле сообщения нажмите клавишу диктовки. Она настраивается в macOS → Клавиатура → Диктовка."))
+                        .padding().frame(width: 265)
+                }.disabled(runtime.asking || runtime.pendingQuestion != nil)
+                if expert && !catalog.serverMode && !external && runtime.local == nil && !ended {
                     icon("checkmark.shield", text("Check without GPU", "Проверить без GPU")) {
                         metrics = true
                         inspector = true
@@ -787,11 +945,6 @@ struct ChatWindow: View {
 
     private var preferences: some View {
         VStack(alignment: .leading, spacing: 18) {
-            HStack {
-                Text(text("Settings", "Настройки")).font(.title2.bold())
-                Spacer()
-                icon("xmark", text("Close", "Закрыть")) { settings = false }
-            }
             Picker(text("Theme", "Тема"), selection: $theme) {
                 Text(text("System", "Системная")).tag("system")
                 Text(text("Light", "Светлая")).tag("light")
@@ -799,9 +952,24 @@ struct ChatWindow: View {
             }
             Divider()
             Text(text("Chat history", "История чатов")).font(.headline)
-            Text(text("Stored in memory until you quit. Imported chats open for reading.",
-                      "Хранится в памяти до выхода. Импортированные чаты доступны для чтения."))
+            Toggle(text("Save chats on this Mac", "Сохранять на этом Mac"),
+                   isOn: Binding(get: { runtime.storesHistory }, set: { enabled in
+                       if enabled { confirmStorage = true } else { runtime.storeHistory(false) }
+                   }))
+                .alert(text("Save all chats?", "Сохранить все чаты?"), isPresented: $confirmStorage) {
+                    Button(text("Save", "Сохранить")) { runtime.storeHistory(true) }
+                    Button(text("Cancel", "Отменить"), role: .cancel) {}
+                } message: {
+                    Text(text("Includes imported chats and conversations from this session while saving was off. Plain text, not encrypted.",
+                              "Включая импорт и разговоры этой сессии, когда запись была выключена. Данные не шифруются."))
+                }
+            Text(text("Includes imports, not reasoning. Plain JSON, up to 8 MiB. Turning off stops saving but keeps the file.",
+                      "Включая импорт, без размышлений. Обычный JSON до 8 МиБ. Отключение не удаляет файл."))
                 .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            if !runtime.historyWarning.isEmpty { Text(runtime.historyWarning).foregroundStyle(.orange) }
+            if runtime.storesHistory {
+                Button(text("Show folder", "Показать папку")) { NSWorkspace.shared.open(ChatStorage.folder) }
+            }
             Button { transfer(importing: false) } label: {
                 Label(text("Export chats…", "Экспорт чатов…"), systemImage: "square.and.arrow.up")
             }.disabled(runtime.history.isEmpty && runtime.messages.isEmpty)
@@ -810,8 +978,16 @@ struct ChatWindow: View {
             }
             if !transferError.isEmpty { Text(transferError).foregroundStyle(.orange) }
             Divider()
-            Button(text("Studio settings…", "Настройки Studio…")) { settings = false; show(.status) }
-        }.buttonStyle(.plain).padding(28).frame(width: 420)
+            Toggle(text("Expert controls", "Экспертные настройки"), isOn: $expert)
+            modePicker
+            Text(text("Applied on selection and next GGUF launch. Auto prefers Eco on battery or when warm.",
+                      "При подборе и следующем запуске GGUF. Авто выбирает экономию на батарее или при нагреве."))
+                .font(.caption).foregroundStyle(.secondary)
+            Picker(text("Unload idle GGUF / MLX", "Выгрузить GGUF / MLX при простое"), selection: $idle) {
+                Text(text("Never", "Никогда")).tag(0)
+                ForEach([5, 15, 30, 60], id: \.self) { n in Text("\(n) " + text("min", "мин")).tag(n) }
+            }
+        }.padding(.horizontal, 22).padding(.bottom, 28).frame(maxWidth: 590, alignment: .leading)
     }
 
     private func transfer(importing: Bool) {
@@ -821,27 +997,23 @@ struct ChatWindow: View {
                 let picker = NSOpenPanel()
                 picker.allowedContentTypes = [.json]
                 guard picker.runModal() == .OK, let url = picker.url else { return }
-                let file = try FileHandle(forReadingFrom: url)
-                defer { try? file.close() }
-                let data = try file.read(upToCount: 8_388_609) ?? Data()
-                guard data.count <= 8_388_608 else { throw CocoaError(.fileReadTooLarge) }
+                let data = try ChatStorage.readFile(url, limit: ChatStorage.maximum)
                 let records = try JSONDecoder().decode([ChatRecord].self, from: data)
                 guard !records.isEmpty, records.allSatisfy({ item in
                     !item.messages.isEmpty && item.messages.allSatisfy { ["user", "assistant"].contains($0.role) }
                 }) else { throw CocoaError(.fileReadCorruptFile) }
+                _ = try ChatStorage.encode(records + runtime.exportable)
                 runtime.history.insert(contentsOf: records, at: 0)
                 archive = records.first
                 sidebar = true
                 search = ""
-                settings = false
+                show(.chat)
             } else {
                 let picker = NSSavePanel()
                 picker.allowedContentTypes = [.json]
                 picker.nameFieldStringValue = "ZUN Chats.json"
                 guard picker.runModal() == .OK, let url = picker.url else { return }
-                var records = runtime.history
-                if !runtime.messages.isEmpty { records.insert(ChatRecord(messages: runtime.messages), at: 0) }
-                try JSONEncoder().encode(records).write(to: url, options: .atomic)
+                try JSONEncoder().encode(runtime.exportable).write(to: url, options: .atomic)
             }
         } catch { transferError = error.localizedDescription }
     }
