@@ -3,6 +3,32 @@ import AppKit
 // The app build compiles the window and menu views separately.
 @main
 enum MLXBundleTests {
+    static func checkUpdates() throws {
+        func entry(_ version: String, draft: Bool = false, complete: Bool = true, preview: Bool = false) -> [String: Any] {
+            let names = ["ZUN-Studio-\(version)-macos-arm64.zip"] + (complete ? ["SHA256SUMS.txt"] : [])
+            return ["tag_name": "v" + version, "draft": draft, "prerelease": preview,
+                    "assets": names.map { ["state": "uploaded", "name": $0] }]
+        }
+        let feed = try JSONSerialization.data(withJSONObject: [
+            entry("0.1.0-alpha.10"), entry("0.1.0-alpha.9"), entry("0.1.0-alpha.11", draft: true),
+            entry("0.1.0", complete: false), entry("1.0.0/../../other")
+        ])
+        let update = try StudioUpdate.newest(feed, current: "v0.1.0-alpha.2", skipped: nil)
+        precondition(update?.download?.absoluteString ==
+            "https://github.com/NESHTAT/zun/releases/download/v0.1.0-alpha.10/ZUN-Studio-0.1.0-alpha.10-macos-arm64.zip")
+        let skipped = try StudioUpdate.newest(feed, current: "v0.1.0-alpha.2", skipped: update?.tag_name)
+        let same = try StudioUpdate.newest(feed, current: "v0.1.0-alpha.10", skipped: nil)
+        let stable = try StudioUpdate.newest(feed, current: "v0.0.9", skipped: nil)
+        precondition(skipped == nil && same == nil && stable == nil)
+        let preview = try JSONSerialization.data(withJSONObject: [entry("1.0.0", preview: true)])
+        let excluded = try StudioUpdate.newest(preview, current: "v0.1.0", skipped: nil)
+        precondition(excluded == nil)
+        let final = try StudioUpdate.newest(JSONSerialization.data(withJSONObject: [entry("0.1.0")]),
+                                            current: "v0.1.0-alpha.10", skipped: update?.tag_name)
+        precondition(final?.version == "0.1.0")
+        print("Release selection, channel, skip and pinned ZIP URL passed")
+    }
+
     static func checkSmartSelect() throws {
         let small = SmartSelect.rank(ram: 8*gib, available: 7*gib, disk: 8*gib, cores: 8)
         let large = SmartSelect.rank(ram: 36*gib, available: 21*gib, disk: 30*gib, cores: 32)
@@ -98,6 +124,7 @@ enum MLXBundleTests {
     }
 
     @MainActor static func main() async throws {
+        try checkUpdates()
         try checkSmartSelect()
         try checkChatTimingAndHistory()
         let reply = LiveReply()
