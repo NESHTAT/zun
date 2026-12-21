@@ -36,7 +36,7 @@ final class Studio: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDel
     func applicationDidFinishLaunching(_ notification: Notification) {
         let view = ChatWindow(catalog: catalog, runtime: runtime, route: route) { [weak self] page in self?.show(page) }
         window = NSWindow(contentViewController: NSHostingController(rootView: view))
-        window.title = "ZUN Studio"
+        window.title = "ZUN"
         window.titleVisibility = .hidden
         window.styleMask.insert(.fullSizeContentView)
         window.titlebarAppearsTransparent = true
@@ -47,9 +47,9 @@ final class Studio: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDel
         window.setFrameAutosaveName("StudioChat")
         item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
         item.button?.image = fox
-        item.button?.toolTip = text("ZUN Studio · Right-click for all commands",
-                                    "ZUN Studio · Все команды по правому клику")
-        item.button?.setAccessibilityLabel("ZUN Studio")
+        item.button?.toolTip = text("ZUN · Right-click for all commands",
+                                    "ZUN · Все команды по правому клику")
+        item.button?.setAccessibilityLabel("ZUN")
         item.button?.target = self
         item.button?.action = #selector(statusClick(_:))
         item.button?.sendAction(on: [.leftMouseUp, .rightMouseUp])
@@ -82,10 +82,8 @@ final class Studio: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDel
     private func scheduleUpdates() {
         updates?.cancel()
         guard checksEnabled else { updateWindow?.close(); return }
-        let prefix = "ZUN Studio "
         guard let info = Bundle.main.infoDictionary?["CFBundleGetInfoString"] as? String,
-              info.hasPrefix(prefix) else { return }
-        let current = "v" + info.dropFirst(prefix.count)
+              let current = StudioUpdate.currentTag(info) else { return }
         updates = Task { [weak self] in
             let defaults = UserDefaults.standard
             while !Task.isCancelled {
@@ -121,7 +119,7 @@ final class Studio: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDel
             self?.updateWindow?.close()
         })
         let panel = NSPanel(contentViewController: NSHostingController(rootView: notice))
-        panel.title = "ZUN Studio"
+        panel.title = "ZUN"
         panel.isReleasedWhenClosed = false
         panel.styleMask = [.titled, .closable]
         panel.hidesOnDeactivate = false
@@ -183,7 +181,7 @@ final class Studio: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDel
     private func installCommands() {
         let main = NSMenu()
         let app = NSMenu()
-        main.addItem(withTitle: "ZUN Studio", action: nil, keyEquivalent: "").submenu = app
+        main.addItem(withTitle: "ZUN", action: nil, keyEquivalent: "").submenu = app
         app.addItem(withTitle: text("Settings…", "Настройки…"), action: #selector(settings), keyEquivalent: ",").target = self
         app.addItem(withTitle: text("Close", "Закрыть"), action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
         app.addItem(withTitle: text("Quit ZUN", "Выйти из ZUN"), action: #selector(quit), keyEquivalent: "q").target = self
@@ -360,7 +358,7 @@ struct UpdateNotice: View {
                     .foregroundStyle(.orange).accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 4) {
                     Text(text("Update available", "Доступно обновление")).font(.headline)
-                    Text(verbatim: "ZUN Studio \(version)").foregroundStyle(.secondary)
+                    Text(verbatim: "ZUN \(version)").foregroundStyle(.secondary)
                 }
             }
             if !notes.isEmpty {
@@ -430,7 +428,7 @@ struct StudioPanel: View {
                         }
                     }
                 VStack(alignment: .leading, spacing: 3) {
-                    Text("ZUN Studio").font(.system(size: 16, weight: .semibold))
+                    Text("ZUN").font(.system(size: 16, weight: .semibold))
                     HStack(spacing: 5) {
                         Circle().fill(runtime.asking || runtime.cooling ? Color.orange :
                                       runtime.ready ? .green : .secondary)
@@ -512,7 +510,7 @@ struct MenuIdentity: View {
         HStack(spacing: 11) {
             Image(nsImage: fox).resizable().frame(width: 32, height: 32)
             VStack(alignment: .leading, spacing: 3) {
-                Text("ZUN Studio").font(.system(size: 14, weight: .semibold))
+                Text("ZUN").font(.system(size: 14, weight: .semibold))
                 HStack(spacing: 6) {
                     Circle().fill(runtime.asking ? Color.orange : runtime.child != nil ? .green : .secondary)
                         .frame(width: 6, height: 6)

@@ -98,7 +98,7 @@ function update(next) {
     if (next.transaction !== transaction || next.retry) input.value = submitted;
     submitted = '';
   }
-  put($('#model'), next.model || 'Выберите модель в Studio');
+  put($('#model'), next.model || 'Выберите модель в ZUN');
   $('#thinking').hidden = next.external;
   $('#thinking input').checked = next.thinking;
   $('#thinking input').disabled = !next.adjustable;
@@ -107,7 +107,7 @@ function update(next) {
     button.disabled = !next.adjustable;
     button.setAttribute('aria-pressed', Number(button.textContent) === next.limit);
   }
-  put($('#explain'), next.external ? `${next.limit} токенов · Настраивается в Studio` :
+  put($('#explain'), next.external ? `${next.limit} токенов · Настраивается в ZUN` :
     next.thinking ? 'Один вопрос. 64 токена на размышления, ответ и маркеры вместе.' :
     next.adjustable ? 'Включая маркеры конца ответа.' : 'Лимит можно изменить после завершения сессии.');
   put($('#requests'), String(next.requests));
@@ -126,8 +126,8 @@ function update(next) {
   put($('#status'), next.starting ? next.note || 'Запуск…' :
     next.checking ? 'Проверка…' : next.busy ? 'Генерация' : 'На этом Mac');
   $('#status').classList.add('online');
-  put($('#notice'), next.error || (next.draft ? 'В Studio есть черновик. Отправьте или очистите его.' :
-    !next.ready && !next.busy ? 'Выберите доступную модель в ZUN Studio.' :
+  put($('#notice'), next.error || (next.draft ? 'В ZUN есть черновик. Отправьте или очистите его.' :
+    !next.ready && !next.busy ? 'Выберите доступную модель в ZUN.' :
     next.note && !next.messages.length ? next.note : ''));
   put($('#hint'), next.starting ? 'Запуск можно отменить' :
     next.startable ? (next.ended ? 'Enter запустит модель в новом чате' : 'Enter — запустить и отправить · Shift+Enter — новая строка') :
@@ -174,7 +174,7 @@ async function act(action) {
     // The watch stream may confirm this command before its POST response is lost.
     if (action === 'send' && (!submitted || state?.transaction === transaction)) return;
     if (action === 'send') { input.value = prompt; submitted = ''; }
-    put($('#notice'), 'Команда не выполнена. Проверьте состояние Studio.');
+    put($('#notice'), 'Команда не выполнена. Проверьте состояние ZUN.');
   } finally {
     sending = false;
     controls();
@@ -231,7 +231,7 @@ async function connect() {
     controls();
     $('#status').classList.remove('online');
     put($('#status'), 'Нет связи');
-    put($('#notice'), 'Откройте «Чат в браузере» из меню ZUN Studio.');
+    put($('#notice'), 'Откройте «Чат в браузере» из меню ZUN.');
   }
 }
 connect().catch(() => {});

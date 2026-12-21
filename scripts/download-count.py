@@ -1,4 +1,4 @@
-"""Count public Studio package downloads, not users or checksum downloads."""
+"""Count public ZUN package downloads, including legacy names, not users."""
 import json
 import re
 import urllib.request
@@ -9,7 +9,7 @@ def totals(releases):
         if release.get("draft"):
             continue
         assets = [a for a in release["assets"] if re.fullmatch(
-            r"ZUN-Studio-[\w.-]+-macos-arm64\.(?:zip|dmg)", a["name"])]
+            r"ZUN-(?:Studio-)?\d+\.\d+\.\d+(?:-alpha\.\d+)?-macos-arm64\.(?:zip|dmg)", a["name"])]
         if assets:
             yield release["tag_name"], sum(a["download_count"] for a in assets)
 
@@ -30,4 +30,4 @@ if __name__ == "__main__":
     counts = list(totals(public_releases()))
     for tag, count in counts:
         print(f"{tag}: {count}")
-    print("Скачиваний ZUN Studio:", sum(count for _, count in counts))
+    print("Скачиваний ZUN:", sum(count for _, count in counts))

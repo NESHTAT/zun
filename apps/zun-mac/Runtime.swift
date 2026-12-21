@@ -268,7 +268,7 @@ final class Runtime: ObservableObject {
         guard child == nil else { return }
         let panel = NSOpenPanel()
         panel.message = text("Select your trusted ZUN 0.1 app. Its bundled helper will run locally.",
-                             "Выберите доверенную сборку ZUN 0.1. Studio будет запускать её локальный движок.")
+                             "Выберите доверенную сборку ZUN 0.1. Приложение будет запускать её локальный движок.")
         panel.allowedContentTypes = [.applicationBundle]
         guard panel.runModal() == .OK, let url = panel.url else { return }
         let previous = location
@@ -816,7 +816,7 @@ final class Runtime: ObservableObject {
                 add(text("Enter → first text", "Enter → первый текст"), first)
             }
         }
-        if let first = liveReply.firstTextSeconds { add(text("First text in Studio", "До текста в Studio"), first) }
+        if let first = liveReply.firstTextSeconds { add(text("First text in ZUN", "До текста в ZUN"), first) }
         if let usage {
             rows.append(Metric(label: text("Input / output", "Вход / выход"),
                                value: "\(usage.prompt_tokens) / \(usage.completion_tokens)"))

@@ -67,6 +67,12 @@ def verify(app):
     info = plistlib.loads((contents / "Info.plist").read_bytes())
     if info.get("CFBundleIdentifier") != "ru.neshtat.zun.studio" or info.get("CFBundleExecutable") != "ZunStudio":
         raise ValueError("unexpected Studio identity")
+    if app.name != "ZUN.app" or any(info.get(k) != "ZUN" for k in ("CFBundleName", "CFBundleDisplayName")):
+        raise ValueError("unexpected Finder or Dock name")
+    version = next(line.split('"')[1] for line in (ROOT / "Cargo.toml").read_text().splitlines()
+                   if line.startswith("version = "))
+    if info.get("CFBundleGetInfoString") != "ZUN " + version:
+        raise ValueError("bundle and workspace versions differ")
     for rel in EXECUTABLES:
         file = contents / rel
         if not os.access(file, os.X_OK):

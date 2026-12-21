@@ -352,7 +352,7 @@ struct ModelLibrary: View {
                             if item.format == "GGUF" || item.format == "MLX" || ggufOnly {
                                 Button(text("Files", "Файлы")) { showFiles(HubSelection(item)) }
                             } else if item.supported {
-                                Button(text("In Studio", "В Studio")) { tab = 0 }.buttonStyle(.borderedProminent)
+                                Button(text("In ZUN", "В ZUN")) { tab = 0 }.buttonStyle(.borderedProminent)
                             } else if let url = item.link {
                                 Link(text("View ↗", "На сайт ↗"), destination: url)
                             }
