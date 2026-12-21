@@ -21,7 +21,8 @@ window.addEventListener("load", () => {
   const ok = document.documentElement.lang === lang &&
     document.documentElement.scrollWidth <= innerWidth + 1 &&
     zip.length === 2 && zip.every(a => a.offsetWidth > 0 && a.href ===
-      "https://github.com/NESHTAT/zun/releases/download/v0.1.0-alpha.2/ZUN-Studio-0.1.0-alpha.2-macos-arm64.zip") &&
+      "https://github.com/NESHTAT/zun/releases/download/v0.1.0-alpha.3/ZUN-0.1.0-alpha.3-macos-arm64.zip") &&
+    !document.body.innerText.includes("ZUN Studio") &&
     document.body.innerText.includes("Smart Select") &&
     !valid(7) && valid(8) && valid(512) && !valid(513) && valid(36);
   zip[0].focus();
