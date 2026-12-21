@@ -171,6 +171,8 @@ async function act(action) {
     await post(action, action === 'send' || action === 'check' ? prompt : '');
     if (action === 'new') { input.value = ''; submitted = ''; }
   } catch {
+    // The watch stream may confirm this command before its POST response is lost.
+    if (action === 'send' && (!submitted || state?.transaction === transaction)) return;
     if (action === 'send') { input.value = prompt; submitted = ''; }
     put($('#notice'), 'Команда не выполнена. Проверьте состояние Studio.');
   } finally {

@@ -80,10 +80,12 @@ enum InklingSource {
         let expected: Int64
         let report: @Sendable (Int64) -> Void
         let destination: URL
+        let runtimeArchive: Bool
         let completion: CheckedContinuation<Void, Error>
         private var result: Result<Void, Error>?
         init(_ size: Int64, destination: URL, completion: CheckedContinuation<Void, Error>,
-             report: @escaping @Sendable (Int64) -> Void) {
+             runtimeArchive: Bool = false, report: @escaping @Sendable (Int64) -> Void) {
+            self.runtimeArchive = runtimeArchive
             expected = size
             self.destination = destination
             self.completion = completion
@@ -92,7 +94,8 @@ enum InklingSource {
         func urlSession(_ session: URLSession, task: URLSessionTask,
                         willPerformHTTPRedirection response: HTTPURLResponse, newRequest request: URLRequest,
                         completionHandler: @escaping (URLRequest?) -> Void) {
-            completionHandler(InklingSource.trusted(request) ? request : nil)
+            let trusted = runtimeArchive ? StarterRuntime.trusted(request) : InklingSource.trusted(request)
+            completionHandler(trusted ? request : nil)
         }
         func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask,
                         didFinishDownloadingTo location: URL) {

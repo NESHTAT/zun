@@ -17,6 +17,8 @@ struct ChatWindow: View {
     @ViewState private var transferError = ""
     @ViewState private var entered = false
     @ViewState private var followBottom = true
+    @ViewState private var smartOpen = false
+    @ViewState private var snapshot: SmartSelect?
     @FocusState private var focused: Bool
 
     private var surface: Color { Color(white: scheme == .dark ? 0.115 : 0.99) }
@@ -37,6 +39,15 @@ struct ChatWindow: View {
     private var busy: Bool { archive == nil && runtime.asking && runtime.local?.checking != true }
     private var partial: Bool { archive == nil && !runtime.interrupted.isEmpty && !busy }
     private var empty: Bool { messages.isEmpty && !busy && !partial }
+    private var canChoose: Bool {
+        empty && archive == nil && runtime.child == nil && runtime.local == nil && !runtime.asking
+    }
+    private var noModels: Bool {
+        catalog.ggufs.isEmpty && !catalog.models.contains { $0.missing.isEmpty }
+    }
+    private var choosing: Bool {
+        canChoose && (smartOpen || (catalog.root != nil && !catalog.busy && noModels))
+    }
     private var motion: Animation? { reducedMotion ? nil : .smooth(duration: 0.32) }
     private var lift: AnyTransition {
         reducedMotion ? .identity : .opacity.combined(with: .offset(y: 9))
@@ -53,9 +64,13 @@ struct ChatWindow: View {
                 }
                 VStack(spacing: 0) {
                     toolbar(left: left)
-                    if empty { welcome.transition(lift) } else { feed.transition(lift) }
-                    footer.frame(maxWidth: 820).padding(.horizontal, 26).padding(.bottom, 20)
-                        .opacity(entered ? 1 : 0).offset(y: entered ? 0 : 12)
+                    if choosing {
+                        smartSelect.transition(lift)
+                    } else {
+                        if empty { welcome.transition(lift) } else { feed.transition(lift) }
+                        footer.frame(maxWidth: 820).padding(.horizontal, 26).padding(.bottom, 20)
+                            .opacity(entered ? 1 : 0).offset(y: entered ? 0 : 12)
+                    }
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity).background(surface)
                 if inspector {
@@ -80,6 +95,9 @@ struct ChatWindow: View {
             withAnimation(reducedMotion ? nil : .easeOut(duration: 0.42)) { entered = true }
         }
         .onChange(of: theme) { applyTheme() }
+        .onChange(of: catalog.selectionID) { if catalog.selection != nil { smartOpen = false } }
+        .onChange(of: canChoose) { if !canChoose { smartOpen = false } }
+        .onChange(of: choosing) { if !choosing && canChoose { focused = true } }
         .onChange(of: catalog.selection) {
             runtime.clearServerNote()
             if let selected = catalog.selection, selected != InklingSource.folder, runtime.persona?.lora != nil {
@@ -191,6 +209,102 @@ struct ChatWindow: View {
         }.buttonStyle(.plain)
     }
 
+    private var smartSelect: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 12) {
+                HStack {
+                    Image(nsImage: fox).resizable().frame(width: 38, height: 38).foregroundStyle(.orange)
+                    Text("ZUN Smart Select").font(.title2.bold()).accessibilityAddTraits(.isHeader)
+                    Spacer()
+                    if !noModels { Button(text("Back to chat", "К чату")) { smartOpen = false } }
+                }
+                if let info = snapshot {
+                    let gpu = info.gpuCores.map { " · GPU × \($0)" } ?? ""
+                    Text("\(info.chip)\(gpu) · RAM \(memory(info.ram))").font(.headline)
+                    Text(text("Available", "Свободно") + " · RAM " + (info.available.map(memory) ?? "—")
+                         + text(" · Disk ", " · Диск ") + (info.disk.map(memory) ?? "—")).foregroundStyle(.secondary)
+                    Text(text("Estimated for this Mac. Download GGUF from Hugging Face, then send your first question to start.",
+                              "Подбор по ресурсам Mac. После скачивания GGUF с Hugging Face отправьте первый вопрос для запуска."))
+                        .font(.callout)
+                    if GGUFModel.executable == nil {
+                        Label(text("Also downloads llama.cpp b13521 from GitHub (~18 MB)",
+                                   "Также скачается llama.cpp b13521 с GitHub (~18 МБ)"), systemImage: "arrow.down.circle")
+                    }
+                    smartTransfer
+                    let best = info.options.first(where: { $0.fits })?.id
+                    ForEach(info.options) { option in
+                        smartCard(option, recommended: option.id == best)
+                    }
+                } else { ProgressView(text("Checking this Mac…", "Проверка Mac…")) }
+                HStack {
+                    Button { smartOpen = false; catalog.libraryOpen = true } label: {
+                        Label(text("Choose manually", "Выбрать вручную"), systemImage: "books.vertical")
+                    }
+                    Spacer()
+                    Button(text("Refresh estimate", "Обновить оценку")) {
+                        snapshot = SmartSelect.snapshot(root: catalog.root, installed: catalog.ggufs)
+                    }
+                }
+            }.frame(maxWidth: 660, alignment: .leading).padding(24).frame(maxWidth: .infinity)
+        }.task(id: catalog.root) { snapshot = SmartSelect.snapshot(root: catalog.root, installed: catalog.ggufs) }
+    }
+
+    private func smartCard(_ option: SmartSelect.Option, recommended: Bool) -> some View {
+        let variant = option.variant
+        let existing = variant.installed(in: catalog.ggufs)
+        let action = existing == nil ? text("Download", "Скачать") :
+            GGUFModel.executable == nil ? text("Prepare", "Подготовить") : text("Select", "Выбрать")
+        return HStack(spacing: 14) {
+            VStack(alignment: .leading, spacing: 4) {
+                if recommended {
+                    Label(text("Recommended", "Рекомендуем"), systemImage: "star.fill")
+                        .font(.caption.bold()).foregroundStyle(.orange)
+                }
+                Text(option.title).font(.headline)
+                Text(option.purpose)
+                Text(existing == nil ? "GGUF · \(memory(variant.asset.size))" : text("Installed", "Установлено"))
+                    .font(.caption).foregroundStyle(.secondary)
+                if let reason = option.reason { Text(reason).font(.callout) }
+            }.accessibilityElement(children: .combine)
+            Spacer(minLength: 0)
+            Button(action) {
+                guard canChoose else { return }
+                let current = SmartSelect.snapshot(root: catalog.root, installed: catalog.ggufs, keeping: option.id)
+                snapshot = current
+                guard current.options.contains(where: { $0.id == option.id && $0.fits }) else { return }
+                catalog.installRecommended(variant)
+            }.accessibilityLabel("\(action) · \(option.title)")
+                .disabled(!option.fits || catalog.busy || catalog.preparingRuntime ||
+                          catalog.progress != nil || catalog.resumableDownload != nil || catalog.root == nil)
+        }.padding(14).background(recommended ? Color.orange.opacity(0.09) : panel, in: RoundedRectangle(cornerRadius: 14))
+            .overlay(RoundedRectangle(cornerRadius: 14).stroke(recommended ? Color.orange : .primary.opacity(0.1)))
+    }
+
+    @ViewBuilder private var smartTransfer: some View {
+        if catalog.preparingRuntime {
+            HStack {
+                ProgressView(text("Preparing llama.cpp…", "Подготовка llama.cpp…")).controlSize(.small)
+                Button(text("Cancel", "Отменить")) { catalog.cancelDownload() }
+            }
+        } else if let progress = catalog.progress {
+            ProgressView(value: progress) {
+                Text(verbatim: catalog.downloadName)
+            } currentValueLabel: { Text(progress, format: .percent) }
+            HStack {
+                Button(text("Pause", "Пауза")) { catalog.pauseDownload() }
+                Button(text("Cancel", "Отменить"), role: .destructive) { catalog.cancelDownload() }
+            }
+        } else if let saved = catalog.resumableDownload {
+            Text("\(catalog.downloadName) · \(memory(saved)) / \(memory(catalog.downloadSize))")
+            HStack {
+                Button(text("Resume", "Продолжить")) { catalog.resumeDownload() }.disabled(catalog.busy)
+                Button(text("Discard partial file", "Удалить частичный файл"), role: .destructive) { catalog.discardDownload() }
+            }
+        }
+        if !catalog.downloadError.isEmpty { Text(catalog.downloadError).foregroundStyle(.orange).textSelection(.enabled) }
+        if let message = catalog.message { Text(message).foregroundStyle(.orange) }
+    }
+
     private var welcome: some View {
         VStack(spacing: 18) {
             HStack(spacing: 12) {
@@ -252,6 +366,10 @@ struct ChatWindow: View {
             } else {
                 Text(text("What would you like to ask?", "О чём хотите спросить?"))
                     .font(.system(size: 16)).foregroundStyle(.secondary)
+            }
+            if canChoose && !noModels {
+                Button { smartOpen = true } label: { Label("Smart Select", systemImage: "sparkles") }
+                    .disabled(catalog.busy)
             }
             if runtime.child == nil {
                 Button { catalog.openSearch = true; catalog.libraryOpen = true } label: {

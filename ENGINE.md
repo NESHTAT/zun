@@ -596,11 +596,11 @@ The different input lengths preclude attributing the timing gap to caching alone
 
 ## ZUN Studio for macOS
 
-[ZUN Studio 0.1.0-alpha.1](https://github.com/NESHTAT/zun/releases/tag/v0.1.0-alpha.1)
-includes the catalog and memory planner. The ZIP is ad-hoc signed, not
+[ZUN Studio 0.1.0-alpha.2](https://github.com/NESHTAT/zun/releases/tag/v0.1.0-alpha.2)
+includes Smart Select, chat, the catalog and memory planner. The ZIP is ad-hoc signed, not
 notarized by Apple. Verify it with `shasum -a 256 -c SHA256SUMS.txt` in
 the download directory. The CLI is inside `ZUN Studio.app/Contents/Helpers/zun`.
-No model weights or inference runtime are included.
+No weights are bundled. Smart Select installs a pinned llama.cpp build separately for GGUF.
 
 On Apple Silicon with macOS 14 or newer, stable Rust and Xcode Command Line
 Tools, build and open the locally signed app:
@@ -747,6 +747,14 @@ The child has one slot, two CPU threads, no built-in UI or agent tools,
 and an ephemeral API key. Studio checks health and session-specific model
 alias before sending a chat request. The server shares the temperature and
 swap gate with the ZUN 0.1 path, not its power profiles.
+
+For a question that starts a server, Studio timestamps submission, the call
+to `Process.run()` and the first confirmed ready state with `ContinuousClock`.
+Readiness includes status polling latency. Only the matching pending question
+receives these timestamps. Both first-text intervals end at the same first
+non-whitespace `LiveReply` answer frame, excluding reasoning frames and
+browser delivery. The shorter interval starts at reply reset after readiness.
+Neither interval measures server decode throughput.
 
 On M5 Max, a SwiftUI integration harness exercised the Studio chat controller
 and the packaged release helpers with the same two prompts as the CLI.

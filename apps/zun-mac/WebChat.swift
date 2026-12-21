@@ -5,10 +5,10 @@ import Network
 // A browser is another view of the current Studio conversation. Only the
 // menu can create a listener. No model folders or imported archives are served.
 @MainActor
-final class WebChat {
+final class WebChat: ObservableObject {
     let runtime: Runtime
     let catalog: Catalog
-    private var listener: NWListener?
+    @Published private var listener: NWListener?
     private var key = ""
     private var host = ""
     private var clients: [UUID: NWConnection] = [:]

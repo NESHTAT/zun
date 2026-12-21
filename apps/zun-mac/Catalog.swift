@@ -173,6 +173,7 @@ final class Catalog: ObservableObject {
     @Published var libraryOpen = false
     var openSearch = false
     @Published private(set) var progress: Double?
+    @Published private(set) var preparingRuntime = false
     @Published private(set) var downloadError = ""
     private var transfer: Task<Void, Never>?
     private var pause: InklingSource.Pause?
@@ -183,6 +184,7 @@ final class Catalog: ObservableObject {
         let root: URL
         let variant: GGUFVariant?
         let bundle: MLXBundle?
+        let recommendedSelection: UUID?
         var assets: [InklingSource.Asset] {
             bundle?.assets ?? variant.map { [$0.asset] } ?? InklingSource.assets
         }
@@ -195,7 +197,7 @@ final class Catalog: ObservableObject {
 
     func resumeDownload() {
         guard let suspended, suspended.root == root else { return }
-        download(suspended.variant, bundle: suspended.bundle)
+        download(suspended.variant, bundle: suspended.bundle, recommendedSelection: suspended.recommendedSelection)
     }
 
     func discardDownload() {
@@ -227,7 +229,15 @@ final class Catalog: ObservableObject {
     }
 
     private(set) var downloadSize = InklingSource.total
-    func download(_ variant: GGUFVariant? = nil, bundle: MLXBundle? = nil) {
+    func installRecommended(_ variant: GGUFVariant) {
+        guard SmartSelect.candidates.contains(where: {
+            $0.repo == variant.repo && $0.revision == variant.revision && $0.path == variant.path &&
+            $0.asset.name == variant.asset.name && $0.asset.hash == variant.asset.hash && $0.asset.size == variant.asset.size
+        }) else { return }
+        download(variant, recommendedSelection: selectionID)
+    }
+
+    func download(_ variant: GGUFVariant? = nil, bundle: MLXBundle? = nil, recommendedSelection: UUID? = nil) {
         guard let root, transfer == nil, !busy else { return }
         let id = UUID()
         transferID = id
@@ -235,13 +245,46 @@ final class Catalog: ObservableObject {
         installed = nil
         downloadName = bundle?.repo ?? variant?.asset.name ?? InklingSource.folder
         downloadSize = bundle?.total ?? variant?.asset.size ?? InklingSource.total
+        preparingRuntime = recommendedSelection != nil
         progress = 0
         downloadError = ""
         let intent = InklingSource.Pause()
         pause = intent
         transfer = Task(priority: .utility) {
-            defer { transfer = nil; pause = nil; progress = nil }
+            var ready = false
+            defer {
+                transfer = nil
+                pause = nil
+                preparingRuntime = false
+                progress = nil
+                if ready, recommendedSelection == selectionID, self.root == root,
+                   transferID == id, !Task.isCancelled, !intent.requested {
+                    openInstalled()
+                }
+            }
             do {
+                if recommendedSelection != nil, let variant {
+                    let existing = variant.installed(in: ggufs)
+                    if existing == nil, ggufs.contains(where: {
+                        $0.file.lastPathComponent.caseInsensitiveCompare(variant.asset.name) == .orderedSame
+                    }) {
+                        downloadError = text("A file with this name already exists. Choose the model manually.",
+                                             "Файл с таким именем уже есть. Выберите модель вручную.")
+                        return
+                    }
+                    try await StarterRuntime.prepare()
+                    try Task.checkCancellation()
+                    guard self.root == root, transferID == id, !busy else { return }
+                    preparingRuntime = false
+                    if let existing {
+                        try await Self.verifyExisting(existing.file, asset: variant.asset)
+                        try Task.checkCancellation()
+                        guard self.root == root, transferID == id else { return }
+                        installed = .gguf(existing.id)
+                        ready = true
+                        return
+                    }
+                }
                 try await InklingSource.install(at: root, variant: variant, bundle: bundle, pause: intent) { value in
                     Task { @MainActor in
                         guard self.transferID == id, let old = self.progress else { return }
@@ -255,6 +298,7 @@ final class Catalog: ObservableObject {
                         ggufs.removeAll { $0.id == model.id }
                         ggufs.insert(model, at: 0)
                         installed = .gguf(model.id)
+                        ready = true
                     } else {
                         installed = .folder(bundle?.folder ?? InklingSource.folder)
                         refresh()
@@ -263,12 +307,22 @@ final class Catalog: ObservableObject {
             } catch {
                 guard self.root == root else { return }
                 if intent.requested || (!Task.isCancelled && error is URLError) {
-                    suspended = SuspendedDownload(root: root, variant: variant, bundle: bundle)
+                    suspended = SuspendedDownload(root: root, variant: variant, bundle: bundle,
+                                                  recommendedSelection: recommendedSelection)
                 }
-                if !Task.isCancelled { downloadError = error.localizedDescription }
+                if !Task.isCancelled {
+                    downloadError = preparingRuntime
+                        ? text("Could not prepare llama.cpp. Check the connection and runtime folder.",
+                               "Не удалось подготовить llama.cpp. Проверьте соединение и папку движка.")
+                        : error.localizedDescription
+                }
             }
         }
     }
+    private nonisolated static func verifyExisting(_ file: URL, asset: InklingSource.Asset) async throws {
+        try asset.verify(file)
+    }
+
     func cancelDownload() { transfer?.cancel() }
 
     func pauseDownload() {
@@ -342,7 +396,15 @@ final class Catalog: ObservableObject {
                     let found = ["adapter_model.safetensors", "adapter_config.json"].allSatisfy {
                         FileManager.default.isReadableFile(atPath: dir.appendingPathComponent($0).path)
                     }
-                    let entries = try cli.list()
+                    // A clean Mac may not have a Models directory yet. Create it
+                    // only after an explicit download, not while showing the picker.
+                    let entries: [ModelFolder]
+                    do {
+                        _ = try path.resourceValues(forKeys: [.isDirectoryKey])
+                        entries = try cli.list()
+                    } catch let error as CocoaError where error.code == .fileReadNoSuchFile || error.code == .fileNoSuchFile {
+                        entries = []
+                    }
                     let bundles = entries.filter { $0.missing.isEmpty && $0.mlx == true }.map(\.name)
                     return (entries, found, GGUFModel.scan(path), bundles)
                 }.value

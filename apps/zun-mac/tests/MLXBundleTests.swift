@@ -3,7 +3,124 @@ import AppKit
 // The app build compiles the window and menu views separately.
 @main
 enum MLXBundleTests {
+    static func checkSmartSelect() throws {
+        let small = SmartSelect.rank(ram: 8*gib, available: 7*gib, disk: 8*gib, cores: 8)
+        let large = SmartSelect.rank(ram: 36*gib, available: 21*gib, disk: 30*gib, cores: 32)
+        precondition(small.count == 3 && large.count == 3)
+        precondition(small.first?.title == "Qwen3-0.6B-Q8_0" && small.first?.fits == true)
+        precondition(large.first?.title == "Qwen3-14B-Q4_K_M" && large.first?.fits == true)
+        precondition(Set(large.map(\.id)).count == 3)
+        for variant in SmartSelect.candidates {
+            precondition(variant.asset.resumable && variant.revision.count == 40)
+            precondition(GGUFVariant.validPath(variant.path) && variant.path == variant.asset.name)
+        }
+        let unknown = SmartSelect.rank(ram: 16*gib, available: nil, disk: 50*gib, cores: nil)
+        precondition(!unknown.contains(where: \.fits))
+        let full = SmartSelect.rank(ram: 36*gib, available: 20*gib, disk: 2*gib, cores: 32)
+        precondition(!full.contains(where: \.fits))
+        let first = SmartSelect.candidates[0].asset
+        let edge = SmartSelect.rank(ram: 8*gib, available: GGUFModel.budget(first.size),
+                                    disk: first.size + 2*gib + 1, cores: 8)
+        precondition(edge.filter(\.fits).count == 1)
+        let local = GGUFModel(file: URL(fileURLWithPath: "/GGUF-\(first.hash)/\(first.name)"),
+                              size: first.size, museGlimmer: false)
+        let reuse = SmartSelect.rank(ram: 8*gib, available: 7*gib, disk: 0, cores: 8, installed: [local])
+        precondition(reuse.first?.fits == true && reuse.filter(\.fits).count == 1)
+        let short = SmartSelect.rank(ram: 8*gib, available: GGUFModel.budget(first.size) - 1,
+                                     disk: 0, cores: 8, installed: [local])
+        precondition(!short.contains(where: \.fits))
+        for free in [5, 40] {
+            for candidate in SmartSelect.candidates {
+                let fresh = SmartSelect.rank(ram: 64*gib, available: Int64(free)*gib, disk: 64*gib,
+                                             cores: 40, keeping: candidate.asset.hash)
+                precondition(fresh.count == 3 && Set(fresh.map(\.id)).count == 3)
+                precondition(fresh.first(where: { $0.id == candidate.asset.hash })?.fits == (free == 40))
+            }
+        }
+        for (total, free, cores, expected) in [(8, 5, 8, ""), (8, 7, 8, "0.6"), (16, 10, 12, "4"),
+                                               (24, 13, 16, "8"), (36, 21, 32, "14"), (64, 40, 40, "32")] {
+            let choices = SmartSelect.rank(ram: Int64(total)*gib, available: Int64(free)*gib, disk: 64*gib, cores: cores)
+            precondition(Set(choices.map(\.id)).count == 3)
+            let pick = choices.first(where: \.fits)?.title
+            precondition(expected.isEmpty ? pick == nil : pick?.hasPrefix("Qwen3-\(expected)B-") == true)
+            print("RAM/free/GPU:", total, free, cores, "pick:", pick ?? "none")
+        }
+        for cores in [nil, 12, 32] as [Int?] {
+            let choices = SmartSelect.rank(ram: 64*gib, available: 40*gib, disk: 64*gib, cores: cores)
+            precondition(choices.contains { $0.title.hasPrefix("Qwen3-32B") && $0.fits })
+        }
+        precondition(!StarterRuntime.trusted(URLRequest(url: URL(string: "https://github.com.invalid/")!)))
+        precondition(!StarterRuntime.trusted(URLRequest(url: URL(string: "http://github.com/")!)))
+        let fs = FileManager.default
+        let dir = fs.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try fs.createDirectory(at: dir, withIntermediateDirectories: false)
+        defer { try? fs.removeItem(at: dir) }
+        let snapshot = SmartSelect.snapshot(root: dir.appendingPathComponent("Models"))
+        precondition(snapshot.options.count == 3 && snapshot.disk != nil)
+        print("Smart Select:", snapshot.chip, "GPU cores:", snapshot.gpuCores ?? 0, "options:", snapshot.options.map(\.title))
+        let bad = dir.appendingPathComponent("invalid.tgz")
+        try Data([0]).write(to: bad)
+        do { try StarterRuntime.install(bad, in: dir); fatalError("accepted wrong archive") }
+        catch InklingSource.Failure.integrity {}
+        if let source = ProcessInfo.processInfo.environment["ZUN_TEST_LLAMA_ARCHIVE"] {
+            try StarterRuntime.install(URL(fileURLWithPath: source), in: dir)
+            let installed = dir.appendingPathComponent("llama-b13521")
+            try StarterRuntime.verify(installed)
+            do { try StarterRuntime.install(URL(fileURLWithPath: source), in: dir); fatalError("overwrote runtime") }
+            catch InklingSource.Failure.exists {}
+            try fs.moveItem(at: installed.appendingPathComponent("libllama.dylib"),
+                            to: dir.appendingPathComponent("moved-link"))
+            do { try StarterRuntime.verify(installed); fatalError("accepted missing library") }
+            catch InklingSource.Failure.integrity {}
+            print("Pinned runtime staging, integrity, missing library and no overwrite passed")
+        }
+    }
+
+    @MainActor static func checkChatTimingAndHistory() throws {
+        let turns = [Message(role: "user", content: "q1"),
+                     Message(role: "assistant", content: "a1", reasoning: "hidden"),
+                     Message(role: "user", content: "q2")]
+        let encoded = try JSONEncoder().encode(turns)
+        let json = try JSONDecoder().decode([[String: String]].self, from: encoded)
+        precondition(json == [
+            ["role": "user", "content": "q1"],
+            ["role": "assistant", "content": "a1"],
+            ["role": "user", "content": "q2"]])
+
+        let t = ContinuousClock.now
+        let cold = Runtime.ColdStart(submittedAt: t,
+            runAt: t.advanced(by: .milliseconds(250)),
+            readyAt: t.advanced(by: .milliseconds(1500)))
+        let durations = cold.durations(firstTextAt: t.advanced(by: .milliseconds(2250)))
+        precondition(durations.ready == 1.5 && durations.launch == 1.25)
+        precondition(durations.first == 2.25)
+        precondition(cold.durations(firstTextAt: nil).first == nil)
+    }
+
     @MainActor static func main() async throws {
+        try checkSmartSelect()
+        try checkChatTimingAndHistory()
+        let reply = LiveReply()
+        reply.reset()
+        reply.reasoning = "thinking"
+        reply.append(" \n\t\u{00a0}")
+        precondition(!reply.hasAnswerText)
+        await reply.finish()
+        precondition(reply.interruptedText.isEmpty)
+        precondition(reply.firstTextAt == nil && reply.firstTextSeconds == nil)
+        let beforeText = ContinuousClock.now
+        reply.append("a")
+        precondition(reply.hasAnswerText)
+        await reply.finish()
+        precondition(reply.interruptedText == " \n\t\u{00a0}a")
+        guard let first = reply.firstTextAt else { fatalError("Missing first answer frame") }
+        precondition(first >= beforeText && first <= ContinuousClock.now)
+        reply.append("b")
+        await reply.finish()
+        precondition(reply.firstTextAt == first)
+        reply.reset()
+        precondition(!reply.hasAnswerText)
+        precondition(reply.firstTextAt == nil && reply.firstTextSeconds == nil)
         checkPortReuse()
         let muse = GGUFModel(file: URL(fileURLWithPath: "/Muse-Glimmer-1.5-30B-INT4-Q4_K.gguf"), size: 15_686_273_440, museGlimmer: true)
         precondition(muse.museGlimmer && GGUFModel.candidate(muse.file.lastPathComponent))

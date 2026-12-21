@@ -304,6 +304,7 @@ final class Runtime: ObservableObject {
     }
 
     func start(_ catalog: Catalog, checkOnly: Bool = false, sendDraft: Bool = false) {
+        let submittedAt = sendDraft ? ContinuousClock.now : nil
         let gguf = catalog.gguf
         let mlx = catalog.mlx ? MLXChat() : nil
         guard canStart(catalog), let model = catalog.selection, let root = catalog.root,
@@ -335,6 +336,7 @@ final class Runtime: ObservableObject {
         status = RuntimeStatus(state: "checking", model: model, profile: mode)
         log(label + " · " + mode)
         monitor = Task { [self] in
+            guard child === p, !Task.isCancelled else { return }
             do {
                 let plan: ServerPlan
                 if mlx != nil { plan = try await MLXChat.plan(root: root, name: model) }
@@ -404,6 +406,7 @@ final class Runtime: ObservableObject {
                         return
                     }
                 }
+                let runAt = ContinuousClock.now
                 try p.run()
                 status.state = "loading"
                 safety = guardrail
@@ -448,6 +451,7 @@ final class Runtime: ObservableObject {
                 var firstReady = true
                 @MainActor func didBecomeReady() {
                     guard firstReady, self.child === p, self.ready else { return }
+                    let readyAt = ContinuousClock.now
                     firstReady = false
                     guard catalog.selectionID == selectionID, catalog.root == root else {
                         self.stop()
@@ -457,8 +461,8 @@ final class Runtime: ObservableObject {
                     let question = self.pendingQuestion
                     self.clearChat()
                     self.draft = saved
-                    if let question, question == saved {
-                        self.send()
+                    if let question, question == saved, let submittedAt {
+                        self.send(coldStart: ColdStart(submittedAt: submittedAt, runAt: runAt, readyAt: readyAt))
                     }
                 }
                 if let mlx {
@@ -600,7 +604,7 @@ final class Runtime: ObservableObject {
         if local != nil { stop(); return }
         if mlxSession != nil && status.state != "stopping" && child != nil { stop(); return }
         cooling = false
-        interrupted = liveReply.visible
+        interrupted = liveReply.interruptedText
         liveReply.stop()
         token = UUID()
         request?.cancel()
@@ -716,13 +720,31 @@ final class Runtime: ObservableObject {
         asking = false
     }
 
+    struct ColdStart {
+        let submittedAt, runAt, readyAt: ContinuousClock.Instant
+
+        func durations(firstTextAt: ContinuousClock.Instant?) -> (ready: Double, launch: Double, first: Double?) {
+            (readyAt.seconds(since: submittedAt), readyAt.seconds(since: runAt),
+             firstTextAt?.seconds(since: submittedAt))
+        }
+    }
+
     private func updateMetrics(timing: LocalChat.Packet.Timing? = nil, waits: Int? = nil,
                                server: Completion.Timings? = nil, usage: Completion.Usage? = nil,
+                               coldStart: ColdStart? = nil,
                                scratch: LocalChat.Packet.Scratch? = nil, thermal: LocalChat.Packet.Thermal? = nil) {
         var rows: [Metric] = []
         func add(_ label: String, _ seconds: Double) {
             let value = seconds.formatted(.number.precision(.fractionLength(2))) + text(" s", " с")
             rows.append(Metric(label: label, value: value))
+        }
+        if let start = coldStart {
+            let elapsed = start.durations(firstTextAt: liveReply.firstTextAt)
+            add(text("Enter → ready", "Enter → готовность"), elapsed.ready)
+            add(text("Process launch → ready", "Запуск процесса → готовность"), elapsed.launch)
+            if let first = elapsed.first {
+                add(text("Enter → first text", "Enter → первый текст"), first)
+            }
         }
         if let first = liveReply.firstTextSeconds { add(text("First text in Studio", "До текста в Studio"), first) }
         if let usage {
@@ -773,7 +795,7 @@ final class Runtime: ObservableObject {
 
     private func finishLocal(_ chat: LocalChat, error: Error?) {
         guard local === chat else { return }
-        if asking { interrupted = liveReply.visible }
+        if asking { interrupted = liveReply.interruptedText }
         liveReply.stop()
         if status.state != "stopping", let error {
             let detail = error.localizedDescription
@@ -844,7 +866,7 @@ final class Runtime: ObservableObject {
         sendLocal(catalog)
     }
 
-    func send() {
+    private func send(coldStart: ColdStart? = nil) {
         let prompt = draft.trimmingCharacters(in: .whitespacesAndNewlines)
         guard ready, !asking, !prompt.isEmpty, let model = status.model,
               let url = child?.executableURL, let safety else { return }
@@ -857,6 +879,7 @@ final class Runtime: ObservableObject {
         asking = true
         problem = ""
         request = Task {
+            guard token == id, !Task.isCancelled else { return }
             defer { if token == id { asking = false; cooling = false } }
             do {
                 cooling = true
@@ -926,18 +949,18 @@ final class Runtime: ObservableObject {
                             if let content = delta.content { liveReply.append(content) }
                         }
                     }
-                    if complete && hitLimit && liveReply.received.isEmpty && !liveReply.reasoning.isEmpty {
+                    if complete && hitLimit && !liveReply.hasAnswerText && !liveReply.reasoning.isEmpty {
                         throw ModelCLI.Failure(error: text(
                             "Reasoning used all \(limit) tokens. Raise the reply limit or reduce reasoning.",
                             "Все \(limit) токенов ушли на размышления. Увеличьте лимит ответа или снизьте уровень рассуждений."))
                     }
                 }
-                guard id == token, complete, !liveReply.received.isEmpty else { throw URLError(.badServerResponse) }
+                guard id == token, complete, liveReply.hasAnswerText else { throw URLError(.badServerResponse) }
                 let seconds = Date().timeIntervalSince(start)
                 await liveReply.finish()
                 guard id == token else { return }
                 messages = turns + [Message(role: "assistant", content: liveReply.received, reasoning: liveReply.reasoning)]
-                updateMetrics(server: serverTimings, usage: usage)
+                updateMetrics(server: serverTimings, usage: usage, coldStart: coldStart)
                 draft = ""
                 if let usage {
                     record(prompt: usage.prompt_tokens, generated: usage.completion_tokens,
@@ -947,7 +970,7 @@ final class Runtime: ObservableObject {
                 log(text("Chat response received", "Ответ получен"))
             } catch {
                 if token == id {
-                    interrupted = liveReply.visible
+                    interrupted = liveReply.interruptedText
                     liveReply.stop()
                     problem = protectionMessage(error)
                     if let failure = error as? InferenceGuard.Failure, failure != .cooldown { stop() }
