@@ -1,7 +1,7 @@
 const choice = new URLSearchParams(location.search).get("lang");
 const ru = choice === "ru" || (choice !== "en" && navigator.language.startsWith("ru"));
 document.documentElement.lang = ru ? "ru" : "en";
-if (ru) document.title = "ZUN — проверка моделей на Apple Silicon";
+if (ru) document.title = "ZUN — локальный ИИ на Apple Silicon";
 
 function revealSection() {
   const section = document.getElementById(location.hash.slice(1));

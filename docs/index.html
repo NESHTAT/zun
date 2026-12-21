@@ -3,13 +3,13 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>ZUN — Model inspection for Apple Silicon</title>
-  <meta name="description" content="Check local model files and estimate memory on your Mac. Explore archived benchmarks for Qwen4 and Inkling on Apple M5 Max.">
+  <title>ZUN — Local AI for Apple Silicon</title>
+  <meta name="description" content="Choose a model for your Mac, download it and chat locally with ZUN. Smart Select checks available memory, GPU and disk space.">
   <link rel="canonical" href="https://zun.neshtat.ru/">
   <meta property="og:type" content="website">
   <meta property="og:site_name" content="ZUN">
   <meta property="og:title" content="ZUN — Engineering local AI">
-  <meta property="og:description" content="Inspect model files, estimate memory and explore archived benchmarks on Apple Silicon.">
+  <meta property="og:description" content="Choose, download and run AI models locally on your Mac with ZUN.">
   <meta property="og:url" content="https://zun.neshtat.ru/">
   <meta property="og:image" content="https://zun.neshtat.ru/preview.png">
   <meta property="og:image:width" content="1200">
@@ -23,7 +23,7 @@
   <script src="cache.js?v=1" defer></script>
   <script src="island.js?v=1" defer></script>
   <script src="projection.js?v=auto" defer></script>
-  <script src="site.js?v=roadmap" defer></script>
+  <script src="site.js?v=alpha2" defer></script>
   <script src="geometry.js?v=auto" defer></script>
 </head>
 <body id="top">
@@ -47,19 +47,19 @@
   <main class="page">
     <section class="intro">
       <div class="lead">
-        <div class="label">ZUN Studio <span>/</span> Rust <span>/</span> Apple Silicon</div>
+        <div class="label">ZUN <span>/</span> Rust <span>/</span> Apple Silicon</div>
         <h1 lang="en">Engineering<br>local AI<span>.</span></h1>
         <h1 lang="ru">Инженерия<br>локального ИИ<span>.</span></h1>
-        <p lang="en">Inspect a model’s tensor index and estimate memory on your Mac before loading the weights.</p>
-        <p lang="ru">Проверьте индекс тензоров и рассчитайте, сколько памяти потребуется модели на Mac, ещё до загрузки весов.</p>
+        <p lang="en">Smart Select suggests three Qwen3 models based on your task and your Mac’s resources. Download one in ZUN and ask your first question to start it.</p>
+        <p lang="ru">Smart Select предложит три варианта Qwen3 под вашу задачу и ресурсы Mac. Скачайте модель в ZUN и задайте первый вопрос для запуска.</p>
         <div class="actions">
-          <a class="action studio-zip" href="https://github.com/NESHTAT/zun/releases/download/v0.1.0-alpha.1/ZUN-Studio-0.1.0-alpha.1-macos-arm64.zip">
+          <a class="action studio-zip" href="https://github.com/NESHTAT/zun/releases/download/v0.1.0-alpha.2/ZUN-Studio-0.1.0-alpha.2-macos-arm64.zip">
             <svg aria-hidden="true" width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12m-5-5 5 5 5-5M4 16v3q0 2 2 2h12q2 0 2-2v-3"/></svg>
             <span lang="en">Download for Mac</span><span lang="ru">Скачать для Mac</span>
           </a>
           <a href="#memory"><span lang="en">My Mac</span><span lang="ru">Мой Mac</span></a>
         </div>
-        <a class="build-info" href="#start">macOS 14+ · Apple Silicon · ZIP · <span lang="ru">1,08 МБ</span><span lang="en">1.08 MB</span></a>
+        <a class="build-info" href="#start">macOS 14+ · Apple Silicon · ZIP · <span lang="ru">3,94 МБ</span><span lang="en">3.94 MB</span></a>
       </div>
       <figure class="frame">
         <figcaption>
@@ -410,7 +410,7 @@
         <li><b><span lang="ru">Доступно</span><span lang="en">Available</span></b><span lang="ru">Проверка файлов и индекса, расчёт памяти Inkling 4K.</span><span lang="en">File and index checks, Inkling 4K memory planning.</span></li>
         <li><b><span lang="ru">Проверено</span><span lang="en">Verified</span></b><span lang="ru"><a href="https://github.com/NESHTAT/zun/tree/main/crates/zun-metal">RMSNorm на CPU и Metal</a> · M5 Max. На 19 976 синтетических значениях максимальная абсолютная ошибка составила 2,38 × 10⁻⁷.</span><span lang="en"><a href="https://github.com/NESHTAT/zun/tree/main/crates/zun-metal">CPU and Metal RMSNorm</a> · M5 Max. Maximum absolute error across 19,976 synthetic values: 2.38 × 10⁻⁷.</span></li>
         <li><b><span lang="ru">Проверено</span><span lang="en">Verified</span></b><span lang="ru">GEMV на CPU и Metal · M5 Max. Семь форм матриц, 2 343 скалярных произведения. Максимальная абсолютная ошибка — 5,72 × 10⁻⁶.</span><span lang="en">CPU and Metal GEMV · M5 Max. Seven matrix shapes, 2,343 dot products. Maximum absolute error: 5.72 × 10⁻⁶.</span></li>
-        <li><b><span lang="ru">Доступно</span><span lang="en">Available</span></b><span lang="ru"><a href="#studio">ZUN Studio</a> для macOS: проверка индекса и расчёт памяти в окне и строке меню.</span><span lang="en"><a href="#studio">ZUN Studio</a> for macOS: index checks and memory planning in a window and the menu bar.</span></li>
+        <li><b><span lang="ru">Доступно</span><span lang="en">Available</span></b><span lang="ru"><a href="#studio">ZUN для macOS</a>: подбор моделей, загрузка, чат и библиотека в одном окне.</span><span lang="en"><a href="#studio">ZUN for macOS</a>: model selection, downloads, chat and library in one window.</span></li>
         <li><b><span lang="ru">Проверено</span><span lang="en">Verified</span></b><span lang="ru">NVFP4 на CPU и Metal · M5 Max. На 120 строках из 40 проекций Inkling с тестовыми входами максимальная абсолютная разница — 1,49 × 10⁻⁷.</span><span lang="en">CPU and Metal NVFP4 · M5 Max. Across 120 rows from 40 Inkling projections with synthetic inputs, the maximum absolute difference was 1.49 × 10⁻⁷.</span></li>
         <li><b><span lang="ru">Проверено</span><span lang="en">Verified</span></b><span lang="ru">На M5 Max Metal прочитал фрагменты 40 проекций Inkling и их масштабы напрямую из отображённых страниц файла.</span><span lang="en">On M5 Max, Metal read samples from 40 Inkling projections and their scales directly from mapped file pages.</span></li>
         <li><b><span lang="ru">Проверено</span><span lang="en">Verified</span></b><span lang="ru">Групповое внимание для одного токена. На 6 528 синтетических значениях максимальная разница CPU и Metal — 4,47 × 10⁻⁷.</span><span lang="en">Single-token grouped-query attention. Maximum CPU–Metal difference across 6,528 synthetic values: 4.47 × 10⁻⁷.</span></li>
@@ -450,24 +450,26 @@
     </section>
     <section id="start">
       <div class="chapter"><span>06</span><span lang="en">Installation</span><span lang="ru">Установка</span></div>
-      <h2 lang="en">ZUN Studio for Mac<span class="period">.</span></h2>
-      <h2 lang="ru">ZUN Studio для Mac<span class="period">.</span></h2>
+      <h2 lang="en">ZUN for Mac<span class="period">.</span></h2>
+      <h2 lang="ru">ZUN для Mac<span class="period">.</span></h2>
       <div class="release-strip">
         <div class="studio-mark"><img src="mark.svg?v=ink" alt="" width="68" height="68"></div>
         <div>
-          <h3>ZUN Studio <small>0.1.0-alpha.1</small></h3>
+          <h3>ZUN Studio <small>0.1.0-alpha.2</small></h3>
           <div class="platform">Apple Silicon · macOS 14+ · arm64</div>
         </div>
         <div class="release-links">
-          <a class="action studio-zip" href="https://github.com/NESHTAT/zun/releases/download/v0.1.0-alpha.1/ZUN-Studio-0.1.0-alpha.1-macos-arm64.zip">
-            <span lang="ru">Скачать ZIP · 1,08 МБ</span><span lang="en">Download ZIP · 1.08 MB</span>
+          <a class="action studio-zip" href="https://github.com/NESHTAT/zun/releases/download/v0.1.0-alpha.2/ZUN-Studio-0.1.0-alpha.2-macos-arm64.zip">
+            <span lang="ru">Скачать ZIP · arm64</span><span lang="en">Download ZIP · arm64</span>
           </a>
-          <div><a href="https://github.com/NESHTAT/zun/releases/tag/v0.1.0-alpha.1"><span lang="ru">О версии</span><span lang="en">Release notes</span></a>
-          <a href="https://github.com/NESHTAT/zun/releases/download/v0.1.0-alpha.1/SHA256SUMS.txt">SHA-256</a></div>
+          <div><a href="https://github.com/NESHTAT/zun/releases/tag/v0.1.0-alpha.2"><span lang="ru">О версии</span><span lang="en">Release notes</span></a>
+          <a href="https://github.com/NESHTAT/zun/releases/download/v0.1.0-alpha.2/SHA256SUMS.txt">SHA-256</a></div>
         </div>
       </div>
-      <p lang="ru">Распакуйте ZIP и откройте ZUN Studio. В этой версии доступны проверка моделей и расчёт памяти в приложении и CLI. Веса и встроенный чат в архив не входят. Подпись локальная, без нотариального заверения Apple.</p>
-      <p lang="en">Unzip the archive and open ZUN Studio. This release includes model inspection and memory planning in the app and CLI. Weights and built-in chat are not included. Ad-hoc signed, not notarized by Apple.</p>
+      <p lang="ru">Распакуйте ZIP и откройте ZUN Studio. Лисёнок в строке меню открывает чат и библиотеку. Веса и движок для рекомендаций скачиваются отдельно из приложения. Подбор — оценка, а не гарантия запуска. На Mac с 8 ГиБ может не хватить памяти. Подпись локальная, без нотариального заверения Apple.</p>
+      <p lang="en">Unzip and open ZUN Studio. Use the fox in the menu bar to reach chat and the library. Model weights and the recommended runtime download separately in Studio. Estimates do not guarantee a model will run, especially on 8 GiB Macs. Ad-hoc signed, not notarized by Apple.</p>
+      <p lang="ru">Чат, настройки и библиотека открываются в одном окне. Нажмите Esc, чтобы вернуться к черновику. С alpha.1 обновитесь вручную. Начиная с alpha.2 Studio сообщает о новых версиях в мини-окне. Ежедневную проверку GitHub можно отключить правым кликом по лисёнку.</p>
+      <p lang="en">Chat, settings and the library share one window. Press Esc to return to your draft. Upgrade from alpha.1 manually. Starting with alpha.2, Studio shows an update notice. Right-click the fox to disable daily GitHub checks.</p>
       <h3 lang="ru" class="source-heading">Сборка из исходников</h3>
       <h3 lang="en" class="source-heading">Build from source</h3>
       <p lang="en">Install Git and <a href="https://rustup.rs/">stable Rust</a>. Run these commands in Terminal to build ZUN and check where it looks for models. You don’t need weights for this step.</p>
