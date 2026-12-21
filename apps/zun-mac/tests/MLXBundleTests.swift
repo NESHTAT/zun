@@ -3,6 +3,39 @@ import AppKit
 // The app build compiles the window and menu views separately.
 @main
 enum MLXBundleTests {
+    @MainActor static func checkExperience() throws {
+        let fs = FileManager.default
+        let folder = fs.temporaryDirectory.appendingPathComponent(UUID().uuidString).resolvingSymlinksInPath()
+        defer { try? fs.removeItem(at: folder) }
+        let record = ChatRecord(messages: [Message(role: "user", content: "пример"),
+                                            Message(role: "assistant", content: "ok", reasoning: "not stored")])
+        try ChatStorage.save([record], in: folder)
+        let restored = try ChatStorage.load(in: folder)
+        precondition(restored.first?.messages.last?.content == "ok" && restored.first?.messages.last?.reasoning == "")
+        let data = try Data(contentsOf: folder.appendingPathComponent("history.json"))
+        precondition(!String(decoding: data, as: UTF8.self).contains("not stored"))
+        let file = folder.appendingPathComponent("question.txt")
+        try Data("пример".utf8).write(to: file)
+        let content = try ChatStorage.readText(file)
+        precondition(content == "пример")
+        do { _ = try ChatStorage.readText(file, limit: 3); fatalError("oversized attachment") } catch {}
+        let link = folder.appendingPathComponent("link.txt")
+        try fs.createSymbolicLink(at: link, withDestinationURL: file)
+        do { _ = try ChatStorage.readText(link); fatalError("linked attachment") } catch {}
+        let blocks = ChatMarkup(source: "```swift\nlet n = 1\n```\nA | B\n---|---\n1|2").blocks()
+        guard blocks.count == 2, case .code("swift", "let n = 1") = blocks[0],
+              case .table(let rows) = blocks[1], rows.count == 2 else { fatalError("Markdown") }
+        for goal in SmartSelect.Goal.allCases {
+            for mode in SmartSelect.Mode.allCases {
+                let choices = SmartSelect.rank(ram: 36*gib, available: 20*gib, disk: 25*gib, cores: 32, goal: goal, mode: mode)
+                precondition(Set(choices.map(\.id)).count == 3 && choices.first?.fits == true)
+                let blocked = SmartSelect.rank(ram: 8*gib, available: 5*gib, disk: 25*gib, cores: 8, goal: goal, mode: mode)
+                precondition(!blocked.contains(where: \.fits))
+            }
+        }
+        print("History, attachment limits, Markdown and 20 goal/mode pairs passed")
+    }
+
     static func checkUpdates() throws {
         func entry(_ version: String, draft: Bool = false, complete: Bool = true, preview: Bool = false) -> [String: Any] {
             let names = ["ZUN-Studio-\(version)-macos-arm64.zip"] + (complete ? ["SHA256SUMS.txt"] : [])
@@ -124,6 +157,7 @@ enum MLXBundleTests {
     }
 
     @MainActor static func main() async throws {
+        try checkExperience()
         try checkUpdates()
         try checkSmartSelect()
         try checkChatTimingAndHistory()

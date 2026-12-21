@@ -1,7 +1,40 @@
 import Foundation
 import IOKit
+import IOKit.ps
 
 struct SmartSelect {
+    enum Goal: String, CaseIterable {
+        case chat, code, documents, reasoning, creative
+        var title: String {
+            switch self {
+            case .chat: return text("Chat", "Общение")
+            case .code: return text("Programming", "Программирование")
+            case .documents: return text("Documents", "Документы")
+            case .reasoning: return text("Reasoning", "Рассуждения")
+            case .creative: return text("Creative writing", "Творчество")
+            }
+        }
+    }
+
+    enum Mode: String, CaseIterable {
+        case auto, eco, balance, performance
+        var title: String {
+            switch self {
+            case .auto: return text("Auto", "Авто")
+            case .eco: return text("Eco", "Экономия")
+            case .balance: return text("Balanced", "Баланс")
+            case .performance: return text("Performance", "Производительность")
+            }
+        }
+        var resolved: Mode {
+            guard self == .auto else { return self }
+            let system = ProcessInfo.processInfo
+            if system.isLowPowerModeEnabled || system.thermalState != .nominal { return .eco }
+            guard let info = IOPSCopyPowerSourcesInfo()?.takeRetainedValue(),
+                  let source = IOPSGetProvidingPowerSourceType(info)?.takeUnretainedValue() else { return .balance }
+            return (source as String) == kIOPSBatteryPowerValue ? .eco : .balance
+        }
+    }
     struct Option: Identifiable {
         let title, purpose: String
         let variant: GGUFVariant
@@ -40,7 +73,8 @@ struct SmartSelect {
                            asset: .init(name: name, size: size, hash: hash))
     }
 
-    static func snapshot(root: URL?, installed: [GGUFModel] = [], keeping id: String? = nil) -> Self {
+    static func snapshot(root: URL?, installed: [GGUFModel] = [], keeping id: String? = nil,
+                         goal: Goal = .chat, mode: Mode = .balance) -> Self {
         var name = [CChar](repeating: 0, count: 128)
         var size = name.count
         let chip = sysctlbyname("machdep.cpu.brand_string", &name, &size, nil, 0) == 0
@@ -64,11 +98,12 @@ struct SmartSelect {
         let available = estimatedFreeRAM()
         return Self(chip: chip, ram: ram, available: available, disk: disk, gpuCores: cores,
                     options: rank(ram: ram, available: available, disk: disk, cores: cores,
-                                  root: root, installed: installed, keeping: id))
+                                  root: root, installed: installed, keeping: id, goal: goal, mode: mode))
     }
 
     static func rank(ram: Int64, available: Int64?, disk: Int64?, cores: Int?, root: URL? = nil,
-                     installed: [GGUFModel] = [], keeping id: String? = nil) -> [Option] {
+                     installed: [GGUFModel] = [], keeping id: String? = nil,
+                     goal: Goal = .chat, mode: Mode = .balance) -> [Option] {
         let labels = [text("Light chat", "Короткие ответы"), text("Everyday chat", "Повседневный чат"),
                       text("Writing", "Работа с текстом"), text("General purpose", "Универсальная"),
                       text("Code and analysis", "Код и анализ"), text("Complex tasks", "Сложные задачи")]
@@ -88,7 +123,17 @@ struct SmartSelect {
             return Option(title: String(variant.path.dropLast(5)), purpose: labels[i], variant: variant, reason: reason)
         }
         // Prefer breathing room over the largest model that barely fits.
-        let limit = cores.map { $0 < 12 ? 2 : $0 < 24 ? 3 : $0 < 40 ? 4 : 5 } ?? 5
+        let base = cores.map { $0 < 12 ? 2 : $0 < 24 ? 3 : $0 < 40 ? 4 : 5 } ?? 5
+        let target: Int
+        switch goal {
+        case .chat: target = base
+        case .documents: target = min(3, base - 1)
+        case .creative: target = min(4, base + 1)
+        case .code: target = min(5, base + 1)
+        case .reasoning: target = min(5, base + 2)
+        }
+        let effective = mode.resolved
+        let limit = effective == .eco ? min(2, target - 1) : target + (effective == .performance ? 1 : 0)
         let best = all.indices.last { i in
             i <= limit && all[i].fits && GGUFModel.budget(all[i].variant.asset.size) + gib <= min(ram, available ?? 0)
         } ?? all.firstIndex(where: \.fits) ?? 0

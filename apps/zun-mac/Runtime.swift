@@ -134,15 +134,66 @@ final class Runtime: ObservableObject {
     @Published var session = Totals()
     @Published var lifetime = (try? JSONDecoder().decode(Totals.self,
         from: UserDefaults.standard.data(forKey: "Totals") ?? Data())) ?? Totals()
-    @Published var messages: [Message] = []
+    @Published var messages: [Message] = [] { didSet { saveHistory() } }
     let liveReply = LiveReply()
     @Published private(set) var interrupted = ""
-    @Published var history: [ChatRecord] = []
+    @Published var history: [ChatRecord] = [] { didSet { saveHistory() } }
+    @Published private(set) var storesHistory = false
+    @Published private(set) var historyWarning = ""
+    private var loadedHistory = false
+    private var archiving = false
+
+    func storeHistory(_ enabled: Bool) {
+        historyWarning = ""
+        if enabled {
+            do {
+                let saved = loadedHistory ? [] : try ChatStorage.load()
+                _ = try ChatStorage.encode(exportable + saved)
+                history += saved
+                loadedHistory = true
+            } catch {
+                historyWarning = text("Could not read chats. Original file unchanged.",
+                                      "Не удалось прочитать чаты. Исходный файл не изменён.")
+                return
+            }
+        }
+        storesHistory = enabled
+        UserDefaults.standard.set(enabled, forKey: "saveLocalChats")
+        saveHistory()
+    }
+
+    var exportable: [ChatRecord] {
+        messages.isEmpty ? history : [ChatRecord(messages: messages)] + history
+    }
+
+    private func saveHistory() {
+        guard storesHistory, !archiving else { return }
+        do {
+            try ChatStorage.save(exportable)
+            historyWarning = ""
+        } catch {
+            historyWarning = text("Not saved. Check disk space and the 8 MiB history limit.",
+                                  "Не сохранено. Проверьте место на диске и лимит истории 8 МиБ.")
+        }
+    }
+
+    func revise(_ message: Message, again: Bool, catalog: Catalog) {
+        guard !asking, pendingQuestion == nil, draft.isEmpty, ready, local == nil,
+              message.role == "user", let index = messages.firstIndex(where: { $0.id == message.id }) else { return }
+        archiving = true
+        history.insert(ChatRecord(messages: messages), at: 0)
+        archiving = false
+        messages = Array(messages.prefix(index))
+        interrupted = ""
+        turnMetrics = []
+        draft = message.content
+        if again { submitDraft(catalog) }
+    }
     @Published private(set) var startedAt = Date()
     private var resetAfterStop = false
-    @Published var draft = ""
+    @Published var draft = "" { didSet { lastActivity = .now } }
     @Published private(set) var pendingQuestion: String?
-    @Published var asking = false
+    @Published var asking = false { didSet { lastActivity = .now } }
     @Published private(set) var local: LocalChat?
     @Published private(set) var localNote = ""
     struct Metric: Identifiable {
@@ -157,6 +208,22 @@ final class Runtime: ObservableObject {
     private var safety: ServerGuard?
     private var ggufSession: (alias: String, key: String, muse: Bool)?
     private var mlxSession: MLXChat?
+    private var lastActivity = ContinuousClock.now
+    private weak var idleChild: Process?
+    func checkIdle(minutes: Int) {
+        guard [5, 15, 30, 60].contains(minutes), let child, ready, ggufSession != nil || mlxSession != nil,
+              !asking, pendingQuestion == nil, !cooling, draft.isEmpty else {
+            idleChild = nil
+            return
+        }
+        if idleChild !== child {
+            idleChild = child
+            lastActivity = .now
+        } else if lastActivity.duration(to: .now) >= .seconds(minutes * 60) {
+            idleChild = nil
+            stop()
+        }
+    }
     @Published private(set) var serverNote = ""
     @Published private(set) var cooling = false
     private var request: Task<Void, Never>?
@@ -319,7 +386,8 @@ final class Runtime: ObservableObject {
         let selectionID = catalog.selectionID
         let stable = stableSwap
         let alias = "zun-" + UUID().uuidString
-        let p = Self.process(url, gguf?.arguments(alias: alias) ?? ["start", model, "--" + mode])
+        let power = SmartSelect.Mode(rawValue: UserDefaults.standard.string(forKey: "studioMode") ?? "") ?? .auto
+        let p = Self.process(url, gguf?.arguments(alias: alias, mode: power) ?? ["start", model, "--" + mode])
         if let mlx {
             mlxSession = mlx
             mlx.configure(p, folder: root.appendingPathComponent(model))
@@ -575,7 +643,9 @@ final class Runtime: ObservableObject {
         liveReply.reset()
         interrupted = ""
         if !messages.isEmpty {
+            archiving = true
             history.insert(ChatRecord(messages: messages), at: 0)
+            archiving = false
         }
         localNote = ""
         turnMetrics = []

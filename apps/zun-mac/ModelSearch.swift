@@ -81,12 +81,13 @@ enum ModelSearch {
                         completionHandler: @escaping (URLRequest?) -> Void) { completionHandler(nil) }
     }
 
-    static func find(_ name: String, gguf: Bool = false) async throws -> [HubModel] {
+    static func find(_ name: String, gguf: Bool = false, recent: Bool = false) async throws -> [HubModel] {
         var url = URLComponents(string: "https://huggingface.co/api/models")!
         url.queryItems = [
             URLQueryItem(name: "search", value: name), URLQueryItem(name: "limit", value: "30"),
-            URLQueryItem(name: "sort", value: "downloads"), URLQueryItem(name: "direction", value: "-1")
+            URLQueryItem(name: "sort", value: recent ? "createdAt" : "downloads"), URLQueryItem(name: "direction", value: "-1")
         ] + ["downloads", "safetensors", "tags"].map { URLQueryItem(name: "expand", value: $0) }
+        if name.isEmpty { url.queryItems?.removeAll { $0.name == "search" } }
         if gguf { url.queryItems?.append(URLQueryItem(name: "filter", value: "gguf")) }
         guard let endpoint = url.url else { throw URLError(.badURL) }
         let data = try await fetch(endpoint)

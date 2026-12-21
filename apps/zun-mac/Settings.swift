@@ -4,7 +4,7 @@ import SwiftUI
 typealias ViewState<Value> = SwiftUI.State<Value>
 
 enum Page: String, CaseIterable {
-    case status, server, network, performance, system, logs, appearance, chat, models
+    case status, server, network, performance, system, logs, appearance, chat, preferences, models
     var title: String {
         switch self {
         case .status: text("Status", "Статус")
@@ -15,6 +15,7 @@ enum Page: String, CaseIterable {
         case .logs: text("Logs", "Логи")
         case .appearance: text("Appearance", "Внешний вид")
         case .chat: text("Chat with ZUN", "Чат с ZUN")
+        case .preferences: text("Chat settings", "Настройки чата")
         case .models: text("Models", "Модели")
         }
     }
@@ -28,6 +29,7 @@ enum Page: String, CaseIterable {
         case .logs: "scroll"
         case .appearance: "paintbrush"
         case .chat: "bubble.left.and.bubble.right"
+        case .preferences: "slider.horizontal.3"
         case .models: "cube"
         }
     }
@@ -35,7 +37,7 @@ enum Page: String, CaseIterable {
 
 @MainActor final class Route: ObservableObject {
     @Published var visible = false
-    @Published var page = Page.status
+    @Published var page = Page.chat
     @Published var search = ""
 }
 
@@ -71,11 +73,12 @@ struct ServiceSummary: View {
     }
 }
 
-struct SettingsWindow: View {
+struct SettingsWindow<Preferences: View>: View {
     @ObservedObject var catalog: Catalog
     @ObservedObject var runtime: Runtime
     @ObservedObject var route: Route
     let openChat: () -> Void
+    let preferences: () -> Preferences
     @AppStorage("appearance") private var theme = "system"
     @ViewState private var lifetime = false
     @ViewState private var confirmReset = false
@@ -84,6 +87,10 @@ struct SettingsWindow: View {
     var body: some View {
         HStack(spacing: 0) {
             VStack(spacing: 12) {
+                Button(action: openChat) {
+                    Label(text("Back to chat", "Назад в чат"), systemImage: "chevron.left")
+                        .font(.headline).frame(maxWidth: .infinity, alignment: .leading).padding(7)
+                }.buttonStyle(.borderless).keyboardShortcut(.cancelAction)
                 HStack {
                     Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
                     TextField(text("Search settings", "Поиск настроек"), text: $route.search)
@@ -95,7 +102,7 @@ struct SettingsWindow: View {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 3) {
                         group(text("Server", "Сервер"), [.status, .server, .network, .performance, .system, .logs])
-                        group(text("Application", "Приложение"), [.appearance, .chat])
+                        group(text("Application", "Приложение"), [.preferences, .appearance])
                         group(text("Library", "Библиотека"), [.models])
                     }
                 }
@@ -103,7 +110,9 @@ struct SettingsWindow: View {
             Divider()
             VStack(alignment: .leading, spacing: 0) {
                 Text(route.page.title).font(.system(size: 16, weight: .semibold)).padding(.horizontal, 22).frame(height: 54)
-                if route.page == .models {
+                if route.page == .preferences {
+                    ScrollView { preferences().frame(maxWidth: .infinity, alignment: .leading) }
+                } else if route.page == .models {
                     LibraryView(catalog: catalog, runtime: runtime)
                 } else {
                     ScrollView {
@@ -118,7 +127,7 @@ struct SettingsWindow: View {
                 }
             }.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         }
-        .frame(minWidth: 910, minHeight: 610)
+        .frame(minWidth: 820, minHeight: 540)
         .background(Color(nsColor: .windowBackgroundColor))
         .ignoresSafeArea()
         .onAppear { applyTheme() }
@@ -134,7 +143,7 @@ struct SettingsWindow: View {
         if !matches.isEmpty {
             Text(name).font(.caption.bold()).foregroundStyle(.secondary).padding(.leading, 7).padding(.top, 12)
             ForEach(matches, id: \.self) { page in
-                Button { if page == .chat { openChat() } else { route.page = page } } label: {
+                Button { route.page = page } label: {
                     HStack(spacing: 9) {
                         Image(systemName: page.symbol).frame(width: 18)
                         Text(page.title).lineLimit(1).minimumScaleFactor(0.85)
@@ -303,7 +312,7 @@ struct SettingsWindow: View {
                 Text(text("Light", "Светлая")).tag("light")
                 Text(text("Dark", "Тёмная")).tag("dark")
             }.pickerStyle(.segmented).tile()
-        case .chat, .models: EmptyView()
+        case .chat, .preferences, .models: EmptyView()
         }
     }
 
