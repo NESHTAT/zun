@@ -1,0 +1,46 @@
+"""Verify the Pages download and planner in an isolated Chromium profile."""
+from pathlib import Path
+import os
+import shutil
+import subprocess
+import tempfile
+
+chrome = os.environ.get("CHROME_BIN", "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome")
+docs = Path(__file__).resolve().parents[1] / "docs"
+script = """
+<script>
+window.addEventListener("load", () => {
+  const lang = new URLSearchParams(location.search).get("lang");
+  const zip = [...document.querySelectorAll("a.studio-zip")];
+  const ram = document.getElementById("ram");
+  function valid(value) {
+    ram.value = value;
+    ram.dispatchEvent(new Event("input", {bubbles:true}));
+    return document.getElementById("ram-error").hidden;
+  }
+  const ok = document.documentElement.lang === lang &&
+    document.documentElement.scrollWidth <= innerWidth + 1 &&
+    zip.length === 2 && zip.every(a => a.offsetWidth > 0 && a.href ===
+      "https://github.com/NESHTAT/zun/releases/download/v0.1.0-alpha.2/ZUN-Studio-0.1.0-alpha.2-macos-arm64.zip") &&
+    document.body.innerText.includes("Smart Select") &&
+    !valid(7) && valid(8) && valid(512) && !valid(513) && valid(36);
+  zip[0].focus();
+  if (ok && document.activeElement === zip[0]) document.body.dataset.accepted = "yes";
+});
+</script>
+"""
+with tempfile.TemporaryDirectory() as temp:
+    root = Path(temp)
+    shutil.copytree(docs, root / "site")
+    page = root / "site/index.html"
+    page.write_text(page.read_text().replace("</body>", script + "</body>"))
+    for language in ("ru", "en"):
+        for width in (375, 1280):
+            output = subprocess.check_output([
+                chrome, "--headless", "--disable-gpu", "--disable-background-networking",
+                "--no-first-run", "--no-default-browser-check", f"--user-data-dir={root}/profile",
+                f"--window-size={width},800", "--dump-dom", page.as_uri() + "?lang=" + language
+            ], timeout=45)
+            if b'data-accepted="yes"' not in output:
+                raise SystemExit(f"Site check failed: {language} {width}")
+            print("Download, focus, layout and RAM bounds:", language, width)
