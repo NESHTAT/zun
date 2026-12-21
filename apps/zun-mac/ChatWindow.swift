@@ -294,32 +294,9 @@ struct ChatWindow: View {
                 }.disabled(catalog.progress != nil)
                 modePicker
                 if let info = snapshot {
-                    let gpu = info.gpuCores.map { " · GPU × \($0)" } ?? ""
-                    Text("\(info.chip)\(gpu) · RAM \(memory(info.ram))").font(.headline)
-                    Text(text("Available", "Свободно") + " · RAM " + (info.available.map(memory) ?? "—")
-                         + text(" · Disk ", " · Диск ") + (info.disk.map(memory) ?? "—")).foregroundStyle(.secondary)
-                    Text(text("Download from Hugging Face, then ask a question to start. Larger models need more memory.",
-                              "Скачайте модель с Hugging Face и задайте вопрос для запуска. Чем крупнее модель, тем больше памяти ей нужно."))
-                        .font(.callout)
-                    DisclosureGroup(text("How we choose", "Как устроен подбор")) {
-                        Text(text("All six Qwen3 options are multilingual. Code and reasoning favor larger models. Documents leave more room for other apps. This is an estimate, not a speed test. Chat context: 4096 tokens. No tools are run.",
-                                  "Все шесть Qwen3 многоязычные. Для кода и рассуждений приоритет у крупных моделей, для документов оставляем больше памяти другим программам. Это оценка, не замер скорости. Контекст — 4096 токенов. Инструменты не запускаются."))
-                            .font(.callout).foregroundStyle(.secondary)
-                    }
-                    if GGUFModel.executable == nil {
-                        Label(text("Also downloads llama.cpp b13521 from GitHub (~18 MB)",
-                                   "Также скачается llama.cpp b13521 с GitHub (~18 МБ)"), systemImage: "arrow.down.circle")
-                    }
+                    smartResources(info)
                     smartTransfer
-                    let best = info.options.first(where: { $0.fits })?.id
-                    if best == nil {
-                        Label(text("No match right now. Free resources and refresh or choose manually.",
-                                   "Сейчас нет подходящей модели. Освободите ресурсы и обновите оценку или выберите вручную."),
-                              systemImage: "exclamationmark.triangle").foregroundStyle(.orange)
-                    }
-                    ForEach(info.options) { option in
-                        smartCard(option, recommended: option.id == best)
-                    }
+                    smartChoices(info)
                 } else { ProgressView(text("Checking this Mac…", "Проверка Mac…")) }
                 HStack {
                     Button { smartOpen = false; catalog.libraryOpen = true } label: {
@@ -334,6 +311,37 @@ struct ChatWindow: View {
         }.task(id: catalog.root) { refreshSmartSelect() }
             .onChange(of: goal) { refreshSmartSelect() }
             .onChange(of: mode) { refreshSmartSelect() }
+    }
+
+    @ViewBuilder private func smartResources(_ info: SmartSelect) -> some View {
+        let gpu = info.gpuCores.map { " · GPU × \($0)" } ?? ""
+        let available = info.available.map(memory) ?? "—"
+        let disk = info.disk.map(memory) ?? "—"
+        Text("\(info.chip)\(gpu) · RAM \(memory(info.ram))").font(.headline)
+        Text(verbatim: "\(text("Available", "Свободно")) · RAM \(available) · \(text("Disk", "Диск")) \(disk)")
+            .foregroundStyle(.secondary)
+        Text(text("Download from Hugging Face, then ask a question to start. Larger models need more memory.",
+                  "Скачайте модель с Hugging Face и задайте вопрос для запуска. Чем крупнее модель, тем больше памяти ей нужно."))
+            .font(.callout)
+        DisclosureGroup(text("How we choose", "Как устроен подбор")) {
+            Text(text("All six Qwen3 options are multilingual. Code and reasoning favor larger models. Documents leave more room for other apps. This is an estimate, not a speed test. Chat context: 4096 tokens. No tools are run.",
+                      "Все шесть Qwen3 многоязычные. Для кода и рассуждений приоритет у крупных моделей, для документов оставляем больше памяти другим программам. Это оценка, не замер скорости. Контекст — 4096 токенов. Инструменты не запускаются."))
+                .font(.callout).foregroundStyle(.secondary)
+        }
+        if GGUFModel.executable == nil {
+            Label(text("Also downloads llama.cpp b13521 from GitHub (~18 MB)",
+                       "Также скачается llama.cpp b13521 с GitHub (~18 МБ)"), systemImage: "arrow.down.circle")
+        }
+    }
+
+    @ViewBuilder private func smartChoices(_ info: SmartSelect) -> some View {
+        let best = info.options.first(where: \.fits)?.id
+        if best == nil {
+            Label(text("No match right now. Free resources and refresh or choose manually.",
+                       "Сейчас нет подходящей модели. Освободите ресурсы и обновите оценку или выберите вручную."),
+                  systemImage: "exclamationmark.triangle").foregroundStyle(.orange)
+        }
+        ForEach(info.options) { option in smartCard(option, recommended: option.id == best) }
     }
 
     private var modePicker: some View {
