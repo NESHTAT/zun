@@ -13,19 +13,18 @@ enum WorkspaceSmoke {
         let route = Route()
         let chat = ChatWindow(catalog: catalog, runtime: runtime, route: route) { route.page = $0 }
         let host = NSHostingController(rootView: chat)
-        let window = NSWindow(contentViewController: host)
-        window.styleMask.insert(.fullSizeContentView)
-        window.titleVisibility = .hidden
-        window.titlebarAppearsTransparent = true
+        let window = workspaceWindow(host)
         window.setContentSize(NSSize(width: 1000, height: 720))
+        window.center()
         window.orderFront(nil)
         let draft = "Unsent · Черновик"
         runtime.draft = draft
         precondition(route.page == .chat)
         var frame = window.frame
-        func check() {
+        func check(line: Int = #line) {
             RunLoop.main.run(until: Date().addingTimeInterval(0.35))
-            precondition(window.isVisible && window.frame == frame)
+            precondition(window.isVisible && window.frame == frame,
+                         "Step \(line): expected \(frame), got \(window.frame); visible \(window.isVisible)")
             precondition(runtime.draft == draft && runtime.child == nil && !runtime.asking)
             precondition(catalog.progress == nil && window.attachedSheet == nil)
         }

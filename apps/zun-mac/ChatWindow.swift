@@ -1,6 +1,20 @@
 import SwiftUI
 import UniformTypeIdentifiers
 
+@MainActor
+func workspaceWindow(_ host: NSHostingController<ChatWindow>) -> NSWindow {
+    // Let the user, not the current SwiftUI page's ideal size, size the window.
+    host.sizingOptions = []
+    let window = NSWindow(contentViewController: host)
+    window.title = "ZUN"
+    window.titleVisibility = .hidden
+    window.styleMask.insert(.fullSizeContentView)
+    window.titlebarAppearsTransparent = true
+    window.contentMinSize = NSSize(width: 820, height: 540)
+    window.isReleasedWhenClosed = false
+    return window
+}
+
 struct ChatWindow: View {
     @ObservedObject var catalog: Catalog
     @ObservedObject var runtime: Runtime
