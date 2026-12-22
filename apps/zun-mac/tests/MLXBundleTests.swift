@@ -279,7 +279,42 @@ enum MLXBundleTests {
         print("Stream: Unicode, delayed frames, reset, interrupted replies and usage passed")
     }
 
+    private static func checkLoadedSessions() throws {
+        for (total, reserveMiB) in [(8, 512), (16, 512), (24, 768), (36, 1024), (128, 1024)] {
+            let physical = Int64(total) * gib
+            let reserve = Int64(reserveMiB) << 20
+            do {
+                try TurnAdmission.check(available: reserve - 1, physical: physical)
+                fatalError("accepted insufficient headroom")
+            } catch let warning as ModelCLI.Failure {
+                precondition(warning.localizedDescription.contains(text("1 MiB", "1 МиБ")))
+            }
+            try TurnAdmission.check(available: reserve, physical: physical)
+            for invalid in [nil, -1, physical + 1] as [Int64?] {
+                do {
+                    try TurnAdmission.check(available: invalid, physical: physical)
+                    fatalError("accepted invalid telemetry")
+                } catch InferenceGuard.Failure.memory {}
+            }
+        }
+        var health = GGUFHealth()
+        precondition(health.shouldRetry(URLError(.timedOut)))
+        precondition(health.shouldRetry(URLError(.networkConnectionLost)))
+        health.recovered()
+        precondition(health.shouldRetry(URLError(.cannotConnectToHost)))
+        precondition(health.shouldRetry(URLError(.timedOut)))
+        precondition(!health.shouldRetry(URLError(.timedOut)))
+        health.recovered()
+        precondition(!health.shouldRetry(URLError(.badServerResponse)))
+        precondition(!health.shouldRetry(URLError(.cancelled)))
+        precondition(!health.shouldRetry(InferenceGuard.Failure.pressure))
+        precondition(!health.shouldRetry(InferenceGuard.Failure.swapGrowth))
+        precondition(!health.shouldRetry(InferenceGuard.Failure.sensors))
+        print("Loaded sessions: headroom, invalid telemetry and bounded health retries passed")
+    }
+
     @MainActor static func main() async throws {
+        try checkLoadedSessions()
         try await checkStream()
         try checkExperience()
         try checkUpdates()
