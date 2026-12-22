@@ -4,7 +4,7 @@ import SwiftUI
 
 @main
 enum WorkspaceSmoke {
-    @MainActor static func main() {
+    @MainActor static func main() throws {
         let app = NSApplication.shared
         app.setActivationPolicy(.accessory)
         app.finishLaunching()
@@ -12,16 +12,19 @@ enum WorkspaceSmoke {
         let catalog = Catalog()
         let route = Route()
         let chat = ChatWindow(catalog: catalog, runtime: runtime, route: route) { route.page = $0 }
-        let window = NSWindow(contentViewController: NSHostingController(rootView: chat))
+        let host = NSHostingController(rootView: chat)
+        let window = workspaceWindow(host)
         window.setContentSize(NSSize(width: 1000, height: 720))
+        window.center()
         window.orderFront(nil)
         let draft = "Unsent · Черновик"
         runtime.draft = draft
         precondition(route.page == .chat)
         var frame = window.frame
-        func check() {
+        func check(line: Int = #line) {
             RunLoop.main.run(until: Date().addingTimeInterval(0.35))
-            precondition(window.isVisible && window.frame == frame)
+            precondition(window.isVisible && window.frame == frame,
+                         "Step \(line): expected \(frame), got \(window.frame); visible \(window.isVisible)")
             precondition(runtime.draft == draft && runtime.child == nil && !runtime.asking)
             precondition(catalog.progress == nil && window.attachedSheet == nil)
         }
@@ -49,6 +52,34 @@ enum WorkspaceSmoke {
         precondition(!catalog.openSearch)
         catalog.libraryOpen = false
         check()
+        #if ZUN_WORKSPACE_TEST
+        if ProcessInfo.processInfo.environment["ZUN_WORKSPACE_SNAPSHOTS"] == "1" {
+            let folder = URL(fileURLWithPath: "target/workspace-images", isDirectory: true)
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            func capture(_ name: String) throws {
+                RunLoop.main.run(until: Date().addingTimeInterval(0.5))
+                precondition(runtime.child == nil && !runtime.asking && !runtime.storesHistory && catalog.root == nil)
+                let view = host.view
+                view.layoutSubtreeIfNeeded()
+                let bitmap = view.bitmapImageRepForCachingDisplay(in: view.bounds)!
+                view.cacheDisplay(in: view.bounds, to: bitmap)
+                let data = bitmap.representation(using: .png, properties: [:])!
+                try data.write(to: folder.appendingPathComponent(name + ".png"), options: .atomic)
+            }
+            catalog.useWorkspaceFixture()
+            runtime.draft = ""
+            try capture("compact-dark")
+            window.setContentSize(NSSize(width: 1160, height: 760))
+            window.appearance = NSAppearance(named: .aqua)
+            try capture("chat-light")
+            runtime.messages = [
+                Message(role: "user", content: "Как вывести приветствие на Swift?"),
+                Message(role: "assistant", content: "Используйте функцию `print`:\n```swift\nprint(\"Привет, ZUN!\")\n```")
+            ]
+            window.appearance = NSAppearance(named: .darkAqua)
+            try capture("conversation-dark")
+        }
+        #endif
         window.orderOut(nil)
         print("Workspace: settings, monitoring, library, workshop and search preserved frame and draft")
     }

@@ -35,12 +35,7 @@ final class Studio: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDel
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         let view = ChatWindow(catalog: catalog, runtime: runtime, route: route) { [weak self] page in self?.show(page) }
-        window = NSWindow(contentViewController: NSHostingController(rootView: view))
-        window.title = "ZUN"
-        window.titleVisibility = .hidden
-        window.styleMask.insert(.fullSizeContentView)
-        window.titlebarAppearsTransparent = true
-        window.isReleasedWhenClosed = false
+        window = workspaceWindow(NSHostingController(rootView: view))
         window.delegate = self
         window.setContentSize(NSSize(width: 1160, height: 760))
         window.center()

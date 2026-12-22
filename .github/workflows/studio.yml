@@ -27,7 +27,14 @@ jobs:
       - name: Swift fixtures and workspace
         run: |
           sh scripts/check-studio.sh
-          sh scripts/check-workspace.sh
+          ZUN_WORKSPACE_SNAPSHOTS=1 sh scripts/check-workspace.sh
+      - name: SwiftUI previews with synthetic data
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ZUN-SwiftUI
+          path: target/workspace-images/*.png
+          if-no-files-found: error
+          retention-days: 7
       - name: Rust
         run: sh scripts/check-fast.sh
       - name: Package and verify

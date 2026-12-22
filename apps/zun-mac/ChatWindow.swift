@@ -1,6 +1,20 @@
 import SwiftUI
 import UniformTypeIdentifiers
 
+@MainActor
+func workspaceWindow(_ host: NSHostingController<ChatWindow>) -> NSWindow {
+    // Let the user, not the current SwiftUI page's ideal size, size the window.
+    host.sizingOptions = []
+    let window = NSWindow(contentViewController: host)
+    window.title = "ZUN"
+    window.titleVisibility = .hidden
+    window.styleMask.insert(.fullSizeContentView)
+    window.titlebarAppearsTransparent = true
+    window.contentMinSize = NSSize(width: 820, height: 540)
+    window.isReleasedWhenClosed = false
+    return window
+}
+
 struct ChatWindow: View {
     @ObservedObject var catalog: Catalog
     @ObservedObject var runtime: Runtime
@@ -31,8 +45,10 @@ struct ChatWindow: View {
     @FocusState private var searchingChats: Bool
     @ViewState private var requestSearch = false
 
-    private var surface: Color { Color(white: scheme == .dark ? 0.115 : 1) }
-    private var panel: Color { Color(white: scheme == .dark ? 0.095 : 0.968) }
+    private var surface: Color {
+        scheme == .dark ? Color(red: 0.112, green: 0.116, blue: 0.121) : Color(red: 1, green: 0.998, blue: 0.99)
+    }
+    private var panel: Color { scheme == .dark ? Color(white: 0.092) : Color(red: 0.968, green: 0.966, blue: 0.955) }
     private var messages: [Message] { archive?.messages ?? runtime.messages }
     private var external: Bool { runtime.child != nil && runtime.local == nil }
     private var ended: Bool { runtime.child == nil && !runtime.messages.isEmpty }
@@ -109,19 +125,17 @@ struct ChatWindow: View {
                         smartSelect.transition(lift)
                     } else {
                         if empty {
-                            GeometryReader { area in
-                                ScrollView {
-                                    welcome.padding(.vertical, 16).frame(minHeight: area.size.height)
-                                }
-                            }.transition(lift)
+                            Spacer(minLength: 0)
+                            welcome.padding(.horizontal, 24).padding(.bottom, 24).transition(lift)
                         } else { feed.transition(lift) }
-                        footer.frame(maxWidth: 820).padding(.horizontal, 26).padding(.bottom, 20)
-                            .opacity(entered ? 1 : 0).offset(y: entered ? 0 : 12)
+                        footer.frame(maxWidth: empty ? 690 : 770).padding(.horizontal, 26).padding(.bottom, 20)
+                            .opacity(entered ? 1 : 0).offset(y: entered || reducedMotion ? 0 : 4)
+                        if empty { Spacer(minLength: 0) }
                     }
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity).background(surface)
                 if inspector {
-                    details.frame(width: 268).background(panel).overlay(alignment: .leading) { Divider() }
+                    ScrollView { details }.frame(width: 268).background(panel).overlay(alignment: .leading) { Divider() }
                         .transition(.move(edge: .trailing).combined(with: .opacity))
                 }
             }
@@ -219,10 +233,36 @@ struct ChatWindow: View {
                 }.keyboardShortcut("k")
             }
             if !choosing, archive == nil {
-                Menu { modelChoices } label: {
-                    Label(model, systemImage: "cube").lineLimit(1).truncationMode(.middle)
-                }.menuStyle(.borderlessButton).frame(maxWidth: 240)
-                    .disabled(runtime.child != nil || runtime.asking || catalog.busy || catalog.progress != nil)
+                Menu {
+                    Group { modelChoices }
+                        .disabled(runtime.child != nil || runtime.asking || catalog.busy || catalog.progress != nil)
+                    if !catalog.serverMode && !runtime.personas.isEmpty {
+                        Section(text("Profiles", "Профили")) {
+                            Button(text("Default", "По умолчанию")) { runtime.apply(nil) }
+                            ForEach(runtime.personas) { profile in
+                                Button(profile.name) { runtime.apply(profile) }
+                                    .disabled(profile.lora != nil && !catalog.canAdapt)
+                            }
+                        }.disabled(runtime.child != nil || runtime.asking)
+                    }
+                    Divider()
+                    if canChoose && !noModels {
+                        Button(text("Help me choose", "Подобрать модель")) { smartOpen = true }.disabled(catalog.busy)
+                    }
+                    Button(text("Models & profiles…", "Модели и профили…")) { catalog.libraryOpen = true }
+                    Button(text("Find and download…", "Найти и скачать…")) {
+                        catalog.openSearch = true
+                        catalog.libraryOpen = true
+                    }
+                    Button(text("Model details…", "Сведения о моделях…")) { show(.models) }
+                    Button(text("External server…", "Внешний сервер…")) { show(.server) }
+                } label: {
+                    HStack(spacing: 6) {
+                        Text(model).font(.headline).lineLimit(1).truncationMode(.middle)
+                        Image(systemName: "chevron.down").font(.caption.bold()).accessibilityHidden(true)
+                    }.foregroundStyle(.primary)
+                }.menuStyle(.borderlessButton).menuIndicator(.hidden).tint(.primary)
+                    .frame(maxWidth: 245, alignment: .leading).fixedSize().help(model)
             }
             Spacer(minLength: 0)
             if let progress = catalog.progress {
@@ -254,7 +294,6 @@ struct ChatWindow: View {
             icon("slider.horizontal.3", text("Chat parameters", "Параметры чата")) { inspector.toggle() }
             if !left { icon("gearshape", text("Settings", "Настройки")) { show(.preferences) } }
         }.padding(.horizontal, 18).frame(height: 60)
-            .overlay(alignment: .bottom) { Divider() }
     }
 
     private func shortcut(_ title: String, _ symbol: String, action: @escaping () -> Void) -> some View {
@@ -268,7 +307,7 @@ struct ChatWindow: View {
     private var history: some View {
         VStack(alignment: .leading, spacing: 9) {
             HStack(spacing: 7) {
-                ZunFox(size: 32, mood: foxMood).foregroundStyle(.orange)
+                ZunFox(size: 28, mood: foxMood).foregroundStyle(.orange)
                 Text("ZUN").font(.system(size: 18, weight: .semibold))
                 Spacer()
                 icon("sidebar.left", text("Hide chats", "Скрыть чаты")) { sidebar = false }
@@ -312,13 +351,14 @@ struct ChatWindow: View {
                 shortcut(Page.status.title, Page.status.symbol) { show(.status) }
             }
             Divider()
-            Text(text("Chats", "Чаты")).font(.caption.bold()).foregroundStyle(.secondary).padding(.leading, 10)
+            if !runtime.history.isEmpty || !runtime.messages.isEmpty {
+                Text(text("Chats", "Чаты")).font(.caption.bold()).foregroundStyle(.secondary).padding(.leading, 10)
+            }
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 4) {
                     let results = runtime.history.filter { matches($0.messages) }
-                    if results.isEmpty && (runtime.messages.isEmpty || !matches(runtime.messages)) {
-                        Text(search.isEmpty ? text("Your chats will appear here", "Здесь появятся ваши чаты") :
-                                text("No matching chats", "Чаты не найдены"))
+                    if !search.isEmpty && results.isEmpty && (runtime.messages.isEmpty || !matches(runtime.messages)) {
+                        Text(text("No matching chats", "Чаты не найдены"))
                             .font(.callout).foregroundStyle(.secondary).padding(.horizontal, 10)
                     }
                     if let title = runtime.messages.first?.content, matches(runtime.messages) {
@@ -336,12 +376,18 @@ struct ChatWindow: View {
                 }
             }
             Divider()
-            shortcut(text("Settings", "Настройки"), "gearshape") { show(.preferences) }
-            Picker(text("Theme", "Тема"), selection: $theme) {
-                Text(text("Light", "Светлая")).tag("light")
-                Text(text("Dark", "Тёмная")).tag("dark")
-                Text(text("Auto", "Авто")).tag("system")
-            }.labelsHidden().pickerStyle(.segmented).padding(.bottom, 14)
+            HStack {
+                shortcut(text("Settings", "Настройки"), "gearshape") { show(.preferences) }
+                Menu {
+                    Picker(text("Theme", "Тема"), selection: $theme) {
+                        Text(text("Light", "Светлая")).tag("light")
+                        Text(text("Dark", "Тёмная")).tag("dark")
+                        Text(text("System", "Системная")).tag("system")
+                    }
+                } label: { Image(systemName: "circle.lefthalf.filled") }
+                    .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
+                    .accessibilityLabel(text("Theme", "Тема")).help(text("Theme", "Тема"))
+            }.padding(.trailing, 8).padding(.bottom, 14)
         }.padding(.horizontal, 14)
     }
 
@@ -367,15 +413,18 @@ struct ChatWindow: View {
                     ZunFox(size: 38, mood: foxMood).foregroundStyle(.orange)
                     VStack(alignment: .leading, spacing: 2) {
                         Text(text("Hi! I’m ZUN.", "Привет! Я ZUN.")).font(.title2.bold()).accessibilityAddTraits(.isHeader)
-                        Text(text("Smart Select · Let’s choose a model", "Smart Select · Подберём модель под ваш Mac")).font(.callout)
+                        Text(text("Let’s find a model for your Mac", "Подберём модель для вашего Mac"))
+                            .font(.callout).foregroundStyle(.secondary)
                     }
                     Spacer()
                     if !noModels { Button(text("Back to chat", "К чату")) { smartOpen = false } }
                 }
-                Picker(text("Task", "Задача"), selection: $goal) {
-                    ForEach(SmartSelect.Goal.allCases, id: \.self) { Text($0.title).tag($0) }
-                }.disabled(catalog.progress != nil)
-                modePicker
+                HStack(spacing: 16) {
+                    Picker(text("Task", "Задача"), selection: $goal) {
+                        ForEach(SmartSelect.Goal.allCases, id: \.self) { Text($0.title).tag($0) }
+                    }.disabled(catalog.progress != nil)
+                    modePicker
+                }
                 if let info = snapshot {
                     smartResources(info)
                     smartTransfer
@@ -400,13 +449,13 @@ struct ChatWindow: View {
         let gpu = info.gpuCores.map { " · GPU × \($0)" } ?? ""
         let available = info.available.map(memory) ?? "—"
         let disk = info.disk.map(memory) ?? "—"
-        Text("\(info.chip)\(gpu) · RAM \(memory(info.ram))").font(.headline)
-        Text(verbatim: "\(text("Available", "Свободно")) · RAM \(available) · \(text("Disk", "Диск")) \(disk)")
-            .foregroundStyle(.secondary)
-        Text(text("Download from Hugging Face, then ask a question to start. Larger models need more memory.",
-                  "Скачайте модель с Hugging Face и задайте вопрос для запуска. Чем крупнее модель, тем больше памяти ей нужно."))
-            .font(.callout)
+        Text(text("Download a model from Hugging Face. Your first question starts it on this Mac.",
+                  "Скачайте модель с Hugging Face. Первый вопрос запустит её на этом Mac."))
+            .font(.callout).foregroundStyle(.secondary)
         DisclosureGroup(text("How we choose", "Как устроен подбор")) {
+            Text("\(info.chip)\(gpu) · RAM \(memory(info.ram))").font(.headline)
+            Text(verbatim: "\(text("Available", "Свободно")) · RAM \(available) · \(text("Disk", "Диск")) \(disk)")
+                .foregroundStyle(.secondary)
             Text(text("All six Qwen3 options are multilingual. Code and reasoning favor larger models. Documents leave more room for other apps. This is an estimate, not a speed test. Chat context: 4096 tokens. No tools are run.",
                       "Все шесть Qwen3 многоязычные. Для кода и рассуждений приоритет у крупных моделей, для документов оставляем больше памяти другим программам. Это оценка, не замер скорости. Контекст — 4096 токенов. Инструменты не запускаются."))
                 .font(.callout).foregroundStyle(.secondary)
@@ -493,20 +542,18 @@ struct ChatWindow: View {
 
     private var welcome: some View {
         VStack(spacing: 13) {
-            ZunFox(size: 68, mood: foxMood)
+            ZunFox(size: 64, mood: foxMood)
             Text(text("How can I help?", "Чем могу помочь?"))
-                .font(.system(size: 32, weight: .semibold)).accessibilityAddTraits(.isHeader)
-            if external {
-                Label(runtime.ready ? text("Ready for your question", "Можно задать вопрос") : runtime.label,
-                      systemImage: runtime.ready ? "checkmark.circle.fill" : "clock")
-                    .foregroundStyle(runtime.ready ? Color.green : .secondary)
-            } else if catalog.mlx {
-                Text(verbatim: catalog.serverTitle).font(.headline).lineLimit(2).truncationMode(.middle)
+                .font(.system(size: 30, weight: .medium)).accessibilityAddTraits(.isHeader)
+            if !external && catalog.mlx {
                 if let info = catalog.inspection, let parts = info.weights.shards {
-                    Text("Safetensors · \(parts) × · \(memory(info.weights.fileBytes))")
-                        .font(.callout).foregroundStyle(.secondary)
+                    if expert {
+                        Text("Safetensors · \(parts) × · \(memory(info.weights.fileBytes))")
+                            .font(.callout).foregroundStyle(.secondary)
+                    }
                     TimelineView(.periodic(from: .now, by: 5)) { _ in
-                        if let plan = try? MLXChat.plan(inspection: info, name: catalog.serverTitle, free: estimatedFreeRAM()) {
+                        if let plan = try? MLXChat.plan(inspection: info, name: catalog.serverTitle, free: estimatedFreeRAM()),
+                           expert || plan.status == "BLOCKED" || !plan.problems.isEmpty {
                             Text(plan.problems.first ?? plan.summary)
                                 .font(.callout)
                                 .foregroundStyle(plan.status == "BLOCKED" ? Color.orange : Color.secondary)
@@ -514,80 +561,28 @@ struct ChatWindow: View {
                         }
                     }
                 }
-            } else if let file = catalog.gguf {
+            } else if !external, let file = catalog.gguf {
                 VStack(spacing: 5) {
-                    Text(verbatim: file.title).font(.headline).lineLimit(2).truncationMode(.middle)
-                    Text("GGUF · llama.cpp · \(memory(file.size))").font(.callout).foregroundStyle(.secondary)
+                    if expert {
+                        Text("GGUF · llama.cpp · \(memory(file.size))").font(.callout).foregroundStyle(.secondary)
+                    }
                     TimelineView(.periodic(from: .now, by: 5)) { _ in
                         if let available = estimatedFreeRAM() {
                             let plan = file.estimate(available: available)
-                            Text(plan.summary).font(.callout)
-                                .foregroundStyle(plan.status == "BLOCKED" ? Color.orange : Color.secondary)
-                                .multilineTextAlignment(.center)
+                            if expert || plan.status == "BLOCKED" {
+                                Text(plan.summary).font(.callout)
+                                    .foregroundStyle(plan.status == "BLOCKED" ? Color.orange : Color.secondary)
+                                    .multilineTextAlignment(.center)
+                            }
                         }
                     }
                 }.padding(.horizontal, 24)
-            } else if runtime.child == nil && !quickModels.isEmpty {
-                ViewThatFits(in: .horizontal) {
-                    HStack(spacing: 12) { quickChoices }
-                    VStack(spacing: 8) { quickChoices }
-                }
-                .animation(motion, value: catalog.selection)
-                .animation(motion, value: catalog.serverMode)
-                if runtime.helper != nil, let local = catalog.localModel {
-                    Label(text("Selected: \(catalog.localTitle) · Built-in", "Выбрано: \(catalog.localTitle) · Встроенное ядро"),
-                          systemImage: "cpu")
-                        .font(.callout).foregroundStyle(.secondary)
-                        .help(local)
-                }
-            } else if !catalog.busy && catalog.localModel == nil && runtime.child == nil {
-                Button(text("Open model library", "Открыть библиотеку моделей")) { catalog.libraryOpen = true }
+            } else if !catalog.busy && !catalog.serverMode && catalog.localModel == nil && runtime.child == nil {
+                Button { catalog.libraryOpen = true } label: {
+                    Label(text("Choose a model to start", "Выбрать модель для чата"), systemImage: "cube")
+                }.buttonStyle(.borderedProminent).controlSize(.large)
             }
-            if canChoose && !noModels {
-                Button { smartOpen = true } label: { Label(text("Help me choose", "Подобрать модель"), systemImage: "sparkles") }
-                    .disabled(catalog.busy)
-            }
-            if runtime.child == nil {
-                Button { catalog.openSearch = true; catalog.libraryOpen = true } label: {
-                    Label(text("Browse and download models", "Найти и скачать модели"), systemImage: "arrow.down.circle")
-                }.buttonStyle(.plain).foregroundStyle(.orange)
-            }
-            Label(text("Local to this Mac", "Обработка на этом Mac"), systemImage: "checkmark.shield")
-                .font(.callout).foregroundStyle(.secondary)
-        }.frame(maxWidth: .infinity, maxHeight: .infinity)
-            .opacity(entered ? 1 : 0).offset(y: entered ? 0 : 8)
-    }
-
-    private var quickModels: [String] {
-        let names = runtime.helper == nil ? [Runtime.models[0], InklingSource.folder] : Runtime.models
-        return names.filter { name in catalog.models.contains { $0.name == name && $0.missing.isEmpty } }
-    }
-
-    private var quickChoices: some View {
-        ForEach(quickModels, id: \.self) { name in
-            let server = runtime.helper != nil
-            let selected = catalog.serverMode == server && catalog.selection == name
-            let title = name == Runtime.models[1] ? "Qwen4 35B A3B" :
-                (name == InklingSource.folder ? "Inkling Mini M" : "Inkling Mini Q4")
-            Button {
-                if !selected { catalog.select(name, server: server) }
-            } label: {
-                HStack(spacing: 11) {
-                    Image(systemName: selected ? "checkmark.circle.fill" : "cube")
-                        .font(.title3).foregroundStyle(selected ? Color.orange : .secondary)
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text(title).font(.headline)
-                        Text(server ? "ZUN 0.1 · \(runtime.profile.capitalized)" : text("Built-in · Alpha", "Встроенное ядро · Альфа"))
-                            .font(.caption).foregroundStyle(.secondary)
-                    }
-                }.padding(.horizontal, 16).frame(width: 210, height: 66, alignment: .leading)
-                    .background(selected ? Color.orange.opacity(0.08) : panel, in: RoundedRectangle(cornerRadius: 14))
-                    .overlay(RoundedRectangle(cornerRadius: 14)
-                        .stroke(selected ? Color.orange.opacity(0.65) : Color.primary.opacity(0.1)))
-                    .contentShape(Rectangle())
-            }.buttonStyle(.plain).disabled(catalog.busy)
-                .accessibilityAddTraits(selected ? .isSelected : [])
-        }
+        }.frame(maxWidth: .infinity).opacity(entered ? 1 : 0)
     }
 
     private var feed: some View {
@@ -667,7 +662,7 @@ struct ChatWindow: View {
     private func reply(_ value: String?, reasoning: String = "") -> some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack {
-                Image(nsImage: fox).resizable().frame(width: 24, height: 24)
+                ZunFox(size: 24, mood: value == nil ? .working : .idle).foregroundStyle(.orange)
                 Text("ZUN").fontWeight(.semibold)
                 if value == nil { Text(text("is replying", "отвечает")).foregroundStyle(.secondary) }
                 Spacer()
@@ -705,10 +700,18 @@ struct ChatWindow: View {
                         icon("xmark", text("Dismiss", "Закрыть")) { runtime.problem = "" }
                     }.font(.callout).padding(.horizontal, 8).transition(lift)
                 }
-                if catalog.serverMode || external { serverControls }
+                if catalog.serverMode || external {
+                    if expert || external || runtime.pendingQuestion != nil || runtime.stableSwap ||
+                       !runtime.serverNote.isEmpty || catalog.message != nil || !runtime.canStart(catalog) {
+                        serverControls
+                    }
+                }
                 composer
                 HStack {
-                    if external || catalog.serverMode {
+                    if !expert && empty && !runtime.cooling && runtime.pendingQuestion == nil {
+                        Spacer()
+                        Label(text("Local to this Mac", "Обработка на этом Mac"), systemImage: "lock")
+                    } else if external || catalog.serverMode {
                         Text(runtime.cooling ? text("Waiting for <55 °C", "Ждём охлаждения до <55 °C") :
                             text("Local · \(runtime.limit) tokens per reply", "Локально · до \(runtime.limit) токенов на ответ"))
                     } else if ended {
@@ -828,13 +831,25 @@ struct ChatWindow: View {
         }
     }
 
+    private var placeholder: String {
+        catalog.serverMode && !external
+            ? text("Ask a question to start the model…", "Задайте вопрос для запуска модели…")
+            : text("Message ZUN…", "Напишите сообщение…")
+    }
+
     private var composer: some View {
         VStack(alignment: .leading, spacing: 13) {
-            TextField(catalog.serverMode && !external
-                      ? text("Enter a question and press Return to start the model…", "Напишите вопрос и нажмите Enter для запуска модели…")
-                      : text("Message ZUN…", "Напишите сообщение…"),
-                      text: busy ? .constant("") : $runtime.draft, axis: .vertical)
-                .lineLimit(1...5).textFieldStyle(.plain).font(.system(size: 15))
+            TextField("", text: busy ? .constant("") : $runtime.draft, axis: .vertical)
+                .lineLimit(1...5).textFieldStyle(.plain).font(.system(size: 16))
+                .accessibilityLabel(placeholder)
+                .overlay(alignment: .leading) {
+                    if runtime.draft.isEmpty && !busy {
+                        Text(placeholder).font(.system(size: 16)).lineLimit(1)
+                            .foregroundStyle(Color(white: scheme == .dark ? 0.69 : 0.42))
+                            .padding(.leading, 3).allowsHitTesting(false).accessibilityHidden(true)
+                    }
+                }
+                .frame(minHeight: empty ? 42 : 22, alignment: .topLeading)
                 .focused($focused).disabled(runtime.asking || runtime.pendingQuestion != nil)
                 .dropDestination(for: URL.self) { urls, _ in
                     guard urls.count == 1, let url = urls.first, url.isFileURL else { return false }
@@ -847,7 +862,6 @@ struct ChatWindow: View {
                     return .handled
                 }.padding(.horizontal, 6).padding(.top, 5)
             HStack(spacing: 9) {
-                icon("slider.horizontal.3", text("Parameters", "Параметры")) { inspector.toggle() }
                 icon("paperclip", text("Insert text file", "Вставить текстовый файл")) {
                     let picker = NSOpenPanel()
                     if picker.runModal() == .OK, let url = picker.url { attach(url) }
@@ -873,23 +887,6 @@ struct ChatWindow: View {
                 }
                 Spacer(minLength: 0)
                 if catalog.busy || runtime.local?.checking == true { ProgressView().controlSize(.small) }
-                Menu {
-                    modelChoices
-                    Button(text("Models & profiles…", "Модели и профили…")) { catalog.libraryOpen = true }
-                    if !catalog.serverMode && !runtime.personas.isEmpty {
-                        Divider()
-                        Button(text("Default", "По умолчанию")) { runtime.apply(nil) }.disabled(runtime.child != nil)
-                        ForEach(runtime.personas) { profile in
-                            Button(profile.name) { runtime.apply(profile) }
-                                .disabled(runtime.child != nil || (profile.lora != nil && !catalog.canAdapt))
-                        }
-                    }
-                    Divider()
-                    Button(text("Model library…", "Библиотека моделей…")) { show(.models) }
-                    Button(text("External server…", "Внешний сервер…")) { show(.server) }
-                } label: {
-                    Label(model, systemImage: "cube").lineLimit(1).truncationMode(.middle)
-                }.menuStyle(.borderlessButton).fixedSize(horizontal: false, vertical: true).frame(maxWidth: 205)
                 if catalog.gguf?.museGlimmer == true {
                     Menu {
                         Picker(text("Reasoning", "Рассуждения"), selection: $runtime.museEffort) {
@@ -928,7 +925,7 @@ struct ChatWindow: View {
             RoundedRectangle(cornerRadius: 22).fill(scheme == .dark ? Color(white: 0.145) : .white)
                 .shadow(color: .black.opacity(0.07), radius: 10, y: 3)
         }
-            .overlay(RoundedRectangle(cornerRadius: 22).stroke(focused ? Color.orange.opacity(0.75) : Color.primary.opacity(0.16)))
+            .overlay(RoundedRectangle(cornerRadius: 22).stroke(focused ? Color.orange.opacity(0.55) : Color.primary.opacity(0.14)))
             .animation(motion, value: focused)
             .animation(motion, value: canSend)
             .animation(motion, value: runtime.asking)
@@ -960,6 +957,10 @@ struct ChatWindow: View {
             } else {
                 Label(model, systemImage: "cube").font(.headline)
                 if external || catalog.serverMode {
+                    if !expert && !external && runtime.canStart(catalog) {
+                        Button(text("Check memory", "Проверить память")) { runtime.start(catalog, checkOnly: true) }
+                        Button(text("Start without sending", "Запустить без отправки")) { runtime.start(catalog) }
+                    }
                     if catalog.mlx {
                         Text(text("MLX · 4K · local process", "MLX · 4K · локальный процесс"))
                     } else if catalog.gguf != nil {

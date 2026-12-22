@@ -138,6 +138,15 @@ final class Catalog: ObservableObject {
         budget = min(20, Double(capacity))
     }
 
+    #if ZUN_WORKSPACE_TEST
+    // Populate the view without scanning a folder, inspecting weights or starting a server.
+    func useWorkspaceFixture() {
+        let name = Runtime.models[0]
+        models = [ModelFolder(name: name, missing: [], mlx: false)]
+        selection = name
+    }
+    #endif
+
     var current: ModelFolder? { models.first { $0.name == selection } }
     @Published private(set) var serverMode = false
     // Reject browser commands composed against a previous selection, even for identical display names.
