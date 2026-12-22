@@ -29,10 +29,17 @@ struct SmartSelect {
         var resolved: Mode {
             guard self == .auto else { return self }
             let system = ProcessInfo.processInfo
-            if system.isLowPowerModeEnabled || system.thermalState != .nominal { return .eco }
+            return resolve(lowPower: system.isLowPowerModeEnabled, nominal: system.thermalState == .nominal,
+                           onBattery: Self.onBattery)
+        }
+        func resolve(lowPower: Bool, nominal: Bool, onBattery: Bool) -> Mode {
+            guard self == .auto else { return self }
+            return lowPower || !nominal || onBattery ? .eco : .balance
+        }
+        private static var onBattery: Bool {
             guard let info = IOPSCopyPowerSourcesInfo()?.takeRetainedValue(),
-                  let source = IOPSGetProvidingPowerSourceType(info)?.takeUnretainedValue() else { return .balance }
-            return (source as String) == kIOPSBatteryPowerValue ? .eco : .balance
+                  let source = IOPSGetProvidingPowerSourceType(info)?.takeUnretainedValue() else { return false }
+            return (source as String) == kIOPSBatteryPowerValue
         }
     }
     struct Option: Identifiable {
@@ -84,7 +91,7 @@ struct SmartSelect {
         if node != 0 {
             defer { IOObjectRelease(node) }
             let value = IORegistryEntryCreateCFProperty(node, "gpu-core-count" as CFString, nil, 0)
-            cores = (value?.takeRetainedValue() as? NSNumber)?.intValue
+            if let count = (value?.takeRetainedValue() as? NSNumber)?.intValue, count > 0 { cores = count }
         }
         var volume = root
         while let url = volume, !FileManager.default.fileExists(atPath: url.path) {
@@ -123,7 +130,9 @@ struct SmartSelect {
             return Option(title: String(variant.path.dropLast(5)), purpose: labels[i], variant: variant, reason: reason)
         }
         // Prefer breathing room over the largest model that barely fits.
-        let base = cores.map { $0 < 12 ? 2 : $0 < 24 ? 3 : $0 < 40 ? 4 : 5 } ?? 5
+        // Missing IORegistry data is not evidence of a high-end GPU.
+        let gpu = cores ?? 0
+        let base = gpu < 12 ? 2 : gpu < 24 ? 3 : gpu < 40 ? 4 : 5
         let target: Int
         switch goal {
         case .chat: target = base
