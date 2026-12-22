@@ -377,7 +377,6 @@ struct UpdateNotice: View {
 
 @MainActor
 struct StudioPanel: View {
-    @Environment(\.accessibilityReduceMotion) private var reducedMotion
     enum Action { case chat, browser, disableWeb, start, stop, library, server, settings, more, quit, update }
 
     @ObservedObject var runtime: Runtime
@@ -414,12 +413,10 @@ struct StudioPanel: View {
     var body: some View {
         VStack(spacing: 13) {
             HStack(spacing: 10) {
-                Image(nsImage: fox).renderingMode(.template).resizable()
-                    .frame(width: 34, height: 34).foregroundStyle(.orange).accessibilityHidden(true)
-                    .rotationEffect(.degrees(runtime.asking ? -9 : running ? 0 : 7))
+                ZunFox(size: 34, mood: runtime.cooling ? .cooling : issue != nil ? .attention :
+                        runtime.asking || catalog.progress != nil ? .working : runtime.ready ? .ready : .idle)
+                    .foregroundStyle(.orange)
                     .opacity(running || catalog.completedDownload != nil ? 1 : 0.7)
-                    .animation(reducedMotion ? nil : .spring(duration: 0.32), value: runtime.asking)
-                    .animation(reducedMotion ? nil : .easeInOut(duration: 0.25), value: running)
                     .overlay(alignment: .topTrailing) {
                         if issue != nil || runtime.cooling {
                             Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)

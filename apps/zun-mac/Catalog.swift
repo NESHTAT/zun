@@ -174,6 +174,7 @@ final class Catalog: ObservableObject {
     @Published var updateAvailable = false
     @Published var completedDownload: String?
     var openSearch = false
+    var openWorkshop = false
     @Published private(set) var progress: Double?
     @Published private(set) var transferDetail = ""
     private var sample: (time: TimeInterval, bytes: Int64)?
@@ -234,8 +235,12 @@ final class Catalog: ObservableObject {
         UserDefaults.standard.removeObject(forKey: bookmarkKey(root))
         objectWillChange.send()
     }
+    var hasPausedTransfer: Bool {
+        guard let suspended else { return false }
+        return suspended.root == root && transfer == nil
+    }
     var resumableDownload: Int64? {
-        guard let suspended, suspended.root == root, transfer == nil else { return nil }
+        guard hasPausedTransfer, let suspended else { return nil }
         return savedBytes(suspended.assets)
     }
 

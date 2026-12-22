@@ -11,17 +11,24 @@ struct ChatMarkup: View {
                 switch parts[i] {
                 case .line(let s): inline(s)
                 case .code(let language, let code):
-                    VStack(alignment: .leading) {
+                    VStack(alignment: .leading, spacing: 0) {
                         HStack {
-                            Text(verbatim: language).font(.caption).lineLimit(1)
+                            Text(verbatim: language.isEmpty ? text("Code", "Код") : language)
+                                .font(.caption.bold()).lineLimit(1)
                             Spacer()
                             Button(text("Copy code", "Скопировать код"), systemImage: "doc.on.doc") {
                                 NSPasteboard.general.clearContents()
                                 NSPasteboard.general.setString(code, forType: .string)
-                            }.labelStyle(.iconOnly).help(text("Copy code", "Скопировать код"))
+                            }.buttonStyle(.borderless).font(.callout)
+                        }.padding(.horizontal, 15).padding(.vertical, 9)
+                        Divider()
+                        ScrollView(.horizontal) {
+                            Text(verbatim: code).font(.system(size: 14, design: .monospaced))
+                                .fixedSize().padding(15)
                         }
-                        ScrollView(.horizontal) { Text(verbatim: code).monospaced().fixedSize() }
-                    }.padding(10).background(.quaternary, in: RoundedRectangle(cornerRadius: 8))
+                    }.background(.primary.opacity(0.035), in: RoundedRectangle(cornerRadius: 14))
+                        .overlay(RoundedRectangle(cornerRadius: 14).stroke(.primary.opacity(0.1)))
+                        .padding(.vertical, 6)
                 case .table(let rows):
                     ScrollView(.horizontal) {
                         Grid(alignment: .leading) {

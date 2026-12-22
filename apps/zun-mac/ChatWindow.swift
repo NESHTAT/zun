@@ -28,9 +28,11 @@ struct ChatWindow: View {
     @ViewState private var voiceHelp = false
     @ViewState private var confirmStorage = false
     @FocusState private var focused: Bool
+    @FocusState private var searchingChats: Bool
+    @ViewState private var requestSearch = false
 
-    private var surface: Color { Color(white: scheme == .dark ? 0.115 : 0.99) }
-    private var panel: Color { Color(white: scheme == .dark ? 0.095 : 0.962) }
+    private var surface: Color { Color(white: scheme == .dark ? 0.115 : 1) }
+    private var panel: Color { Color(white: scheme == .dark ? 0.095 : 0.968) }
     private var messages: [Message] { archive?.messages ?? runtime.messages }
     private var external: Bool { runtime.child != nil && runtime.local == nil }
     private var ended: Bool { runtime.child == nil && !runtime.messages.isEmpty }
@@ -56,9 +58,9 @@ struct ChatWindow: View {
     private var choosing: Bool {
         canChoose && (smartOpen || (catalog.root != nil && !catalog.busy && noModels))
     }
-    private var motion: Animation? { reducedMotion ? nil : .smooth(duration: 0.32) }
+    private var motion: Animation? { reducedMotion ? nil : .smooth(duration: 0.18) }
     private var lift: AnyTransition {
-        reducedMotion ? .identity : .opacity.combined(with: .offset(y: 9))
+        reducedMotion ? .identity : .opacity.combined(with: .offset(y: 4))
     }
 
     private var showingChat: Bool { route.page == .chat && !catalog.libraryOpen }
@@ -83,8 +85,12 @@ struct ChatWindow: View {
         .frame(minWidth: 820, minHeight: 540)
         .ignoresSafeArea()
         .tint(.orange)
+        .animation(motion, value: showingChat)
         .onChange(of: catalog.libraryOpen) { if catalog.libraryOpen { route.page = .chat } }
-        .onChange(of: showingChat) { focused = showingChat && archive == nil && !choosing }
+        .onChange(of: showingChat) {
+            if !showingChat { searchingChats = false; requestSearch = false }
+            focused = showingChat && archive == nil && !choosing && !runtime.asking
+        }
         .onChange(of: theme) { applyTheme() }
     }
 
@@ -102,7 +108,13 @@ struct ChatWindow: View {
                     if choosing {
                         smartSelect.transition(lift)
                     } else {
-                        if empty { welcome.transition(lift) } else { feed.transition(lift) }
+                        if empty {
+                            GeometryReader { area in
+                                ScrollView {
+                                    welcome.padding(.vertical, 16).frame(minHeight: area.size.height)
+                                }
+                            }.transition(lift)
+                        } else { feed.transition(lift) }
                         footer.frame(maxWidth: 820).padding(.horizontal, 26).padding(.bottom, 20)
                             .opacity(entered ? 1 : 0).offset(y: entered ? 0 : 12)
                     }
@@ -155,11 +167,11 @@ struct ChatWindow: View {
         .onAppear {
             applyTheme()
             focused = true
-            withAnimation(reducedMotion ? nil : .easeOut(duration: 0.42)) { entered = true }
+            withAnimation(motion) { entered = true }
         }
         .onChange(of: catalog.selectionID) { if catalog.selection != nil { smartOpen = false } }
         .onChange(of: canChoose) { if !canChoose { smartOpen = false } }
-        .onChange(of: choosing) { if showingChat && !choosing && canChoose { focused = true } }
+        .onChange(of: choosing) { if showingChat && !choosing && canChoose && !searchingChats { focused = true } }
         .onChange(of: catalog.selection) {
             runtime.clearServerNote()
             if let selected = catalog.selection, selected != InklingSource.folder, runtime.persona?.lora != nil {
@@ -167,7 +179,9 @@ struct ChatWindow: View {
             }
         }
         .onChange(of: catalog.serverMode) { runtime.clearServerNote() }
-        .onChange(of: runtime.asking) { if showingChat && !runtime.asking { focused = true } }
+        .onChange(of: runtime.asking) {
+            if showingChat && !runtime.asking && !searchingChats && archive == nil && !choosing { focused = true }
+        }
     }
 
     private func applyTheme() {
@@ -182,6 +196,7 @@ struct ChatWindow: View {
     }
 
     private func fresh() {
+        searchingChats = false
         archive = nil
         search = ""
         runtime.newChat()
@@ -196,55 +211,120 @@ struct ChatWindow: View {
                     inspector = false
                 }.padding(.leading, 72)
                 icon("square.and.pencil", text("New chat", "Новый чат"), action: fresh)
+                    .keyboardShortcut("n")
+                icon("magnifyingglass", text("Search chats", "Поиск чатов")) {
+                    requestSearch = true
+                    inspector = false
+                    sidebar = true
+                }.keyboardShortcut("k")
             }
-            Spacer()
             if !choosing, archive == nil {
                 Menu { modelChoices } label: {
                     Label(model, systemImage: "cube").lineLimit(1).truncationMode(.middle)
-                }.menuStyle(.borderlessButton).frame(maxWidth: 200)
+                }.menuStyle(.borderlessButton).frame(maxWidth: 240)
                     .disabled(runtime.child != nil || runtime.asking || catalog.busy || catalog.progress != nil)
             }
+            Spacer(minLength: 0)
             if let progress = catalog.progress {
                 Button { catalog.libraryOpen = true } label: {
                     HStack(spacing: 7) {
-                        Image(systemName: "arrow.down.circle")
-                        ProgressView(value: progress).frame(width: 80)
-                        Text(progress, format: .percent.precision(.fractionLength(0))).monospacedDigit()
+                        if catalog.preparingRuntime || progress >= 1 {
+                            ProgressView().controlSize(.small)
+                            Text(catalog.preparingRuntime ? text("Preparing", "Подготовка") : text("Checking", "Проверка"))
+                        } else {
+                            Image(systemName: "arrow.down.circle")
+                            ProgressView(value: progress).frame(width: 64)
+                            Text(progress, format: .percent.precision(.fractionLength(0)).rounded(rule: .down)).monospacedDigit()
+                        }
                     }.font(.caption)
                 }.buttonStyle(.plain).help(catalog.downloadName)
+            } else if catalog.hasPausedTransfer || !catalog.downloadError.isEmpty {
+                Button { catalog.libraryOpen = true } label: {
+                    if catalog.downloadError.isEmpty {
+                        Label(text("Paused", "На паузе"), systemImage: "pause.circle")
+                    } else {
+                        Label(text("Download issue", "Ошибка загрузки"), systemImage: "exclamationmark.triangle")
+                    }
+                }.buttonStyle(.borderless).font(.caption).help(catalog.downloadName)
             }
             if runtime.child != nil && !runtime.asking {
                 Button(runtime.stopTitle) { runtime.stop() }.buttonStyle(.plain).foregroundStyle(.secondary)
                     .disabled(runtime.status.state == "stopping")
             }
             icon("slider.horizontal.3", text("Chat parameters", "Параметры чата")) { inspector.toggle() }
-            icon("gearshape", text("Settings", "Настройки")) { show(.preferences) }
+            if !left { icon("gearshape", text("Settings", "Настройки")) { show(.preferences) } }
         }.padding(.horizontal, 18).frame(height: 60)
+            .overlay(alignment: .bottom) { Divider() }
+    }
+
+    private func shortcut(_ title: String, _ symbol: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Label(title, systemImage: symbol)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, 10).frame(height: 34).contentShape(Rectangle())
+        }.buttonStyle(ChatIconStyle(compact: true))
     }
 
     private var history: some View {
-        VStack(alignment: .leading, spacing: 14) {
+        VStack(alignment: .leading, spacing: 9) {
             HStack(spacing: 7) {
-                Image(nsImage: fox).resizable().frame(width: 32, height: 32)
-                Text("ZUN Chat").font(.system(size: 17, weight: .semibold))
+                ZunFox(size: 32, mood: foxMood).foregroundStyle(.orange)
+                Text("ZUN").font(.system(size: 18, weight: .semibold))
                 Spacer()
                 icon("sidebar.left", text("Hide chats", "Скрыть чаты")) { sidebar = false }
             }.padding(.top, 38).padding(.bottom, 5)
             Button(action: fresh) {
                 Label(text("New chat", "Новый чат"), systemImage: "plus")
                     .frame(maxWidth: .infinity, alignment: .leading).padding(11)
-                    .background(.primary.opacity(0.075), in: RoundedRectangle(cornerRadius: 10))
+                    .background(surface, in: RoundedRectangle(cornerRadius: 10))
+                    .overlay(RoundedRectangle(cornerRadius: 10).stroke(.primary.opacity(0.09)))
             }.buttonStyle(.plain).keyboardShortcut("n")
             HStack {
-                Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
+                Button { searchingChats = true } label: {
+                    Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
+                }.buttonStyle(.plain).keyboardShortcut("k")
+                    .accessibilityLabel(text("Search chats", "Поиск чатов"))
                 TextField(text("Search chats", "Поиск чатов"), text: $search).textFieldStyle(.plain)
-            }.padding(9).overlay(RoundedRectangle(cornerRadius: 9).stroke(.primary.opacity(0.12)))
+                    .focused($searchingChats)
+                    .onAppear {
+                        if requestSearch { searchingChats = true; requestSearch = false }
+                    }
+                    .onExitCommand {
+                        if search.isEmpty {
+                            searchingChats = false
+                            focused = archive == nil && !choosing && !runtime.asking
+                        } else { search = "" }
+                    }
+                if !search.isEmpty {
+                    Button { search = ""; searchingChats = true } label: { Image(systemName: "xmark.circle.fill") }
+                        .buttonStyle(.plain).accessibilityLabel(text("Clear search", "Очистить поиск"))
+                } else if !searchingChats {
+                    Text("⌘K").font(.caption).foregroundStyle(.secondary).accessibilityHidden(true)
+                }
+            }.padding(9).overlay(RoundedRectangle(cornerRadius: 9)
+                .stroke(searchingChats ? Color.orange.opacity(0.8) : Color.primary.opacity(0.12)))
+            VStack(spacing: 1) {
+                shortcut(Page.models.title, Page.models.symbol) { catalog.libraryOpen = true }
+                shortcut(text("Workshop", "Мастерская"), "slider.horizontal.3") {
+                    catalog.openWorkshop = true
+                    catalog.libraryOpen = true
+                }
+                shortcut(Page.status.title, Page.status.symbol) { show(.status) }
+            }
+            Divider()
+            Text(text("Chats", "Чаты")).font(.caption.bold()).foregroundStyle(.secondary).padding(.leading, 10)
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 4) {
-                    if let title = runtime.messages.first?.content, matches(runtime.messages) {
-                        row(title, selected: archive == nil) { archive = nil }
+                    let results = runtime.history.filter { matches($0.messages) }
+                    if results.isEmpty && (runtime.messages.isEmpty || !matches(runtime.messages)) {
+                        Text(search.isEmpty ? text("Your chats will appear here", "Здесь появятся ваши чаты") :
+                                text("No matching chats", "Чаты не найдены"))
+                            .font(.callout).foregroundStyle(.secondary).padding(.horizontal, 10)
                     }
-                    ForEach(runtime.history.filter { matches($0.messages) }) { item in
+                    if let title = runtime.messages.first?.content, matches(runtime.messages) {
+                        row(title, selected: archive == nil) { archive = nil; focused = !runtime.asking }
+                    }
+                    ForEach(results) { item in
                         row(item.title, selected: archive?.id == item.id) { archive = item }
                             .contextMenu {
                                 Button(text("Delete", "Удалить"), role: .destructive) {
@@ -256,9 +336,12 @@ struct ChatWindow: View {
                 }
             }
             Divider()
-            Button { show(.preferences) } label: {
-                Label(text("Settings", "Настройки"), systemImage: "gearshape")
-            }.buttonStyle(.plain).foregroundStyle(.secondary).padding(.bottom, 18)
+            shortcut(text("Settings", "Настройки"), "gearshape") { show(.preferences) }
+            Picker(text("Theme", "Тема"), selection: $theme) {
+                Text(text("Light", "Светлая")).tag("light")
+                Text(text("Dark", "Тёмная")).tag("dark")
+                Text(text("Auto", "Авто")).tag("system")
+            }.labelsHidden().pickerStyle(.segmented).padding(.bottom, 14)
         }.padding(.horizontal, 14)
     }
 
@@ -274,14 +357,14 @@ struct ChatWindow: View {
                 Spacer()
             }.padding(10).background(.primary.opacity(selected ? 0.075 : 0), in: RoundedRectangle(cornerRadius: 9))
                 .contentShape(Rectangle())
-        }.buttonStyle(.plain)
+        }.buttonStyle(.plain).accessibilityAddTraits(selected ? .isSelected : [])
     }
 
     private var smartSelect: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 12) {
                 HStack {
-                    Image(nsImage: fox).resizable().frame(width: 38, height: 38).foregroundStyle(.orange)
+                    ZunFox(size: 38, mood: foxMood).foregroundStyle(.orange)
                     VStack(alignment: .leading, spacing: 2) {
                         Text(text("Hi! I’m ZUN.", "Привет! Я ZUN.")).font(.title2.bold()).accessibilityAddTraits(.isHeader)
                         Text(text("Smart Select · Let’s choose a model", "Smart Select · Подберём модель под ваш Mac")).font(.callout)
@@ -384,37 +467,14 @@ struct ChatWindow: View {
                 catalog.installRecommended(variant)
             }.accessibilityLabel("\(action) · \(option.title)")
                 .disabled(!option.fits || catalog.busy || catalog.preparingRuntime ||
-                          catalog.progress != nil || catalog.resumableDownload != nil || catalog.root == nil)
+                          catalog.progress != nil || catalog.hasPausedTransfer || catalog.root == nil)
         }.padding(14).background(recommended ? Color.orange.opacity(0.09) : panel, in: RoundedRectangle(cornerRadius: 14))
             .overlay(RoundedRectangle(cornerRadius: 14).stroke(recommended ? Color.orange : .primary.opacity(0.1)))
     }
 
     @ViewBuilder private var smartTransfer: some View {
-        if catalog.preparingRuntime {
-            HStack {
-                ProgressView(text("Preparing llama.cpp…", "Подготовка llama.cpp…")).controlSize(.small)
-                Button(text("Cancel", "Отменить")) { catalog.cancelDownload() }
-            }
-        } else if let progress = catalog.progress {
-            Text(progress >= 1 ? text("Checking files…", "Проверка файлов…") :
-                text("Downloading model", "Скачивание модели")).font(.headline)
-            Text(verbatim: catalog.transferDetail).font(.callout.monospacedDigit()).foregroundStyle(.secondary)
-            ProgressView(value: progress) {
-                Text(verbatim: catalog.downloadName)
-            } currentValueLabel: { Text(progress, format: .percent) }
-            HStack {
-                if progress < 1 { Button(text("Pause", "Пауза")) { catalog.pauseDownload() } }
-                Button(text("Cancel", "Отменить"), role: .destructive) { catalog.cancelDownload() }
-            }
-        } else if let saved = catalog.resumableDownload {
-            Text("\(catalog.downloadName) · \(memory(saved)) / \(memory(catalog.downloadSize))")
-            HStack {
-                Button(text("Resume", "Продолжить")) { catalog.resumeDownload() }.disabled(catalog.busy)
-                Button(text("Discard partial file", "Удалить частичный файл"), role: .destructive) { catalog.discardDownload() }
-            }
-        }
+        ModelTransfer(catalog: catalog, locked: runtime.child != nil || runtime.asking)
         if !catalog.downloadError.isEmpty {
-            Text(catalog.downloadError).foregroundStyle(.orange).textSelection(.enabled)
             if let root = catalog.root {
                 Button(text("Check models folder", "Проверить папку моделей")) {
                     NSWorkspace.shared.open(root)
@@ -424,18 +484,18 @@ struct ChatWindow: View {
         if let message = catalog.message { Text(message).foregroundStyle(.orange) }
     }
 
+    private var foxMood: ZunFox.Mood {
+        if runtime.cooling { return .cooling }
+        if !runtime.problem.isEmpty { return .attention }
+        if runtime.asking || catalog.progress != nil { return .working }
+        return runtime.ready ? .ready : .idle
+    }
+
     private var welcome: some View {
-        VStack(spacing: 18) {
-            HStack(spacing: 12) {
-                Image(nsImage: fox).resizable().frame(width: 68, height: 68)
-                    .scaleEffect(entered ? 1 : 0.82)
-                    .rotationEffect(.degrees(entered ? 0 : -7))
-                    .animation(reducedMotion ? nil : .spring(duration: 0.55, bounce: 0.25), value: entered)
-                HStack(spacing: 0) {
-                    Text(text("Chat with ZUN", "Чат с ZUN"))
-                    Text(".").foregroundStyle(.orange)
-                }.font(.system(size: 33, weight: .semibold, design: .serif))
-            }
+        VStack(spacing: 13) {
+            ZunFox(size: 68, mood: foxMood)
+            Text(text("How can I help?", "Чем могу помочь?"))
+                .font(.system(size: 32, weight: .semibold)).accessibilityAddTraits(.isHeader)
             if external {
                 Label(runtime.ready ? text("Ready for your question", "Можно задать вопрос") : runtime.label,
                       systemImage: runtime.ready ? "checkmark.circle.fill" : "clock")
@@ -482,12 +542,9 @@ struct ChatWindow: View {
                 }
             } else if !catalog.busy && catalog.localModel == nil && runtime.child == nil {
                 Button(text("Open model library", "Открыть библиотеку моделей")) { catalog.libraryOpen = true }
-            } else {
-                Text(text("What would you like to ask?", "О чём хотите спросить?"))
-                    .font(.system(size: 16)).foregroundStyle(.secondary)
             }
             if canChoose && !noModels {
-                Button { smartOpen = true } label: { Label("Smart Select", systemImage: "sparkles") }
+                Button { smartOpen = true } label: { Label(text("Help me choose", "Подобрать модель"), systemImage: "sparkles") }
                     .disabled(catalog.busy)
             }
             if runtime.child == nil {
@@ -632,7 +689,10 @@ struct ChatWindow: View {
 
     @ViewBuilder private var footer: some View {
         if archive != nil {
-            Button(text("Back to current chat", "Вернуться в текущий чат")) { archive = nil }.controlSize(.large)
+            Button(text("Back to current chat", "Вернуться в текущий чат")) {
+                archive = nil
+                focused = !runtime.asking && !choosing
+            }.controlSize(.large).keyboardShortcut(.cancelAction)
         } else {
             VStack(spacing: 10) {
                 if !runtime.historyWarning.isEmpty { Text(runtime.historyWarning).foregroundStyle(.orange) }
@@ -864,8 +924,11 @@ struct ChatWindow: View {
                     .accessibilityLabel(sendTitle)
                     .help(sendTitle)
             }
-        }.padding(14).background(.primary.opacity(0.024), in: RoundedRectangle(cornerRadius: 22))
-            .overlay(RoundedRectangle(cornerRadius: 22).stroke(.primary.opacity(focused ? 0.34 : 0.19)))
+        }.padding(14).background {
+            RoundedRectangle(cornerRadius: 22).fill(scheme == .dark ? Color(white: 0.145) : .white)
+                .shadow(color: .black.opacity(0.07), radius: 10, y: 3)
+        }
+            .overlay(RoundedRectangle(cornerRadius: 22).stroke(focused ? Color.orange.opacity(0.75) : Color.primary.opacity(0.16)))
             .animation(motion, value: focused)
             .animation(motion, value: canSend)
             .animation(motion, value: runtime.asking)
@@ -1028,13 +1091,14 @@ struct ChatWindow: View {
 }
 
 private struct ChatIconStyle: ButtonStyle {
+    var compact = false
     @Environment(\.accessibilityReduceMotion) private var reduced
     @ViewState private var hovered = false
 
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .background(.primary.opacity(hovered ? 0.075 : 0), in: RoundedRectangle(cornerRadius: 9))
-            .scaleEffect(reduced ? 1 : (configuration.isPressed ? 0.90 : (hovered ? 1.06 : 1)))
+            .scaleEffect(reduced ? 1 : (configuration.isPressed ? (compact ? 0.98 : 0.90) : (hovered && !compact ? 1.06 : 1)))
             .animation(reduced ? nil : .smooth(duration: 0.16), value: hovered)
             .animation(reduced ? nil : .smooth(duration: 0.12), value: configuration.isPressed)
             .onHover { hovered = $0 }

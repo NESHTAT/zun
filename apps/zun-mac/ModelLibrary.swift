@@ -1,5 +1,88 @@
 import SwiftUI
 
+struct ModelTransfer: View {
+    @ObservedObject var catalog: Catalog
+    let locked: Bool
+
+    var body: some View {
+        if let progress = catalog.progress {
+            let preparing = catalog.preparingRuntime
+            let checking = !preparing && progress >= 1
+            VStack(alignment: .leading, spacing: 9) {
+                HStack(spacing: 12) {
+                    ZunFox(size: 34, mood: .working).foregroundStyle(.orange)
+                    VStack(alignment: .leading, spacing: 3) {
+                        fileName
+                        Text(preparing ? text("Preparing llama.cpp…", "Подготовка llama.cpp…") :
+                            checking ? text("Checking files…", "Проверка файлов…") :
+                            text("Downloading model", "Скачивание модели"))
+                            .font(.callout).foregroundStyle(.secondary)
+                    }
+                    Spacer(minLength: 0)
+                    if preparing || checking {
+                        ProgressView().controlSize(.small)
+                    } else {
+                        Text(progress, format: .percent.precision(.fractionLength(0)).rounded(rule: .down))
+                            .monospacedDigit()
+                        Button(text("Pause", "Пауза")) { catalog.pauseDownload() }
+                    }
+                    Button(text("Cancel", "Отменить"), role: .destructive) { catalog.cancelDownload() }
+                }
+                if !preparing && !checking {
+                    ProgressView(value: progress).accessibilityLabel(text("Download", "Загрузка"))
+                    if !catalog.transferDetail.isEmpty {
+                        Text(verbatim: catalog.transferDetail)
+                            .font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+                    }
+                }
+            }.tile()
+        } else if let saved = catalog.resumableDownload {
+            VStack(alignment: .leading, spacing: 9) {
+                HStack(spacing: 12) {
+                    Image(systemName: "pause.circle").font(.title2).foregroundStyle(.secondary)
+                    VStack(alignment: .leading, spacing: 3) {
+                        fileName
+                        Text(text("Paused", "На паузе") + " · " + memory(saved) + " / " + memory(catalog.downloadSize))
+                            .font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+                    }
+                    Spacer(minLength: 0)
+                    Button(text("Resume", "Продолжить")) { catalog.resumeDownload() }
+                        .buttonStyle(.borderedProminent).disabled(locked || catalog.busy)
+                    Button(text("Discard partial file", "Удалить частичный файл"), role: .destructive) {
+                        catalog.discardDownload()
+                    }.disabled(locked || catalog.busy)
+                }
+                if catalog.downloadSize > 0 {
+                    ProgressView(value: min(1, Double(saved) / Double(catalog.downloadSize)))
+                        .tint(Color.secondary).accessibilityLabel(text("Saved part", "Сохранённая часть"))
+                }
+            }.tile()
+        } else if catalog.downloadError.isEmpty, let title = catalog.installedTitle {
+            HStack(spacing: 12) {
+                Image(systemName: "checkmark.circle.fill").font(.title2).foregroundStyle(.green)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(verbatim: title).font(.headline).lineLimit(1).truncationMode(.middle)
+                    Text(text("Downloaded. The first question starts the model.",
+                              "Модель скачана. Запуск — после первого вопроса."))
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+                Spacer()
+                Button(text("Open in chat", "Открыть в чате")) { catalog.openInstalled() }
+                    .buttonStyle(.borderedProminent).disabled(locked || catalog.busy)
+            }.tile()
+        }
+        if !catalog.downloadError.isEmpty {
+            Label(catalog.downloadError, systemImage: "exclamationmark.triangle")
+                .foregroundStyle(.orange).textSelection(.enabled).lineLimit(3).help(catalog.downloadError)
+        }
+    }
+
+    private var fileName: some View {
+        Text(verbatim: catalog.downloadName).font(.headline).lineLimit(1)
+            .truncationMode(.middle).help(catalog.downloadName)
+    }
+}
+
 struct ModelLibrary: View {
     @ObservedObject var catalog: Catalog
     @ObservedObject var runtime: Runtime
@@ -11,6 +94,8 @@ struct ModelLibrary: View {
     @ViewState private var strength = 0.0
     @ViewState private var tab = 0
     @ViewState private var query = ""
+    @ViewState private var localQuery = ""
+    @ViewState private var installedOnly = false
     @ViewState private var matches: [HubModel] = []
     @ViewState private var ggufOnly = false
     @ViewState private var bundle: MLXBundle?
@@ -33,12 +118,12 @@ struct ModelLibrary: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 18) {
             HStack {
-                Label("ZUN Library", systemImage: "cube").font(.headline)
+                Label(tab == 2 ? "ZUN Workshop" : "ZUN Library", systemImage: tab == 2 ? "slider.horizontal.3" : "cube").font(.headline)
                 Spacer()
                 Picker("", selection: $tab) {
                     Text(text("Models", "Модели")).tag(0)
-                    Text(text("Search", "Поиск")).tag(1)
-                    Text(text("My profiles", "Мои профили")).tag(2)
+                    Text(text("Find online", "Скачать")).tag(1)
+                    Text(text("Workshop", "Мастерская")).tag(2)
                 }.labelsHidden().pickerStyle(.segmented).frame(width: 298)
                 Spacer()
                 Button(text("Back to chat", "Назад в чат")) { catalog.libraryOpen = false }.keyboardShortcut(.cancelAction)
@@ -55,54 +140,11 @@ struct ModelLibrary: View {
                     Button(text("Hide", "Скрыть")) { catalog.forgetSource() }
                 }.font(.callout)
             }
-            if let progress = catalog.progress {
-                HStack {
-                    Text(catalog.downloadName).lineLimit(1).truncationMode(.middle)
-                    Spacer()
-                    Text(progress >= 1 ? text("Verifying files…", "Проверка файлов…") :
-                        "\(memory(Int64(Double(catalog.downloadSize) * progress))) / \(memory(catalog.downloadSize))")
-                    if progress < 1 && !catalog.preparingRuntime {
-                        Button(text("Pause", "Пауза")) { catalog.pauseDownload() }
-                    }
-                    Button(text("Cancel", "Отменить")) { catalog.cancelDownload() }
-                }.font(.caption.monospacedDigit())
-                ProgressView(value: progress)
-                if catalog.preparingRuntime {
-                    Text(text("Preparing llama.cpp…", "Подготовка llama.cpp…")).font(.caption)
-                } else if !catalog.transferDetail.isEmpty {
-                    Text(verbatim: catalog.transferDetail).font(.caption.monospacedDigit())
-                }
-            } else if let saved = catalog.resumableDownload {
-                HStack {
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text(verbatim: catalog.downloadName).lineLimit(1).truncationMode(.middle)
-                        Text(memory(saved) + " / " + memory(catalog.downloadSize))
-                            .font(.caption.monospacedDigit()).foregroundStyle(.secondary)
-                    }
-                    Spacer()
-                    Button(text("Resume", "Продолжить")) { catalog.resumeDownload() }
-                        .buttonStyle(.borderedProminent).disabled(locked || catalog.busy)
-                    Button(text("Cancel", "Отменить"), role: .destructive) { catalog.discardDownload() }
-                        .disabled(locked || catalog.busy)
-                }
-                if !catalog.downloadError.isEmpty {
-                    Text(catalog.downloadError).foregroundStyle(.orange).lineLimit(2)
-                }
-            } else if !catalog.downloadError.isEmpty {
-                Text(catalog.downloadError).foregroundStyle(.orange).lineLimit(2)
-            } else if let title = catalog.installedTitle {
-                HStack {
-                    Image(systemName: "checkmark.circle.fill").foregroundStyle(.green)
-                    Text(verbatim: title).lineLimit(1).truncationMode(.middle)
-                    Spacer()
-                    Button(text("Open in chat", "Открыть в чате")) { catalog.openInstalled() }
-                        .buttonStyle(.borderedProminent).disabled(locked || catalog.busy)
-                }
-            }
+            ModelTransfer(catalog: catalog, locked: locked)
             switch tab {
             case 1: discovery
-            case 2: editor
-            default: ScrollView { models }
+            case 2: ScrollView { editor.tile() }
+            default: models
             }
             Spacer(minLength: 0)
             if locked {
@@ -113,6 +155,7 @@ struct ModelLibrary: View {
         .onAppear {
             edit(runtime.persona)
             if catalog.openSearch { tab = 1; catalog.openSearch = false }
+            if catalog.openWorkshop { tab = 2; catalog.openWorkshop = false }
         }
         .onDisappear { searchTask?.cancel(); updateTask?.cancel() }
     }
@@ -368,44 +411,135 @@ struct ModelLibrary: View {
         }
     }
 
+    private func localMatch(_ value: String) -> Bool {
+        let term = localQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+        return term.isEmpty || value.localizedCaseInsensitiveContains(term)
+    }
+
+    private func standardTitle(_ folder: String) -> String {
+        if folder == InklingSource.folder { return "Inkling Mini · M" }
+        return folder == Runtime.models[1] ? "Qwen4 35B A3B · Uncensored" : "Inkling Mini · ZUN Q4"
+    }
+
+    private var visibleFolders: [String] {
+        [Runtime.models[1], Runtime.models[0], InklingSource.folder].filter { folder in
+            let installed = catalog.models.contains { $0.name == folder && $0.missing.isEmpty }
+            return (!installedOnly || installed) && localMatch(standardTitle(folder) + " " + folder)
+        }
+    }
+
     private var models: some View {
-        VStack(alignment: .leading, spacing: 18) {
+        let bundles = catalog.indexed.filter { localMatch($0 + " MLX Safetensors") }
+        let files = catalog.ggufs.filter { localMatch($0.title + " GGUF") }
+        let folders = visibleFolders
+        let count = files.count + bundles.count + folders.count
+        return VStack(alignment: .leading, spacing: 14) {
             HStack {
-                Text(text("On this Mac", "На этом Mac")).font(.title2.bold())
+                Text(text("Models", "Модели")).font(.title.bold())
                 Spacer()
+                Text("RAM · \(memory(Int64(catalog.capacity) * gib))").foregroundStyle(.secondary)
                 Button(text("Refresh", "Обновить")) { catalog.refresh() }
                     .disabled(locked || catalog.busy || catalog.progress != nil)
-                Text(memory(Int64(catalog.capacity) * gib)).foregroundStyle(.secondary)
             }
-            ForEach(catalog.indexed, id: \.self) { name in
+            HStack(spacing: 16) {
+                Picker(text("Show", "Показать"), selection: $installedOnly) {
+                    Text(text("All", "Все")).tag(false)
+                    Text(text("On this Mac", "На Mac")).tag(true)
+                }.labelsHidden().pickerStyle(.segmented).frame(width: 176)
                 HStack {
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text(verbatim: name).font(.headline).lineLimit(2)
-                        Text(text("Safetensors · MLX check", "Safetensors · проверка MLX"))
-                            .font(.caption).foregroundStyle(.secondary)
+                    Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
+                    TextField(text("Filter by name or format", "Название или формат"), text: $localQuery)
+                        .textFieldStyle(.plain)
+                    if !localQuery.isEmpty {
+                        Button { localQuery = "" } label: { Image(systemName: "xmark.circle.fill") }
+                            .buttonStyle(.plain).accessibilityLabel(text("Clear filter", "Очистить фильтр"))
                     }
-                    Spacer()
-                    Button(text("Use", "Выбрать")) {
-                        catalog.select(name)
-                        catalog.libraryOpen = false
-                    }.disabled(locked || catalog.busy)
-                }
+                }.padding(9).background(.primary.opacity(0.055), in: RoundedRectangle(cornerRadius: 9))
             }
-            if !catalog.ggufs.isEmpty {
-                HStack {
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 10) {
+                    if count == 0 {
+                        emptyResults
+                    } else {
+                        ForEach(bundles, id: \.self) { name in
+                            modelRow(name, selected: catalog.mlx && catalog.selection == name) {
+                                Text(text("Safetensors · MLX check", "Safetensors · проверка MLX"))
+                                    .font(.caption).foregroundStyle(.secondary)
+                            } actions: {
+                                Button(text("Use", "Выбрать")) {
+                                    catalog.select(name)
+                                    catalog.libraryOpen = false
+                                }.disabled(locked || catalog.busy)
+                            }
+                        }
+                        if !files.isEmpty {
+                            if !updateNote.isEmpty { Text(updateNote).font(.callout).foregroundStyle(.secondary) }
+                            TimelineView(.periodic(from: .now, by: 5)) { _ in
+                                localGGUFs(files, available: locked ? nil : estimatedFreeRAM())
+                            }
+                        }
+                        standardModels(folders)
+                    }
+                    if let message = catalog.message {
+                        Text(message).foregroundStyle(.secondary).textSelection(.enabled)
+                    }
+                }.padding(1)
+            }
+            Divider()
+            HStack {
+                Button(text("Choose folder…", "Выбрать папку…")) { catalog.chooseDirectory() }
+                    .disabled(locked || catalog.progress != nil)
+                if let root = catalog.root {
+                    Button(text("Show in Finder", "Открыть в Finder")) { NSWorkspace.shared.open(root) }
+                }
+                Spacer()
+                if !catalog.ggufs.isEmpty {
                     Text("GGUF · " + memory(catalog.ggufs.reduce(Int64(0)) { $0 + $1.size }))
-                    Spacer()
-                    if let root = catalog.root {
-                        Button(text("Manage in Finder", "Открыть в Finder")) { NSWorkspace.shared.open(root) }
-                    }
+                        .font(.caption).foregroundStyle(.secondary)
                 }
-                if !updateNote.isEmpty { Text(updateNote).font(.callout).foregroundStyle(.secondary) }
-                TimelineView(.periodic(from: .now, by: 5)) { _ in
-                    localGGUFs(available: locked ? nil : estimatedFreeRAM())
+                Link("Inkling Mini · Apache 2.0", destination: URL(string: "https://huggingface.co/trymirai/Inkling-2-Mini-M")!)
+            }
+        }
+    }
+
+    private var emptyResults: some View {
+        VStack(spacing: 12) {
+            if catalog.busy {
+                ProgressView(text("Checking models…", "Проверка моделей…"))
+            } else {
+                Image(systemName: "cube").font(.largeTitle).foregroundStyle(.orange)
+                Text(localQuery.isEmpty ? text("No models in this folder", "В этой папке пока нет моделей")
+                     : text("No matching models", "Модели не найдены")).font(.headline)
+                HStack {
+                    Button(text("Show all", "Показать все")) { localQuery = ""; installedOnly = false }
+                    Button(text("Find on Hugging Face", "Найти на Hugging Face")) { tab = 1 }
                 }
             }
-            standardModels
-        }
+        }.frame(maxWidth: .infinity).padding(.vertical, 40)
+    }
+
+    private func modelRow<Detail: View, Actions: View>(_ name: String, selected: Bool,
+        @ViewBuilder detail: () -> Detail, @ViewBuilder actions: () -> Actions) -> some View {
+        HStack(spacing: 12) {
+            Image(systemName: selected ? "checkmark.circle.fill" : "cube")
+                .font(.title3).foregroundStyle(selected ? Color.green : .orange)
+                .frame(width: 36, height: 36)
+                .background(.primary.opacity(0.045), in: RoundedRectangle(cornerRadius: 10))
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 5) {
+                Text(verbatim: name).font(.headline).lineLimit(2).truncationMode(.middle).help(name)
+                detail()
+            }
+            Spacer(minLength: 0)
+            if selected {
+                Button(text("Back to chat", "В чат")) { catalog.libraryOpen = false }
+                    .help(text("Already selected", "Модель уже выбрана"))
+            } else {
+                actions()
+            }
+        }.padding(14)
+            .background(.primary.opacity(selected ? 0.05 : 0.018), in: RoundedRectangle(cornerRadius: 14))
+            .overlay(RoundedRectangle(cornerRadius: 14).stroke(.primary.opacity(0.1)))
     }
 
     private struct GGUFMemoryLabel: View {
@@ -426,22 +560,20 @@ struct ModelLibrary: View {
         }
     }
 
-    private func localGGUFs(available: Int64?) -> some View {
-        VStack(spacing: 12) {
-            ForEach(catalog.ggufs) { model in
-                HStack {
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text(verbatim: model.title).font(.headline).lineLimit(2)
-                        GGUFMemoryLabel(size: model.size, available: available)
-                    }
-                    Spacer()
+    private func localGGUFs(_ files: [GGUFModel], available: Int64?) -> some View {
+        LazyVStack(spacing: 10) {
+            ForEach(files) { model in
+                modelRow(model.title, selected: catalog.gguf?.id == model.id) {
+                    GGUFMemoryLabel(size: model.size, available: available)
                     if let original = SmartSelect.candidates.first(where: { $0.installed(in: [model]) != nil }) {
                         Button(text("Check revision", "Проверить версию")) { checkRevision(original) }
+                            .buttonStyle(.link).font(.caption)
                             .help(text("Check this public Qwen3 file on Hugging Face", "Сверить файл Qwen3 с Hugging Face"))
                             .disabled(locked || catalog.progress != nil)
                     }
+                } actions: {
                     Button(text("Use", "Выбрать")) { use(model) }.disabled(locked || catalog.busy)
-                }.padding(14).background(.quaternary.opacity(0.45), in: RoundedRectangle(cornerRadius: 14))
+                }
             }
         }
     }
@@ -457,34 +589,28 @@ struct ModelLibrary: View {
                 guard let latest = files.first(where: { $0.path == original.path }) else { throw URLError(.fileDoesNotExist) }
                 updateNote = original.asset.name + (latest.asset.hash == original.asset.hash
                     ? text(" · Same published checksum", " · Опубликованный хеш не изменился")
-                    : text(" · Different file available. Open Search → ", " · Файл изменился. Откройте Поиск → ") + original.repo)
+                     : text(" · Different file available. Open Find online → ", " · Файл изменился. Откройте Скачать → ") + original.repo)
             } catch {
                 if !Task.isCancelled { updateNote = text("Unable to compare files.", "Не удалось сравнить файлы.") }
             }
         }
     }
 
-    private var standardModels: some View {
-        VStack(alignment: .leading, spacing: 18) {
-            ForEach([Runtime.models[1], Runtime.models[0], InklingSource.folder], id: \.self) { folder in
+    private func standardModels(_ folders: [String]) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            ForEach(folders, id: \.self) { folder in
                 let base = folder == InklingSource.folder
                 let qwen = folder == Runtime.models[1]
                 let entry = catalog.models.first { $0.name == folder }
-                HStack(spacing: 12) {
-                    Image(systemName: "cube").font(.title2).foregroundStyle(.orange)
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text(qwen ? "Qwen4 35B A3B · Uncensored" : base ? "Inkling Mini · M" : "Inkling Mini · ZUN Q4").font(.headline)
-                        Text(qwen ? text("Mirai-M · Local server ZUN 0.1", "Mirai-M · Локальный сервер ZUN 0.1") :
+                modelRow(standardTitle(folder), selected: catalog.selection == folder && catalog.inspection != nil) {
+                        Text(qwen ? text("ZUN · Local server", "ZUN · Локальный сервер") :
                             base ? "trymirai · Hugging Face · \(memory(InklingSource.total))" :
                             text("Local edition · Uncensored", "Локальная сборка · Uncensored"))
                             .font(.caption).foregroundStyle(.secondary)
-                    }
-                    Spacer()
+                } actions: {
                     if let entry {
                         if !entry.missing.isEmpty {
                             Text(text("Incomplete", "Не все файлы")).foregroundStyle(.secondary)
-                        } else if catalog.selection == folder && catalog.inspection != nil {
-                            Image(systemName: "checkmark.circle.fill").foregroundStyle(.green)
                         } else {
                             Button(text("Use", "Выбрать")) {
                                 catalog.select(folder)
@@ -497,9 +623,9 @@ struct ModelLibrary: View {
                     } else {
                         Text(text("Not installed", "Не установлена")).foregroundStyle(.secondary)
                     }
-                }.padding(14).background(.quaternary.opacity(0.45), in: RoundedRectangle(cornerRadius: 14))
+                }
             }
-            if catalog.localModel != nil, let plan = catalog.inspection?.estimate {
+            if let local = catalog.localModel, folders.contains(local), let plan = catalog.inspection?.estimate {
                 VStack(alignment: .leading, spacing: 6) {
                     LabeledContent(text("Memory estimate · 4K", "Оценка памяти · 4K"),
                                    value: "\(memory(plan.totalBytes)) / \(catalog.capacity) \(text("GiB", "ГиБ"))")
@@ -509,16 +635,6 @@ struct ModelLibrary: View {
                               "Веса, кеш KV, история и резерв. Расчётный сценарий."))
                         .font(.caption).foregroundStyle(.secondary)
                 }
-            }
-            if let message = catalog.message {
-                Text(message)
-                    .lineLimit(2).foregroundStyle(.secondary)
-            }
-            HStack {
-                Button(text("Choose folder…", "Выбрать папку…")) { catalog.chooseDirectory() }
-                    .disabled(locked || catalog.progress != nil)
-                Spacer()
-                Link("Inkling Mini · Apache 2.0", destination: URL(string: "https://huggingface.co/trymirai/Inkling-2-Mini-M")!)
             }
         }
     }
@@ -532,15 +648,49 @@ struct ModelLibrary: View {
         strength = Double(profile?.lora ?? 0)
     }
 
+    private func preset(_ title: String, _ symbol: String, _ prompt: String) -> some View {
+        Button {
+            name = title
+            instruction = prompt
+        } label: {
+            Label(title, systemImage: symbol).frame(maxWidth: .infinity)
+        }.controlSize(.large).help(prompt)
+    }
+
     private var editor: some View {
         VStack(alignment: .leading, spacing: 11) {
+            Text(text("My profiles", "Мои профили")).font(.title2.bold())
+            Text(text("Give your assistant a role and describe how it should respond.",
+                      "Задайте роль помощника и опишите, как он должен отвечать.")).foregroundStyle(.secondary)
             Picker(text("Profile", "Профиль"), selection: Binding(get: { editing }, set: { id in
                 edit(runtime.personas.first { $0.id == id })
             })) {
                 Text(text("New profile", "Новый профиль")).tag(UUID?.none)
                 ForEach(runtime.personas) { item in Text(item.name).tag(Optional(item.id)) }
             }
-            TextField(text("Name · Translator", "Название · Переводчик"), text: $name)
+            if editing == nil {
+                HStack {
+                    preset(text("Editor", "Редактор"), "pencil",
+                           text("Edit for clarity. Keep my tone.", "Упрости текст, сохрани мой стиль."))
+                    preset(text("Developer", "Разработчик"), "chevron.left.forwardslash.chevron.right",
+                           text("Show working code, then explain it.", "Покажи код, затем объясни его."))
+                    preset(text("Translator", "Переводчик"), "globe",
+                           text("Translate into English. Keep the tone.", "Переведи на английский, сохрани тон."))
+                }
+            }
+            Text(text("Name", "Название")).font(.headline)
+            TextField(text("Translator", "Переводчик"), text: $name)
+            if title.count > 40 {
+                Text(text("Use up to 40 characters.", "Сократите название до 40 символов.")).foregroundStyle(.orange)
+            } else if runtime.personas.contains(where: { $0.id != editing && $0.name.localizedCaseInsensitiveCompare(title) == .orderedSame }) {
+                Text(text("Name already in use.", "Такое название уже есть.")).foregroundStyle(.orange)
+            }
+            HStack {
+                Text(text("Instruction", "Инструкция")).font(.headline)
+                Spacer()
+                Text("\(instruction.count) / 160").monospacedDigit()
+                    .foregroundStyle(instruction.count > 160 ? Color.orange : .secondary)
+            }
             TextField(text("Translate into English.", "Переводи на английский."), text: $instruction)
             Text(text("Local instruction · 64 input tokens including the question and headers.",
                       "Локальная инструкция · 64 входных токена вместе с вопросом и маркерами."))
