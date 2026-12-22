@@ -837,6 +837,32 @@ struct ChatWindow: View {
             : text("Message ZUN…", "Напишите сообщение…")
     }
 
+    private func reasoningMenu(muse: Bool) -> some View {
+        let selection = muse ? $runtime.museEffort : $runtime.effort
+        let title = text("Reasoning", "Рассуждения")
+        let levels: [(id: String, name: String)] = [
+            ("default", text("Auto", "Авто")), ("disabled", text("Off", "Выкл.")),
+            ("low", text("Low", "Низкий")), ("medium", text("Medium", "Средний")),
+            ("high", text("High", "Высокий")), ("xhigh", text("Extra high", "Максимальный"))
+        ]
+        let choices = muse ? levels.dropFirst(2) : levels.dropLast()
+        let current = choices.first { $0.id == selection.wrappedValue }?.name ?? title
+        return Menu {
+            Picker(title, selection: selection) {
+                ForEach(choices, id: \.id) { level in Text(level.name).tag(level.id) }
+            }.pickerStyle(.inline).labelsHidden()
+        } label: {
+            HStack(spacing: 5) {
+                Image(systemName: "brain")
+                Text(current).lineLimit(1)
+                Image(systemName: "chevron.down").font(.caption2.bold())
+            }.frame(minHeight: 28)
+        }
+        .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
+        .accessibilityLabel(title).accessibilityValue(current).help("\(title): \(current)")
+        .disabled(runtime.asking || runtime.pendingQuestion != nil)
+    }
+
     private var composer: some View {
         VStack(alignment: .leading, spacing: 13) {
             TextField("", text: busy ? .constant("") : $runtime.draft, axis: .vertical)
@@ -888,26 +914,9 @@ struct ChatWindow: View {
                 Spacer(minLength: 0)
                 if catalog.busy || runtime.local?.checking == true { ProgressView().controlSize(.small) }
                 if catalog.gguf?.museGlimmer == true {
-                    Menu {
-                        Picker(text("Reasoning", "Рассуждения"), selection: $runtime.museEffort) {
-                            Text(text("Low", "Низкий")).tag("low")
-                            Text(text("Medium", "Средний")).tag("medium")
-                            Text(text("High", "Высокий")).tag("high")
-                            Text(text("Extra high", "Максимальный")).tag("xhigh")
-                        }
-                    } label: { Image(systemName: "brain") }
-                    .menuStyle(.borderlessButton).fixedSize().disabled(runtime.asking)
+                    reasoningMenu(muse: true)
                 } else if (external || catalog.serverMode) && catalog.gguf == nil && !catalog.mlx {
-                    Menu {
-                        Picker(text("Reasoning", "Рассуждения"), selection: $runtime.effort) {
-                            Text(text("Auto", "Авто")).tag("default")
-                            Text(text("Off", "Выкл.")).tag("disabled")
-                            Text(text("Low", "Низкий")).tag("low")
-                            Text(text("Medium", "Средний")).tag("medium")
-                            Text(text("High", "Высокий")).tag("high")
-                        }
-                    } label: { Image(systemName: "brain") }
-                    .menuStyle(.borderlessButton).fixedSize().disabled(runtime.asking)
+                    reasoningMenu(muse: false)
                 }
                 Button {
                     if runtime.asking { runtime.cancelAnswer() } else { submit() }
@@ -1016,15 +1025,14 @@ struct ChatWindow: View {
     }
 
     private var preferences: some View {
-        VStack(alignment: .leading, spacing: 18) {
+        VStack(alignment: .leading, spacing: 12) {
             Picker(text("Theme", "Тема"), selection: $theme) {
                 Text(text("System", "Системная")).tag("system")
                 Text(text("Light", "Светлая")).tag("light")
                 Text(text("Dark", "Тёмная")).tag("dark")
-            }
+            }.pickerStyle(.segmented)
             Divider()
-            Text(text("Chat history", "История чатов")).font(.headline)
-            Toggle(text("Save chats on this Mac", "Сохранять на этом Mac"),
+            Toggle(text("Save chats on this Mac", "Сохранять чаты на этом Mac"),
                    isOn: Binding(get: { runtime.storesHistory }, set: { enabled in
                        if enabled { confirmStorage = true } else { runtime.storeHistory(false) }
                    }))
@@ -1042,15 +1050,16 @@ struct ChatWindow: View {
             if runtime.storesHistory {
                 Button(text("Show folder", "Показать папку")) { NSWorkspace.shared.open(ChatStorage.folder) }
             }
-            Button { transfer(importing: false) } label: {
-                Label(text("Export chats…", "Экспорт чатов…"), systemImage: "square.and.arrow.up")
-            }.disabled(runtime.history.isEmpty && runtime.messages.isEmpty)
-            Button { transfer(importing: true) } label: {
-                Label(text("Import chats…", "Импорт чатов…"), systemImage: "square.and.arrow.down")
+            HStack {
+                Button { transfer(importing: true) } label: {
+                    Label(text("Import chats…", "Импорт чатов…"), systemImage: "square.and.arrow.down")
+                }
+                Button { transfer(importing: false) } label: {
+                    Label(text("Export chats…", "Экспорт чатов…"), systemImage: "square.and.arrow.up")
+                }.disabled(runtime.history.isEmpty && runtime.messages.isEmpty)
             }
             if !transferError.isEmpty { Text(transferError).foregroundStyle(.orange) }
             Divider()
-            Toggle(text("Expert controls", "Экспертные настройки"), isOn: $expert)
             modePicker
             Text(text("Applied on selection and next GGUF launch. Auto prefers Eco on battery or when warm.",
                       "При подборе и следующем запуске GGUF. Авто выбирает экономию на батарее или при нагреве."))
@@ -1059,7 +1068,9 @@ struct ChatWindow: View {
                 Text(text("Never", "Никогда")).tag(0)
                 ForEach([5, 15, 30, 60], id: \.self) { n in Text("\(n) " + text("min", "мин")).tag(n) }
             }
-        }.padding(.horizontal, 22).padding(.bottom, 28).frame(maxWidth: 590, alignment: .leading)
+            Divider()
+            Toggle(text("Expert controls", "Экспертные настройки"), isOn: $expert)
+        }.toggleStyle(.switch).padding(.horizontal, 22).padding(.bottom, 28).frame(maxWidth: 590, alignment: .leading)
     }
 
     private func transfer(importing: Bool) {

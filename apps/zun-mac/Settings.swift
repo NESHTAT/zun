@@ -97,14 +97,19 @@ struct SettingsWindow<Preferences: View>: View {
                         .textFieldStyle(.plain)
                     if !route.search.isEmpty {
                         Button { route.search = "" } label: { Image(systemName: "xmark.circle.fill") }.buttonStyle(.plain)
+                            .accessibilityLabel(text("Clear search", "Очистить поиск"))
                     }
-                }.padding(7).background(.primary.opacity(0.09), in: Capsule())
+                }.padding(8).background(.primary.opacity(0.055), in: RoundedRectangle(cornerRadius: 9))
                 ScrollView {
                     VStack(alignment: .leading, spacing: 3) {
-                        group(text("Application", "Приложение"), [.preferences, .appearance])
-                        group(text("Library", "Библиотека"), [.models])
+                        group(text("Application", "Приложение"), [.preferences, .appearance, .models])
                         group(text("Activity", "Активность"), [.status, .system, .performance])
                         group(text("Advanced", "Дополнительно"), [.server, .network, .logs])
+                        if !route.search.isEmpty && !Page.allCases.contains(where: {
+                            $0 != .chat && $0.title.localizedCaseInsensitiveContains(route.search)
+                        }) {
+                            Text(text("No matching sections", "Разделы не найдены")).foregroundStyle(.secondary).padding(8)
+                        }
                     }
                 }
             }.padding(.horizontal, 12).padding(.top, 50).frame(width: 218).background(.bar)
@@ -148,12 +153,14 @@ struct SettingsWindow<Preferences: View>: View {
                 Button { route.page = page } label: {
                     HStack(spacing: 9) {
                         Image(systemName: page.symbol).frame(width: 18)
+                            .foregroundStyle(route.page == page ? Color.orange : .secondary)
                         Text(page.title).lineLimit(1).minimumScaleFactor(0.85)
                     }
                     .frame(maxWidth: .infinity, alignment: .leading).padding(8)
-                    .background(.primary.opacity(route.page == page ? 0.19 : 0), in: RoundedRectangle(cornerRadius: 8))
+                    .background(.primary.opacity(route.page == page ? 0.075 : 0), in: RoundedRectangle(cornerRadius: 8))
                     .contentShape(Rectangle())
                 }.buttonStyle(.plain)
+                    .accessibilityAddTraits(route.page == page ? .isSelected : [])
             }
         }
     }

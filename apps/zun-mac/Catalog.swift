@@ -140,10 +140,11 @@ final class Catalog: ObservableObject {
 
     #if ZUN_WORKSPACE_TEST
     // Populate the view without scanning a folder, inspecting weights or starting a server.
-    func useWorkspaceFixture() {
+    func useWorkspaceFixture(server: Bool = false) {
         let name = Runtime.models[0]
         models = [ModelFolder(name: name, missing: [], mlx: false)]
         selection = name
+        serverMode = server
     }
     #endif
 

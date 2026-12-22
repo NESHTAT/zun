@@ -118,15 +118,15 @@ struct ModelLibrary: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 18) {
             HStack {
-                Label(tab == 2 ? "ZUN Workshop" : "ZUN Library", systemImage: tab == 2 ? "slider.horizontal.3" : "cube").font(.headline)
+                Button { catalog.libraryOpen = false } label: {
+                    Label(text("Back to chat", "Назад в чат"), systemImage: "chevron.left").font(.headline)
+                }.buttonStyle(.plain).keyboardShortcut(.cancelAction)
                 Spacer()
-                Picker("", selection: $tab) {
+                Picker(text("Library", "Библиотека"), selection: $tab) {
                     Text(text("Models", "Модели")).tag(0)
                     Text(text("Find online", "Скачать")).tag(1)
                     Text(text("Workshop", "Мастерская")).tag(2)
                 }.labelsHidden().pickerStyle(.segmented).frame(width: 298)
-                Spacer()
-                Button(text("Back to chat", "Назад в чат")) { catalog.libraryOpen = false }.keyboardShortcut(.cancelAction)
             }
             Divider()
             if let source = catalog.pendingSource {
@@ -143,7 +143,10 @@ struct ModelLibrary: View {
             ModelTransfer(catalog: catalog, locked: locked)
             switch tab {
             case 1: discovery
-            case 2: ScrollView { editor.tile() }
+            case 2: ScrollView {
+                editor.padding(.horizontal, 4).padding(.bottom, 16).frame(maxWidth: 620)
+                    .frame(maxWidth: .infinity)
+            }
             default: models
             }
             Spacer(minLength: 0)
@@ -434,13 +437,7 @@ struct ModelLibrary: View {
         let folders = visibleFolders
         let count = files.count + bundles.count + folders.count
         return VStack(alignment: .leading, spacing: 14) {
-            HStack {
-                Text(text("Models", "Модели")).font(.title.bold())
-                Spacer()
-                Text("RAM · \(memory(Int64(catalog.capacity) * gib))").foregroundStyle(.secondary)
-                Button(text("Refresh", "Обновить")) { catalog.refresh() }
-                    .disabled(locked || catalog.busy || catalog.progress != nil)
-            }
+            Text(text("Model library", "Библиотека моделей")).font(.title2.bold()).accessibilityAddTraits(.isHeader)
             HStack(spacing: 16) {
                 Picker(text("Show", "Показать"), selection: $installedOnly) {
                     Text(text("All", "Все")).tag(false)
@@ -455,9 +452,14 @@ struct ModelLibrary: View {
                             .buttonStyle(.plain).accessibilityLabel(text("Clear filter", "Очистить фильтр"))
                     }
                 }.padding(9).background(.primary.opacity(0.055), in: RoundedRectangle(cornerRadius: 9))
+                Button { catalog.refresh() } label: {
+                    Label(text("Refresh models", "Обновить список моделей"), systemImage: "arrow.clockwise")
+                        .labelStyle(.iconOnly).frame(width: 28, height: 28)
+                }.buttonStyle(.plain).help(text("Refresh models", "Обновить список моделей"))
+                    .disabled(locked || catalog.busy || catalog.progress != nil)
             }
             ScrollView {
-                LazyVStack(alignment: .leading, spacing: 10) {
+                LazyVStack(alignment: .leading, spacing: 4) {
                     if count == 0 {
                         emptyResults
                     } else {
@@ -522,9 +524,8 @@ struct ModelLibrary: View {
         @ViewBuilder detail: () -> Detail, @ViewBuilder actions: () -> Actions) -> some View {
         HStack(spacing: 12) {
             Image(systemName: selected ? "checkmark.circle.fill" : "cube")
-                .font(.title3).foregroundStyle(selected ? Color.green : .orange)
-                .frame(width: 36, height: 36)
-                .background(.primary.opacity(0.045), in: RoundedRectangle(cornerRadius: 10))
+                .font(.title3).foregroundStyle(selected ? Color.orange : .secondary)
+                .frame(width: 26, height: 32)
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 5) {
                 Text(verbatim: name).font(.headline).lineLimit(2).truncationMode(.middle).help(name)
@@ -537,9 +538,10 @@ struct ModelLibrary: View {
             } else {
                 actions()
             }
-        }.padding(14)
-            .background(.primary.opacity(selected ? 0.05 : 0.018), in: RoundedRectangle(cornerRadius: 14))
-            .overlay(RoundedRectangle(cornerRadius: 14).stroke(.primary.opacity(0.1)))
+        }.padding(12)
+            .background(Color.orange.opacity(selected ? 0.085 : 0), in: RoundedRectangle(cornerRadius: 10))
+            .overlay(alignment: .bottom) { if !selected { Divider().padding(.leading, 50) } }
+            .accessibilityAddTraits(selected ? .isSelected : [])
     }
 
     private struct GGUFMemoryLabel: View {
@@ -659,14 +661,16 @@ struct ModelLibrary: View {
 
     private var editor: some View {
         VStack(alignment: .leading, spacing: 11) {
-            Text(text("My profiles", "Мои профили")).font(.title2.bold())
+            Text(text("My profiles", "Мои профили")).font(.title2.bold()).accessibilityAddTraits(.isHeader)
             Text(text("Give your assistant a role and describe how it should respond.",
                       "Задайте роль помощника и опишите, как он должен отвечать.")).foregroundStyle(.secondary)
-            Picker(text("Profile", "Профиль"), selection: Binding(get: { editing }, set: { id in
-                edit(runtime.personas.first { $0.id == id })
-            })) {
-                Text(text("New profile", "Новый профиль")).tag(UUID?.none)
-                ForEach(runtime.personas) { item in Text(item.name).tag(Optional(item.id)) }
+            if !runtime.personas.isEmpty {
+                Picker(text("Profile", "Профиль"), selection: Binding(get: { editing }, set: { id in
+                    edit(runtime.personas.first { $0.id == id })
+                })) {
+                    Text(text("New profile", "Новый профиль")).tag(UUID?.none)
+                    ForEach(runtime.personas) { item in Text(item.name).tag(Optional(item.id)) }
+                }
             }
             if editing == nil {
                 HStack {
@@ -680,6 +684,7 @@ struct ModelLibrary: View {
             }
             Text(text("Name", "Название")).font(.headline)
             TextField(text("Translator", "Переводчик"), text: $name)
+                .accessibilityLabel(text("Name", "Название")).controlSize(.large)
             if title.count > 40 {
                 Text(text("Use up to 40 characters.", "Сократите название до 40 символов.")).foregroundStyle(.orange)
             } else if runtime.personas.contains(where: { $0.id != editing && $0.name.localizedCaseInsensitiveCompare(title) == .orderedSame }) {
@@ -691,7 +696,30 @@ struct ModelLibrary: View {
                 Text("\(instruction.count) / 160").monospacedDigit()
                     .foregroundStyle(instruction.count > 160 ? Color.orange : .secondary)
             }
-            TextField(text("Translate into English.", "Переводи на английский."), text: $instruction)
+            TextField(text("Translate into English.", "Переводи на английский."), text: $instruction, axis: .vertical)
+                .lineLimit(2...4).accessibilityLabel(text("Instruction", "Инструкция"))
+            if instruction.contains(where: \.isNewline) {
+                Text(text("Remove line breaks.", "Уберите переносы строк.")).foregroundStyle(.orange)
+            }
+            if strength > 0 && !catalog.canAdapt {
+                Text(text("Adapter unavailable. Set LoRA to 0%.", "Адаптер недоступен. Установите LoRA на 0%."))
+                    .foregroundStyle(.orange)
+            }
+            DisclosureGroup {
+                responseOptions.padding(.vertical, 8)
+            } label: {
+                HStack {
+                    Text(text("Response settings", "Параметры ответа"))
+                    if thinking { Text(text("Thinking", "Размышления")).foregroundStyle(.secondary) }
+                    if strength > 0 { Text("LoRA \(Int(strength))%").foregroundStyle(.secondary) }
+                }
+            }
+            profileActions
+        }.textFieldStyle(.roundedBorder).disabled(locked)
+    }
+
+    private var responseOptions: some View {
+        VStack(alignment: .leading, spacing: 10) {
             Text(text("Local instruction · 64 input tokens including the question and headers.",
                       "Локальная инструкция · 64 входных токена вместе с вопросом и маркерами."))
                 .font(.caption).foregroundStyle(.secondary)
@@ -713,24 +741,27 @@ struct ModelLibrary: View {
                     ForEach([8, 16, 32, 64], id: \.self) { Text("\($0)").tag($0) }
                 }.pickerStyle(.segmented)
             }
-            HStack {
-                if let editing {
-                    Button(text("Delete profile", "Удалить профиль"), role: .destructive) {
-                        runtime.personas.removeAll { $0.id == editing }
-                        if runtime.persona?.id == editing { runtime.apply(nil) }
-                        edit(nil)
-                    }
+        }
+    }
+
+    private var profileActions: some View {
+        HStack {
+            if let editing {
+                Button(text("Delete profile", "Удалить профиль"), role: .destructive) {
+                    runtime.personas.removeAll { $0.id == editing }
+                    if runtime.persona?.id == editing { runtime.apply(nil) }
+                    edit(nil)
                 }
-                Spacer()
-                Button(text("Save and use", "Сохранить и выбрать")) {
-                    let item = Persona(id: editing ?? UUID(), name: title, instruction: instruction,
-                                       limit: limit, thinking: thinking, lora: strength > 0 ? Int(strength) : nil)
-                    runtime.personas.removeAll { $0.id == item.id }
-                    runtime.personas.append(item)
-                    runtime.apply(item)
-                    catalog.libraryOpen = false
-                }.buttonStyle(.borderedProminent).disabled(!valid)
             }
-        }.textFieldStyle(.roundedBorder).disabled(locked)
+            Spacer()
+            Button(text("Save and use", "Сохранить и выбрать")) {
+                let item = Persona(id: editing ?? UUID(), name: title, instruction: instruction,
+                                   limit: limit, thinking: thinking, lora: strength > 0 ? Int(strength) : nil)
+                runtime.personas.removeAll { $0.id == item.id }
+                runtime.personas.append(item)
+                runtime.apply(item)
+                catalog.libraryOpen = false
+            }.buttonStyle(.borderedProminent).disabled(!valid)
+        }
     }
 }
