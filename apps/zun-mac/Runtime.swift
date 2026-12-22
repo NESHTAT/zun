@@ -78,10 +78,66 @@ struct Completion: Decodable {
         let prompt_tokens: Int
         let completion_tokens: Int
         let prompt_tokens_details: Details?
+
+        var valid: Bool {
+            (0...Int(Int32.max)).contains(prompt_tokens) &&
+            (0...Int(Int32.max)).contains(completion_tokens) &&
+            (0...prompt_tokens).contains(prompt_tokens_details?.cached_tokens ?? 0)
+        }
     }
     let choices: [Choice]
     let usage: Usage?
     let timings: Timings?
+
+    // One instance per request. A finish chunk may still be followed by accounting.
+    struct Stream {
+        private let decoder = JSONDecoder()
+        private var finishReason: String?
+        private(set) var done = false
+        private(set) var usage: Usage?
+        private(set) var timings: Timings?
+        private var remaining = 8 * 1024 * 1024
+
+        mutating func consume(_ line: String) throws -> Delta? {
+            guard !done else { throw URLError(.badServerResponse) }
+            let size = line.utf8.count
+            guard size <= 1024 * 1024, size < remaining else { throw URLError(.dataLengthExceedsMaximum) }
+            remaining -= size + 1
+            guard line.hasPrefix("data:") else { return nil }
+            let payload = line.dropFirst(5).trimmingCharacters(in: .whitespaces)
+            if payload == "[DONE]" { done = true; return nil }
+            let data = Data(payload.utf8)
+            guard let chunk = try? decoder.decode(Completion.self, from: data),
+                  chunk.choices.count <= 1 else { throw URLError(.cannotDecodeContentData) }
+            if let stats = chunk.usage, stats.valid { usage = stats }
+            if let timing = chunk.timings { timings = timing }
+            guard let choice = chunk.choices.first else { return nil }
+            guard finishReason == nil else { throw URLError(.badServerResponse) }
+            finishReason = choice.finish_reason
+            return choice.delta
+        }
+
+        func validate(hasAnswer: Bool, hasReasoning: Bool, limit: Int) throws {
+            guard done else {
+                throw ModelCLI.Failure(error: text("The response stream ended early. Try again.",
+                                                   "Связь с моделью прервалась. Повторите запрос."))
+            }
+            if finishReason == "length" {
+                if !hasAnswer && hasReasoning {
+                    throw ModelCLI.Failure(error: text(
+                        "Reasoning used all \(limit) tokens. Raise the reply limit or reduce reasoning.",
+                        "Все \(limit) токенов ушли на размышления. Увеличьте лимит ответа или снизьте уровень рассуждений."))
+                }
+                throw ModelCLI.Failure(error: text("Reply stopped at \(limit) tokens. Try a shorter answer.",
+                                                   "Достигнут лимит ответа: \(limit) токенов. Попросите ответить короче."))
+            }
+            // Some local servers use [DONE] without a finish_reason.
+            guard hasAnswer, finishReason == nil || finishReason == "stop" else {
+                throw ModelCLI.Failure(error: text("The model did not finish its answer.",
+                                                   "Модель не завершила ответ."))
+            }
+        }
+    }
 }
 
 private final class LocalOnly: NSObject, URLSessionTaskDelegate {
@@ -940,7 +996,8 @@ final class Runtime: ObservableObject {
         let prompt = draft.trimmingCharacters(in: .whitespacesAndNewlines)
         guard ready, !asking, !prompt.isEmpty, let model = status.model,
               let url = child?.executableURL, let safety else { return }
-        let id = token
+        let id = UUID()
+        token = id
         let turns = messages + [Message(role: "user", content: prompt)]
         turnMetrics = []
         liveReply.reset()
@@ -950,7 +1007,7 @@ final class Runtime: ObservableObject {
         problem = ""
         request = Task {
             guard token == id, !Task.isCancelled else { return }
-            defer { if token == id { asking = false; cooling = false } }
+            defer { if token == id { asking = false; cooling = false; request = nil } }
             do {
                 cooling = true
                 if mlxSession == nil {
@@ -961,15 +1018,13 @@ final class Runtime: ObservableObject {
                 try await safety.awaitCold()
                 guard token == id, ready, !Task.isCancelled else { return }
                 cooling = false
-                let start = Date()
+                let start = ContinuousClock.now
                 var usage: Completion.Usage?
                 var serverTimings: Completion.Timings?
-                var complete = false
                 if let mlxSession {
                     usage = try await mlxSession.send(turns, limit: limit) { value in
                         if id == self.token { self.liveReply.append(value) }
                     }
-                    complete = true
                 } else {
                     var req = URLRequest(url: URL(string: Self.endpoint + "/chat/completions")!)
                     req.httpMethod = "POST"
@@ -1003,32 +1058,24 @@ final class Runtime: ObservableObject {
                         for try await byte in bytes.prefix(8192) { data.append(byte) }
                         throw Completion.failure(status: status, data: data)
                     }
-                    let decoder = JSONDecoder()
-                    var hitLimit = false
+                    var stream = Completion.Stream()
                     for try await line in bytes.lines {
                         guard id == token, !Task.isCancelled else { return }
-                        guard line.hasPrefix("data:") else { continue }
-                        let payload = line.dropFirst(5).trimmingCharacters(in: .whitespaces)
-                        if payload == "[DONE]" { complete = true; break }
-                        let chunk = try decoder.decode(Completion.self, from: Data(payload.utf8))
-                        if chunk.choices.first?.finish_reason == "length" { hitLimit = true }
-                        if let stats = chunk.usage { usage = stats }
-                        if ggufSession != nil, let timings = chunk.timings { serverTimings = timings }
-                        if let delta = chunk.choices.first?.delta {
+                        if let delta = try stream.consume(line) {
                             if let reasoning = delta.reasoning_content { liveReply.reasoning += reasoning }
                             if let content = delta.content { liveReply.append(content) }
                         }
+                        if stream.done { break }
                     }
-                    if complete && hitLimit && !liveReply.hasAnswerText && !liveReply.reasoning.isEmpty {
-                        throw ModelCLI.Failure(error: text(
-                            "Reasoning used all \(limit) tokens. Raise the reply limit or reduce reasoning.",
-                            "Все \(limit) токенов ушли на размышления. Увеличьте лимит ответа или снизьте уровень рассуждений."))
-                    }
+                    guard id == token, !Task.isCancelled else { return }
+                    try stream.validate(hasAnswer: liveReply.hasAnswerText, hasReasoning: !liveReply.reasoning.isEmpty, limit: limit)
+                    usage = stream.usage
+                    if ggufSession != nil { serverTimings = stream.timings }
                 }
-                guard id == token, complete, liveReply.hasAnswerText else { throw URLError(.badServerResponse) }
-                let seconds = Date().timeIntervalSince(start)
+                guard id == token, liveReply.hasAnswerText else { throw URLError(.badServerResponse) }
+                let seconds = ContinuousClock.now.seconds(since: start)
                 await liveReply.finish()
-                guard id == token else { return }
+                guard id == token, !Task.isCancelled else { return }
                 messages = turns + [Message(role: "assistant", content: liveReply.received, reasoning: liveReply.reasoning)]
                 updateMetrics(server: serverTimings, usage: usage, coldStart: coldStart)
                 draft = ""
