@@ -359,24 +359,26 @@ final class Catalog: ObservableObject {
             }
             do {
                 if recommendedSelection != nil, let variant {
-                    let existing = variant.installed(in: ggufs)
-                    if existing == nil, ggufs.contains(where: {
-                        $0.file.lastPathComponent.caseInsensitiveCompare(variant.asset.name) == .orderedSame
-                    }) {
-                        downloadError = text("A file with this name already exists. Choose the model manually.",
-                                             "Файл с таким именем уже есть. Выберите модель вручную.")
+                    let match = SmartSelect.localMatch(variant, in: ggufs)
+                    if match == .conflict {
+                        downloadError = text("File conflict. Choose manually.", "Конфликт файлов. Выберите вручную.")
                         return
+                    }
+                    if let fileID = match.fileID {
+                        guard let file = ggufs.first(where: { $0.id == fileID }) else { return }
+                        preparingRuntime = false
+                        progress = 1
+                        try await Self.verifyExisting(file.file, asset: variant.asset)
+                        try Task.checkCancellation()
+                        guard self.root == root, transferID == id, !busy else { return }
+                        preparingRuntime = true
                     }
                     try await StarterRuntime.prepare()
                     try Task.checkCancellation()
                     guard self.root == root, transferID == id, !busy else { return }
                     preparingRuntime = false
-                    if let existing {
-                        progress = 1
-                        try await Self.verifyExisting(existing.file, asset: variant.asset)
-                        try Task.checkCancellation()
-                        guard self.root == root, transferID == id else { return }
-                        installed = .gguf(existing.id)
+                    if let fileID = match.fileID {
+                        installed = .gguf(fileID)
                         ready = true
                         return
                     }
@@ -418,7 +420,9 @@ final class Catalog: ObservableObject {
             }
         }
     }
-    private nonisolated static func verifyExisting(_ file: URL, asset: InklingSource.Asset) async throws {
+    nonisolated static func verifyExisting(_ file: URL, asset: InklingSource.Asset) async throws {
+        guard file.resolvingSymlinksInPath().standardizedFileURL == file.standardizedFileURL,
+              try GGUFModel.inspect(file).size == asset.size else { throw InklingSource.Failure.integrity }
         try asset.verify(file)
     }
 
