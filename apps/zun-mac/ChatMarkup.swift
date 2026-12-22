@@ -19,15 +19,15 @@ struct ChatMarkup: View {
                             Button(text("Copy code", "Скопировать код"), systemImage: "doc.on.doc") {
                                 NSPasteboard.general.clearContents()
                                 NSPasteboard.general.setString(code, forType: .string)
-                            }.buttonStyle(.borderless).font(.callout)
-                        }.padding(.horizontal, 15).padding(.vertical, 9)
+                            }.buttonStyle(.plain).labelStyle(.iconOnly).foregroundStyle(.secondary)
+                                .help(text("Copy code", "Скопировать код")).controlSize(.large)
+                        }.padding(.horizontal, 15).padding(.vertical, 8)
                         Divider()
                         ScrollView(.horizontal) {
                             Text(verbatim: code).font(.system(size: 14, design: .monospaced))
                                 .fixedSize().padding(15)
                         }
                     }.background(.primary.opacity(0.035), in: RoundedRectangle(cornerRadius: 14))
-                        .overlay(RoundedRectangle(cornerRadius: 14).stroke(.primary.opacity(0.1)))
                         .padding(.vertical, 6)
                 case .table(let rows):
                     ScrollView(.horizontal) {

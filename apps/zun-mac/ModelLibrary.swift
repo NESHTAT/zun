@@ -119,7 +119,7 @@ struct ModelLibrary: View {
         VStack(alignment: .leading, spacing: 18) {
             HStack {
                 Button { catalog.libraryOpen = false } label: {
-                    Label(text("Back to chat", "Назад в чат"), systemImage: "chevron.left").font(.headline)
+                Label(text("Back to chat", "Назад в чат"), systemImage: "chevron.left").font(.headline)
                 }.buttonStyle(.plain).keyboardShortcut(.cancelAction)
                 Spacer()
                 Picker(text("Library", "Библиотека"), selection: $tab) {
@@ -437,7 +437,6 @@ struct ModelLibrary: View {
         let folders = visibleFolders
         let count = files.count + bundles.count + folders.count
         return VStack(alignment: .leading, spacing: 14) {
-            Text(text("Model library", "Библиотека моделей")).font(.title2.bold()).accessibilityAddTraits(.isHeader)
             HStack(spacing: 16) {
                 Picker(text("Show", "Показать"), selection: $installedOnly) {
                     Text(text("All", "Все")).tag(false)
@@ -661,9 +660,8 @@ struct ModelLibrary: View {
 
     private var editor: some View {
         VStack(alignment: .leading, spacing: 11) {
-            Text(text("My profiles", "Мои профили")).font(.title2.bold()).accessibilityAddTraits(.isHeader)
-            Text(text("Give your assistant a role and describe how it should respond.",
-                      "Задайте роль помощника и опишите, как он должен отвечать.")).foregroundStyle(.secondary)
+            Text(editing == nil ? text("New profile", "Новый профиль") : text("Edit profile", "Изменить профиль"))
+                .font(.title2.bold()).accessibilityAddTraits(.isHeader)
             if !runtime.personas.isEmpty {
                 Picker(text("Profile", "Профиль"), selection: Binding(get: { editing }, set: { id in
                     edit(runtime.personas.first { $0.id == id })
@@ -696,7 +694,7 @@ struct ModelLibrary: View {
                 Text("\(instruction.count) / 160").monospacedDigit()
                     .foregroundStyle(instruction.count > 160 ? Color.orange : .secondary)
             }
-            TextField(text("Translate into English.", "Переводи на английский."), text: $instruction, axis: .vertical)
+            TextField(text("How should ZUN respond?", "Как ZUN должен отвечать?"), text: $instruction, axis: .vertical)
                 .lineLimit(2...4).accessibilityLabel(text("Instruction", "Инструкция"))
             if instruction.contains(where: \.isNewline) {
                 Text(text("Remove line breaks.", "Уберите переносы строк.")).foregroundStyle(.orange)

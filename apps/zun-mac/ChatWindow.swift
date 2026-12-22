@@ -115,8 +115,8 @@ struct ChatWindow: View {
             let left = sidebar && (!inspector || geo.size.width >= 1050)
             HStack(spacing: 0) {
                 if left {
-                    history.frame(width: 235).background(panel)
-                        .overlay(alignment: .trailing) { Divider() }
+                    history.frame(width: 224).background(panel)
+                        .overlay(alignment: .trailing) { Divider().opacity(0.45) }
                         .transition(.move(edge: .leading).combined(with: .opacity))
                 }
                 VStack(spacing: 0) {
@@ -126,9 +126,10 @@ struct ChatWindow: View {
                     } else {
                         if empty {
                             Spacer(minLength: 0)
-                            welcome.padding(.horizontal, 24).padding(.bottom, 24).transition(lift)
+                            welcome.padding(.horizontal, 24).padding(.bottom, 22).transition(lift)
                         } else { feed.transition(lift) }
-                        footer.frame(maxWidth: empty ? 690 : 770).padding(.horizontal, 26).padding(.bottom, 20)
+                        footer.frame(maxWidth: empty ? 660 : 730).padding(.horizontal, 26)
+                            .padding(.bottom, empty && geo.size.height > 620 ? 64 : 20)
                             .opacity(entered ? 1 : 0).offset(y: entered || reducedMotion ? 0 : 4)
                         if empty { Spacer(minLength: 0) }
                     }
@@ -298,32 +299,31 @@ struct ChatWindow: View {
 
     private func shortcut(_ title: String, _ symbol: String, action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            Label(title, systemImage: symbol)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.horizontal, 10).frame(height: 34).contentShape(Rectangle())
+            HStack(spacing: 10) {
+                Image(systemName: symbol).frame(width: 18).accessibilityHidden(true)
+                Text(title)
+            }.frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, 9).frame(height: 35).contentShape(Rectangle())
         }.buttonStyle(ChatIconStyle(compact: true))
     }
 
     private var history: some View {
-        VStack(alignment: .leading, spacing: 9) {
+        VStack(alignment: .leading, spacing: 3) {
             HStack(spacing: 7) {
                 ZunFox(size: 28, mood: foxMood).foregroundStyle(.orange)
                 Text("ZUN").font(.system(size: 18, weight: .semibold))
                 Spacer()
                 icon("sidebar.left", text("Hide chats", "Скрыть чаты")) { sidebar = false }
-            }.padding(.top, 38).padding(.bottom, 5)
-            Button(action: fresh) {
-                Label(text("New chat", "Новый чат"), systemImage: "plus")
-                    .frame(maxWidth: .infinity, alignment: .leading).padding(11)
-                    .background(surface, in: RoundedRectangle(cornerRadius: 10))
-                    .overlay(RoundedRectangle(cornerRadius: 10).stroke(.primary.opacity(0.09)))
-            }.buttonStyle(.plain).keyboardShortcut("n")
-            HStack {
+            }.padding(.top, 38).padding(.bottom, 12).padding(.leading, 4)
+            shortcut(text("New chat", "Новый чат"), "square.and.pencil", action: fresh)
+                .keyboardShortcut("n").help(text("New chat", "Новый чат") + " · ⌘N")
+            HStack(spacing: 10) {
                 Button { searchingChats = true } label: {
-                    Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
+                    Image(systemName: "magnifyingglass").frame(width: 18, height: 28)
                 }.buttonStyle(.plain).keyboardShortcut("k")
                     .accessibilityLabel(text("Search chats", "Поиск чатов"))
-                TextField(text("Search chats", "Поиск чатов"), text: $search).textFieldStyle(.plain)
+                TextField(text("Search", "Поиск"), text: $search).textFieldStyle(.plain)
+                    .accessibilityLabel(text("Search chats", "Поиск чатов"))
                     .focused($searchingChats)
                     .onAppear {
                         if requestSearch { searchingChats = true; requestSearch = false }
@@ -340,19 +340,19 @@ struct ChatWindow: View {
                 } else if !searchingChats {
                     Text("⌘K").font(.caption).foregroundStyle(.secondary).accessibilityHidden(true)
                 }
-            }.padding(9).overlay(RoundedRectangle(cornerRadius: 9)
-                .stroke(searchingChats ? Color.orange.opacity(0.8) : Color.primary.opacity(0.12)))
+            }.padding(.horizontal, 9).frame(height: 35)
+                .background(surface.opacity(searchingChats || !search.isEmpty ? 1 : 0), in: RoundedRectangle(cornerRadius: 9))
+                .overlay(RoundedRectangle(cornerRadius: 9).stroke(Color.orange.opacity(searchingChats ? 0.8 : 0)))
             VStack(spacing: 1) {
                 shortcut(Page.models.title, Page.models.symbol) { catalog.libraryOpen = true }
                 shortcut(text("Workshop", "Мастерская"), "slider.horizontal.3") {
                     catalog.openWorkshop = true
                     catalog.libraryOpen = true
                 }
-                shortcut(Page.status.title, Page.status.symbol) { show(.status) }
             }
-            Divider()
             if !runtime.history.isEmpty || !runtime.messages.isEmpty {
-                Text(text("Chats", "Чаты")).font(.caption.bold()).foregroundStyle(.secondary).padding(.leading, 10)
+                Text(text("Chats", "Чаты")).font(.caption).foregroundStyle(.secondary)
+                    .padding(.leading, 10).padding(.top, 20).padding(.bottom, 5)
             }
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 4) {
@@ -375,17 +375,17 @@ struct ChatWindow: View {
                     }
                 }
             }
-            Divider()
             HStack {
                 shortcut(text("Settings", "Настройки"), "gearshape") { show(.preferences) }
+                icon(Page.status.symbol, Page.status.title) { show(.status) }
                 Menu {
                     Picker(text("Theme", "Тема"), selection: $theme) {
                         Text(text("Light", "Светлая")).tag("light")
                         Text(text("Dark", "Тёмная")).tag("dark")
                         Text(text("System", "Системная")).tag("system")
                     }
-                } label: { Image(systemName: "circle.lefthalf.filled") }
-                    .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
+                } label: { Image(systemName: "circle.lefthalf.filled").frame(width: 28, height: 28) }
+                    .menuStyle(.borderlessButton).menuIndicator(.hidden).tint(.secondary).fixedSize()
                     .accessibilityLabel(text("Theme", "Тема")).help(text("Theme", "Тема"))
             }.padding(.trailing, 8).padding(.bottom, 14)
         }.padding(.horizontal, 14)
@@ -398,12 +398,11 @@ struct ChatWindow: View {
     private func row(_ title: String, selected: Bool, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             HStack {
-                Circle().fill(selected ? Color.orange : Color.secondary.opacity(0.42)).frame(width: 6, height: 6)
                 Text(verbatim: title).lineLimit(1)
                 Spacer()
             }.padding(10).background(.primary.opacity(selected ? 0.075 : 0), in: RoundedRectangle(cornerRadius: 9))
                 .contentShape(Rectangle())
-        }.buttonStyle(.plain).accessibilityAddTraits(selected ? .isSelected : [])
+        }.buttonStyle(ChatIconStyle(compact: true)).accessibilityAddTraits(selected ? .isSelected : [])
     }
 
     private var smartSelect: some View {
@@ -411,11 +410,8 @@ struct ChatWindow: View {
             VStack(alignment: .leading, spacing: 12) {
                 HStack {
                     ZunFox(size: 38, mood: foxMood).foregroundStyle(.orange)
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(text("Hi! I’m ZUN.", "Привет! Я ZUN.")).font(.title2.bold()).accessibilityAddTraits(.isHeader)
-                        Text(text("Let’s find a model for your Mac", "Подберём модель для вашего Mac"))
-                            .font(.callout).foregroundStyle(.secondary)
-                    }
+                    Text(text("Choose a model for your Mac", "Подберём модель для Mac"))
+                        .font(.title2.bold()).accessibilityAddTraits(.isHeader)
                     Spacer()
                     if !noModels { Button(text("Back to chat", "К чату")) { smartOpen = false } }
                 }
@@ -449,8 +445,8 @@ struct ChatWindow: View {
         let gpu = info.gpuCores.map { " · GPU × \($0)" } ?? ""
         let available = info.available.map(memory) ?? "—"
         let disk = info.disk.map(memory) ?? "—"
-        Text(text("Download a model from Hugging Face. Your first question starts it on this Mac.",
-                  "Скачайте модель с Hugging Face. Первый вопрос запустит её на этом Mac."))
+        Text(text("Download from Hugging Face. The first message starts the model locally.",
+                  "Загрузка с Hugging Face. Запуск на Mac с первого сообщения."))
             .font(.callout).foregroundStyle(.secondary)
         DisclosureGroup(text("How we choose", "Как устроен подбор")) {
             Text("\(info.chip)\(gpu) · RAM \(memory(info.ram))").font(.headline)
@@ -542,9 +538,11 @@ struct ChatWindow: View {
 
     private var welcome: some View {
         VStack(spacing: 13) {
-            ZunFox(size: 64, mood: foxMood)
-            Text(text("How can I help?", "Чем могу помочь?"))
-                .font(.system(size: 30, weight: .medium)).accessibilityAddTraits(.isHeader)
+            HStack(spacing: 10) {
+                ZunFox(size: 42, mood: foxMood).foregroundStyle(.orange)
+                Text(text("How can I help?", "Чем могу помочь?"))
+                    .font(.system(size: 28, weight: .medium)).accessibilityAddTraits(.isHeader)
+            }
             if !external && catalog.mlx {
                 if let info = catalog.inspection, let parts = info.weights.shards {
                     if expert {
@@ -592,18 +590,19 @@ struct ChatWindow: View {
                 LazyVStack(alignment: .leading, spacing: 23) {
                     ForEach(messages) { message in
                         if message.role == "user" {
-                            bubble(message.content)
-                            if archive == nil, runtime.ready, !runtime.asking, runtime.draft.isEmpty {
-                                HStack {
-                                    Spacer()
-                                    Button(text("Edit as a branch", "Изменить в новой ветке")) {
-                                        runtime.revise(message, again: false, catalog: catalog)
-                                        focused = true
+                            VStack(alignment: .trailing, spacing: 3) {
+                                bubble(message.content)
+                                if archive == nil, runtime.ready, !runtime.asking, runtime.draft.isEmpty {
+                                    HStack(spacing: 2) {
+                                        icon("pencil", text("Edit as a branch", "Изменить в новой ветке")) {
+                                            runtime.revise(message, again: false, catalog: catalog)
+                                            focused = true
+                                        }
+                                        icon("arrow.clockwise", text("Regenerate", "Ответить заново")) {
+                                            runtime.revise(message, again: true, catalog: catalog)
+                                        }
                                     }
-                                    Button(text("Regenerate", "Ответить заново")) {
-                                        runtime.revise(message, again: true, catalog: catalog)
-                                    }
-                                }.font(.caption).buttonStyle(.borderless)
+                                }
                             }
                         }
                         else { reply(message.content, reasoning: message.reasoning) }
@@ -615,7 +614,7 @@ struct ChatWindow: View {
                             .font(.caption).foregroundStyle(.secondary)
                     }
                     Color.clear.frame(height: 1).id("end")
-                }.padding(.vertical, 16).frame(maxWidth: 770).padding(.horizontal, 30)
+                }.padding(.vertical, 16).frame(maxWidth: 730).padding(.horizontal, 26)
                     .frame(maxWidth: .infinity)
                     .background {
                         GeometryReader { content in
@@ -661,23 +660,23 @@ struct ChatWindow: View {
 
     private func reply(_ value: String?, reasoning: String = "") -> some View {
         VStack(alignment: .leading, spacing: 8) {
-            HStack {
-                ZunFox(size: 24, mood: value == nil ? .working : .idle).foregroundStyle(.orange)
-                Text("ZUN").fontWeight(.semibold)
-                if value == nil { Text(text("is replying", "отвечает")).foregroundStyle(.secondary) }
-                Spacer()
-                if let value {
-                    icon("doc.on.doc", text("Copy", "Скопировать")) {
-                        NSPasteboard.general.clearContents()
-                        NSPasteboard.general.setString(value, forType: .string)
-                    }
-                } else {
+            if value == nil {
+                HStack {
+                    ZunFox(size: 24, mood: .working).foregroundStyle(.orange)
+                    Text(text("Replying…", "Отвечаю…")).foregroundStyle(.secondary)
+                    Spacer()
                     Text(runtime.startedAt, style: .timer).monospacedDigit().foregroundStyle(.secondary)
                     icon("stop.fill", text("Stop", "Остановить")) { runtime.cancelAnswer() }
                 }
             }
             ReasoningView(content: reasoning, active: false)
-            if let value { ChatMarkup(source: value).font(.system(size: 15)).lineSpacing(4) }
+            if let value {
+                ChatMarkup(source: value).font(.system(size: 15)).lineSpacing(5)
+                icon("doc.on.doc", text("Copy reply", "Скопировать ответ")) {
+                    NSPasteboard.general.clearContents()
+                    NSPasteboard.general.setString(value, forType: .string)
+                }
+            }
             else { LiveReplyView(reply: runtime.liveReply) }
         }.padding(.vertical, 6)
     }
@@ -708,20 +707,20 @@ struct ChatWindow: View {
                 }
                 composer
                 HStack {
-                    if !expert && empty && !runtime.cooling && runtime.pendingQuestion == nil {
-                        Spacer()
-                        Label(text("Local to this Mac", "Обработка на этом Mac"), systemImage: "lock")
+                    if runtime.cooling {
+                        Text(text("Waiting for <55 °C", "Ждём охлаждения до <55 °C"))
                     } else if external || catalog.serverMode {
-                        Text(runtime.cooling ? text("Waiting for <55 °C", "Ждём охлаждения до <55 °C") :
-                            text("Local · \(runtime.limit) tokens per reply", "Локально · до \(runtime.limit) токенов на ответ"))
+                        if expert {
+                            Text(text("Local · \(runtime.limit) tokens per reply", "Локально · до \(runtime.limit) токенов на ответ"))
+                        }
                     } else if ended {
-                        Text(text("Your next message starts a new chat", "Следующее сообщение начнёт новый чат"))
+                        Text(text("Next message starts a new chat", "Следующее сообщение — в новом чате"))
                     } else if runtime.status.state == "waiting", let chat = runtime.local {
                         Text(text("Next question: \(chat.submitted + 1)/\(LocalChat.turns) · 60 s",
                                   "Следующий вопрос: \(chat.submitted + 1)/\(LocalChat.turns) · 60 с"))
-                    } else if !external && runtime.localThinking {
+                    } else if (!empty || expert) && runtime.localThinking {
                         Text(text("Thinking · One question · 64 tokens", "Размышления · Один вопрос · 64 токена"))
-                    } else if !external {
+                    } else if !empty || expert {
                         Text(text("Up to \(LocalChat.turns) questions · \(runtime.localLimit) tokens per reply",
                                   "До \(LocalChat.turns) вопросов · \(runtime.localLimit) токенов на ответ"))
                     }
@@ -833,8 +832,8 @@ struct ChatWindow: View {
 
     private var placeholder: String {
         catalog.serverMode && !external
-            ? text("Ask a question to start the model…", "Задайте вопрос для запуска модели…")
-            : text("Message ZUN…", "Напишите сообщение…")
+            ? text("Ask to start the model…", "Задайте вопрос для запуска…")
+            : text("Message ZUN…", "Сообщение…")
     }
 
     private func reasoningMenu(muse: Bool) -> some View {
@@ -875,7 +874,7 @@ struct ChatWindow: View {
                             .padding(.leading, 3).allowsHitTesting(false).accessibilityHidden(true)
                     }
                 }
-                .frame(minHeight: empty ? 42 : 22, alignment: .topLeading)
+                .frame(minHeight: empty ? 32 : 22, alignment: .topLeading)
                 .focused($focused).disabled(runtime.asking || runtime.pendingQuestion != nil)
                 .dropDestination(for: URL.self) { urls, _ in
                     guard urls.count == 1, let url = urls.first, url.isFileURL else { return false }
@@ -932,9 +931,9 @@ struct ChatWindow: View {
             }
         }.padding(14).background {
             RoundedRectangle(cornerRadius: 22).fill(scheme == .dark ? Color(white: 0.145) : .white)
-                .shadow(color: .black.opacity(0.07), radius: 10, y: 3)
+                .shadow(color: .black.opacity(0.055), radius: 8, y: 3)
         }
-            .overlay(RoundedRectangle(cornerRadius: 22).stroke(focused ? Color.orange.opacity(0.55) : Color.primary.opacity(0.14)))
+            .overlay(RoundedRectangle(cornerRadius: 22).stroke(Color.primary.opacity(focused ? 0.29 : 0.13)))
             .animation(motion, value: focused)
             .animation(motion, value: canSend)
             .animation(motion, value: runtime.asking)
@@ -1043,31 +1042,29 @@ struct ChatWindow: View {
                     Text(text("Includes imported chats and conversations from this session while saving was off. Plain text, not encrypted.",
                               "Включая импорт и разговоры этой сессии, когда запись была выключена. Данные не шифруются."))
                 }
-            Text(text("Includes imports, not reasoning. Plain JSON, up to 8 MiB. Turning off stops saving but keeps the file.",
-                      "Включая импорт, без размышлений. Обычный JSON до 8 МиБ. Отключение не удаляет файл."))
-                .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            Text(text("Unencrypted JSON, up to 8 MiB. Includes imports, excludes reasoning. Turning off keeps the file.",
+                      "JSON без шифрования, до 8 МиБ. С импортом, без размышлений. При отключении файл останется."))
+                .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             if !runtime.historyWarning.isEmpty { Text(runtime.historyWarning).foregroundStyle(.orange) }
             if runtime.storesHistory {
                 Button(text("Show folder", "Показать папку")) { NSWorkspace.shared.open(ChatStorage.folder) }
             }
             HStack {
                 Button { transfer(importing: true) } label: {
-                    Label(text("Import chats…", "Импорт чатов…"), systemImage: "square.and.arrow.down")
+                    Label(text("Import…", "Импорт…"), systemImage: "square.and.arrow.down")
                 }
                 Button { transfer(importing: false) } label: {
-                    Label(text("Export chats…", "Экспорт чатов…"), systemImage: "square.and.arrow.up")
+                    Label(text("Export…", "Экспорт…"), systemImage: "square.and.arrow.up")
                 }.disabled(runtime.history.isEmpty && runtime.messages.isEmpty)
             }
             if !transferError.isEmpty { Text(transferError).foregroundStyle(.orange) }
             Divider()
-            modePicker
-            Text(text("Applied on selection and next GGUF launch. Auto prefers Eco on battery or when warm.",
-                      "При подборе и следующем запуске GGUF. Авто выбирает экономию на батарее или при нагреве."))
-                .font(.caption).foregroundStyle(.secondary)
-            Picker(text("Unload idle GGUF / MLX", "Выгрузить GGUF / MLX при простое"), selection: $idle) {
+            modePicker.help(text("Applied on selection and next GGUF launch. Auto prefers Eco on battery or when warm.",
+                                 "При подборе и следующем запуске GGUF. Авто экономит заряд при работе от батареи и при нагреве."))
+            Picker(text("Unload idle model", "Выгрузка при простое"), selection: $idle) {
                 Text(text("Never", "Никогда")).tag(0)
                 ForEach([5, 15, 30, 60], id: \.self) { n in Text("\(n) " + text("min", "мин")).tag(n) }
-            }
+            }.help(text("Only for GGUF and MLX models started by ZUN.", "Только для моделей GGUF и MLX, запущенных в ZUN."))
             Divider()
             Toggle(text("Expert controls", "Экспертные настройки"), isOn: $expert)
         }.toggleStyle(.switch).padding(.horizontal, 22).padding(.bottom, 28).frame(maxWidth: 590, alignment: .leading)
