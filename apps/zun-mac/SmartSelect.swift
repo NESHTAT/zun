@@ -45,9 +45,31 @@ struct SmartSelect {
     struct Option: Identifiable {
         let title, purpose: String
         let variant: GGUFVariant
+        let local: LocalMatch
         let reason: String?
         var fits: Bool { reason == nil }
         var id: String { variant.asset.hash }
+    }
+
+    // A name and size are only a hint. Catalog must verify the pinned SHA-256
+    // before selecting either a managed file or a manually copied one.
+    enum LocalMatch: Equatable {
+        case absent, conflict, candidate(String)
+
+        var fileID: String? {
+            if case .candidate(let id) = self { return id }
+            return nil
+        }
+    }
+
+    static func localMatch(_ variant: GGUFVariant, in files: [GGUFModel]) -> LocalMatch {
+        let managed = files.filter { $0.file.deletingLastPathComponent().lastPathComponent == variant.folder }
+        let matches = managed.isEmpty ? files.filter {
+            $0.file.lastPathComponent.caseInsensitiveCompare(variant.asset.name) == .orderedSame
+        } : managed
+        guard !matches.isEmpty else { return .absent }
+        guard matches.count == 1, matches[0].size == variant.asset.size else { return .conflict }
+        return .candidate(matches[0].id)
     }
 
     let chip: String
@@ -116,18 +138,22 @@ struct SmartSelect {
                       text("Code and analysis", "Код и анализ"), text("Complex tasks", "Сложные задачи")]
         let all = candidates.enumerated().map { i, variant -> Option in
             let asset = variant.asset
+            let local = localMatch(variant, in: installed)
             let saved = root.flatMap { try? WeightTransfer.saved(WeightTransfer.path($0, asset), size: asset.size) } ?? 0
             let need = GGUFModel.budget(asset.size)
             let reason: String?
             if available == nil { reason = text("RAM unknown", "Нет оценки памяти") }
             else if need > min(available ?? 0, ram) {
                 reason = text("Available RAM required: ", "Нужно свободной памяти: ") + memory(need)
-            } else if variant.installed(in: installed) != nil { reason = nil }
+            } else if local == .conflict {
+                reason = text("File conflict. Choose manually.", "Конфликт файлов. Выберите вручную.")
+            } else if local.fileID != nil { reason = nil }
             else if disk == nil { reason = text("Disk space unknown", "Нет оценки места") }
             else if (disk ?? 0) <= asset.size - saved + 2 * gib {
                 reason = text("Not enough disk space", "Недостаточно места")
             } else { reason = nil }
-            return Option(title: String(variant.path.dropLast(5)), purpose: labels[i], variant: variant, reason: reason)
+            return Option(title: String(variant.path.dropLast(5)), purpose: labels[i], variant: variant,
+                          local: local, reason: reason)
         }
         // Prefer breathing room over the largest model that barely fits.
         // Missing IORegistry data is not evidence of a high-end GPU.
@@ -143,12 +169,16 @@ struct SmartSelect {
         }
         let effective = mode.resolved
         let limit = effective == .eco ? min(2, target - 1) : target + (effective == .performance ? 1 : 0)
-        let best = all.indices.last { i in
+        let preferred = all.indices.last { i in
             i <= limit && all[i].fits && GGUFModel.budget(all[i].variant.asset.size) + gib <= min(ram, available ?? 0)
         } ?? all.firstIndex(where: \.fits) ?? 0
         let fitting = all.indices.filter { all[$0].fits }
+        // Prefer a nearby local model, never a heavier model or a much smaller
+        // model just to avoid a download. Keep the original suggestion available.
+        let local = fitting.last { $0 <= preferred && all[$0].local.fileID != nil }
+        let best = local.flatMap { preferred - $0 <= 1 ? $0 : nil } ?? preferred
         let lighter = fitting.last(where: { $0 < best }) ?? best
-        let priority = [best, lighter, fitting.last ?? best]
+        let priority = [best, preferred, local ?? lighter, lighter, fitting.last ?? best]
         var seen = Set<Int>()
         let indices = (priority + Array(fitting.reversed()) + Array(all.indices)).filter { seen.insert($0).inserted }
         var choices = indices.prefix(3).map { all[$0] }

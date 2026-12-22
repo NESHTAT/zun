@@ -1,4 +1,5 @@
 import AppKit
+import CryptoKit
 
 // The app build compiles the window and menu views separately.
 @main
@@ -122,6 +123,56 @@ enum MLXBundleTests {
             }
         }
         print("Synthetic Mac profiles:", machines.count, "selection and launch plans:", checked)
+    }
+
+    private static func checkLocalCandidates() async throws {
+        let variants = SmartSelect.candidates
+        let fs = FileManager.default
+        let dir = fs.temporaryDirectory.appendingPathComponent(UUID().uuidString).resolvingSymlinksInPath()
+        try fs.createDirectory(at: dir, withIntermediateDirectories: false)
+        defer { try? fs.removeItem(at: dir) }
+        func model(_ index: Int, folder: String = "") -> GGUFModel {
+            let asset = variants[index].asset
+            return GGUFModel(file: dir.appendingPathComponent(folder).appendingPathComponent(asset.name.lowercased()),
+                             size: asset.size, museGlimmer: false)
+        }
+        let manual = model(3)
+        let local = SmartSelect.rank(ram: 36*gib, available: 21*gib, disk: 40*gib, cores: 32, installed: [manual])
+        precondition(local.first?.local.fileID == manual.id && local.first?.fits == true)
+        precondition(local.contains { $0.id == variants[4].asset.hash && $0.fits })
+        let full = SmartSelect.rank(ram: 36*gib, available: 21*gib, disk: 0, cores: 32, installed: [manual])
+        precondition(full.filter(\.fits).map(\.id) == [variants[3].asset.hash])
+        let tiny = SmartSelect.rank(ram: 36*gib, available: 21*gib, disk: 40*gib, cores: 32, installed: [model(0)])
+        precondition(tiny.first?.id == variants[4].asset.hash && tiny.contains { $0.local.fileID != nil })
+        let duplicate = model(3, folder: "other")
+        let managed = model(3, folder: variants[3].folder)
+        precondition(SmartSelect.localMatch(variants[3], in: [manual, duplicate]) == .conflict)
+        precondition(SmartSelect.localMatch(variants[3], in: [manual, managed]) == .candidate(managed.id))
+        let wrong = GGUFModel(file: manual.file, size: manual.size - 1, museGlimmer: false)
+        let conflict = SmartSelect.rank(ram: 36*gib, available: 21*gib, disk: 40*gib, cores: 32,
+                                        installed: [wrong], keeping: variants[3].asset.hash)
+        precondition(conflict.first(where: { $0.local == .conflict })?.fits == false)
+
+        // A tiny GGUF header is enough to exercise the real file checks without loading weights.
+        var data = Data("GGUF".utf8) + Data(repeating: 0, count: 20)
+        data[4] = 3
+        data[8] = 1
+        let file = dir.appendingPathComponent("fixture.gguf")
+        try data.write(to: file)
+        let asset = InklingSource.Asset(name: file.lastPathComponent, size: Int64(data.count),
+                                        hash: SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined())
+        try await Catalog.verifyExisting(file, asset: asset)
+        let link = dir.appendingPathComponent("link.gguf")
+        try fs.createSymbolicLink(at: link, withDestinationURL: file)
+        do { try await Catalog.verifyExisting(link, asset: asset); fatalError("accepted symbolic link") }
+        catch InklingSource.Failure.integrity {}
+        data[23] = 1
+        try data.write(to: file)
+        do { try await Catalog.verifyExisting(file, asset: asset); fatalError("accepted changed file") }
+        catch InklingSource.Failure.integrity {}
+        let retained = try Data(contentsOf: file)
+        precondition(retained == data)
+        print("Local selection: manual, managed, disk full, conflict, symlink and changed checksum passed")
     }
 
     static func checkSmartSelect() throws {
@@ -284,6 +335,7 @@ enum MLXBundleTests {
         try checkExperience()
         try checkUpdates()
         try checkSmartSelect()
+        try await checkLocalCandidates()
         try checkChatTimingAndHistory()
         let reply = LiveReply()
         reply.reset()

@@ -496,9 +496,8 @@ struct ChatWindow: View {
 
     private func smartCard(_ option: SmartSelect.Option, recommended: Bool) -> some View {
         let variant = option.variant
-        let existing = variant.installed(in: catalog.ggufs)
-        let action = existing == nil ? text("Download", "Скачать") :
-            GGUFModel.executable == nil ? text("Prepare", "Подготовить") : text("Select", "Выбрать")
+        let local = option.local.fileID != nil
+        let action = local ? text("Verify & select", "Проверить и выбрать") : text("Download", "Скачать")
         return HStack(spacing: 14) {
             VStack(alignment: .leading, spacing: 4) {
                 HStack(spacing: 8) {
@@ -509,7 +508,7 @@ struct ChatWindow: View {
                             .font(.caption.weight(.medium))
                     }
                 }
-                let size = existing == nil ? memory(variant.asset.size) : text("Installed", "Установлено")
+                let size = local ? text("On this Mac", "На Mac") : memory(variant.asset.size)
                 Text(verbatim: "\(option.purpose) · \(size)").font(.callout).foregroundStyle(.secondary)
                 if expert {
                     Text("GGUF · RAM ≈ \(memory(GGUFModel.budget(variant.asset.size))) · \(variant.revision.prefix(8))")
@@ -524,7 +523,7 @@ struct ChatWindow: View {
                 guard canChoose else { return }
                 let current = SmartSelect.snapshot(root: catalog.root, installed: catalog.ggufs, keeping: option.id, goal: goal, mode: mode)
                 snapshot = current
-                guard current.options.contains(where: { $0.id == option.id && $0.fits }) else { return }
+                guard current.options.contains(where: { $0.id == option.id && $0.fits && $0.local == option.local }) else { return }
                 catalog.installRecommended(variant)
             }.accessibilityLabel("\(action) · \(option.title)")
                 .disabled(!option.fits || catalog.busy || catalog.preparingRuntime ||
