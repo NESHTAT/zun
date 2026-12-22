@@ -18,9 +18,9 @@ enum WorkspaceSmoke {
         let draft = "Unsent · Черновик"
         runtime.draft = draft
         precondition(route.page == .chat)
-        let frame = window.frame
+        var frame = window.frame
         func check() {
-            RunLoop.main.run(until: Date().addingTimeInterval(0.2))
+            RunLoop.main.run(until: Date().addingTimeInterval(0.35))
             precondition(window.isVisible && window.frame == frame)
             precondition(runtime.draft == draft && runtime.child == nil && !runtime.asking)
             precondition(catalog.progress == nil && window.attachedSheet == nil)
@@ -34,7 +34,22 @@ enum WorkspaceSmoke {
         check()
         catalog.libraryOpen = false
         check()
+        window.setContentSize(NSSize(width: 820, height: 540))
+        window.appearance = NSAppearance(named: .darkAqua)
+        frame = window.frame
+        catalog.openWorkshop = true
+        catalog.libraryOpen = true
+        check()
+        precondition(!catalog.openWorkshop)
+        catalog.libraryOpen = false
+        check()
+        catalog.openSearch = true
+        catalog.libraryOpen = true
+        check()
+        precondition(!catalog.openSearch)
+        catalog.libraryOpen = false
+        check()
         window.orderOut(nil)
-        print("Workspace: settings, status, models and library preserved frame and draft")
+        print("Workspace: settings, monitoring, library, workshop and search preserved frame and draft")
     }
 }
