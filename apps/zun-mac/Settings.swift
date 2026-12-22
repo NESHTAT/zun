@@ -7,7 +7,7 @@ enum Page: String, CaseIterable {
     case status, server, network, performance, system, logs, appearance, chat, preferences, models
     var title: String {
         switch self {
-        case .status: text("Status", "Статус")
+        case .status: text("Monitoring", "Мониторинг")
         case .server: text("Server", "Сервер")
         case .network: text("Network", "Сеть")
         case .performance: text("Performance", "Производительность")
@@ -101,15 +101,17 @@ struct SettingsWindow<Preferences: View>: View {
                 }.padding(7).background(.primary.opacity(0.09), in: Capsule())
                 ScrollView {
                     VStack(alignment: .leading, spacing: 3) {
-                        group(text("Server", "Сервер"), [.status, .server, .network, .performance, .system, .logs])
                         group(text("Application", "Приложение"), [.preferences, .appearance])
                         group(text("Library", "Библиотека"), [.models])
+                        group(text("Activity", "Активность"), [.status, .system, .performance])
+                        group(text("Advanced", "Дополнительно"), [.server, .network, .logs])
                     }
                 }
             }.padding(.horizontal, 12).padding(.top, 50).frame(width: 218).background(.bar)
             Divider()
             VStack(alignment: .leading, spacing: 0) {
-                Text(route.page.title).font(.system(size: 16, weight: .semibold)).padding(.horizontal, 22).frame(height: 54)
+                Text(route.page.title).font(.title2.bold()).padding(.horizontal, 22).frame(height: 66)
+                    .accessibilityAddTraits(.isHeader)
                 if route.page == .preferences {
                     ScrollView { preferences().frame(maxWidth: .infinity, alignment: .leading) }
                 } else if route.page == .models {

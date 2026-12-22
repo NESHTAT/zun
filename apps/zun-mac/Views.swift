@@ -1,11 +1,62 @@
 import SwiftUI
 
+// Same 100-point outline as docs/mark.svg; the eye moves independently.
+struct ZunFox: View {
+    enum Mood { case idle, working, cooling, attention, ready }
+    let size: CGFloat
+    var mood: Mood = .idle
+    @Environment(\.accessibilityReduceMotion) private var reduced
+    @ViewState private var hovered = false
+    @ViewState private var blinking = false
+
+    private var tilt: Double {
+        if reduced { return 0 }
+        switch mood {
+        case .working: return -7
+        case .cooling: return 8
+        case .attention: return -11
+        case .ready: return -3
+        case .idle: return hovered ? -5 : 0
+        }
+    }
+
+    var body: some View {
+        ZStack {
+            Path { p in
+                p.move(to: CGPoint(x: 30, y: 60))
+                p.addCurve(to: CGPoint(x: 43, y: 37), control1: CGPoint(x: 31, y: 51), control2: CGPoint(x: 35, y: 44))
+                p.addQuadCurve(to: CGPoint(x: 43, y: 12), control: CGPoint(x: 39, y: 25))
+                p.addQuadCurve(to: CGPoint(x: 60, y: 26), control: CGPoint(x: 54, y: 16))
+                p.addCurve(to: CGPoint(x: 87, y: 39), control1: CGPoint(x: 72, y: 26), control2: CGPoint(x: 74, y: 38))
+                p.addQuadCurve(to: CGPoint(x: 70, y: 53), control: CGPoint(x: 84, y: 50))
+                p.addCurve(to: CGPoint(x: 76, y: 85), control1: CGPoint(x: 65, y: 62), control2: CGPoint(x: 76, y: 72))
+                p.addLine(to: CGPoint(x: 58, y: 85))
+                p.addCurve(to: CGPoint(x: 13, y: 51), control1: CGPoint(x: 27, y: 89), control2: CGPoint(x: 8, y: 77))
+                p.addCurve(to: CGPoint(x: 58, y: 85), control1: CGPoint(x: 23, y: 68), control2: CGPoint(x: 53, y: 53))
+            }.stroke(style: StrokeStyle(lineWidth: size < 40 ? 6 : 5, lineCap: .round, lineJoin: .round))
+            Capsule().frame(width: 7, height: blinking || mood == .cooling ? 2 : 7)
+                .position(x: 68, y: 38)
+            if size >= 40 { Circle().fill(.orange).frame(width: 10, height: 10).position(x: 89, y: 81) }
+        }
+        .frame(width: 100, height: 100).scaleEffect(size / 100).frame(width: size, height: size)
+        .rotationEffect(.degrees(tilt))
+        .animation(reduced ? nil : .easeInOut(duration: 0.18), value: tilt)
+        .contentShape(Rectangle()).onHover { hovered = $0 }
+        .task(id: hovered && !reduced) {
+            guard hovered && !reduced else { blinking = false; return }
+            blinking = true
+            try? await Task.sleep(for: .milliseconds(110))
+            if !Task.isCancelled { blinking = false }
+        }
+        .accessibilityHidden(true)
+    }
+}
+
 private struct Brand: View {
     var body: some View {
         HStack(spacing: 7) {
-            Image(nsImage: fox).resizable().frame(width: 30, height: 30)
-            (Text("zun") + Text(".").foregroundColor(.orange))
-                .font(.system(size: 30, weight: .medium, design: .serif))
+            ZunFox(size: 30).foregroundStyle(.orange)
+            Text("ZUN").font(.system(size: 19, weight: .semibold))
         }
     }
 }
