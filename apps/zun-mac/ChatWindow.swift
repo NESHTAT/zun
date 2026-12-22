@@ -257,9 +257,12 @@ struct ChatWindow: View {
                     Button(text("Model details…", "Сведения о моделях…")) { show(.models) }
                     Button(text("External server…", "Внешний сервер…")) { show(.server) }
                 } label: {
-                    Text(model).font(.headline).lineLimit(1).truncationMode(.middle)
-                }.menuStyle(.borderlessButton).fixedSize(horizontal: false, vertical: true)
-                    .frame(maxWidth: 245, alignment: .leading).help(model)
+                    HStack(spacing: 6) {
+                        Text(model).font(.headline).lineLimit(1).truncationMode(.middle)
+                        Image(systemName: "chevron.down").font(.caption.bold()).accessibilityHidden(true)
+                    }.foregroundStyle(.primary)
+                }.menuStyle(.borderlessButton).menuIndicator(.hidden).tint(.primary)
+                    .frame(maxWidth: 245, alignment: .leading).fixedSize().help(model)
             }
             Spacer(minLength: 0)
             if let progress = catalog.progress {
@@ -828,12 +831,17 @@ struct ChatWindow: View {
         }
     }
 
+    private var placeholder: String {
+        catalog.serverMode && !external
+            ? text("Ask a question to start the model…", "Задайте вопрос для запуска модели…")
+            : text("Message ZUN…", "Напишите сообщение…")
+    }
+
     private var composer: some View {
         VStack(alignment: .leading, spacing: 13) {
-            TextField(catalog.serverMode && !external
-                      ? text("Ask a question to start the model…", "Задайте вопрос для запуска модели…")
-                      : text("Message ZUN…", "Напишите сообщение…"),
-                      text: busy ? .constant("") : $runtime.draft, axis: .vertical)
+            TextField(placeholder, text: busy ? .constant("") : $runtime.draft,
+                      prompt: Text(placeholder).foregroundColor(Color(white: scheme == .dark ? 0.69 : 0.42)),
+                      axis: .vertical)
                 .lineLimit(1...5).textFieldStyle(.plain).font(.system(size: 16))
                 .frame(minHeight: empty ? 42 : 22, alignment: .topLeading)
                 .focused($focused).disabled(runtime.asking || runtime.pendingQuestion != nil)
