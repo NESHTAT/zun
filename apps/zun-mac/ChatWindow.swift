@@ -32,6 +32,7 @@ struct ChatWindow: View {
     @ViewState private var entered = false
     @ViewState private var followBottom = true
     @ViewState private var smartOpen = false
+    @ViewState private var estimateOpen = false
     @ViewState private var snapshot: SmartSelect?
     @AppStorage("studioGoal") private var goal: SmartSelect.Goal = .chat
     @AppStorage("studioMode") private var mode: SmartSelect.Mode = .auto
@@ -407,13 +408,16 @@ struct ChatWindow: View {
 
     private var smartSelect: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 12) {
+            VStack(alignment: .leading, spacing: 14) {
                 HStack {
-                    ZunFox(size: 38, mood: foxMood).foregroundStyle(.orange)
-                    Text(text("Choose a model for your Mac", "Подберём модель для Mac"))
-                        .font(.title2.bold()).accessibilityAddTraits(.isHeader)
+                    ZunFox(size: 34, mood: foxMood).foregroundStyle(.orange)
+                    Text(text("Choose a model", "Подберём модель"))
+                        .font(.title2.weight(.semibold)).accessibilityAddTraits(.isHeader)
                     Spacer()
-                    if !noModels { Button(text("Back to chat", "К чату")) { smartOpen = false } }
+                    if snapshot?.options.contains(where: \.fits) == true {
+                        icon("arrow.clockwise", text("Refresh estimate", "Обновить оценку")) { refreshSmartSelect() }
+                    }
+                    if !noModels { Button(text("Back to chat", "В чат")) { smartOpen = false }.keyboardShortcut(.cancelAction) }
                 }
                 HStack(spacing: 16) {
                     Picker(text("Task", "Задача"), selection: $goal) {
@@ -422,20 +426,20 @@ struct ChatWindow: View {
                     modePicker
                 }
                 if let info = snapshot {
-                    smartResources(info)
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(text("Models from Hugging Face run on this Mac after your first message.",
+                                  "Модель с Hugging Face запустится на Mac с первого сообщения."))
+                        if GGUFModel.executable == nil {
+                            Text(text("Also downloads llama.cpp b13521 from GitHub (~18 MB).",
+                                      "Также скачается llama.cpp b13521 с GitHub (~18 МБ)."))
+                        }
+                    }.font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                     smartTransfer
-                    smartChoices(info)
+                    VStack(spacing: 4) { smartChoices(info) }
+                    smartResources(info)
                 } else { ProgressView(text("Checking this Mac…", "Проверка Mac…")) }
-                HStack {
-                    Button { smartOpen = false; catalog.libraryOpen = true } label: {
-                        Label(text("Choose manually", "Выбрать вручную"), systemImage: "books.vertical")
-                    }
-                    Spacer()
-                    Button(text("Refresh estimate", "Обновить оценку")) {
-                        refreshSmartSelect()
-                    }
-                }
-            }.frame(maxWidth: 660, alignment: .leading).padding(24).frame(maxWidth: .infinity)
+            }.frame(maxWidth: 640, alignment: .leading).padding(.horizontal, 24)
+                .padding(.bottom, 24).frame(maxWidth: .infinity)
         }.task(id: catalog.root) { refreshSmartSelect() }
             .onChange(of: goal) { refreshSmartSelect() }
             .onChange(of: mode) { refreshSmartSelect() }
@@ -445,10 +449,16 @@ struct ChatWindow: View {
         let gpu = info.gpuCores.map { " · GPU × \($0)" } ?? ""
         let available = info.available.map(memory) ?? "—"
         let disk = info.disk.map(memory) ?? "—"
-        Text(text("Download from Hugging Face. The first message starts the model locally.",
-                  "Загрузка с Hugging Face. Запуск на Mac с первого сообщения."))
-            .font(.callout).foregroundStyle(.secondary)
-        DisclosureGroup(text("How we choose", "Как устроен подбор")) {
+        HStack {
+            Button { withAnimation(motion) { estimateOpen.toggle() } } label: {
+                Label(text("How we choose", "Как устроен подбор"), systemImage: estimateOpen ? "chevron.down" : "chevron.right")
+            }.buttonStyle(.plain).accessibilityValue(estimateOpen ? text("Expanded", "Раскрыто") : text("Collapsed", "Свёрнуто"))
+            Spacer()
+            Button { smartOpen = false; catalog.libraryOpen = true } label: {
+                Label(text("Choose manually", "Выбрать вручную"), systemImage: "books.vertical")
+            }
+        }
+        if estimateOpen {
             Text("\(info.chip)\(gpu) · RAM \(memory(info.ram))").font(.headline)
             Text(verbatim: "\(text("Available", "Свободно")) · RAM \(available) · \(text("Disk", "Диск")) \(disk)")
                 .foregroundStyle(.secondary)
@@ -456,18 +466,17 @@ struct ChatWindow: View {
                       "Все шесть Qwen3 многоязычные. Для кода и рассуждений приоритет у крупных моделей, для документов оставляем больше памяти другим программам. Это оценка, не замер скорости. Контекст — 4096 токенов. Инструменты не запускаются."))
                 .font(.callout).foregroundStyle(.secondary)
         }
-        if GGUFModel.executable == nil {
-            Label(text("Also downloads llama.cpp b13521 from GitHub (~18 MB)",
-                       "Также скачается llama.cpp b13521 с GitHub (~18 МБ)"), systemImage: "arrow.down.circle")
-        }
     }
 
     @ViewBuilder private func smartChoices(_ info: SmartSelect) -> some View {
         let best = info.options.first(where: \.fits)?.id
         if best == nil {
-            Label(text("No match right now. Free resources and refresh or choose manually.",
-                       "Сейчас нет подходящей модели. Освободите ресурсы и обновите оценку или выберите вручную."),
-                  systemImage: "exclamationmark.triangle").foregroundStyle(.orange)
+            HStack {
+                Label(text("No model fits right now.", "Пока нет подходящей модели."), systemImage: "exclamationmark.triangle")
+                    .foregroundStyle(.orange)
+                Spacer()
+                Button(text("Refresh estimate", "Обновить оценку")) { refreshSmartSelect() }
+            }.padding(.bottom, 6)
         }
         ForEach(info.options) { option in smartCard(option, recommended: option.id == best) }
     }
@@ -479,6 +488,9 @@ struct ChatWindow: View {
     }
 
     private func refreshSmartSelect() {
+        #if ZUN_WORKSPACE_TEST
+        if let fixture = catalog.workspaceEstimate { snapshot = fixture; return }
+        #endif
         snapshot = SmartSelect.snapshot(root: catalog.root, installed: catalog.ggufs, goal: goal, mode: mode)
     }
 
@@ -489,19 +501,23 @@ struct ChatWindow: View {
             GGUFModel.executable == nil ? text("Prepare", "Подготовить") : text("Select", "Выбрать")
         return HStack(spacing: 14) {
             VStack(alignment: .leading, spacing: 4) {
-                if recommended {
-                    Label(text("Recommended", "Рекомендуем"), systemImage: "star.fill")
-                        .font(.caption.bold()).foregroundStyle(.orange)
+                HStack(spacing: 8) {
+                    Text(expert ? option.title : option.title.split(separator: "-").prefix(2).joined(separator: " "))
+                        .font(.headline).help(option.title)
+                    if recommended {
+                        Label(text("Recommended", "Рекомендуем"), systemImage: "star.fill")
+                            .font(.caption.weight(.medium))
+                    }
                 }
-                Text(expert ? option.title : option.title.split(separator: "-").prefix(2).joined(separator: " ")).font(.headline)
-                Text(option.purpose)
-                Text(existing == nil ? memory(variant.asset.size) : text("Installed", "Установлено"))
-                    .font(.caption).foregroundStyle(.secondary)
+                let size = existing == nil ? memory(variant.asset.size) : text("Installed", "Установлено")
+                Text(verbatim: "\(option.purpose) · \(size)").font(.callout).foregroundStyle(.secondary)
                 if expert {
                     Text("GGUF · RAM ≈ \(memory(GGUFModel.budget(variant.asset.size))) · \(variant.revision.prefix(8))")
                         .font(.caption).foregroundStyle(.secondary)
                 }
-                if let reason = option.reason { Text(reason).font(.callout) }
+                if let reason = option.reason {
+                    Label(reason, systemImage: "exclamationmark.circle").font(.callout)
+                }
             }.accessibilityElement(children: .combine)
             Spacer(minLength: 0)
             Button(action) {
@@ -513,8 +529,9 @@ struct ChatWindow: View {
             }.accessibilityLabel("\(action) · \(option.title)")
                 .disabled(!option.fits || catalog.busy || catalog.preparingRuntime ||
                           catalog.progress != nil || catalog.hasPausedTransfer || catalog.root == nil)
-        }.padding(14).background(recommended ? Color.orange.opacity(0.09) : panel, in: RoundedRectangle(cornerRadius: 14))
-            .overlay(RoundedRectangle(cornerRadius: 14).stroke(recommended ? Color.orange : .primary.opacity(0.1)))
+        }.padding(.horizontal, 14).padding(.vertical, 11)
+            .background(Color.orange.opacity(recommended ? 0.1 : 0), in: RoundedRectangle(cornerRadius: 12))
+            .overlay(alignment: .bottom) { if !recommended { Divider().padding(.horizontal, 14) } }
     }
 
     @ViewBuilder private var smartTransfer: some View {
@@ -672,10 +689,7 @@ struct ChatWindow: View {
             ReasoningView(content: reasoning, active: false)
             if let value {
                 ChatMarkup(source: value).font(.system(size: 15)).lineSpacing(5)
-                icon("doc.on.doc", text("Copy reply", "Скопировать ответ")) {
-                    NSPasteboard.general.clearContents()
-                    NSPasteboard.general.setString(value, forType: .string)
-                }
+                CopyButton(value: value, title: text("Copy reply", "Скопировать ответ"))
             }
             else { LiveReplyView(reply: runtime.liveReply) }
         }.padding(.vertical, 6)

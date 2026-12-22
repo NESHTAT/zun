@@ -94,6 +94,7 @@ struct ModelLibrary: View {
     @ViewState private var strength = 0.0
     @ViewState private var tab = 0
     @ViewState private var query = ""
+    @FocusState private var searchFocused: Bool
     @ViewState private var localQuery = ""
     @ViewState private var installedOnly = false
     @ViewState private var matches: [HubModel] = []
@@ -338,43 +339,91 @@ struct ModelLibrary: View {
         }
     }
 
-    private var discovery: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            if repository != nil { fileChoices } else {
+    private func clearSearch() {
+        searchTask?.cancel()
+        searching = false
+        query = ""
+        matches = []
+        searchNote = ""
+        searchFocused = true
+    }
+
+    private var searchBar: some View {
+        HStack(spacing: 12) {
             HStack {
                 Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
-                TextField(text("Model name or Hugging Face URL", "Название или ссылка Hugging Face"), text: $query)
-                    .textFieldStyle(.plain).onSubmit { search() }
+                let hint = text("Model name or Hugging Face URL", "Название или ссылка Hugging Face")
+                TextField("", text: $query)
+                    .accessibilityLabel(hint)
+                    .overlay(alignment: .leading) {
+                        if query.isEmpty {
+                            Text(hint).foregroundStyle(.secondary).lineLimit(1)
+                                .padding(.leading, 3).allowsHitTesting(false).accessibilityHidden(true)
+                        }
+                    }
+                    .textFieldStyle(.plain).focused($searchFocused).onSubmit { search() }
+                    .onAppear { searchFocused = true }
                 if searching { ProgressView().controlSize(.small) }
-                Toggle("GGUF", isOn: $ggufOnly).toggleStyle(.checkbox)
-                    .onChange(of: ggufOnly) { if term.count >= 2 { search() } }
-                Button(text("Search", "Найти")) { search() }
-                    .disabled(!validTerm || searching)
-            }.padding(10).background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: 12))
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack {
-                    Button(text("Popular GGUF", "Популярные GGUF")) { query = ""; search(browse: true) }
-                    Button(text("New GGUF", "Новые GGUF")) { query = ""; search(browse: true, recent: true) }
+                if !query.isEmpty || !matches.isEmpty || !searchNote.isEmpty || searching {
+                    Button(action: clearSearch) {
+                        Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary).frame(width: 24, height: 24)
+                    }.buttonStyle(.plain).accessibilityLabel(text("Clear search", "Очистить поиск"))
+                }
+            }.padding(.horizontal, 12).frame(height: 38)
+                .background(.primary.opacity(0.045), in: RoundedRectangle(cornerRadius: 10))
+                .overlay(RoundedRectangle(cornerRadius: 10).stroke(Color.orange.opacity(searchFocused ? 0.65 : 0)))
+            Toggle("GGUF", isOn: $ggufOnly).toggleStyle(.checkbox)
+                .help(text("Only search for GGUF files", "Искать только GGUF"))
+                .onChange(of: ggufOnly) { if validTerm { search() } }
+            Button(text("Search", "Найти")) { search() }
+                .controlSize(.large).disabled(!validTerm || searching)
+        }
+    }
+
+    private var suggestions: some View {
+        HStack(spacing: 12) {
+            Button(text("Popular GGUF", "Популярные GGUF")) { query = ""; search(browse: true) }
+            Button(text("New GGUF", "Новые GGUF")) { query = ""; search(browse: true, recent: true) }
+            Menu(text("Categories", "Категории")) {
+                Section("GGUF") {
                     Button(text("Code", "Код")) { query = "Coder"; search(browse: true) }
                     Button(text("Chat", "Общение")) { query = "Instruct"; search(browse: true) }
                     Button(text("Lightweight", "Лёгкие")) { query = "1.5B"; search(browse: true) }
                     Button("Uncensored") { query = "Uncensored"; search(browse: true) }
-                    Button("ZUN Q4") { tab = 0 }
-                }.controlSize(.small)
-            }
-            .help(text("Search Hugging Face by name or category", "Поиск на Hugging Face по названию или категории"))
-            if matches.isEmpty && !searching {
-                Text(searchNote.isEmpty ? text("Try a model name", "Попробуйте название модели") : searchNote)
-                    .font(.headline)
-                HStack {
-                    ForEach(["Qwen", "Gemma", "Llama", "Mistral", "DeepSeek"], id: \.self) { name in
-                        Button(name) { query = name; search() }
-                    }
                 }
-                Text(text("Search sends the name to Hugging Face. Choose MLX or a single GGUF file.",
-                          "Поиск отправляет название на Hugging Face. Выберите сборку MLX или один файл GGUF."))
-                    .font(.callout).foregroundStyle(.secondary)
-            }
+                Button("ZUN Q4") { tab = 0 }
+            }.menuStyle(.borderlessButton).fixedSize()
+            Spacer()
+            Text(text("Search sends your query to Hugging Face.", "Запрос отправляется на Hugging Face."))
+                .font(.callout).foregroundStyle(.secondary)
+        }.buttonStyle(.borderless).tint(.primary)
+    }
+
+    @ViewBuilder private var discovery: some View {
+        if repository != nil { fileChoices } else { searchPage }
+    }
+
+    private var searchPage: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            searchBar
+            suggestions
+            if matches.isEmpty && !searching {
+                VStack(spacing: 16) {
+                    Image(systemName: "square.stack.3d.up").font(.system(size: 30, weight: .light)).foregroundStyle(.secondary)
+                    Text(searchNote.isEmpty ? text("Try a model family", "Семейства моделей") : searchNote)
+                        .font(.title3.weight(.medium)).multilineTextAlignment(.center)
+                    HStack {
+                        ForEach(["Qwen", "Gemma", "Llama", "Mistral", "DeepSeek"], id: \.self) { name in
+                            Button(name) { query = name; search() }
+                        }
+                    }
+                }.frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else { searchResults }
+        }
+    }
+
+    private var searchResults: some View {
+        VStack(alignment: .leading, spacing: 12) {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 10) {
                     ForEach(matches) { item in
@@ -407,9 +456,10 @@ struct ModelLibrary: View {
                     }
                 }
             }
-            Text(text("Mac · \(catalog.capacity) GiB RAM. File sizes only, not runtime memory.",
-                      "Mac · \(catalog.capacity) ГиБ памяти. Указан размер файлов, а не расход памяти."))
-                .font(.caption).foregroundStyle(.secondary)
+            if !matches.isEmpty {
+                Text(text("Mac · \(catalog.capacity) GiB RAM. File sizes only, not runtime memory.",
+                          "Mac · \(catalog.capacity) ГиБ памяти. Указан размер файлов, а не расход памяти."))
+                    .font(.caption).foregroundStyle(.secondary)
             }
         }
     }
