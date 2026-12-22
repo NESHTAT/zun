@@ -672,10 +672,7 @@ struct ChatWindow: View {
             ReasoningView(content: reasoning, active: false)
             if let value {
                 ChatMarkup(source: value).font(.system(size: 15)).lineSpacing(5)
-                icon("doc.on.doc", text("Copy reply", "Скопировать ответ")) {
-                    NSPasteboard.general.clearContents()
-                    NSPasteboard.general.setString(value, forType: .string)
-                }
+                CopyButton(value: value, title: text("Copy reply", "Скопировать ответ"))
             }
             else { LiveReplyView(reply: runtime.liveReply) }
         }.padding(.vertical, 6)

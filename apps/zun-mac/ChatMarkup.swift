@@ -1,5 +1,37 @@
 import SwiftUI
 
+struct CopyButton: View {
+    let value: String
+    let title: String
+    @SwiftUI.State private var feedback: UUID?
+    @SwiftUI.State private var failed = false
+    @Environment(\.accessibilityReduceMotion) private var reducedMotion
+
+    var body: some View {
+        let result = failed ? text("Copy failed", "Не удалось скопировать") : text("Copied", "Скопировано")
+        Button {
+            let board = NSPasteboard.general
+            board.clearContents()
+            failed = !board.setString(value, forType: .string)
+            feedback = UUID()
+        } label: {
+            Image(systemName: feedback == nil ? "doc.on.doc" : (failed ? "exclamationmark.triangle" : "checkmark"))
+                .font(.system(size: 14, weight: .medium))
+                .foregroundStyle(feedback == nil ? Color.secondary : (failed ? Color.orange : Color.green))
+                .frame(width: 30, height: 30).contentShape(Rectangle())
+        }
+        .buttonStyle(.plain).help(feedback == nil ? title : result)
+        .accessibilityLabel(title).accessibilityValue(feedback == nil ? "" : result)
+        .animation(reducedMotion ? nil : .easeOut(duration: 0.15), value: feedback)
+        .onChange(of: value) { feedback = nil }
+        .task(id: feedback) {
+            guard feedback != nil else { return }
+            do { try await Task.sleep(for: .milliseconds(1500)) } catch { return }
+            feedback = nil
+        }
+    }
+}
+
 struct ChatMarkup: View {
     let source: String
     enum Block { case line(String), code(String, String), table([[String]]) }
@@ -16,12 +48,8 @@ struct ChatMarkup: View {
                             Text(verbatim: language.isEmpty ? text("Code", "Код") : language)
                                 .font(.caption.bold()).lineLimit(1)
                             Spacer()
-                            Button(text("Copy code", "Скопировать код"), systemImage: "doc.on.doc") {
-                                NSPasteboard.general.clearContents()
-                                NSPasteboard.general.setString(code, forType: .string)
-                            }.buttonStyle(.plain).labelStyle(.iconOnly).foregroundStyle(.secondary)
-                                .help(text("Copy code", "Скопировать код")).controlSize(.large)
-                        }.padding(.horizontal, 15).padding(.vertical, 8)
+                            CopyButton(value: code, title: text("Copy code", "Скопировать код"))
+                        }.padding(.leading, 15).padding(.trailing, 7).padding(.vertical, 3)
                         Divider()
                         ScrollView(.horizontal) {
                             Text(verbatim: code).font(.system(size: 14, design: .monospaced))

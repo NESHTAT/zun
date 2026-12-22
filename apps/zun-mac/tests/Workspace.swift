@@ -78,6 +78,12 @@ enum WorkspaceSmoke {
             try capture("workshop-dark")
             catalog.libraryOpen = false
             RunLoop.main.run(until: Date().addingTimeInterval(0.35))
+            catalog.openSearch = true
+            catalog.libraryOpen = true
+            try capture("download-dark")
+            precondition(!catalog.openSearch && catalog.progress == nil)
+            catalog.libraryOpen = false
+            RunLoop.main.run(until: Date().addingTimeInterval(0.35))
             precondition(window.frame == frame && runtime.draft.isEmpty)
             window.setContentSize(NSSize(width: 1160, height: 760))
             window.appearance = NSAppearance(named: .aqua)
