@@ -839,10 +839,16 @@ struct ChatWindow: View {
 
     private var composer: some View {
         VStack(alignment: .leading, spacing: 13) {
-            TextField(placeholder, text: busy ? .constant("") : $runtime.draft,
-                      prompt: Text(placeholder).foregroundColor(Color(white: scheme == .dark ? 0.69 : 0.42)),
-                      axis: .vertical)
+            TextField("", text: busy ? .constant("") : $runtime.draft, axis: .vertical)
                 .lineLimit(1...5).textFieldStyle(.plain).font(.system(size: 16))
+                .accessibilityLabel(placeholder)
+                .overlay(alignment: .leading) {
+                    if runtime.draft.isEmpty && !busy {
+                        Text(placeholder).font(.system(size: 16)).lineLimit(1)
+                            .foregroundStyle(Color(white: scheme == .dark ? 0.69 : 0.42))
+                            .padding(.leading, 3).allowsHitTesting(false).accessibilityHidden(true)
+                    }
+                }
                 .frame(minHeight: empty ? 42 : 22, alignment: .topLeading)
                 .focused($focused).disabled(runtime.asking || runtime.pendingQuestion != nil)
                 .dropDestination(for: URL.self) { urls, _ in
