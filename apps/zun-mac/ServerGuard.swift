@@ -1,5 +1,39 @@
 import Foundation
 
+// Only for owned GGUF/MLX sessions whose weights are already resident.
+// The launch budget and the continuous InferenceGuard checks are separate.
+enum TurnAdmission {
+    static func check(available: Int64?, physical: Int64) throws {
+        guard let available, physical > 0, (0...physical).contains(available) else {
+            throw InferenceGuard.Failure.memory
+        }
+        // Keep 1/32 of unified memory free for macOS, bounded on small and large Macs.
+        let reserve = min(gib, max(gib / 2, physical / 32))
+        guard available >= reserve else {
+            let missing = (reserve - available + (1 << 20) - 1) >> 20
+            throw ModelCLI.Failure(error: text(
+                "Free another \(missing) MiB and retry. The model is still loaded.",
+                "Освободите ещё \(missing) МиБ и повторите вопрос. Модель остаётся в памяти."))
+        }
+    }
+}
+
+// Retry only transport failures of the authenticated /models probe.
+// Never retry a generation request, a mismatched model or a safety failure.
+struct GGUFHealth {
+    private var misses = 0
+
+    mutating func recovered() { misses = 0 }
+
+    mutating func shouldRetry(_ error: Error) -> Bool {
+        guard let failure = error as? URLError,
+              [.timedOut, .networkConnectionLost, .cannotConnectToHost].contains(failure.code)
+        else { return false }
+        misses += 1
+        return misses < 3
+    }
+}
+
 // Keep one memory baseline across loading, idle time and every turn.
 actor ServerGuard {
     private let guardrail: InferenceGuard
