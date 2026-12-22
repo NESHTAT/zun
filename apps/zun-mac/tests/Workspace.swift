@@ -91,6 +91,11 @@ enum WorkspaceSmoke {
             try capture("library-light")
             catalog.libraryOpen = false
             RunLoop.main.run(until: Date().addingTimeInterval(0.35))
+            catalog.openSearch = true
+            catalog.libraryOpen = true
+            try capture("download-light")
+            catalog.libraryOpen = false
+            RunLoop.main.run(until: Date().addingTimeInterval(0.35))
             route.page = .preferences
             try capture("settings-light")
             route.page = .chat

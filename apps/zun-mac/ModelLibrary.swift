@@ -352,7 +352,15 @@ struct ModelLibrary: View {
         HStack(spacing: 12) {
             HStack {
                 Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
-                TextField(text("Model name or Hugging Face URL", "Название или ссылка Hugging Face"), text: $query)
+                let hint = text("Model name or Hugging Face URL", "Название или ссылка Hugging Face")
+                TextField("", text: $query)
+                    .accessibilityLabel(hint)
+                    .overlay(alignment: .leading) {
+                        if query.isEmpty {
+                            Text(hint).foregroundStyle(.secondary).lineLimit(1)
+                                .padding(.leading, 3).allowsHitTesting(false).accessibilityHidden(true)
+                        }
+                    }
                     .textFieldStyle(.plain).focused($searchFocused).onSubmit { search() }
                     .onAppear { searchFocused = true }
                 if searching { ProgressView().controlSize(.small) }
