@@ -25,7 +25,8 @@ final class LiveReply: NSObject, ObservableObject {
     // The animation can lag behind the received stream at completion.
     var hasAnswerText: Bool { received.contains { !$0.isWhitespace } }
     private(set) var visible = ""
-    var interruptedText: String { visible.contains { !$0.isWhitespace } ? visible : "" }
+    // The transport can be ahead of the display link, including on a hidden window.
+    var interruptedText: String { hasAnswerText ? received : "" }
     private var queue = ""
     private var ticker: CADisplayLink?
     private var revision = 0

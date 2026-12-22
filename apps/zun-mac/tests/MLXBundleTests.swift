@@ -160,7 +160,68 @@ enum MLXBundleTests {
         precondition(cold.durations(firstTextAt: nil).first == nil)
     }
 
+    @MainActor private static func checkStream() async throws {
+        let reply = LiveReply()
+        var stream = Completion.Stream()
+        let code = "```swift\nprint(\"👩‍💻\")\n```"
+        let expected = "Привет!\n" + code
+        let frames = [
+            ": heartbeat",
+            #"data: {"choices":[{"delta":{"reasoning_content":"private"}}]}"#,
+            #"data: {"choices":[{"delta":{"content":"Привет!\n```swift\nprint(\"👩"}}]}"#,
+            #"data: {"choices":[{"delta":{"content":"\u200d💻\")\n```"},"finish_reason":"stop"}]}"#,
+            #"data: {"choices":[],"usage":{"prompt_tokens":12,"completion_tokens":8}}"#
+        ]
+        for line in frames {
+            if let delta = try stream.consume(line) {
+                reply.reasoning += delta.reasoning_content ?? ""
+                reply.append(delta.content ?? "")
+            }
+        }
+        precondition(reply.interruptedText == expected && reply.reasoning == "private")
+        precondition(stream.usage?.completion_tokens == 8)
+        func mustFail(_ action: () throws -> Void) {
+            do { try action(); preconditionFailure("Accepted an invalid stream") } catch {}
+        }
+        mustFail { try stream.validate(hasAnswer: true, hasReasoning: true, limit: 64) }
+        _ = try stream.consume("data: [DONE]")
+        try stream.validate(hasAnswer: true, hasReasoning: true, limit: 64)
+        mustFail { _ = try stream.consume("data: [DONE]") }
+        await reply.finish()
+        precondition(reply.visible == expected && String(reply.frame.characters) == expected)
+        reply.reset()
+        let burst = String(repeating: code, count: 160)
+        reply.append(burst)
+        reply.stop()
+        precondition(reply.interruptedText == burst)
+        reply.reset()
+        reply.append("Следующий ответ")
+        await reply.finish()
+        precondition(reply.visible == "Следующий ответ" && reply.reasoning.isEmpty)
+
+        for reason in ["length", "error", "cancelled", "tool_calls"] {
+            var partial = Completion.Stream()
+            _ = try partial.consume(#"data: {"choices":[{"finish_reason":"\#(reason)"}]}"#)
+            mustFail { _ = try partial.consume(frames[2]) }
+            _ = try partial.consume("data:[DONE]")
+            mustFail { try partial.validate(hasAnswer: true, hasReasoning: false, limit: 64) }
+            mustFail { try partial.validate(hasAnswer: false, hasReasoning: true, limit: 64) }
+        }
+        var legacy = Completion.Stream()
+        _ = try legacy.consume(frames[2])
+        _ = try legacy.consume(#"data: {"choices":[],"usage":{"prompt_tokens":-1,"completion_tokens":1}}"#)
+        precondition(legacy.usage == nil)
+        _ = try legacy.consume("data:[DONE]")
+        try legacy.validate(hasAnswer: true, hasReasoning: false, limit: 64)
+        mustFail { try legacy.validate(hasAnswer: false, hasReasoning: false, limit: 64) }
+        var broken = Completion.Stream()
+        mustFail { _ = try broken.consume("data: {") }
+        mustFail { _ = try broken.consume("data:" + String(repeating: " ", count: 1024 * 1024)) }
+        print("Stream: Unicode, delayed frames, reset, interrupted replies and usage passed")
+    }
+
     @MainActor static func main() async throws {
+        try await checkStream()
         try checkExperience()
         try checkUpdates()
         try checkSmartSelect()
