@@ -32,6 +32,7 @@ struct ChatWindow: View {
     @ViewState private var entered = false
     @ViewState private var followBottom = true
     @ViewState private var smartOpen = false
+    @ViewState private var estimateOpen = false
     @ViewState private var snapshot: SmartSelect?
     @AppStorage("studioGoal") private var goal: SmartSelect.Goal = .chat
     @AppStorage("studioMode") private var mode: SmartSelect.Mode = .auto
@@ -435,13 +436,7 @@ struct ChatWindow: View {
                     }.font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                     smartTransfer
                     VStack(spacing: 4) { smartChoices(info) }
-                    HStack(alignment: .top) {
-                        smartResources(info)
-                        Spacer()
-                        Button { smartOpen = false; catalog.libraryOpen = true } label: {
-                            Label(text("Choose manually", "Выбрать вручную"), systemImage: "books.vertical")
-                        }.fixedSize()
-                    }
+                    smartResources(info)
                 } else { ProgressView(text("Checking this Mac…", "Проверка Mac…")) }
             }.frame(maxWidth: 640, alignment: .leading).padding(.horizontal, 24)
                 .padding(.bottom, 24).frame(maxWidth: .infinity)
@@ -454,7 +449,16 @@ struct ChatWindow: View {
         let gpu = info.gpuCores.map { " · GPU × \($0)" } ?? ""
         let available = info.available.map(memory) ?? "—"
         let disk = info.disk.map(memory) ?? "—"
-        DisclosureGroup(text("How we choose", "Как устроен подбор")) {
+        HStack {
+            Button { withAnimation(motion) { estimateOpen.toggle() } } label: {
+                Label(text("How we choose", "Как устроен подбор"), systemImage: estimateOpen ? "chevron.down" : "chevron.right")
+            }.buttonStyle(.plain).accessibilityValue(estimateOpen ? text("Expanded", "Раскрыто") : text("Collapsed", "Свёрнуто"))
+            Spacer()
+            Button { smartOpen = false; catalog.libraryOpen = true } label: {
+                Label(text("Choose manually", "Выбрать вручную"), systemImage: "books.vertical")
+            }
+        }
+        if estimateOpen {
             Text("\(info.chip)\(gpu) · RAM \(memory(info.ram))").font(.headline)
             Text(verbatim: "\(text("Available", "Свободно")) · RAM \(available) · \(text("Disk", "Диск")) \(disk)")
                 .foregroundStyle(.secondary)

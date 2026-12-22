@@ -9,8 +9,7 @@ permissions:
 
 jobs:
   studio:
-    # При нехватке свободных Mac ручная проверка ветки разработки использует другой стандартный образ arm64.
-    runs-on: ${{ github.event_name == 'workflow_dispatch' && startsWith(github.ref, 'refs/heads/feat/') && 'macos-26' || 'macos-15' }}
+    runs-on: macos-15
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
