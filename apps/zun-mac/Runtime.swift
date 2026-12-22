@@ -443,7 +443,7 @@ final class Runtime: ObservableObject {
         let stable = stableSwap
         let alias = "zun-" + UUID().uuidString
         let power = SmartSelect.Mode(rawValue: UserDefaults.standard.string(forKey: "studioMode") ?? "") ?? .auto
-        let p = Self.process(url, gguf?.arguments(alias: alias, mode: power) ?? ["start", model, "--" + mode])
+        let p = Self.process(url, gguf == nil ? ["start", model, "--" + mode] : [])
         if let mlx {
             mlxSession = mlx
             mlx.configure(p, folder: root.appendingPathComponent(model))
@@ -530,6 +530,8 @@ final class Runtime: ObservableObject {
                         return
                     }
                 }
+                // Power source and thermal state may change during the cold-start wait.
+                if let gguf { p.arguments = gguf.arguments(alias: alias, mode: power) }
                 let runAt = ContinuousClock.now
                 try p.run()
                 status.state = "loading"

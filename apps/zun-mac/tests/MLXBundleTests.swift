@@ -66,7 +66,66 @@ enum MLXBundleTests {
         print("Release selection, channel, skip and pinned ZIP URL passed")
     }
 
+    private static func checkMacLaunchPlans() {
+        // Synthetic snapshots only: no files, processes, model downloads or GPU work.
+        let machines: [(ram: Int64, free: Int64, cores: Int?)] = [
+            (8, 5, 7), (8, 7, 8), (16, 10, 10), (18, 12, 14), (24, 16, 10),
+            (32, 22, 16), (36, 21, 32), (48, 34, 20), (64, 40, 40),
+            (96, 65, 38), (128, 90, 40), (64, 40, nil)
+        ]
+        let auto = SmartSelect.Mode.auto
+        let ac = auto.resolve(lowPower: false, nominal: true, onBattery: false)
+        let battery = auto.resolve(lowPower: false, nominal: true, onBattery: true)
+        precondition(ac == .balance && battery == .eco)
+        precondition(auto.resolve(lowPower: true, nominal: true, onBattery: false) == .eco)
+        precondition(auto.resolve(lowPower: false, nominal: false, onBattery: false) == .eco)
+        var checked = 0
+        for mac in machines {
+            for goal in SmartSelect.Goal.allCases {
+                for mode in [ac, battery, .performance] {
+                    let free = mac.free * gib
+                    let options = SmartSelect.rank(ram: mac.ram * gib, available: free, disk: 64 * gib,
+                                                   cores: mac.cores, goal: goal, mode: mode)
+                    precondition(options.count == 3 && Set(options.map(\.id)).count == 3)
+                    for option in options {
+                        let asset = option.variant.asset
+                        let file = URL(fileURLWithPath: "/\(option.variant.folder)/\(asset.name)")
+                        let model = GGUFModel(file: file, size: asset.size, museGlimmer: false)
+                        let plan = model.estimate(available: free)
+                        precondition(option.fits == (plan.status == "PREFLIGHT_OK"))
+                        precondition(plan.memory_estimate?.scenarios.first?.context == 4096)
+                        guard option.fits else { continue }
+                        let args = model.arguments(alias: "test", mode: mode)
+                        func value(_ key: String) -> String {
+                            guard let i = args.firstIndex(of: key), i + 1 < args.count else { fatalError(key) }
+                            return args[i + 1]
+                        }
+                        precondition(value("--model") == file.path && value("--host") == "127.0.0.1")
+                        precondition(value("--ctx-size") == "4096" && value("--parallel") == "1")
+                        precondition(args.contains("--offline") && args.contains("--no-agent"))
+                        precondition(value("--threads") == (mode == .eco ? "1" : "2"))
+                        precondition(value("--ubatch-size") == (mode == .eco ? "32" : mode == .performance ? "128" : "64"))
+                        // Other applications can consume the headroom between selection and launch.
+                        let depleted = GGUFModel.budget(asset.size) - 1
+                        precondition(model.estimate(available: depleted).status == "BLOCKED")
+                        let revised = SmartSelect.rank(ram: mac.ram * gib, available: depleted, disk: 64 * gib,
+                                                      cores: mac.cores, installed: [model], keeping: option.id,
+                                                      goal: goal, mode: mode)
+                        precondition(revised.first(where: { $0.id == option.id })?.fits == false)
+                    }
+                    if mac.cores == nil && mode == .balance && goal == .chat {
+                        precondition(options.first?.title == "Qwen3-4B-Q4_K_M")
+                        precondition(options.contains { $0.title.hasPrefix("Qwen3-32B") && $0.fits })
+                    }
+                    checked += 1
+                }
+            }
+        }
+        print("Synthetic Mac profiles:", machines.count, "selection and launch plans:", checked)
+    }
+
     static func checkSmartSelect() throws {
+        checkMacLaunchPlans()
         let small = SmartSelect.rank(ram: 8*gib, available: 7*gib, disk: 8*gib, cores: 8)
         let large = SmartSelect.rank(ram: 36*gib, available: 21*gib, disk: 30*gib, cores: 32)
         precondition(small.count == 3 && large.count == 3)
