@@ -56,9 +56,10 @@ enum WorkspaceSmoke {
         if ProcessInfo.processInfo.environment["ZUN_WORKSPACE_SNAPSHOTS"] == "1" {
             let folder = URL(fileURLWithPath: "target/workspace-images", isDirectory: true)
             try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-            func capture(_ name: String) throws {
+            func capture(_ name: String, expectedRoot: URL? = nil) throws {
                 RunLoop.main.run(until: Date().addingTimeInterval(0.5))
-                precondition(runtime.child == nil && !runtime.asking && !runtime.storesHistory && catalog.root == nil)
+                precondition(runtime.child == nil && !runtime.asking && !runtime.storesHistory && catalog.root == expectedRoot)
+                precondition(catalog.progress == nil && !catalog.busy)
                 let view = host.view
                 view.layoutSubtreeIfNeeded()
                 let bitmap = view.bitmapImageRepForCachingDisplay(in: view.bounds)!
@@ -66,8 +67,14 @@ enum WorkspaceSmoke {
                 let data = bitmap.representation(using: .png, properties: [:])!
                 try data.write(to: folder.appendingPathComponent(name + ".png"), options: .atomic)
             }
-            catalog.useWorkspaceFixture()
             runtime.draft = ""
+            let empty = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+            try FileManager.default.createDirectory(at: empty, withIntermediateDirectories: false)
+            defer { try? FileManager.default.removeItem(at: empty) }
+            catalog.useEmptyLibrary(empty, available: 18 * gib)
+            precondition(catalog.workspaceEstimate?.options.first?.fits == true)
+            try capture("first-launch-dark", expectedRoot: empty)
+            catalog.useWorkspaceFixture()
             try capture("compact-dark")
             catalog.useWorkspaceFixture(server: true)
             runtime.effort = "high"
@@ -87,6 +94,12 @@ enum WorkspaceSmoke {
             precondition(window.frame == frame && runtime.draft.isEmpty)
             window.setContentSize(NSSize(width: 1160, height: 760))
             window.appearance = NSAppearance(named: .aqua)
+            catalog.useEmptyLibrary(empty, available: 4 * gib)
+            precondition(catalog.workspaceEstimate?.options.contains(where: \.fits) == false)
+            try capture("low-memory-light", expectedRoot: empty)
+            let contents = try FileManager.default.contentsOfDirectory(atPath: empty.path)
+            precondition(contents.isEmpty)
+            catalog.useWorkspaceFixture()
             catalog.libraryOpen = true
             try capture("library-light")
             catalog.libraryOpen = false

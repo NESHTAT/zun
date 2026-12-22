@@ -139,8 +139,23 @@ final class Catalog: ObservableObject {
     }
 
     #if ZUN_WORKSPACE_TEST
+    private(set) var workspaceEstimate: SmartSelect?
+
+    func useEmptyLibrary(_ directory: URL, available: Int64) {
+        let ram = 24 * gib
+        let disk = 80 * gib
+        workspaceEstimate = SmartSelect(chip: "Apple Silicon", ram: ram, available: available, disk: disk,
+            gpuCores: 16, options: SmartSelect.rank(ram: ram, available: available, disk: disk, cores: 16))
+        models = []
+        selection = nil
+        serverMode = false
+        root = directory
+    }
+
     // Populate the view without scanning a folder, inspecting weights or starting a server.
     func useWorkspaceFixture(server: Bool = false) {
+        workspaceEstimate = nil
+        root = nil
         let name = Runtime.models[0]
         models = [ModelFolder(name: name, missing: [], mlx: false)]
         selection = name
