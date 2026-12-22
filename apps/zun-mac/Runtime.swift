@@ -402,6 +402,7 @@ final class Runtime: ObservableObject {
         case .sensors: return text("Temperature sensors unavailable.", "Нет данных датчиков температуры.")
         case .temperature, .thermalTimeout: return text("Stopped at 80 °C.", "Защита остановила запуск или работу при 80 °C.")
         case .cooldown: return text("Wait for the Mac to cool below 55 °C.", "Дождитесь охлаждения Mac ниже 55 °C.")
+        case .memory: return text("Could not read available memory.", "Не удалось оценить доступную память.")
         default: return memoryProblem(String(describing: failure))
         }
     }
@@ -606,17 +607,37 @@ final class Runtime: ObservableObject {
                     didBecomeReady()
                     return
                 }
-                let deadline = Date().addingTimeInterval(120)
+                let deadline = ContinuousClock.now + .seconds(120)
+                var health = GGUFHealth()
                 while !Task.isCancelled && p.isRunning {
                     try await Task.sleep(for: .seconds(ready ? 4 : 1))
-                    let next = try? await liveStatus(url, model: model)
+                    let next: RuntimeStatus
+                    do {
+                        next = try await liveStatus(url, model: model)
+                    } catch {
+                        guard self.child === p, !Task.isCancelled, status.state != "stopping" else { return }
+                        if gguf != nil {
+                            if status.state == "loading" {
+                                if ContinuousClock.now < deadline { continue }
+                            } else if health.shouldRetry(error) {
+                                status.state = "unknown"
+                                continue
+                            }
+                            problem = text("GGUF server unavailable.", "Сервер GGUF не отвечает.")
+                            stop()
+                            return
+                        }
+                        if status.state != "loading" { status.state = "unknown" }
+                        continue
+                    }
                     guard self.child === p, !Task.isCancelled, status.state != "stopping" else { return }
-                    if let next, next.model == model, next.port == 8003 {
+                    if next.model == model, next.port == 8003 {
+                        health.recovered()
                         let changed = status.state != next.state
                         status = next
                         if changed { log(label) }
                         didBecomeReady()
-                    } else if gguf != nil && (status.state != "loading" || Date() > deadline) {
+                    } else if gguf != nil {
                         problem = text("GGUF server unavailable.", "Сервер GGUF не отвечает.")
                         stop()
                         return
@@ -1018,7 +1039,11 @@ final class Runtime: ObservableObject {
                     else { throw URLError(.cannotConnectToHost) }
                 }
                 try await safety.awaitCold()
-                guard token == id, ready, !Task.isCancelled else { return }
+                guard token == id, !Task.isCancelled else { return }
+                guard ready else { throw URLError(.cannotConnectToHost) }
+                if ggufSession != nil || mlxSession != nil {
+                    try TurnAdmission.check(available: estimatedFreeRAM(), physical: Int64(ProcessInfo.processInfo.physicalMemory))
+                }
                 cooling = false
                 let start = ContinuousClock.now
                 var usage: Completion.Usage?
