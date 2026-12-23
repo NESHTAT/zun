@@ -21,6 +21,8 @@ Names and pins are included in JSON exports and saved across launches when local
 
 Recommendations are estimates. GGUF uses a 4,096-token context and a planning budget of file size plus 5 GiB. If startup is blocked, close memory-heavy apps or select a smaller model. **Auto** accounts for power and temperature at launch. In supported Qwen3 chats, **Think** shares the reply budget with the final answer.
 
+**Source builds · GGUF and MLX:** Existing swap does not block launch. ZUN checks the model budget, memory pressure and temperature. Once loaded, a model can stay active during a memory warning. Critical pressure, less than 1 GiB available or serious thermal stress stops the session.
+
 ## Terminal and other apps
 
 Choose a GGUF model, open **Local API**, start the server and click **Connect other apps**. Use **Copy** beside `curl` to run a sample request in Terminal. Copy the key separately when prompted. The prompt hides input.

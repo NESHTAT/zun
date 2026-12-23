@@ -5,14 +5,23 @@ import IOKit
 // Read-only AppleSMC telemetry. Fail closed if this Mac does not expose
 // the expected floating-point sensors. Never change power or fan controls.
 final class InferenceGuard {
-    enum Failure: Error { case sensors, temperature, cooldown, thermalTimeout, pressure, swap, swapLimit, swapGrowth, swapSensor, memory }
+    enum Failure: Error { case sensors, temperature, cooldown, thermalTimeout, pressure, swap, swapLimit, swapGrowth, swapSensor, memory, reserve, thermalState }
     final class MemoryGate {
         let stableSwap: Bool
         private(set) var previous: UInt64?
 
-        init(stableSwap: Bool = false) { self.stableSwap = stableSwap }
+        private let adaptive: ((Int32) throws -> Void)?
+        init(stableSwap: Bool = false) {
+            self.stableSwap = stableSwap
+            adaptive = nil
+        }
+        init(adaptive: @escaping (Int32) throws -> Void) {
+            stableSwap = false
+            self.adaptive = adaptive
+        }
 
         func observe(used: UInt64, pressure: Int32) throws {
+            if let adaptive { return try adaptive(pressure) }
             guard pressure == 1 else { throw Failure.pressure }
             if !stableSwap && used != 0 { throw Failure.swap }
             if let previous, used > previous { throw Failure.swapGrowth }
@@ -21,16 +30,20 @@ final class InferenceGuard {
         }
 
         func check() throws {
-            var swap = xsw_usage()
-            var size = MemoryLayout.size(ofValue: swap)
-            guard sysctlbyname("vm.swapusage", &swap, &size, nil, 0) == 0,
-                  size == MemoryLayout<xsw_usage>.size else { throw Failure.swapSensor }
             var level: Int32 = 0
-            size = MemoryLayout.size(ofValue: level)
+            var size = MemoryLayout.size(ofValue: level)
             guard sysctlbyname("kern.memorystatus_vm_pressure_level", &level, &size, nil, 0) == 0,
                   size == MemoryLayout<Int32>.size else { throw Failure.pressure }
+            if let adaptive { return try adaptive(level) }
+            var swap = xsw_usage()
+            size = MemoryLayout.size(ofValue: swap)
+            guard sysctlbyname("vm.swapusage", &swap, &size, nil, 0) == 0,
+                  size == MemoryLayout<xsw_usage>.size else { throw Failure.swapSensor }
             try observe(used: swap.xsu_used, pressure: level)
         }
+
+        // Adaptive sessions require a continuous cool window, independent of swap.
+        var cooldownBaseline: UInt64? { adaptive == nil ? previous : 0 }
     }
 
     private let memory: MemoryGate
@@ -131,7 +144,7 @@ final class InferenceGuard {
     @discardableResult
     func idleSample() throws -> Bool {
         let temperature = try sample()
-        return try idle.record(temperature, used: memory.previous)
+        return try idle.record(temperature, used: memory.cooldownBaseline)
     }
 
     func start() throws {
