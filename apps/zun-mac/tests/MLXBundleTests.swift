@@ -456,16 +456,31 @@ enum MLXBundleTests {
         let digest = String(repeating: "a", count: 64)
         let revision = String(repeating: "b", count: 40)
         let link = "https://huggingface.co/example/tiny"
-        let pinned = HubSelection(link: "\(link)/blob/\(revision)/v1/Q4%20K.gguf?download=true#preview")
-        let variant = GGUFVariant(repo: model.id, revision: revision, path: "v1/Q4 K.gguf",
-                                  asset: .init(name: "Q4 K.gguf", size: 1024, hash: digest))
-        precondition(pinned?.accepts(variant) == true)
-        precondition(HubSelection(link: "\(link)/resolve/main/v1/Q4%20K.gguf")?.accepts(variant) == true)
-        precondition(HubSelection(link: "\(link)/tree/main/")?.accepts(variant) == true)
-        precondition(HubSelection(link: "\(link)/blob/main/v2/Q4%20K.gguf")?.accepts(variant) == false)
-        let changed = GGUFVariant(repo: model.id, revision: String(repeating: "c", count: 40),
-                                  path: variant.path, asset: variant.asset)
-        precondition(pinned?.accepts(changed) == false)
+        func repository(_ files: [[String: Any]], sha: String, config: Any) throws -> HubManifest {
+            let data = try JSONSerialization.data(withJSONObject: [
+                "sha": sha, "library_name": "mlx", "config": config, "siblings": files
+            ])
+            return try JSONDecoder().decode(HubManifest.self, from: data)
+        }
+        let gguf: [String: Any] = ["rfilename": "v1/Q4 K.gguf", "size": 1024,
+                                   "lfs": ["size": 1024, "sha256": digest.uppercased()]]
+        let wrongSize: [String: Any] = ["rfilename": "bad.gguf", "size": 1024,
+                                        "lfs": ["size": 1023, "sha256": digest]]
+        let badMetadata: [String: Any] = ["rfilename": "config.json", "size": 6, "blobId": 123]
+        let mixed = try repository([gguf, gguf, wrongSize, badMetadata], sha: revision, config: "invalid")
+        let pinned = HubSelection(link: "\(link)/blob/\(revision)/v1/Q4%20K.gguf?download=true#preview")!
+        let (matches, unsupportedMLX) = mixed.choices(for: pinned)
+        precondition(matches.count == 1 && unsupportedMLX == nil)
+        let variant = matches[0]
+        precondition(variant.asset.hash == digest && variant.asset.name == "Q4 K.gguf" && variant.revision == revision)
+        for path in ["resolve/main/v1/Q4%20K.gguf", "tree/main/"] {
+            let result = mixed.choices(for: HubSelection(link: "\(link)/\(path)")!)
+            precondition(result.0.count == 1 && result.1 == nil)
+        }
+        precondition(mixed.choices(for: HubSelection(link: "\(link)/blob/main/v2/Q4%20K.gguf")!).0.isEmpty)
+        let changed = try repository([gguf], sha: String(repeating: "c", count: 40), config: [:] as [String: String])
+        precondition(changed.choices(for: pinned).0.isEmpty)
+        precondition((try? repository([gguf], sha: digest, config: "invalid")) == nil)
         for path in ["../x.gguf", "%2e%2e/x.gguf", "sub%2Fx.gguf", "mmproj-x.gguf", "dflash-x.gguf",
                      "x-00001-of-00002.gguf", "x.py", ""] {
             precondition(HubSelection(link: "\(link)/resolve/main/\(path)") == nil)
@@ -486,10 +501,11 @@ enum MLXBundleTests {
             for path in ["config.json", "tokenizer.json", "tokenizer_config.json", "custom.py", "../config.json"] + extra {
                 files.append(["rfilename": path, "size": 6, "blobId": revision])
             }
-            let data = try JSONSerialization.data(withJSONObject: [
-                "sha": revision, "library_name": "mlx", "config": ["model_type": "qwen2"], "siblings": files
-            ])
-            return try MLXBundle.parse(data, model: model)
+            let info = try repository(files + [gguf], sha: revision, config: ["model_type": "qwen2"])
+            let (variants, bundle) = info.choices(for: HubSelection(model))
+            precondition(variants.count == 1 && info.choices(for: pinned).1 == nil)
+            guard let bundle else { throw InklingSource.Failure.integrity }
+            return bundle
         }
         let bundle = try manifest(weights, hash: digest)
         precondition(bundle.total == 60 && bundle.assets.count == 4 && bundle.assets.last?.name == weights)
@@ -521,7 +537,7 @@ enum MLXBundleTests {
         try blob.verify(tmp.appendingPathComponent(blob.name))
         try write(blob.name, "hEllo\n")
         precondition((try? blob.verify(tmp.appendingPathComponent(blob.name))) == nil)
-        print("MLX manifest, metadata gate and Git blob checks passed")
+        print("Shared GGUF/MLX manifest, pinned selection, metadata gate and Git blob checks passed")
         try await checkResume(tmp)
     }
 
