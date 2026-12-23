@@ -1,6 +1,83 @@
 import Foundation
 import Metal
 
+struct GateFixture: Decodable {
+    let file: MappedWeights.Identity
+    let input, left, right: [Float]
+    let layout: GateLayout
+
+    func encode(_ weights: MappedWeights, _ library: PipelineCache, _ command: MTLCommandBuffer) throws -> MTLBuffer {
+        let device = command.device
+        func upload(_ row: [Float]) throws -> MTLBuffer {
+            guard row.count == 2304, let b = device.makeBuffer(bytes: row, length: 9216, options: .storageModeShared)
+            else { throw CheckError.invalidDispatch }
+            return b
+        }
+        return try layout.encode(weights, library, command, input: upload(input), previous: [upload(left), upload(right)])
+    }
+}
+
+struct FirstLayer: Decodable {
+    let position: Int
+    let attention: Int
+    let parameters: FirstLayerParameters?
+}
+
+struct FirstLayerParameters: Decodable {
+    let mixerFilter: [Float]
+    let query: [Float]
+    let scale: [Float]
+    let mlpFilter: [Float]
+}
+
+struct FirstLayerSequence {
+    let mixer, mlp: OutputConv
+    let query, scale: MTLBuffer
+
+    init(_ layer: FirstLayerParameters, device: MTLDevice) throws {
+        func upload(_ data: [Float], _ count: Int) throws -> MTLBuffer {
+            guard data.count == count, let b = device.makeBuffer(bytes: data, length: count * 4, options: .storageModeShared)
+            else { throw CheckError.invalidDispatch }
+            return b
+        }
+        mixer = try OutputConv(upload(layer.mixerFilter, 9216))
+        mlp = try OutputConv(upload(layer.mlpFilter, 9216))
+        query = try upload(layer.query, 2304)
+        scale = try upload(layer.scale, 2304)
+    }
+}
+
+struct FirstLayerState {
+    let running, mixed, normalized: MTLBuffer
+    let mlp: OutputConv
+    let position: Int
+
+    init(_ sequence: FirstLayerSequence, position: Int, original: MTLBuffer,
+         attention: MTLBuffer, library: PipelineCache, command: MTLCommandBuffer) throws {
+        self.position = position
+        mlp = sequence.mlp
+        running = try sequence.mixer.step(attention, at: position, library: library, command: command)
+        mixed = try layerRow(command.device)
+        let e = try layerPass("inkling_first_read", library, command, [
+            original, running, sequence.query, mixed
+        ])
+        e.dispatchThreadgroups(MTLSize(width: 1, height: 1, depth: 1),
+                               threadsPerThreadgroup: MTLSize(width: 32, height: 1, depth: 1))
+        e.endEncoding()
+        normalized = try layerNorm(mixed, scale: sequence.scale, library: library, command: command)
+    }
+
+    func finish(_ mixture: MTLBuffer, library: PipelineCache, command: MTLCommandBuffer) throws -> MTLBuffer {
+        let dst = try layerRow(command.device)
+        let update = try mlp.step(mixture, at: position, library: library, command: command)
+        let e = try layerPass("inkling_first_write", library, command, [running, update, dst])
+        e.dispatchThreadgroups(MTLSize(width: 18, height: 1, depth: 1),
+                               threadsPerThreadgroup: MTLSize(width: 128, height: 1, depth: 1))
+        e.endEncoding()
+        return dst
+    }
+}
+
 // Test-only adapter for Rust-generated fixtures and opt-in local projections.
 struct Request: Decodable {
     struct Sample: Decodable {

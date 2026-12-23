@@ -47,10 +47,6 @@ pub const QWEN4_DELTA: &str = include_str!("../kernels/qwen4_delta.metal");
 pub const QWEN4_AFFINE: &str = include_str!("../kernels/qwen4_affine.metal");
 pub const QWEN4_MOE: &str = include_str!("../kernels/qwen4_moe.metal");
 
-pub fn qwen4_kernels() -> String {
-    [QWEN4_AFFINE, QWEN4_MOE, QWEN4_DELTA].join("\n")
-}
-
 pub fn inkling_kernels() -> String {
     [
         INT8, EMBEDDING, CONV4, ATTENTION, RMS_NORM, RESIDUAL, ROUTER, NVFP4_GEMV, EXPERTS, VOCABULARY,
