@@ -26,8 +26,33 @@ struct Persona: Codable, Identifiable {
 struct ChatRecord: Codable, Identifiable {
     let id = UUID()
     let messages: [Message]
-    enum CodingKeys: String, CodingKey { case messages }
-    var title: String { messages.first?.content ?? "" }
+    // Older history and exports contain only messages. Never persist UI identities.
+    private var name: String?
+    private var pinned: Bool?
+    enum CodingKeys: String, CodingKey { case messages, name, pinned }
+
+    init(messages: [Message]) { self.messages = messages }
+
+    static func cleanTitle(_ value: String) -> String {
+        String(value.split(whereSeparator: \.isWhitespace).joined(separator: " ").prefix(90))
+    }
+
+    var title: String {
+        let label = Self.cleanTitle(name ?? "")
+        return label.isEmpty ? String((messages.first?.content ?? "").prefix(120)) : label
+    }
+
+    var isPinned: Bool { pinned == true }
+    mutating func togglePin() { pinned = isPinned ? nil : true }
+    mutating func rename(_ value: String) {
+        let label = Self.cleanTitle(value)
+        name = label.isEmpty ? nil : label
+    }
+
+    func matches(_ query: String) -> Bool {
+        query.isEmpty || title.localizedCaseInsensitiveContains(query) ||
+            messages.contains { $0.content.localizedCaseInsensitiveContains(query) }
+    }
 }
 
 struct Message: Codable, Identifiable {

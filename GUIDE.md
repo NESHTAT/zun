@@ -9,6 +9,12 @@
 3. Pick your task in **Smart Select**. Download a recommended Qwen3 GGUF or verify an existing copy. ZUN installs the recommended runtime separately. No Terminal or Python setup is needed for this path.
 4. Type a question and press **Enter**. **Shift+Enter** inserts a line break. Use **⌘K** to search and **⌘N** for a new conversation.
 
+## Organize chats · source builds
+
+Use **…** beside a past chat to pin it, rename it or delete it. Pinned chats appear below the current conversation. **⌘K** searches both titles and messages. Clear the title to restore the first message as its label.
+
+Names and pins are included in JSON exports and saved across launches when local history is enabled. Deleting a chat while history is off only removes the in-memory copy.
+
 ## Models and memory
 
 **On this Mac** lists local files. **Download** searches Hugging Face. For a first chat choose one supported, single-file GGUF. MLX and external engines have separate runtime requirements. The built-in Rust/Metal engine supports experimental Inkling generation; the GGUF path uses llama.cpp.

@@ -360,7 +360,7 @@ struct ChatWindow: View {
             }
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 4) {
-                    let results = runtime.history.filter { matches($0.messages) }
+                    let results = runtime.history.filter { $0.matches(search) }
                     if !search.isEmpty && results.isEmpty && (runtime.messages.isEmpty || !matches(runtime.messages)) {
                         Text(text("No matching chats", "Чаты не найдены"))
                             .font(.callout).foregroundStyle(.secondary).padding(.horizontal, 10)
@@ -368,14 +368,11 @@ struct ChatWindow: View {
                     if let title = runtime.messages.first?.content, matches(runtime.messages) {
                         row(title, selected: archive == nil) { archive = nil; focused = !runtime.asking }
                     }
-                    ForEach(results) { item in
-                        row(item.title, selected: archive?.id == item.id) { archive = item }
-                            .contextMenu {
-                                Button(text("Delete", "Удалить"), role: .destructive) {
-                                    if archive?.id == item.id { archive = nil }
-                                    runtime.history.removeAll { $0.id == item.id }
-                                }
-                            }
+                    ForEach(results.filter(\.isPinned)) { item in
+                        ArchivedChatRow(runtime: runtime, item: item, selection: $archive)
+                    }
+                    ForEach(results.filter { !$0.isPinned }) { item in
+                        ArchivedChatRow(runtime: runtime, item: item, selection: $archive)
                     }
                 }
             }
@@ -1119,6 +1116,85 @@ struct ChatWindow: View {
                 try JSONEncoder().encode(runtime.exportable).write(to: url, options: .atomic)
             }
         } catch { transferError = error.localizedDescription }
+    }
+}
+
+private struct ArchivedChatRow: View {
+    @ObservedObject var runtime: Runtime
+    let item: ChatRecord
+    @Binding var selection: ChatRecord?
+    @ViewState private var renaming = false
+    @ViewState private var deleting = false
+    @ViewState private var name = ""
+
+    private var selected: Bool { selection?.id == item.id }
+
+    private func edit(_ change: (inout ChatRecord) -> Void) {
+        guard let index = runtime.history.firstIndex(where: { $0.id == item.id }) else { return }
+        change(&runtime.history[index])
+        if selected { selection = runtime.history[index] }
+    }
+
+    @ViewBuilder private var actions: some View {
+        Button {
+            edit { $0.togglePin() }
+        } label: {
+            Label(item.isPinned ? text("Unpin", "Открепить") : text("Pin", "Закрепить"),
+                  systemImage: item.isPinned ? "pin.slash" : "pin")
+        }
+        Button {
+            name = ChatRecord.cleanTitle(item.title)
+            renaming = true
+        } label: {
+            Label(text("Rename", "Переименовать"), systemImage: "pencil")
+        }
+        Divider()
+        Button(role: .destructive) { deleting = true } label: {
+            Label(text("Delete", "Удалить"), systemImage: "trash")
+        }
+    }
+
+    var body: some View {
+        HStack(spacing: 0) {
+            Button { selection = item } label: {
+                HStack(spacing: 6) {
+                    if item.isPinned {
+                        Image(systemName: "pin.fill").font(.caption).foregroundStyle(.orange)
+                            .accessibilityLabel(text("Pinned", "Закреплён"))
+                    }
+                    Text(verbatim: item.title).lineLimit(1)
+                    Spacer(minLength: 0)
+                }.padding(.leading, 10).frame(height: 35).contentShape(Rectangle())
+            }.buttonStyle(ChatIconStyle(compact: true)).accessibilityAddTraits(selected ? .isSelected : [])
+            Menu { actions } label: {
+                Image(systemName: "ellipsis").frame(width: 26, height: 30)
+            }.menuStyle(.borderlessButton).menuIndicator(.hidden).tint(.secondary).fixedSize()
+                .accessibilityLabel(text("Chat actions", "Действия с чатом")).padding(.trailing, 4)
+        }
+        .background(.primary.opacity(selected ? 0.075 : 0), in: RoundedRectangle(cornerRadius: 9))
+        .contextMenu { actions }
+        .alert(text("Rename chat", "Переименовать чат"), isPresented: $renaming) {
+            TextField(text("Chat title", "Название чата"), text: $name)
+            Button(text("Cancel", "Отмена"), role: .cancel) {}
+            Button(text("Save", "Сохранить")) { edit { $0.rename(name) } }
+                .disabled(name.count > 90)
+        } message: {
+            Text(text("Up to 90 characters. Leave blank to use the first message.",
+                      "До 90 символов. Оставьте поле пустым для названия по первому сообщению."))
+        }
+        .alert(text("Delete chat?", "Удалить чат?"), isPresented: $deleting) {
+            Button(text("Cancel", "Отмена"), role: .cancel) {}
+            Button(text("Delete", "Удалить"), role: .destructive) {
+                if selected { selection = nil }
+                runtime.history.removeAll { $0.id == item.id }
+            }
+        } message: {
+            let scope = runtime.storesHistory
+                ? text("This also deletes it from local history.", "Чат также удалится из локальной истории.")
+                : text("History is off. Only this session’s copy will be removed.",
+                       "Запись истории отключена. Удалится только копия в текущей сессии.")
+            Text(verbatim: item.title + "\n\n" + scope)
+        }
     }
 }
 

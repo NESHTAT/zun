@@ -15,6 +15,18 @@ enum MLXBundleTests {
         precondition(restored.first?.messages.last?.content == "ok" && restored.first?.messages.last?.reasoning == "")
         let data = try Data(contentsOf: folder.appendingPathComponent("history.json"))
         precondition(!String(decoding: data, as: UTF8.self).contains("not stored"))
+        let legacy = Data(#"[{"messages":[{"role":"user","content":"Original question"}]}]"#.utf8)
+        var saved = try JSONDecoder().decode([ChatRecord].self, from: legacy)[0]
+        precondition(!saved.isPinned && saved.title == "Original question")
+        saved.togglePin()
+        saved.rename("  План\n проекта  ")
+        try ChatStorage.save([saved, record], in: folder)
+        var reopened = try ChatStorage.load(in: folder)[0]
+        precondition(reopened.id != saved.id && reopened.isPinned && reopened.title == "План проекта")
+        precondition(reopened.matches("ПЛАН") && reopened.matches("question") && !reopened.matches("absent"))
+        reopened.rename(" \n ")
+        reopened.togglePin()
+        precondition(!reopened.isPinned && reopened.title == "Original question")
         let file = folder.appendingPathComponent("question.txt")
         try Data("пример".utf8).write(to: file)
         let content = try ChatStorage.readText(file)
