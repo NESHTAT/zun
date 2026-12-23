@@ -11,14 +11,29 @@ struct GGUFModel: Identifiable {
         let maximum: Int
         let bytesPerToken: Int64
     }
-    private(set) var layout: ContextLayout? = nil
-    init(file: URL, size: Int64, museGlimmer: Bool) {
+    let layout: ContextLayout?
+    init(file: URL, size: Int64, museGlimmer: Bool, layout: ContextLayout? = nil) {
         self.file = file
         self.size = size
         self.museGlimmer = museGlimmer
+        self.layout = layout
     }
     var contexts: [Int] {
         [4096, 8192, 16384, 32768].filter { $0 <= (layout?.maximum ?? 4096) }
+    }
+    enum Cache: Int, CaseIterable {
+        case off = 0, small = 256, medium = 512, large = 1024
+        var bytes: Int64 { Int64(rawValue) << 20 }
+    }
+    struct Options {
+        var context: Int? = 4096 // nil means automatic
+        var cache: Cache = .off
+    }
+    func resolve(_ options: Options, available: Int64?) -> Int {
+        if let fixed = options.context { return fixed }
+        guard let available else { return 4096 }
+        // Grow beyond the baseline only with an extra GiB of breathing room.
+        return contexts.last { budget(context: $0) + options.cache.bytes + gib <= available } ?? 4096
     }
     func budget(context: Int) -> Int64 {
         // The baseline already budgets for 4K. Charge only extra FP16 K/V rows.
@@ -150,9 +165,7 @@ struct GGUFModel: Identifiable {
               header[5..<8].allSatisfy({ $0 == 0 }), header[8..<16].contains(where: { $0 != 0 })
         else { throw InklingSource.Failure.integrity }
         let info = metadata(header)
-        var model = Self(file: file, size: Int64(size), museGlimmer: info.muse)
-        model.layout = info.layout
-        return model
+        return Self(file: file, size: Int64(size), museGlimmer: info.muse, layout: info.layout)
     }
 
     static func scan(_ root: URL) -> [Self] {
@@ -170,19 +183,21 @@ struct GGUFModel: Identifiable {
             .compactMap { try? inspect($0) }.sorted { $0.title < $1.title }
     }
 
-    func plan(context: Int = 4096) throws -> ServerPlan {
+    func preflight(_ options: Options) throws -> (context: Int, plan: ServerPlan) {
         guard file.resolvingSymlinksInPath().standardizedFileURL == file.standardizedFileURL,
               case let current = try Self.inspect(file), current.size == size,
-              current.museGlimmer == museGlimmer, current.layout == layout, contexts.contains(context),
-              let available = estimatedFreeRAM()
+              current.museGlimmer == museGlimmer, current.layout == layout
         else { throw InklingSource.Failure.integrity }
-        return estimate(available: available, context: context)
+        guard let available = estimatedFreeRAM() else { throw InferenceGuard.Failure.memory }
+        let context = resolve(options, available: available)
+        guard contexts.contains(context) else { throw InklingSource.Failure.integrity }
+        return (context, estimate(available: available, context: context, cache: options.cache))
     }
 
     static func budget(_ size: Int64) -> Int64 { size + 5 * gib }
 
-    func estimate(available: Int64, context: Int = 4096) -> ServerPlan {
-        let required = budget(context: context)
+    func estimate(available: Int64, context: Int = 4096, cache: Cache = .off) -> ServerPlan {
+        let required = budget(context: context) + cache.bytes
         let ok = available >= required
         return ServerPlan(status: ok ? "PREFLIGHT_OK" : "BLOCKED", model: id, server: nil,
                           memory_estimate: .init(estimated_available_gib: Double(available) / Double(gib),
@@ -191,14 +206,14 @@ struct GGUFModel: Identifiable {
                           problems: [])
     }
 
-    func arguments(alias: String, mode: SmartSelect.Mode = .balance, context: Int = 4096) -> [String] {
+    func arguments(alias: String, mode: SmartSelect.Mode = .balance, context: Int = 4096, cache: Cache = .off) -> [String] {
         let active = mode.resolved
         let threads = active == .eco ? "1" : "2"
         var args = ["--model", file.path, "--alias", alias, "--host", "127.0.0.1", "--port", "8003",
          "--offline", "--no-webui", "--no-agent", "--no-slots", "--no-warmup", "--parallel", "1",
          "--api-key-file", "/dev/stdin",
          "--ctx-size", String(context), "--threads", threads, "--threads-batch", threads, "--batch-size", "128",
-         "--ubatch-size", active == .eco ? "32" : active == .performance ? "128" : "64", "--cache-ram", "0"]
+         "--ubatch-size", active == .eco ? "32" : active == .performance ? "128" : "64", "--cache-ram", String(cache.rawValue)]
         if active == .eco { args += ["--poll", "0", "--poll-batch", "0"] }
         return args
     }

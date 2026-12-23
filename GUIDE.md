@@ -27,6 +27,10 @@ Recommendations are estimates. GGUF uses a 4,096-token context and a planning bu
 
 **Qwen3 context · source builds:** Before starting the model, open **Chat parameters → Profile → Context**. Compatible GGUF headers unlock 8K, 16K and 32K up to the file’s declared limit. The default is 4K. The estimate includes extra KV cache for longer windows. The choice applies to chat and API for that model until you quit ZUN.
 
+**Auto context** selects the largest supported window that fits, reserving an extra 1 GiB before expanding beyond 4K. ZUN checks again just before launch. A manual selection is never silently reduced.
+
+**Extra RAM cache** lets the GGUF server keep prompt state for reuse until it stops. Choose Off (default), 256, 512 or 1024 MiB. The full limit counts toward the estimate and may reduce Auto context. This is separate from the active conversation’s KV cache.
+
 ## Terminal and other apps
 
 Choose a GGUF model, open **Local API**, start the server and click **Connect other apps**. Use **Copy** beside `curl` to run a sample request in Terminal. Copy the key separately when prompted. The prompt hides input.

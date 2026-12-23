@@ -184,6 +184,9 @@ struct ChatWindow: View {
                 }
             }.padding(20).frame(width: 520, height: 380)
         }
+        #if ZUN_WORKSPACE_TEST
+        .onChange(of: catalog.previewProfile) { inspector = catalog.previewProfile }
+        #endif
         .onAppear {
             applyTheme()
             focused = true
@@ -620,7 +623,8 @@ struct ChatWindow: View {
                     }
                     TimelineView(.periodic(from: .now, by: 5)) { _ in
                         if let available = estimatedFreeRAM() {
-                            let plan = file.estimate(available: available, context: runtime.context(for: file))
+                            let plan = file.estimate(available: available, context: runtime.context(for: file, available: available),
+                                                     cache: runtime.options(for: file).cache)
                             if expert || plan.status == "BLOCKED" {
                                 Text(plan.summary).font(.callout)
                                     .foregroundStyle(plan.status == "BLOCKED" ? Color.orange : Color.secondary)
@@ -1137,28 +1141,51 @@ struct ChatWindow: View {
     }
 
     private func contextControls(_ model: GGUFModel) -> some View {
-        let tokens = runtime.context(for: model)
-        let required = model.budget(context: tokens)
-        let extra = required - GGUFModel.budget(model.size)
+        let options = runtime.options(for: model)
+        let locked = runtime.child != nil || runtime.asking
         return VStack(alignment: .leading, spacing: 6) {
             if model.contexts.count > 1 {
                 Picker(text("Context", "Контекст"), selection: Binding(
-                    get: { runtime.context(for: model) },
+                    get: { runtime.options(for: model).context },
                     set: { runtime.chooseContext($0, for: model) }
                 )) {
-                    ForEach(model.contexts, id: \.self) { size in Text("\(size / 1024)K").tag(size) }
-                }.disabled(runtime.child != nil || runtime.asking)
-                Text(runtime.child == nil
-                    ? text("Includes chat history and reply.", "Включает историю чата и ответ.")
-                    : text("Stop the model to change context.", "Для изменения контекста остановите модель."))
-                    .font(.caption).foregroundStyle(.secondary)
+                    Text(text("Auto", "Авто")).tag(nil as Int?)
+                    ForEach(model.contexts, id: \.self) { size in Text("\(size / 1024)K").tag(Optional(size)) }
+                }.disabled(locked)
             } else {
                 Text("llama.cpp · 4K")
             }
-            Text(text("Estimated RAM: ", "Оценка ОЗУ: ") + memory(required))
-            if extra > 0 {
-                Text(text("Includes ", "В том числе ") + "+" + memory(extra) + text(" for KV vs 4K", " для KV сверх 4K"))
-                    .font(.caption).foregroundStyle(.secondary)
+            Picker(text("Extra RAM cache", "Доп. кеш в ОЗУ"), selection: Binding(
+                get: { runtime.options(for: model).cache },
+                set: { runtime.chooseCache($0, for: model) }
+            )) {
+                ForEach(GGUFModel.Cache.allCases, id: \.self) { cache in
+                    Text(cache == .off ? text("Off", "Выкл.") : "\(cache.rawValue)" + text(" MiB", " МиБ")).tag(cache)
+                }
+            }.disabled(locked)
+            Text(locked ? text("Stop the model to change these settings.", "Для изменения настроек остановите модель.")
+                 : text("Extra prompt cache is cleared when the server stops.",
+                        "Дополнительный кеш запросов очищается при остановке сервера."))
+                .font(.caption).foregroundStyle(.secondary)
+            TimelineView(.periodic(from: .now, by: 5)) { _ in
+                let free = estimatedFreeRAM()
+                let tokens = runtime.context(for: model, available: free)
+                let required = model.budget(context: tokens) + options.cache.bytes
+                let extra = model.budget(context: tokens) - GGUFModel.budget(model.size)
+                Text("\(tokens / 1024)K · RAM ≈ \(memory(required))")
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                if extra > 0 {
+                    Text("+\(memory(extra))" + text(" KV vs 4K", " для KV сверх 4K"))
+                        .font(.caption).foregroundStyle(.secondary)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                if !locked, let free, required > free {
+                    Text(text("Short by ", "Не хватает ") + memory(required - free))
+                        .font(.caption).foregroundStyle(.orange)
+                } else if !locked && options.context == nil {
+                    Text(text("Auto checks free RAM again at launch.", "Авто повторно проверит память при запуске."))
+                        .font(.caption).foregroundStyle(.secondary)
+                }
             }
         }
     }

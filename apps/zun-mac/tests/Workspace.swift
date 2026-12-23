@@ -136,6 +136,12 @@ enum WorkspaceSmoke {
             catalog.useGGUFFixture()
             precondition(catalog.gguf?.smartQwen == true)
             try capture("gguf-performance-dark")
+            guard let gguf = catalog.gguf else { fatalError("Missing GGUF fixture") }
+            runtime.chooseContext(nil, for: gguf)
+            runtime.chooseCache(.medium, for: gguf)
+            window.setContentSize(NSSize(width: 820, height: 540))
+            catalog.previewProfile = true
+            try capture("gguf-auto-compact")
         }
         #endif
         window.orderOut(nil)

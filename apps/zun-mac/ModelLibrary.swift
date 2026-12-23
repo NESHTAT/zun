@@ -625,9 +625,9 @@ struct ModelLibrary: View {
         LazyVStack(spacing: 10) {
             ForEach(files) { model in
                 modelRow(model.title, selected: catalog.gguf?.id == model.id) {
-                    let context = runtime.context(for: model)
+                    let context = runtime.context(for: model, available: available)
                     GGUFMemoryLabel(size: model.size, available: available,
-                                    budget: model.budget(context: context), context: context)
+                                    budget: model.budget(context: context) + runtime.options(for: model).cache.bytes, context: context)
                     if let original = SmartSelect.candidates.first(where: { $0.installed(in: [model]) != nil }) {
                         Button(text("Check revision", "Проверить версию")) { checkRevision(original) }
                             .buttonStyle(.link).font(.caption)

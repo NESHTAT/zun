@@ -748,6 +748,11 @@ enable 8K, 16K and 32K. For `N` tokens the incremental FP16 KV estimate is
 `(N - 4096) × layers × KV heads × (key length + value length) × 2` bytes.
 This is a planning estimate, not a measured working set. Missing or unsupported
 metadata keeps the 4K default. Launch checks the file and budget again after cooldown.
+Auto considers each supported window against the same available-memory sample
+as admission. Windows above 4K require an additional 1 GiB margin. The optional
+llama.cpp `--cache-ram` limit (0, 256, 512 or 1024 MiB) is budgeted in full,
+including at 4K. No disk prompt cache is configured. The final window remains
+fixed for the life of the child process.
 Quiet uses one CPU thread and disables CPU polling for generation and prompt
 processing. Balanced and Max use two threads with runtime-default polling.
 The microbatch sizes are 32, 64 and 128 respectively. Auto resolves at launch.

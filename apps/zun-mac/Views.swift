@@ -161,7 +161,8 @@ private struct Report: View {
             if file.museGlimmer { Text("Muse Glimmer · 52 " + text("layers", "слоя")) }
             TimelineView(.periodic(from: .now, by: 5)) { _ in
                 if let free = estimatedFreeRAM() {
-                    let plan = file.estimate(available: free, context: runtime.context(for: file))
+                    let plan = file.estimate(available: free, context: runtime.context(for: file, available: free),
+                                             cache: runtime.options(for: file).cache)
                     Text(plan.summary).foregroundStyle(plan.status == "BLOCKED" ? Color.orange : Color.secondary)
                 }
             }

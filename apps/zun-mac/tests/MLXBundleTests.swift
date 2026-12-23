@@ -475,7 +475,7 @@ enum MLXBundleTests {
             let models = GGUFModel.scan(URL(fileURLWithPath: root, isDirectory: true))
             let local = models.filter { $0.museGlimmer && $0.size == muse.size }
             precondition(local.count == 1)
-            let plan = try local[0].plan()
+            let plan = try local[0].preflight(.init()).plan
             print("Muse GGUF catalog:", local[0].title, plan.status, plan.summary)
         }
         let end = try JSONDecoder().decode(Completion.self, from: Data(#"{"choices":[{"finish_reason":"length"}]}"#.utf8))
@@ -637,7 +637,7 @@ enum MLXBundleTests {
         precondition(model.museGlimmer)
         header[header.count - 1] = 1
         try header.write(to: renamed)
-        precondition((try? model.plan()) == nil)
+        precondition((try? model.preflight(.init())) == nil)
         let impostor = tmp.appendingPathComponent(officialName)
         header.removeSubrange(24...)
         integer(UInt64.max)
@@ -670,12 +670,27 @@ enum MLXBundleTests {
         precondition(qwen.estimate(available: needed - 1, context: 16384).status == "BLOCKED")
         let args = qwen.arguments(alias: "fixture", context: 16384)
         precondition(args[args.firstIndex(of: "--ctx-size")! + 1] == "16384")
-        precondition((try? qwen.plan(context: 32768)) == nil)
+        precondition((try? qwen.preflight(.init(context: 32768))) == nil)
+        precondition(runtime.context(for: qwen, available: 1) == 16384)
+        runtime.chooseContext(nil, for: qwen)
+        precondition(runtime.context(for: qwen, available: needed + gib) == 16384)
+        precondition(runtime.context(for: qwen, available: needed + gib - 1) == 8192)
+        precondition(runtime.context(for: qwen, available: nil) == 4096)
+        runtime.chooseCache(.medium, for: qwen)
+        precondition(runtime.context(for: qwen, available: needed + gib) == 8192)
+        precondition(runtime.context(for: qwen, available: needed + gib + (512 << 20)) == 16384)
+        precondition(runtime.options(for: generic).cache == .off)
+        precondition(qwen.estimate(available: needed, context: 16384, cache: .medium).status == "BLOCKED")
+        for cache in GGUFModel.Cache.allCases {
+            let command = qwen.arguments(alias: "fixture", context: 8192, cache: cache)
+            precondition(command[command.firstIndex(of: "--cache-ram")! + 1] == String(cache.rawValue))
+            precondition(!command.contains("--cache-disk"))
+        }
         header.replaceSubrange((header.count - 4)..., with: [255, 255, 255, 255])
         try header.write(to: renamed)
         let invalid = try GGUFModel.inspect(renamed)
         precondition(invalid.contexts == [4096] && runtime.context(for: invalid) == 4096)
-        precondition((try? qwen.plan(context: 16384)) == nil)
+        precondition((try? qwen.preflight(.init(context: 16384))) == nil)
     }
 
     static func checkResume(_ tmp: URL) async throws {
