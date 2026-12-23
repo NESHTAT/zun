@@ -213,7 +213,6 @@ final class Catalog: ObservableObject {
     @Published private(set) var hasAdapter = false
     var canAdapt: Bool { localModel == InklingSource.folder && hasAdapter && inspection != nil && !busy }
     @Published var libraryOpen = false
-    @Published var updateAvailable = false
     @Published var completedDownload: String?
     var openSearch = false
     var openWorkshop = false
