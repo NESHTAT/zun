@@ -617,7 +617,7 @@ enum MLXBundleTests {
         precondition(GGUFModel.portAvailable(port))
     }
 
-    static func checkGGUF(_ tmp: URL, officialName: String) throws {
+    @MainActor static func checkGGUF(_ tmp: URL, officialName: String) throws {
         var header = Data("GGUF".utf8)
         func integer<T: FixedWidthInteger>(_ value: T) {
             withUnsafeBytes(of: value.littleEndian) { header.append(contentsOf: $0) }
@@ -644,6 +644,38 @@ enum MLXBundleTests {
         try header.write(to: impostor)
         let generic = try GGUFModel.inspect(impostor)
         precondition(!generic.museGlimmer)
+        precondition(generic.contexts == [4096])
+        header.removeSubrange(16...)
+        integer(UInt64(7))
+        string("general.architecture"); integer(UInt32(8)); string("qwen3")
+        string("general.tags"); integer(UInt32(9)); integer(UInt32(8)); integer(UInt64(1)); string("chat")
+        func field(_ key: String, _ value: UInt32) {
+            string("qwen3." + key); integer(UInt32(4)); integer(value)
+        }
+        field("context_length", 24576)
+        field("block_count", 36)
+        field("attention.head_count_kv", 8)
+        field("attention.key_length", 128)
+        field("attention.value_length", 128)
+        try header.write(to: renamed)
+        let qwen = try GGUFModel.inspect(renamed)
+        precondition(qwen.contexts == [4096, 8192, 16384])
+        let runtime = Runtime()
+        runtime.chooseContext(16384, for: qwen)
+        runtime.chooseContext(32768, for: qwen)
+        precondition(runtime.context(for: qwen) == 16384 && runtime.context(for: generic) == 4096)
+        let needed = GGUFModel.budget(qwen.size) + (1728 << 20)
+        let plan = qwen.estimate(available: needed, context: 16384)
+        precondition(plan.status == "PREFLIGHT_OK" && plan.summary.hasPrefix("16K:"))
+        precondition(qwen.estimate(available: needed - 1, context: 16384).status == "BLOCKED")
+        let args = qwen.arguments(alias: "fixture", context: 16384)
+        precondition(args[args.firstIndex(of: "--ctx-size")! + 1] == "16384")
+        precondition((try? qwen.plan(context: 32768)) == nil)
+        header.replaceSubrange((header.count - 4)..., with: [255, 255, 255, 255])
+        try header.write(to: renamed)
+        let invalid = try GGUFModel.inspect(renamed)
+        precondition(invalid.contexts == [4096] && runtime.context(for: invalid) == 4096)
+        precondition((try? qwen.plan(context: 16384)) == nil)
     }
 
     static func checkResume(_ tmp: URL) async throws {

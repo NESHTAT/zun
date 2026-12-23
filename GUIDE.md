@@ -25,6 +25,8 @@ Recommendations are estimates. GGUF uses a 4,096-token context and a planning bu
 
 **GGUF performance · source builds:** Use the speedometer in chat or the fox menu. **Auto** selects **Quiet** on battery, in Low Power Mode or when warm; otherwise it selects **Balanced**. **Max** uses a larger processing batch. While running, the label shows the active profile. Changes apply at the next model start, independently of **Think**.
 
+**Qwen3 context · source builds:** Before starting the model, open **Chat parameters → Profile → Context**. Compatible GGUF headers unlock 8K, 16K and 32K up to the file’s declared limit. The default is 4K. The estimate includes extra KV cache for longer windows. The choice applies to chat and API for that model until you quit ZUN.
+
 ## Terminal and other apps
 
 Choose a GGUF model, open **Local API**, start the server and click **Connect other apps**. Use **Copy** beside `curl` to run a sample request in Terminal. Copy the key separately when prompted. The prompt hides input.

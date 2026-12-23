@@ -290,6 +290,17 @@ final class Runtime: ObservableObject {
     private var safety: ServerGuard?
     private var ggufSession: (alias: String, key: String, muse: Bool, qwen: Bool)?
     @Published private(set) var activeMode: SmartSelect.Mode?
+    @Published private var contextChoices: [String: Int] = [:]
+    func context(for model: GGUFModel) -> Int {
+        guard let choice = contextChoices[model.id], model.contexts.contains(choice) else { return 4096 }
+        return choice
+    }
+
+    func chooseContext(_ tokens: Int, for model: GGUFModel) {
+        guard child == nil, !asking, model.contexts.contains(tokens) else { return }
+        contextChoices[model.id] = tokens
+        clearServerNote()
+    }
     @Published private(set) var servingClients = false
     var apiModel: String? { ready ? ggufSession?.alias : nil }
     private var clipboardRevision: Int?
@@ -506,6 +517,7 @@ final class Runtime: ObservableObject {
     func start(_ catalog: Catalog, checkOnly: Bool = false, sendDraft: Bool = false) {
         let submittedAt = sendDraft ? ContinuousClock.now : nil
         let gguf = catalog.gguf
+        let context = gguf.map { self.context(for: $0) } ?? 4096
         let mlx = catalog.mlx ? MLXChat() : nil
         guard canStart(catalog), let model = catalog.selection, let root = catalog.root,
               let url = mlx != nil ? MLXChat.executable : (gguf == nil ? helper : GGUFModel.executable),
@@ -539,7 +551,7 @@ final class Runtime: ObservableObject {
             do {
                 let plan: ServerPlan
                 if mlx != nil { plan = try await MLXChat.plan(root: root, name: model) }
-                else if let gguf { plan = try gguf.plan() }
+                else if let gguf { plan = try gguf.plan(context: context) }
                 else { plan = try await Self.preflight(url, root: root, model: model, profile: mode) }
                 guard child === p, !Task.isCancelled else { return }
                 serverNote = plan.summary
@@ -597,7 +609,7 @@ final class Runtime: ObservableObject {
                       catalog.progress == nil else { reset(); return }
                 if gguf != nil || mlx != nil {
                     let current: ServerPlan
-                    if let gguf { current = try gguf.plan() }
+                    if let gguf { current = try gguf.plan(context: context) }
                     else if let inspected {
                         current = try MLXChat.plan(inspection: inspected, name: model, free: estimatedFreeRAM())
                     } else { reset(); return }
@@ -614,7 +626,7 @@ final class Runtime: ObservableObject {
                     guard let session = ggufSession, session.alias == alias else { throw CancellationError() }
                     let requested = SmartSelect.Mode(rawValue: UserDefaults.standard.string(forKey: "studioMode") ?? "") ?? .auto
                     let resolved = requested.resolved
-                    p.arguments = gguf.arguments(alias: alias, mode: resolved)
+                    p.arguments = gguf.arguments(alias: alias, mode: resolved, context: context)
                     activeMode = resolved
                     // Send just one line before exec. No credential in argv, env or a disk file.
                     let input = Pipe()

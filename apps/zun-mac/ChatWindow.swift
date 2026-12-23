@@ -489,8 +489,8 @@ struct ChatWindow: View {
             Text("\(info.chip)\(gpu) · RAM \(memory(info.ram))").font(.headline)
             Text(verbatim: "\(text("Available", "Свободно")) · RAM \(available) · \(text("Disk", "Диск")) \(disk)")
                 .foregroundStyle(.secondary)
-            Text(text("All six Qwen3 options are multilingual. Code and reasoning favor larger models. Documents leave more room for other apps. This is an estimate, not a speed test. Chat context: 4096 tokens. No tools are run.",
-                      "Все шесть Qwen3 многоязычные. Для кода и рассуждений приоритет у крупных моделей, для документов оставляем больше памяти другим программам. Это оценка, не замер скорости. Контекст — 4096 токенов. Инструменты не запускаются."))
+            Text(text("All six Qwen3 options are multilingual. Code and reasoning favor larger models. Documents leave more room for other apps. Estimates use the default 4K context. No tools are run.",
+                      "Все шесть Qwen3 многоязычные. Для кода и рассуждений приоритет у крупных моделей, для документов оставляем больше памяти другим программам. Оценка для стандартного контекста 4K. Инструменты не запускаются."))
                 .font(.callout).foregroundStyle(.secondary)
         }
     }
@@ -620,7 +620,7 @@ struct ChatWindow: View {
                     }
                     TimelineView(.periodic(from: .now, by: 5)) { _ in
                         if let available = estimatedFreeRAM() {
-                            let plan = file.estimate(available: available)
+                            let plan = file.estimate(available: available, context: runtime.context(for: file))
                             if expert || plan.status == "BLOCKED" {
                                 Text(plan.summary).font(.callout)
                                     .foregroundStyle(plan.status == "BLOCKED" ? Color.orange : Color.secondary)
@@ -1031,10 +1031,8 @@ struct ChatWindow: View {
                     }
                     if catalog.mlx {
                         Text(text("MLX · 4K · local process", "MLX · 4K · локальный процесс"))
-                    } else if catalog.gguf != nil {
-                        Text(text("llama.cpp · 4K · estimated RAM: file + 5 GiB",
-                                  "llama.cpp · 4K · оценка памяти: файл + 5 ГиБ"))
-                            .font(.caption).foregroundStyle(.secondary)
+                    } else if let gguf = catalog.gguf {
+                        contextControls(gguf)
                     } else {
                         Picker(text("Mode", "Режим"), selection: $runtime.profile) {
                             ForEach(Runtime.profiles, id: \.self) { Text($0.capitalized).tag($0) }
@@ -1136,6 +1134,33 @@ struct ChatWindow: View {
             Divider()
             Toggle(text("Expert controls", "Экспертные настройки"), isOn: $expert)
         }.toggleStyle(.switch).padding(.horizontal, 22).padding(.bottom, 28).frame(maxWidth: 590, alignment: .leading)
+    }
+
+    private func contextControls(_ model: GGUFModel) -> some View {
+        let tokens = runtime.context(for: model)
+        let required = model.budget(context: tokens)
+        let extra = required - GGUFModel.budget(model.size)
+        return VStack(alignment: .leading, spacing: 6) {
+            if model.contexts.count > 1 {
+                Picker(text("Context", "Контекст"), selection: Binding(
+                    get: { runtime.context(for: model) },
+                    set: { runtime.chooseContext($0, for: model) }
+                )) {
+                    ForEach(model.contexts, id: \.self) { size in Text("\(size / 1024)K").tag(size) }
+                }.disabled(runtime.child != nil || runtime.asking)
+                Text(runtime.child == nil
+                    ? text("Includes chat history and reply.", "Включает историю чата и ответ.")
+                    : text("Stop the model to change context.", "Для изменения контекста остановите модель."))
+                    .font(.caption).foregroundStyle(.secondary)
+            } else {
+                Text("llama.cpp · 4K")
+            }
+            Text(text("Estimated RAM: ", "Оценка ОЗУ: ") + memory(required))
+            if extra > 0 {
+                Text(text("Includes ", "В том числе ") + "+" + memory(extra) + text(" for KV vs 4K", " для KV сверх 4K"))
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+        }
     }
 
     private func transfer(importing: Bool) {

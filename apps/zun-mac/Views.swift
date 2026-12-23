@@ -127,7 +127,7 @@ struct LibraryView: View {
                         Text(catalog.selection ?? text("Model library", "Библиотека моделей"))
                             .font(.system(size: 27, weight: .medium, design: .serif))
                             .textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
-                        Report(catalog: catalog, compact: false)
+                        Report(catalog: catalog, runtime: runtime, compact: false)
                     }.frame(maxWidth: .infinity, alignment: .leading).padding(28)
                 }
                 Divider()
@@ -148,6 +148,7 @@ struct LibraryView: View {
 
 private struct Report: View {
     @ObservedObject var catalog: Catalog
+    @ObservedObject var runtime: Runtime
     let compact: Bool
 
     var body: some View {
@@ -160,7 +161,7 @@ private struct Report: View {
             if file.museGlimmer { Text("Muse Glimmer · 52 " + text("layers", "слоя")) }
             TimelineView(.periodic(from: .now, by: 5)) { _ in
                 if let free = estimatedFreeRAM() {
-                    let plan = file.estimate(available: free)
+                    let plan = file.estimate(available: free, context: runtime.context(for: file))
                     Text(plan.summary).foregroundStyle(plan.status == "BLOCKED" ? Color.orange : Color.secondary)
                 }
             }

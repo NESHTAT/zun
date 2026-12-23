@@ -742,7 +742,12 @@ installation. Discovery pins the Hub revision, file size and LFS SHA-256.
 ZUN installs verified data under `GGUF-<sha256>` without fetching
 repository scripts. The GGUF header check is only a format filter; actual
 architecture support is determined by the server. The preflight uses file
-size plus 5 GiB as a heuristic for a 4K context, not a KV calculation.
+size plus 5 GiB as a heuristic for a 4K context. Dense Qwen3 headers with
+explicit context, layer count, KV head count and key/value dimensions can
+enable 8K, 16K and 32K. For `N` tokens the incremental FP16 KV estimate is
+`(N - 4096) × layers × KV heads × (key length + value length) × 2` bytes.
+This is a planning estimate, not a measured working set. Missing or unsupported
+metadata keeps the 4K default. Launch checks the file and budget again after cooldown.
 Quiet uses one CPU thread and disables CPU polling for generation and prompt
 processing. Balanced and Max use two threads with runtime-default polling.
 The microbatch sizes are 32, 64 and 128 respectively. Auto resolves at launch.
