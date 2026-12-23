@@ -2,6 +2,11 @@
 
 **English** · [Подробная история на русском](CHANGELOG.ru.md)
 
+## [0.1.0-alpha.7](https://github.com/NESHTAT/zun/releases/tag/v0.1.0-alpha.7)
+
+- See updates in the fox menu without a pop-up interrupting chat. Manage daily checks and see the last successful check in Settings.
+- Review localized notes, follow or cancel the download, verify the ZIP and follow Finder instructions in one window. Installation is manual.
+
 ## [0.1.0-alpha.6](https://github.com/NESHTAT/zun/releases/tag/v0.1.0-alpha.6)
 
 - Choose Auto, Quiet, Balanced or Max for GGUF from chat or the fox menu. Changes apply on the next model launch.

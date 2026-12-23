@@ -21,9 +21,9 @@ window.addEventListener("load", () => {
   const ok = document.documentElement.lang === lang &&
     document.documentElement.scrollWidth <= innerWidth + 1 &&
     zip.length === 2 && zip.every(a => a.offsetWidth > 0 && a.href ===
-      "https://github.com/NESHTAT/zun/releases/download/v0.1.0-alpha.6/ZUN-0.1.0-alpha.6-macos-arm64.zip") &&
-    document.querySelector('.release-links a[href$="/tag/v0.1.0-alpha.6"]') !== null &&
-    document.querySelector('.release-links a[href$="/v0.1.0-alpha.6/SHA256SUMS.txt"]') !== null &&
+      "https://github.com/NESHTAT/zun/releases/download/v0.1.0-alpha.7/ZUN-0.1.0-alpha.7-macos-arm64.zip") &&
+    document.querySelector('.release-links a[href$="/tag/v0.1.0-alpha.7"]') !== null &&
+    document.querySelector('.release-links a[href$="/v0.1.0-alpha.7/SHA256SUMS.txt"]') !== null &&
     document.body.innerText.includes(lang === "ru" ? "На Mac" : "On this Mac") &&
     !document.body.innerText.includes("ZUN Studio") &&
     document.body.innerText.includes("Smart Select") &&

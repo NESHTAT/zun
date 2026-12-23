@@ -80,6 +80,14 @@ enum MLXBundleTests {
         fixture["assets"] = [["state":"uploaded","name":"ZUN-1.0.0-macos-arm64.zip","size":3,
                               "digest":"sha256:ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"]]
         let archive = try JSONDecoder().decode(StudioUpdate.self, from: JSONSerialization.data(withJSONObject: fixture))
+        fixture["body"] = "Intro\r\n### English\r\nNew features\r\n### Русский\r\nНовые функции"
+        let bilingual = try JSONDecoder().decode(StudioUpdate.self, from: JSONSerialization.data(withJSONObject: fixture))
+        precondition(bilingual.notes(inRussian: true) == "Новые функции")
+        precondition(bilingual.notes(inRussian: false) == "New features")
+        let cached = try JSONEncoder().encode([update!])
+        let restored = try StudioUpdate.newest(cached, current: "v0.1.0-alpha.9", skipped: nil)
+        precondition(restored?.version == "0.1.0-alpha.10")
+        precondition(restored?.package == nil)
         let temp = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: temp) }
         try Data("abc".utf8).write(to: temp)

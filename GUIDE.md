@@ -1,10 +1,10 @@
 # ZUN for Mac
 
-**English** · [Русский](GUIDE.ru.md) · [Download](https://github.com/NESHTAT/zun/releases/tag/v0.1.0-alpha.6)
+**English** · [Русский](GUIDE.ru.md) · [Download](https://github.com/NESHTAT/zun/releases/tag/v0.1.0-alpha.7)
 
 ## First chat
 
-1. On Apple Silicon with macOS 14+, download `ZUN-0.1.0-alpha.6-macos-arm64.zip`. The Studio archive is identical and supports older updaters. The app is ad-hoc signed, not notarized by Apple.
+1. On Apple Silicon with macOS 14+, download `ZUN-0.1.0-alpha.7-macos-arm64.zip`. The Studio archive is identical and supports older updaters. The app is ad-hoc signed, not notarized by Apple.
 2. Unzip, move **ZUN.app** to Applications and open it. Use the fox in the menu bar to return to chat.
 3. Pick your task in **Smart Select**. Download a recommended Qwen3 GGUF or verify an existing copy. ZUN installs the recommended runtime separately. No Terminal or Python setup is needed for this path.
 4. Type a question and press **Enter**. **Shift+Enter** inserts a line break. Use **⌘K** to search and **⌘N** for a new conversation.
@@ -48,6 +48,12 @@ The app and API share one generation slot. Clients supply their own message hist
 
 **Chat in browser** shares the current conversation on this Mac. Disable web access from the menu to disconnect tabs. Local history is optional and stored as plaintext. See [Security](SECURITY.md).
 
-Use **About & updates** to check for releases. ZUN verifies the archive size and SHA-256 before revealing it in Finder. Quit ZUN and replace the app manually. Your model directory stays in place.
+ZUN checks GitHub once a day. Open the fox menu to see an available update without interrupting chat. In **Settings → About & updates** you can disable daily checks or check manually, including a skipped version.
+
+1. Select the update, review the changes and click **Download**. You can cancel or close the window and return from the fox menu.
+2. After the size and SHA-256 checks, click **Show ZIP in Finder** and double-click the archive. **Current app** shows the copy you are using.
+3. Save any chats you need, stop the server and quit ZUN with **⌘Q**. Drag the new `ZUN.app` into the folder containing the old one and choose **Replace**. Open it and confirm the version in **About & updates**. Models stay in place.
+
+Coming from an earlier version? Download the ZIP from [Releases](https://github.com/NESHTAT/zun/releases) if the updater is unavailable and follow step 3 after unzipping. Never run two copies at once.
 
 [Build from source](ENGINE.md#zun-for-macos) · [Contributing](CONTRIBUTING.md) · [Releases](CHANGELOG.md)

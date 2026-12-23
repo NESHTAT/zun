@@ -15,8 +15,9 @@ private final class ReleaseRedirect: NSObject, URLSessionTaskDelegate {
 
 extension StudioUpdate {
     func verifyArchive(_ file: URL) throws {
-        guard let asset = assets.first(where: { $0.name == filename && $0.state == "uploaded" }),
-              let size = asset.size, size > 0, size <= 512 * 1024 * 1024,
+        guard let asset = package, let size = asset.size,
+              try file.resourceValues(forKeys: [.isSymbolicLinkKey]).isSymbolicLink == false,
+              try file.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile == true,
               try file.resourceValues(forKeys: [.fileSizeKey]).fileSize == size else {
             throw URLError(.cannotDecodeContentData)
         }
@@ -37,9 +38,51 @@ final class UpdateTransfer: ObservableObject {
     @Published private(set) var archive: URL?
     @Published private(set) var message = ""
     @Published private(set) var checking = false
+    @Published private(set) var lastCheck = UserDefaults.standard.object(forKey: "lastReleaseCheck") as? Date
+    func checked() {
+        lastCheck = Date()
+        UserDefaults.standard.set(lastCheck, forKey: "lastReleaseCheck")
+    }
     private var download: URLSessionDownloadTask?
     private var generation = UUID()
     var offer: ((StudioUpdate) -> Void)?
+    var preferencesChanged: (() -> Void)?
+
+    func remember(_ item: StudioUpdate) {
+        guard percent == nil, item.download != nil else { return }
+        if release?.tag_name != item.tag_name || release?.package?.digest != item.package?.digest {
+            archive = nil
+        }
+        release = item
+        message = ""
+        if let data = try? JSONEncoder().encode([item]) {
+            UserDefaults.standard.set(data, forKey: "pendingZUNRelease")
+        }
+    }
+
+    func forget() {
+        guard percent == nil else { return }
+        release = nil
+        archive = nil
+        message = ""
+        UserDefaults.standard.removeObject(forKey: "pendingZUNRelease")
+    }
+
+    func reveal() {
+        guard let file = archive, let release else { return }
+        Task {
+            let verified = await Task.detached(priority: .utility) {
+                (try? release.verifyArchive(file)) != nil
+            }.value
+            guard archive == file else { return }
+            if verified {
+                NSWorkspace.shared.activateFileViewerSelecting([file])
+            } else {
+                archive = nil
+                message = text("ZIP missing or changed. Download again.", "ZIP удалён или изменён. Скачайте заново.")
+            }
+        }
+    }
 
     func check() {
         guard !checking, percent == nil,
@@ -50,9 +93,18 @@ final class UpdateTransfer: ObservableObject {
         Task {
             defer { checking = false }
             do {
-                if let latest = try StudioUpdate.newest(try await StudioUpdate.fetch(), current: tag, skipped: nil) {
+                let data = try await StudioUpdate.fetch()
+                let latest = try StudioUpdate.newest(data, current: tag, skipped: nil)
+                checked()
+                if let latest {
+                    if UserDefaults.standard.string(forKey: "skippedRelease") == latest.tag_name {
+                        UserDefaults.standard.removeObject(forKey: "skippedRelease")
+                    }
                     offer?(latest)
-                } else { message = text("Up to date", "Установлена последняя версия") }
+                } else {
+                    forget()
+                    message = text("Up to date", "Установлена последняя версия")
+                }
             } catch { message = text("Could not check for updates", "Не удалось проверить обновления") }
         }
     }
@@ -65,13 +117,11 @@ final class UpdateTransfer: ObservableObject {
     }
 
     func start(_ item: StudioUpdate) {
-        guard percent == nil, let url = item.download else { return }
+        guard percent == nil, !checking, let url = item.download else { return }
         release = item
         archive = nil
         message = ""
-        guard let asset = item.assets.first(where: { $0.name == item.filename && $0.state == "uploaded" }),
-              let size = asset.size, size > 0, size <= 512 * 1024 * 1024,
-              asset.digest?.hasPrefix("sha256:") == true else {
+        guard let size = item.package?.size else {
             message = text("Missing release metadata", "Нет данных для проверки архива")
             return
         }
@@ -105,7 +155,6 @@ final class UpdateTransfer: ObservableObject {
                     self.archive = zip
                     self.percent = nil
                     self.download = nil
-                    NSWorkspace.shared.activateFileViewerSelecting([zip])
                 }
             } catch {
                 Task { @MainActor in
@@ -142,14 +191,18 @@ struct UpdateRow: View {
                     Button(text("Cancel", "Отменить")) { transfer.cancel() }
                 }
                 ProgressView(value: Double(percent), total: 100).tint(.orange)
-            } else if let file = transfer.archive {
-                Button(text("Verified ZIP · Show in Finder", "ZIP проверен · Показать в Finder")) {
-                    NSWorkspace.shared.activateFileViewerSelecting([file])
-                }
             } else if let release = transfer.release {
-                Button(text("Download", "Скачать") + " ZUN " + release.version) { transfer.start(release) }
-            } else if alwaysVisible {
-                Button(text("Check for updates", "Проверить обновления")) { transfer.check() }
+                Button {
+                    transfer.offer?(release)
+                } label: {
+                    Label(transfer.archive == nil ? text("Update to ", "Обновить до ") + release.version :
+                          text("Install update…", "Установить обновление…"),
+                          systemImage: transfer.archive == nil ? "arrow.down.circle" : "checkmark.seal")
+                }.tint(.orange)
+            }
+            if alwaysVisible && transfer.percent == nil && transfer.archive == nil {
+                Button(transfer.checking ? text("Checking…", "Проверка…") :
+                       text("Check for updates", "Проверить обновления")) { transfer.check() }
                     .disabled(transfer.checking)
             }
             if !transfer.message.isEmpty && (alwaysVisible || transfer.release != nil) {
@@ -160,6 +213,8 @@ struct UpdateRow: View {
 }
 
 struct AboutZUN: View {
+    @AppStorage("disableReleaseChecks") private var disabled = false
+    @ObservedObject private var transfer = UpdateTransfer.shared
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
             HStack(spacing: 16) {
@@ -172,8 +227,15 @@ struct AboutZUN: View {
             }
             Divider()
             UpdateRow(alwaysVisible: true)
-            Text(text("Downloads a ZIP from GitHub and checks its SHA-256. Install manually from Finder.",
-                      "ZUN скачает ZIP с GitHub и проверит SHA-256. Установка вручную из Finder."))
+            Toggle(text("Check GitHub daily", "Проверять GitHub ежедневно"), isOn: Binding(
+                get: { !disabled }, set: { disabled = !$0; UpdateTransfer.shared.preferencesChanged?() }
+            )).toggleStyle(.switch).controlSize(.small).tint(.orange)
+            if let lastCheck = transfer.lastCheck {
+                Text(text("Last checked: ", "Последняя проверка: ") + lastCheck.formatted(date: .abbreviated, time: .shortened))
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+            Text(text("Updates appear in the fox menu. ZUN verifies the ZIP before you replace the app in Finder. Models stay in place.",
+                      "Обновления появятся в меню лисёнка. ZUN проверит ZIP и подскажет, как заменить приложение в Finder. Модели останутся на месте."))
                 .font(.callout).foregroundStyle(.secondary)
             Divider()
             Link(text("Website", "Сайт"), destination: URL(string:"https://zun.neshtat.ru/")!)

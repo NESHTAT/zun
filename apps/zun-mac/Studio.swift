@@ -72,20 +72,32 @@ final class Studio: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDel
         catalog.refresh()
         chat()
         UpdateTransfer.shared.offer = { [weak self] in self?.showUpdate($0) }
+        UpdateTransfer.shared.preferencesChanged = { [weak self] in self?.scheduleUpdates() }
         scheduleUpdates()
     }
 
     @objc private func toggleUpdates() {
         UserDefaults.standard.set(checksEnabled, forKey: "disableReleaseChecks")
-        if !checksEnabled { catalog.updateAvailable = false }
         scheduleUpdates()
     }
 
     private func scheduleUpdates() {
         updates?.cancel()
-        guard checksEnabled else { updateWindow?.close(); return }
+        let transfer = UpdateTransfer.shared
+        guard checksEnabled else {
+            if transfer.percent == nil && transfer.archive == nil {
+                transfer.forget()
+                updateWindow?.close()
+            }
+            return
+        }
         guard let info = Bundle.main.infoDictionary?["CFBundleGetInfoString"] as? String,
               let current = StudioUpdate.currentTag(info) else { return }
+        if transfer.release == nil, let cached = UserDefaults.standard.data(forKey: "pendingZUNRelease"),
+           let release = try? StudioUpdate.newest(cached, current: current,
+                                                 skipped: UserDefaults.standard.string(forKey: "skippedRelease")) {
+            transfer.remember(release)
+        }
         updates = Task { [weak self] in
             let defaults = UserDefaults.standard
             while !Task.isCancelled {
@@ -100,8 +112,10 @@ final class Studio: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDel
                     try Task.checkCancellation()
                     let release = try StudioUpdate.newest(data, current: current,
                                                          skipped: defaults.string(forKey: "skippedRelease"))
-                    defaults.set(Date(), forKey: "lastReleaseCheck")
-                    if let release { self?.showUpdate(release) }
+                    transfer.checked()
+                    guard transfer.percent == nil, transfer.archive == nil,
+                          self?.updateWindow?.isVisible != true else { continue }
+                    if let release { transfer.remember(release) } else { transfer.forget() }
                 } catch {
                     if Task.isCancelled { return }
                     try? await Task.sleep(for: .seconds(3600))
@@ -111,17 +125,23 @@ final class Studio: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDel
     }
 
     private func showUpdate(_ release: StudioUpdate) {
-        guard updateWindow?.isVisible != true, release.download != nil else { return }
-        catalog.updateAvailable = true
-        let notice = UpdateNotice(version: release.version, notes: release.body ?? "", download: { [weak self] in
+        guard release.download != nil else { return }
+        if updateWindow?.isVisible == true, UpdateTransfer.shared.release?.tag_name == release.tag_name {
+            updateWindow?.makeKeyAndOrderFront(nil)
+            return
+        }
+        updateWindow?.close()
+        UpdateTransfer.shared.remember(release)
+        let notice = UpdateNotice(release: release, download: {
             UpdateTransfer.shared.start(release)
-            self?.updateWindow?.close()
         }, later: { [weak self] in self?.updateWindow?.close() }, skip: { [weak self] in
             UserDefaults.standard.set(release.tag_name, forKey: "skippedRelease")
-            self?.catalog.updateAvailable = false
+            UpdateTransfer.shared.forget()
             self?.updateWindow?.close()
         })
-        let panel = NSPanel(contentViewController: NSHostingController(rootView: notice))
+        let host = NSHostingController(rootView: notice)
+        host.sizingOptions = [.preferredContentSize]
+        let panel = NSPanel(contentViewController: host)
         panel.title = "ZUN"
         panel.isReleasedWhenClosed = false
         panel.styleMask = [.titled, .closable]
@@ -130,7 +150,8 @@ final class Studio: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDel
         panel.hidesOnDeactivate = false
         panel.center()
         updateWindow = panel
-        panel.orderFront(nil)
+        NSApp.activate(ignoringOtherApps: true)
+        panel.makeKeyAndOrderFront(nil)
     }
 
     @objc private func statusClick(_ sender: NSStatusBarButton) {
@@ -177,8 +198,6 @@ final class Studio: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDel
         case .server: server()
         case .settings: settings()
         case .more: allCommands()
-        case .update:
-            if catalog.updateAvailable { updateWindow?.makeKeyAndOrderFront(nil) }
         case .quit: quit()
         case .start, .stop: break
         }
@@ -361,11 +380,12 @@ final class Studio: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDel
 
 @MainActor
 struct StudioPanel: View {
-    enum Action { case chat, browser, disableWeb, start, stop, library, server, api, settings, more, quit, update }
+    enum Action { case chat, browser, disableWeb, start, stop, library, server, api, settings, more, quit }
 
     @ObservedObject var runtime: Runtime
     @ObservedObject var catalog: Catalog
     @ObservedObject var web: WebChat
+    @ObservedObject private var transfer = UpdateTransfer.shared
     let action: (Action) -> Void
 
     private var running: Bool { runtime.child != nil }
@@ -409,7 +429,7 @@ struct StudioPanel: View {
                     .overlay(alignment: .topTrailing) {
                         if issue != nil || runtime.cooling {
                             Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
-                        } else if catalog.updateAvailable {
+                        } else if transfer.release != nil {
                             Circle().fill(.orange).frame(width: 8, height: 8)
                         }
                     }
@@ -423,9 +443,6 @@ struct StudioPanel: View {
                     }
                 }
                 Spacer(minLength: 0)
-                if catalog.updateAvailable {
-                    icon("arrow.down.circle.fill", text("View update", "Открыть обновление"), .update)
-                }
                 icon("gearshape", text("Settings", "Настройки"), .settings)
                 icon("ellipsis.circle", text("All commands", "Все команды"), .more)
             }

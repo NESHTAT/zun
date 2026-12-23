@@ -1,7 +1,7 @@
 import Foundation
 
-struct StudioUpdate: Decodable {
-    struct Asset: Decodable {
+struct StudioUpdate: Codable {
+    struct Asset: Codable {
         let name, state: String
         let digest: String?
         let size: Int?
@@ -13,6 +13,23 @@ struct StudioUpdate: Decodable {
 
     var version: String { String(tag_name.dropFirst()) }
     var filename: String { "ZUN-\(version)-macos-arm64.zip" }
+    var package: Asset? {
+        assets.first {
+            guard $0.state == "uploaded", $0.name == filename, let size = $0.size,
+                  (1...536870912).contains(size), let digest = $0.digest,
+                  digest.hasPrefix("sha256:"), digest.utf8.count == 71 else { return false }
+            return digest.dropFirst(7).allSatisfy { "0123456789abcdef".contains($0) }
+        }
+    }
+
+    func notes(inRussian: Bool) -> String {
+        let raw = String((body ?? "").prefix(16000)).replacingOccurrences(of: "\r\n", with: "\n")
+        let lines = raw.components(separatedBy: "\n")
+        let wanted = inRussian ? "### Русский" : "### English"
+        guard let start = lines.firstIndex(of: wanted) else { return raw }
+        return lines.dropFirst(start + 1).prefix { !$0.hasPrefix("### ") }
+            .joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
+    }
     var download: URL? {
         guard Self.key(tag_name) != nil else { return nil }
         return URL(string: "https://github.com/NESHTAT/zun/releases/download/\(tag_name)/\(filename)")
