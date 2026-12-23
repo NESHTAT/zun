@@ -1,7 +1,11 @@
 import Foundation
 
 struct StudioUpdate: Decodable {
-    struct Asset: Decodable { let name, state: String }
+    struct Asset: Decodable {
+        let name, state: String
+        let digest: String?
+        let size: Int?
+    }
     let tag_name: String
     let draft, prerelease: Bool
     let body: String?

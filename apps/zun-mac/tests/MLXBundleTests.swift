@@ -64,6 +64,19 @@ enum MLXBundleTests {
         let final = try StudioUpdate.newest(JSONSerialization.data(withJSONObject: [entry("0.1.0")]),
                                             current: "v0.1.0-alpha.10", skipped: update?.tag_name)
         precondition(final?.version == "0.1.0")
+        var fixture = entry("1.0.0")
+        fixture["assets"] = [["state":"uploaded","name":"ZUN-1.0.0-macos-arm64.zip","size":3,
+                              "digest":"sha256:ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"]]
+        let archive = try JSONDecoder().decode(StudioUpdate.self, from: JSONSerialization.data(withJSONObject: fixture))
+        let temp = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: temp) }
+        try Data("abc".utf8).write(to: temp)
+        try archive.verifyArchive(temp)
+        for invalid in ["abd", "ab"] {
+            try Data(invalid.utf8).write(to: temp)
+            do { try archive.verifyArchive(temp); preconditionFailure("Accepted a corrupt archive") }
+            catch URLError.cannotDecodeContentData {}
+        }
         print("Release selection, channel, skip and pinned ZIP URL passed")
     }
 

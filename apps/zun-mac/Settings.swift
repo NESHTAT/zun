@@ -4,7 +4,7 @@ import SwiftUI
 typealias ViewState<Value> = SwiftUI.State<Value>
 
 enum Page: String, CaseIterable {
-    case status, server, network, performance, system, logs, appearance, chat, preferences, models
+    case status, server, network, performance, system, logs, appearance, chat, preferences, models, about
     var title: String {
         switch self {
         case .status: text("Monitoring", "Мониторинг")
@@ -17,6 +17,7 @@ enum Page: String, CaseIterable {
         case .chat: text("Chat with ZUN", "Чат с ZUN")
         case .preferences: text("Chat settings", "Настройки чата")
         case .models: text("Models", "Модели")
+        case .about: text("About & updates", "О ZUN и обновления")
         }
     }
     var symbol: String {
@@ -31,6 +32,7 @@ enum Page: String, CaseIterable {
         case .chat: "bubble.left.and.bubble.right"
         case .preferences: "slider.horizontal.3"
         case .models: "cube"
+        case .about: "info.circle"
         }
     }
 }
@@ -105,6 +107,7 @@ struct SettingsWindow<Preferences: View>: View {
                         group(text("Application", "Приложение"), [.preferences, .appearance, .models])
                         group(text("Activity", "Активность"), [.status, .system, .performance])
                         group(text("Advanced", "Дополнительно"), [.server, .network, .logs])
+                        group("ZUN", [.about])
                         if !route.search.isEmpty && !Page.allCases.contains(where: {
                             $0 != .chat && $0.title.localizedCaseInsensitiveContains(route.search)
                         }) {
@@ -321,6 +324,7 @@ struct SettingsWindow<Preferences: View>: View {
                 Text(text("Light", "Светлая")).tag("light")
                 Text(text("Dark", "Тёмная")).tag("dark")
             }.pickerStyle(.segmented).tile()
+        case .about: AboutZUN()
         case .chat, .preferences, .models: EmptyView()
         }
     }

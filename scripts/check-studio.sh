@@ -20,7 +20,7 @@ target=arm64-apple-macosx14.0
 set -- crates/zun-metal/src/InferenceGuard.swift
 for source in apps/zun-mac/*.swift; do
     case "${source##*/}" in
-        Studio.swift|ChatWindow.swift|Settings.swift|Views.swift|ModelLibrary.swift|SystemStats.swift) continue ;;
+        Studio.swift|UpdateNotice.swift|ChatWindow.swift|Settings.swift|Views.swift|ModelLibrary.swift|SystemStats.swift) continue ;;
     esac
     set -- "$@" "$source"
 done
