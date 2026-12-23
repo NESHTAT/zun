@@ -472,6 +472,12 @@ final class Runtime: ObservableObject {
         case .temperature, .thermalTimeout: return text("Stopped at 80 °C.", "Защита остановила запуск или работу при 80 °C.")
         case .cooldown: return text("Wait for the Mac to cool below 55 °C.", "Дождитесь охлаждения Mac ниже 55 °C.")
         case .memory: return text("Could not read available memory.", "Не удалось оценить доступную память.")
+        case .reserve: return text("Less than 1 GiB available. Close other apps and retry.",
+                                   "Доступно меньше 1 ГиБ. Закройте лишние приложения и повторите попытку.")
+        case .thermalState: return text("macOS reports overheating. Let your Mac cool down.",
+                                        "macOS сообщает о перегреве. Дайте Mac остыть.")
+        case .pressure: return text("Memory pressure is high or unavailable. Free memory and retry.",
+                                    "Памяти не хватает или её нагрузку не удалось проверить. Освободите память и повторите попытку.")
         default: return memoryProblem(String(describing: failure))
         }
     }
@@ -541,7 +547,7 @@ final class Runtime: ObservableObject {
                     // This child exits before importing MLX or opening weights.
                     // A full model budget is still mandatory on every launch.
                     do {
-                        try InferenceGuard.MemoryGate(stableSwap: stable).check()
+                        try AdaptiveMemory().gate().check()
                         let detail = try await mlx.check(p)
                         guard child === p, !Task.isCancelled else { return }
                         serverNote = detail + " " + plan.summary
@@ -561,7 +567,11 @@ final class Runtime: ObservableObject {
                     reset()
                     return
                 }
-                if checkOnly { reset(); return }
+                if checkOnly {
+                    if gguf != nil { try AdaptiveMemory().gate().check() }
+                    reset()
+                    return
+                }
                 if let helper {
                     let existing = try await Self.readStatus(helper)
                     guard self.child === p, !Task.isCancelled else { return }
@@ -571,7 +581,7 @@ final class Runtime: ObservableObject {
                         return
                     }
                 }
-                let guardrail = try ServerGuard(stable: stable)
+                let guardrail = try ServerGuard(stable: stable, adaptive: gguf != nil || mlx != nil)
                 status.state = "cooling"
                 try await guardrail.awaitCold()
                 guard child === p, !Task.isCancelled else { return }
@@ -677,6 +687,7 @@ final class Runtime: ObservableObject {
                     }
                     defer { timeout.cancel() }
                     try await mlx.waitReady()
+                    await guardrail.markResident()
                     guard child === p, !Task.isCancelled, p.isRunning else { return }
                     status = RuntimeStatus(state: "ready", model: model, profile: "MLX")
                     log(label)
@@ -705,6 +716,9 @@ final class Runtime: ObservableObject {
                         }
                         if status.state != "loading" { status.state = "unknown" }
                         continue
+                    }
+                    if firstReady, gguf != nil, next.state == "ready", next.model == model, next.port == 8003 {
+                        await guardrail.markResident()
                     }
                     guard self.child === p, !Task.isCancelled, status.state != "stopping" else { return }
                     if next.model == model, next.port == 8003 {

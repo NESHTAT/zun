@@ -745,8 +745,12 @@ architecture support is determined by the server. The preflight uses file
 size plus 5 GiB as a heuristic for a 4K context, not a KV calculation.
 The child has one slot, one CPU thread in Eco or two otherwise, no built-in UI or agent tools,
 and an ephemeral API key passed through stdin. ZUN checks health and session-specific model
-alias before sending a chat request. The server shares the temperature and
-swap gate with the ZUN 0.1 path, not its power profiles.
+alias before sending a chat request. GGUF and MLX retain the sensor cooldown
+and hard temperature stop. They use macOS memory pressure and estimated
+available RAM instead of a swap baseline. Loading requires normal pressure;
+after readiness a warning is tolerated. Critical or unknown pressure, less
+than 1 GiB available, missing memory data or serious/critical thermal state
+stops the session. The external ZUN 0.1 path retains its swap gate.
 
 For a question that starts a server, ZUN timestamps submission, the call
 to `Process.run()` and the first confirmed ready state with `ContinuousClock`.

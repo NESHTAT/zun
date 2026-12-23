@@ -751,7 +751,7 @@ struct ChatWindow: View {
                     }.font(.callout).padding(.horizontal, 8).transition(lift)
                 }
                 if catalog.serverMode || external {
-                    if expert || external || runtime.pendingQuestion != nil || runtime.stableSwap ||
+                    if expert || external || runtime.pendingQuestion != nil || (runtime.stableSwap && catalog.gguf == nil && !catalog.mlx) ||
                        !runtime.serverNote.isEmpty || catalog.message != nil || !runtime.canStart(catalog) {
                         serverControls
                     }
@@ -816,7 +816,7 @@ struct ChatWindow: View {
             if !runtime.serverNote.isEmpty && !external {
                 Text(runtime.serverNote).font(.caption).foregroundStyle(.secondary)
             }
-            if !external && (expert || runtime.stableSwap) && (runtime.helper != nil || catalog.gguf != nil || catalog.mlx) {
+            if !external && (expert || runtime.stableSwap) && runtime.helper != nil && catalog.gguf == nil && !catalog.mlx {
                 Toggle(text("Stable swap · up to 512 MiB", "Swap без роста · до 512 МиБ"), isOn: $runtime.stableSwap)
                     .toggleStyle(.checkbox).font(.caption).foregroundStyle(.secondary)
             }
@@ -1037,11 +1037,18 @@ struct ChatWindow: View {
                             ForEach(Runtime.profiles, id: \.self) { Text($0.capitalized).tag($0) }
                         }.disabled(runtime.child != nil)
                     }
-                    Toggle(text("Stable swap", "Swap без роста"), isOn: $runtime.stableSwap)
-                        .toggleStyle(.switch).disabled(runtime.child != nil)
-                    Text(text("Until ZUN quits. Up to 512 MiB, stop on any increase.",
-                              "До выхода из ZUN. До 512 МиБ, остановка при любом росте."))
-                        .font(.caption).foregroundStyle(.secondary)
+                    if catalog.gguf != nil || catalog.mlx {
+                        Label(text("Automatic memory protection", "Автоматическая защита памяти"), systemImage: "shield")
+                        Text(text("ZUN checks memory pressure, available RAM and temperature. Existing swap is OK.",
+                                  "ZUN проверяет нагрузку на память, свободную ОЗУ и температуру. Занятый swap допустим."))
+                            .font(.caption).foregroundStyle(.secondary)
+                    } else {
+                        Toggle(text("Stable swap", "Swap без роста"), isOn: $runtime.stableSwap)
+                            .toggleStyle(.switch).disabled(runtime.child != nil)
+                        Text(text("Until ZUN quits. Up to 512 MiB, stop on any increase.",
+                                  "До выхода из ZUN. До 512 МиБ, остановка при любом росте."))
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
                     Stepper(text("Tokens: ", "Токены: ") + "\(runtime.limit)", value: $runtime.limit,
                             in: 64...2048, step: 64).disabled(runtime.asking || runtime.pendingQuestion != nil)
                     if catalog.gguf != nil { Button(Page.network.title) { show(.network) } }

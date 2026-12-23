@@ -358,6 +358,29 @@ enum MLXBundleTests {
     }
 
     private static func checkLoadedSessions() throws {
+        let policy = AdaptiveMemory()
+        let gate = InferenceGuard.MemoryGate(adaptive: {
+            try policy.check(pressure: $0, available: gib, thermal: .fair)
+        })
+        try gate.observe(used: 373 << 20, pressure: 1)
+        try gate.observe(used: 2 << 30, pressure: 1)
+        precondition(gate.cooldownBaseline == 0)
+        do { try gate.observe(used: 0, pressure: 2); fatalError("loaded under warning") }
+        catch InferenceGuard.Failure.pressure {}
+        policy.resident = true
+        try gate.observe(used: 2 << 30, pressure: 2)
+        for pressure: Int32 in [0, 3, 4] {
+            do { try gate.observe(used: 0, pressure: pressure); fatalError("unsafe pressure") }
+            catch InferenceGuard.Failure.pressure {}
+        }
+        do { try policy.check(pressure: 1, available: gib - 1, thermal: .nominal); fatalError("low RAM") }
+        catch InferenceGuard.Failure.reserve {}
+        do { try policy.check(pressure: 1, available: nil, thermal: .nominal); fatalError("missing telemetry") }
+        catch InferenceGuard.Failure.memory {}
+        do { try policy.check(pressure: 1, available: gib, thermal: .serious); fatalError("overheating") }
+        catch InferenceGuard.Failure.thermalState {}
+        do { try InferenceGuard.MemoryGate().observe(used: 1, pressure: 1); fatalError("legacy swap") }
+        catch InferenceGuard.Failure.swap {}
         for (total, reserveMiB) in [(8, 512), (16, 512), (24, 768), (36, 1024), (128, 1024)] {
             let physical = Int64(total) * gib
             let reserve = Int64(reserveMiB) << 20

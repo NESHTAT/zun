@@ -34,13 +34,36 @@ struct GGUFHealth {
     }
 }
 
-// Keep one memory baseline across loading, idle time and every turn.
+// Confined to ServerGuard after construction. A warning blocks loading new
+// weights, but does not evict a resident model that still has headroom.
+final class AdaptiveMemory {
+    var resident = false
+
+    func check(pressure: Int32, available: Int64? = estimatedFreeRAM(),
+               thermal: ProcessInfo.ThermalState = ProcessInfo.processInfo.thermalState) throws {
+        guard thermal == .nominal || thermal == .fair else { throw InferenceGuard.Failure.thermalState }
+        guard pressure == 1 || (resident && pressure == 2) else { throw InferenceGuard.Failure.pressure }
+        guard let available, (0...Int64(ProcessInfo.processInfo.physicalMemory)).contains(available)
+        else { throw InferenceGuard.Failure.memory }
+        guard available >= gib else { throw InferenceGuard.Failure.reserve }
+    }
+
+    func gate() -> InferenceGuard.MemoryGate {
+        .init(adaptive: { try self.check(pressure: $0) })
+    }
+}
+
 actor ServerGuard {
     private let guardrail: InferenceGuard
+    private let policy: AdaptiveMemory?
 
-    init(stable: Bool) throws {
-        guardrail = try InferenceGuard(memory: .init(stableSwap: stable))
+    init(stable: Bool, adaptive: Bool) throws {
+        let policy = adaptive ? AdaptiveMemory() : nil
+        self.policy = policy
+        guardrail = try InferenceGuard(memory: policy?.gate() ?? .init(stableSwap: stable))
     }
+
+    func markResident() { policy?.resident = true }
 
     func sample() throws -> Bool { try guardrail.idleSample() }
 
