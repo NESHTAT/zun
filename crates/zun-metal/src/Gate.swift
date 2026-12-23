@@ -1,21 +1,5 @@
 import Metal
 
-struct GateFixture: Decodable {
-    let file: MappedWeights.Identity
-    let input, left, right: [Float]
-    let layout: GateLayout
-
-    func encode(_ weights: MappedWeights, _ library: PipelineCache, _ command: MTLCommandBuffer) throws -> MTLBuffer {
-        let device = command.device
-        func upload(_ row: [Float]) throws -> MTLBuffer {
-            guard row.count == 2304, let b = device.makeBuffer(bytes: row, length: 9216, options: .storageModeShared)
-            else { throw CheckError.invalidDispatch }
-            return b
-        }
-        return try layout.encode(weights, library, command, input: upload(input), previous: [upload(left), upload(right)])
-    }
-}
-
 struct GateLayout: Decodable {
     let query, hidden, message, coefficients: Int
 
