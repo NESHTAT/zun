@@ -2,7 +2,7 @@
 
 [English](README.md) · **Русский**
 
-<img src="docs/mark.svg" width="64" alt="">
+<img src="apps/zun-mac/Icon.svg" width="88" height="88" alt="ZUN">
 
 # ZUN
 
