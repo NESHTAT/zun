@@ -153,6 +153,13 @@ final class Catalog: ObservableObject {
     }
 
     // Populate the view without scanning a folder, inspecting weights or starting a server.
+    func simulateFirstDownload(_ active: Bool) {
+        downloadName = active ? SmartSelect.candidates[3].asset.name : ""
+        downloadSize = SmartSelect.candidates[3].asset.size
+        progress = active ? 0.42 : nil
+        transferDetail = active ? "2.1 GB / 5.0 GB · 24 MB/s" : ""
+    }
+
     func useWorkspaceFixture(server: Bool = false) {
         workspaceEstimate = nil
         root = nil
