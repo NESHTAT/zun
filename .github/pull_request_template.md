@@ -1,9 +1,9 @@
-## Что изменилось и зачем
+## What changed and why
 
-## Как проверить
+## How to verify
 
-<!-- Укажите команды и результаты. Для Metal добавьте чип и сравнение с CPU. -->
+<!-- Include commands and results. For Metal, include the chip and CPU comparison. -->
 
-## Связанное обсуждение
+## Related discussion
 
-<!-- Не прикладывайте приватные данные и файлы моделей. -->
+<!-- Do not attach private data or model files. -->

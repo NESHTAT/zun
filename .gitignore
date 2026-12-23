@@ -30,3 +30,9 @@ search.json
 node_modules/
 __pycache__/
 .venv/
+history.json
+*.db
+*.pfx
+*.keychain*
+*.out
+.netrc

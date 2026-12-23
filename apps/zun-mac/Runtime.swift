@@ -167,7 +167,8 @@ final class Runtime: ObservableObject {
     @Published var profile = "eco"
     @Published var effort = "default"
     @Published var museEffort = "low"
-    @Published var limit = 256
+    @Published var limit = 1024
+    @Published var qwenThinking = false
     @Published var stableSwap = false
     @Published var localLimit = 32
     @Published var localThinking = false
@@ -262,12 +263,55 @@ final class Runtime: ObservableObject {
     private var monitor: Task<Void, Never>?
     private var watchdog: Task<Void, Never>?
     private var safety: ServerGuard?
-    private var ggufSession: (alias: String, key: String, muse: Bool)?
+    private var ggufSession: (alias: String, key: String, muse: Bool, qwen: Bool)?
+    @Published private(set) var servingClients = false
+    var apiModel: String? { ready ? ggufSession?.alias : nil }
+    private var clipboardRevision: Int?
+
+    func copySessionKey() {
+        guard ready, servingClients, let key = ggufSession?.key else { return }
+        let board = NSPasteboard.general
+        board.clearContents()
+        board.setData(Data(), forType: .init("org.nspasteboard.ConcealedType"))
+        board.setData(Data(), forType: .init("org.nspasteboard.TransientType"))
+        guard board.setString(key, forType: .string) else { return }
+        let revision = board.changeCount
+        clipboardRevision = revision
+        Task { [weak self] in
+            try? await Task.sleep(for: .seconds(60))
+            if self?.clipboardRevision == revision { self?.clearSessionKey() }
+        }
+    }
+
+    func clearSessionKey() {
+        if let clipboardRevision, NSPasteboard.general.changeCount == clipboardRevision {
+            NSPasteboard.general.clearContents()
+        }
+        clipboardRevision = nil
+    }
+
+    func keepForClients() {
+        guard apiModel != nil else { return }
+        servingClients = true
+        idleChild = nil
+    }
+
+    // The shell history and curl's arguments contain no session credential.
+    var terminalExample: String? {
+        guard let alias = apiModel, servingClients else { return nil }
+        return """
+        (printf 'ZUN API key: '; IFS= read -rs zun_key && printf '\\n' && \
+        printf 'Authorization: Bearer %s\\n' "$zun_key" | \
+        /usr/bin/curl -q --noproxy '*' -sS -H @- -H 'Content-Type: application/json' \
+        '\(Self.endpoint)/chat/completions' \
+        -d '{"model":"\(alias)","messages":[{"role":"user","content":"Hello!"}],"max_tokens":512}'); echo
+        """
+    }
     private var mlxSession: MLXChat?
     private var lastActivity = ContinuousClock.now
     private weak var idleChild: Process?
     func checkIdle(minutes: Int) {
-        guard [5, 15, 30, 60].contains(minutes), let child, ready, ggufSession != nil || mlxSession != nil,
+        guard !servingClients, [5, 15, 30, 60].contains(minutes), let child, ready, ggufSession != nil || mlxSession != nil,
               !asking, pendingQuestion == nil, !cooling, draft.isEmpty else {
             idleChild = nil
             return
@@ -449,8 +493,7 @@ final class Runtime: ObservableObject {
             mlxSession = mlx
             mlx.configure(p, folder: root.appendingPathComponent(model))
         } else if let gguf {
-            ggufSession = (alias, UUID().uuidString, gguf.museGlimmer)
-            p.environment?["LLAMA_API_KEY"] = ggufSession?.key
+            ggufSession = (alias, UUID().uuidString, gguf.museGlimmer, gguf.smartQwen)
             p.qualityOfService = .utility
         } else { p.environment?["ZUN_MODELS"] = root.path }
         let errors = Pipe()
@@ -532,7 +575,15 @@ final class Runtime: ObservableObject {
                     }
                 }
                 // Power source and thermal state may change during the cold-start wait.
-                if let gguf { p.arguments = gguf.arguments(alias: alias, mode: power) }
+                if let gguf {
+                    guard let session = ggufSession, session.alias == alias else { throw CancellationError() }
+                    p.arguments = gguf.arguments(alias: alias, mode: power)
+                    // Send just one line before exec. No credential in argv, env or a disk file.
+                    let input = Pipe()
+                    try input.fileHandleForWriting.write(contentsOf: Data((session.key + "\n").utf8))
+                    try input.fileHandleForWriting.close()
+                    p.standardInput = input.fileHandleForReading
+                }
                 let runAt = ContinuousClock.now
                 try p.run()
                 status.state = "loading"
@@ -676,7 +727,9 @@ final class Runtime: ObservableObject {
     private func reset() {
         pendingQuestion = nil
         mlxSession = nil
+        clearSessionKey()
         ggufSession = nil
+        servingClients = false
         watchdog?.cancel()
         watchdog = nil
         safety = nil
@@ -1060,6 +1113,7 @@ final class Runtime: ObservableObject {
                         let model: String
                         let messages: [Message]
                         let reasoning_effort: String?
+                        let chat_template_kwargs: [String: Bool]?
                         let temperature, top_p: Double?
                         let top_k: Int?
                         let max_tokens: Int
@@ -1072,6 +1126,7 @@ final class Runtime: ObservableObject {
                     let muse = ggufSession?.muse == true
                     req.httpBody = try JSONEncoder().encode(Body(model: ggufSession?.alias ?? model, messages: turns,
                                                                 reasoning_effort: muse ? museEffort : (ggufSession == nil ? effort : nil),
+                                                                chat_template_kwargs: ggufSession?.qwen == true ? ["enable_thinking": qwenThinking] : nil,
                                                                 temperature: muse ? 1.0 : nil, top_p: muse ? 0.95 : nil,
                                                                 top_k: muse ? 64 : nil,
                                                                 max_tokens: limit,

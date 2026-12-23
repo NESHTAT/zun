@@ -1,14 +1,14 @@
-# Сторонние компоненты
+# Third-party notices
 
-Код ZUN распространяется по [Apache License 2.0](LICENSE). У сторонних компонентов сохраняются собственные условия.
+ZUN is released under the [Apache License 2.0](LICENSE). Third-party components retain their own licenses.
 
-| Компонент | Условия и уведомления |
+| Component | Terms and notices |
 | --- | --- |
-| Inter | [SIL Open Font License 1.1 и сведения об авторах](docs/inter-LICENSE.txt) |
-| Source Serif 4 | [SIL Open Font License 1.1 и сведения об авторах](docs/serif-LICENSE.txt) |
-| Стандартная библиотека Rust | При сборке для распространения в `Contents/Resources/Notices` включаются `COPYRIGHT-library.html` и каталог `licenses` из установленного Rust. |
-| Зависимости CLI | Версии зафиксированы в [Cargo.lock](Cargo.lock). [Скрипт упаковки](apps/zun-mac/notices.py) собирает оригинальные уведомления MIT в `Rust-crates.txt`. |
+| Inter | [SIL Open Font License 1.1 and credits](docs/inter-LICENSE.txt) |
+| Source Serif 4 | [SIL Open Font License 1.1 and credits](docs/serif-LICENSE.txt) |
+| Rust standard library | Distribution builds include `COPYRIGHT-library.html` and the Rust `licenses` directory in `Contents/Resources/Notices`. |
+| CLI dependencies | Versions are pinned in [Cargo.lock](Cargo.lock). The [packaging script](apps/zun-mac/notices.py) collects original MIT notices in `Rust-crates.txt`. |
 
-Для сборки архива используйте `ZUN_PACKAGE=1 sh apps/zun-mac/build.sh`. Потребуются Python 3 и компонент документации Rust.
+Use `ZUN_PACKAGE=1 sh apps/zun-mac/build.sh` with Python 3 and the Rust documentation component for distribution.
 
-Веса моделей, токенизаторы и отдельно устанавливаемый движок не входят в дистрибутив. Лицензия ZUN не меняет условия их использования.
+Model weights, tokenizer files and separately installed runtimes such as llama.cpp are not bundled. The ZUN license does not override their terms.

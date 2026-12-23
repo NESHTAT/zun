@@ -1,16 +1,16 @@
 ---
-name: Ошибка
-about: Помогите воспроизвести проблему в ZUN
+name: Bug report
+about: Help us reproduce a problem in ZUN
 ---
 
-<!-- Уязвимости отправляйте приватно: https://github.com/NESHTAT/zun/security/advisories/new -->
+<!-- Report security issues privately: https://github.com/NESHTAT/zun/security/advisories/new -->
 
-**Версия ZUN, macOS, чип и объём памяти**
+**ZUN version, macOS, chip and RAM**
 
-**Шаги воспроизведения**
+**Steps to reproduce**
 
-**Что ожидалось и что произошло**
+**Expected and actual behavior**
 
-**Минимальный пример**
+**Minimal example**
 
-<!-- Удалите личные пути, токены, переписку и данные моделей. -->
+<!-- Remove private paths, credentials, conversations and model data. -->

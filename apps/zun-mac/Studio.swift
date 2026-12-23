@@ -215,7 +215,11 @@ final class Studio: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDel
         route.visible = false
         if runtime.local != nil { runtime.stop() }
     }
-    func applicationWillTerminate(_ notification: Notification) { web.stop(); runtime.stop() }
+    func applicationWillTerminate(_ notification: Notification) {
+        web.stop()
+        runtime.clearSessionKey()
+        runtime.stop()
+    }
 
     private func show(_ page: Page) {
         panel.close()

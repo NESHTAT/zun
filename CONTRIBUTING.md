@@ -1,34 +1,32 @@
-# Разработка ZUN
+# Contributing
 
-Для небольшой правки достаточно Pull Request из форка. Изменения формата модели, публичного API или архитектуры сначала предложите в [Issues](https://github.com/NESHTAT/zun/issues).
+**English** · [Русский](CONTRIBUTING.ru.md)
 
-## Где искать код
+Open a PR for a focused change. Discuss public API, architecture and model format changes in [Issues](https://github.com/NESHTAT/zun/issues) first. Use `feat/`, `fix/` or `docs/` branches.
 
-| Каталог | Назначение |
+| Area | Source |
 | --- | --- |
-| `apps/zun-mac` | Меню macOS, настройки и клиент локального сервера |
-| `apps/zun-web` | Интерфейс текущего чата в браузере, входит в сборку Studio |
-| `apps/zun-cli` | Команды и JSON-вывод |
-| `crates/zun-model` | Чтение конфигурации и индекса весов |
-| `crates/zun-core` | Расчёт памяти, расписание и эталонные вычисления CPU |
-| `crates/zun-metal` | Вычислительные ядра GPU и сравнение с CPU |
-| `crates/zun-system` | Настройки и локальные пути |
-| `docs` | Статический сайт на русском и английском |
+| Native chat, downloads and local API | `apps/zun-mac` |
+| Browser chat | `apps/zun-web` |
+| CLI and JSON output | `apps/zun-cli` |
+| Model files and memory planning | `crates/zun-model`, `crates/zun-core` |
+| GPU kernels and CPU comparisons | `crates/zun-metal` |
+| Preferences and paths | `crates/zun-system` |
+| English and Russian website | `docs` |
 
-## Проверки
+## Checks
 
-Из корня проекта со стабильной версией Rust, `rustfmt` и `clippy`:
+Run the relevant checks from the repository root. Use stable Rust with rustfmt and Clippy, Node.js for web tests, Chrome and Python 3 for the site, and Apple Silicon with Xcode Command Line Tools for the app.
 
 ```sh
 sh scripts/check-fast.sh
+node --test --test-concurrency=1 apps/zun-web/tests/submission.test.cjs
+python3 -I scripts/check-site.py
+sh scripts/check-studio.sh
+sh scripts/check-workspace.sh
+sh apps/zun-mac/build.sh
 ```
 
-Скрипт последовательно проверяет форматирование, Clippy и тесты рабочего пространства в один поток. Можно указать абсолютный путь к локальному контроллеру сборки в `ZUN_BUILD_GUARD`, как при сборке Studio. Для автономной проверки с подготовленным кешем зависимостей задайте `CARGO_NET_OFFLINE=true`.
+Set `CARGO_NET_OFFLINE=true` with a populated dependency cache. Baseline tests use synthetic data. See [engine notes](ENGINE.md) for opt-in Metal tests. Report maximum error against CPU, chip, RAM, revision, model, quantization and token counts. Separate prefill from generation and document the sampling interval for energy measurements.
 
-Базовые тесты используют синтетические данные. Для Metal нужны Mac, Swift и отдельный запуск выбранного теста. [Описание вычислений и тестов](ENGINE.md).
-
-Для численных изменений укажите максимальную ошибку относительно CPU. Для замеров скорости укажите чип, память, версию кода, модель, квантизацию, длину входа и число выходных токенов. Отделяйте обработку запроса от генерации. Если измеряли энергию, укажите метод и период измерения.
-
-В Pull Request опишите проблему, решение и способ проверки. Не прикладывайте веса, личные пути, ключи или журналы диалогов. Для интерфейса используйте снимки с вымышленными данными. Сохраняйте лицензии и уведомления сторонних компонентов.
-
-Для независимых задач используйте отдельные ветки `feature/…`, `fix/…`, `docs/…` или `chore/…`. [Подготовка выпуска](PUBLISHING.md).
+Describe the problem, fix and checks. Use synthetic screenshots. Keep credentials, personal paths, conversations and weights out of Git. Preserve [third-party notices](THIRD_PARTY_NOTICES.md). See [security](SECURITY.md) and [publishing](PUBLISHING.md).

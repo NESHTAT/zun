@@ -117,6 +117,8 @@ enum MLXBundleTests {
                         precondition(value("--model") == file.path && value("--host") == "127.0.0.1")
                         precondition(value("--ctx-size") == "4096" && value("--parallel") == "1")
                         precondition(args.contains("--offline") && args.contains("--no-agent"))
+                        precondition(model.smartQwen && args.contains("--no-slots"))
+                        precondition(value("--api-key-file") == "/dev/stdin" && !args.contains("--api-key"))
                         precondition(value("--threads") == (mode == .eco ? "1" : "2"))
                         precondition(value("--ubatch-size") == (mode == .eco ? "32" : mode == .performance ? "128" : "64"))
                         // Other applications can consume the headroom between selection and launch.
