@@ -2,6 +2,12 @@
 
 **English** · [Подробная история на русском](CHANGELOG.ru.md)
 
+## [0.1.0-alpha.6](https://github.com/NESHTAT/zun/releases/tag/v0.1.0-alpha.6)
+
+- Choose Auto, Quiet, Balanced or Max for GGUF from chat or the fox menu. Changes apply on the next model launch.
+- Set compatible Qwen3 context from 4K to 32K or let Auto choose. Optional prompt caching in RAM is off by default.
+- Memory checks account for context and cache. Updated the jump-to-latest button on Mac and in the browser.
+
 ## [0.1.0-alpha.5](https://github.com/NESHTAT/zun/releases/tag/v0.1.0-alpha.5)
 
 - Connect Terminal and OpenAI-compatible apps to the same GGUF model as chat. Idle unloading pauses while sharing.

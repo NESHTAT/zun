@@ -697,10 +697,16 @@ struct ChatWindow: View {
             }
             .overlay(alignment: .bottom) {
                 if !followBottom {
-                    icon("arrow.down", text("Latest message", "К последнему сообщению")) {
+                    let title = text("Latest message", "К последнему сообщению")
+                    Button {
                         followBottom = true
                         withAnimation(motion) { reader.scrollTo("end", anchor: .bottom) }
-                    }.background(.regularMaterial, in: Circle()).padding(8)
+                    } label: {
+                        Image(systemName: "arrow.down").font(.system(size: 15, weight: .medium))
+                            .frame(width: 34, height: 34).foregroundStyle(.white)
+                            .background(Color(red: 1, green: 90/255, blue: 0).opacity(0.85), in: Circle())
+                            .contentShape(Circle()).shadow(color: .orange.opacity(0.22), radius: 8, y: 6)
+                    }.buttonStyle(.plain).help(title).accessibilityLabel(title).padding(.bottom, 14)
                 }
             }
             }

@@ -10,11 +10,13 @@
 
 Выберите модель, скачайте её и общайтесь на Mac без интернета.
 
-[Скачать для Mac](https://github.com/NESHTAT/zun/releases/tag/v0.1.0-alpha.5) · [Сайт](https://zun.neshtat.ru/?lang=ru) · [Расчёт памяти](https://zun.neshtat.ru/?lang=ru#memory)
+[Скачать для Mac](https://github.com/NESHTAT/zun/releases/tag/v0.1.0-alpha.6) · [Сайт](https://zun.neshtat.ru/?lang=ru) · [Расчёт памяти](https://zun.neshtat.ru/?lang=ru#memory)
 
 macOS 14+ · Apple Silicon · [Apache 2.0](LICENSE)
 
 </div>
+
+**Профили GGUF** · Выберите режим в чате или меню лисёнка. Для совместимых Qwen3 доступны автоподбор контекста до 32K и дополнительный кеш в RAM.
 
 ## Быстрый старт
 
