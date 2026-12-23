@@ -1,0 +1,37 @@
+# ZUN for Mac
+
+**English** · [Русский](GUIDE.ru.md) · [Download](https://github.com/NESHTAT/zun/releases/tag/v0.1.0-alpha.5)
+
+## First chat
+
+1. On Apple Silicon with macOS 14+, download `ZUN-0.1.0-alpha.5-macos-arm64.zip`. The Studio archive is identical and supports older updaters. The app is ad-hoc signed, not notarized by Apple.
+2. Unzip, move **ZUN.app** to Applications and open it. Use the fox in the menu bar to return to chat.
+3. Pick your task in **Smart Select**. Download a recommended Qwen3 GGUF or verify an existing copy. ZUN installs the recommended runtime separately. No Terminal or Python setup is needed for this path.
+4. Type a question and press **Enter**. **Shift+Enter** inserts a line break. Use **⌘K** to search and **⌘N** for a new conversation.
+
+## Models and memory
+
+**On this Mac** lists local files. **Download** searches Hugging Face. For a first chat choose one supported, single-file GGUF. MLX and external engines have separate runtime requirements. The built-in Rust/Metal engine supports experimental Inkling generation; the GGUF path uses llama.cpp.
+
+Recommendations are estimates. GGUF uses a 4,096-token context and a planning budget of file size plus 5 GiB. If startup is blocked, close memory-heavy apps or select a smaller model. **Auto** accounts for power and temperature at launch. In supported Qwen3 chats, **Think** shares the reply budget with the final answer.
+
+## Terminal and other apps
+
+Choose a GGUF model, open **Local API**, start the server and click **Connect other apps**. Use **Copy** beside `curl` to run a sample request in Terminal. Copy the key separately when prompted. The prompt hides input.
+
+| Client field | Value |
+| --- | --- |
+| Provider | OpenAI-compatible Chat Completions |
+| Base URL | `http://127.0.0.1:8003/v1` |
+| Model ID | Copy from Local API |
+| API key | Copy from Local API |
+
+The app and API share one generation slot. Clients supply their own message history. Closing chat leaves the server running; connecting clients pauses idle unloading. Stop the server to revoke access. Copy the new ID and key on each launch. A `401` usually means the key is missing or stale.
+
+## Privacy and updates
+
+**Chat in browser** shares the current conversation on this Mac. Disable web access from the menu to disconnect tabs. Local history is optional and stored as plaintext. See [Security](SECURITY.md).
+
+Use **About & updates** to check for releases. ZUN verifies the archive size and SHA-256 before revealing it in Finder. Quit ZUN and replace the app manually. Your model directory stays in place.
+
+[Build from source](ENGINE.md#zun-for-macos) · [Contributing](CONTRIBUTING.md) · [Releases](CHANGELOG.md)

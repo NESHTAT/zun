@@ -1,14 +1,14 @@
-# Публикация ZUN
+# Publishing ZUN
 
-[Стандарт НЕШТАТ](https://github.com/NESHTAT/.github/blob/main/STANDARDS.md) · [Репозиторий](https://github.com/NESHTAT/zun) · [Сайт](https://zun.neshtat.ru/) · [Версии](https://github.com/NESHTAT/zun/releases)
+[Standards](https://github.com/NESHTAT/.github/blob/main/STANDARDS.md) · [Repository](https://github.com/NESHTAT/zun) · [Website](https://zun.neshtat.ru/) · [Releases](https://github.com/NESHTAT/zun/releases)
 
-Первый сценарий: пользователь открывает каталог ZUN, выбирает локальную модель и видит расчёт памяти до запуска. На сайте этот расчёт можно попробовать без установки. Веса распространяются отдельно.
+Check the first-run experience: choose a model, download it, start a chat and connect a local client. Weights ship separately.
 
-## Исходники
+## Source
 
-Для локальной сводки скачиваний пакетов ZUN по версиям: `python3 -I scripts/download-count.py`. Источник — общедоступный GitHub Releases API; файлы контрольных сумм не учитываются. Это число скачиваний, а не пользователей. Приложение статистику не отправляет.
+`python3 -I scripts/download-count.py` reads public GitHub release counts for packages, excluding checksums. These are downloads, not unique users.
 
-В чистом каталоге проверьте конкретный коммит, инструкции [README](README.md) и `sh scripts/check-fast.sh`. Для проверки CLI без весов выполните:
+In a clean checkout, follow the [README](README.md) and run the [checks](CONTRIBUTING.md). Verify the CLI without weights:
 
 ```sh
 empty=$(mktemp -d)
@@ -16,15 +16,15 @@ ZUN_MODELS="$empty" cargo +stable run --locked -j 1 -p zun-cli -- ls
 rmdir "$empty"
 ```
 
-Ожидается пустой каталог в JSON. В PR укажите SHA, платформу, пройденные и пропущенные проверки. Проверьте авторство, лицензии, историю и список файлов. Согласуйте публикацию исходников с владельцем.
+Expect an empty JSON catalog. Record the SHA, platform, passed and skipped checks in the PR. Review authorship, licenses, history and tracked files for private data. Confirm publication with the owner.
 
-## Сайт
+## Website
 
-GitHub Pages использует `main:/docs`. Слияние правок `docs/` обновляет сайт, поэтому согласуйте их **до слияния**. Проверьте обе языковые версии, калькулятор, отображение на телефоне и ссылки на точный тег без авторизации. Для отката верните содержимое `docs/` предыдущей проверенной версии отдельным PR.
+GitHub Pages publishes `main:/docs` on merge. Review both languages, mobile layout, the memory calculator and anonymous download links to the exact release. To roll back, restore the previous `docs/` in a new PR.
 
-## ZUN
+## macOS package
 
-Для выпуска используйте проверенный коммит `main` на Mac с Apple Silicon. Сверьте номер версии в `Cargo.toml`, `Cargo.lock`, `apps/zun-mac/Info.plist` и `CHANGELOG.md`. Подготовьте Rust stable с `rust-docs`, Command Line Tools и Python 3. После проверок соберите приложение и архив в новом каталоге:
+Use a verified `main` commit on Apple Silicon. Match versions in `Cargo.toml`, `Cargo.lock`, `apps/zun-mac/Info.plist`, the changelog and download links. Install stable Rust with `rust-docs`, Command Line Tools and Python 3. After checks, build in a fresh directory:
 
 ```sh
 set -eu
@@ -45,6 +45,6 @@ ditto -c -k --keepParent "$app" "$out/$zip"
 python3 -I scripts/verify-studio.py "$out/unpacked/ZUN.app"
 ```
 
-Скрипт сверяет состав приложения, копии ресурсов с текущими исходниками, идентификатор и подписи. Он ищет типовые маркеры личных путей и закрытых ключей, не запуская приложение. Дополнительно проверьте лицензии в `Contents/Resources/Notices`, отсутствие моделей и секретов. Откройте распакованную ZUN и проверьте первый сценарий. Локальная подпись не означает нотариального заверения Apple.
+The verifier checks layout, resources, identity, signatures and common private path and key markers without running the app. Inspect `Contents/Resources/Notices`, check that no weights or secrets slipped in and test the unpacked app. An ad-hoc signature is not Apple notarization.
 
-После отдельного согласования выпуска создайте тег `vMAJOR.MINOR.PATCH` на проверенном SHA. Для предварительного выпуска используйте суффикс `-alpha.N` и отметку **Pre-release**. Приложите ZIP, `SHA256SUMS.txt`, требования и ограничения. Скачайте их без авторизации и повторите проверку установки. При проблеме верните ссылки на предыдущую проверенную версию, не перемещая теги.
+After release approval, tag the verified SHA `vMAJOR.MINOR.PATCH`. Use `-alpha.N` and **Pre-release** for previews. Attach both ZIP names for updater compatibility, `SHA256SUMS.txt`, requirements and limitations. Download anonymously and repeat verification. Roll back links rather than moving tags.

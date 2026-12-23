@@ -4,12 +4,12 @@ import SwiftUI
 typealias ViewState<Value> = SwiftUI.State<Value>
 
 enum Page: String, CaseIterable {
-    case status, server, network, performance, system, logs, appearance, chat, preferences, models
+    case status, server, network, performance, system, logs, appearance, chat, preferences, models, about
     var title: String {
         switch self {
         case .status: text("Monitoring", "Мониторинг")
         case .server: text("Server", "Сервер")
-        case .network: text("Network", "Сеть")
+        case .network: text("Local API", "Локальный API")
         case .performance: text("Performance", "Производительность")
         case .system: text("System", "Система")
         case .logs: text("Logs", "Логи")
@@ -17,13 +17,14 @@ enum Page: String, CaseIterable {
         case .chat: text("Chat with ZUN", "Чат с ZUN")
         case .preferences: text("Chat settings", "Настройки чата")
         case .models: text("Models", "Модели")
+        case .about: text("About & updates", "О ZUN и обновления")
         }
     }
     var symbol: String {
         switch self {
         case .status: "gauge.with.dots.needle.50percent"
         case .server: "server.rack"
-        case .network: "globe"
+        case .network: "point.3.connected.trianglepath.dotted"
         case .performance: "bolt.fill"
         case .system: "waveform.path.ecg"
         case .logs: "scroll"
@@ -31,6 +32,7 @@ enum Page: String, CaseIterable {
         case .chat: "bubble.left.and.bubble.right"
         case .preferences: "slider.horizontal.3"
         case .models: "cube"
+        case .about: "info.circle"
         }
     }
 }
@@ -80,6 +82,7 @@ struct SettingsWindow<Preferences: View>: View {
     let openChat: () -> Void
     let preferences: () -> Preferences
     @AppStorage("appearance") private var theme = "system"
+    @AppStorage("studioExpert") private var expert = false
     @ViewState private var lifetime = false
     @ViewState private var confirmReset = false
     @ViewState private var copied = ""
@@ -102,9 +105,12 @@ struct SettingsWindow<Preferences: View>: View {
                 }.padding(8).background(.primary.opacity(0.055), in: RoundedRectangle(cornerRadius: 9))
                 ScrollView {
                     VStack(alignment: .leading, spacing: 3) {
-                        group(text("Application", "Приложение"), [.preferences, .appearance, .models])
+                        group(text("Application", "Приложение"), [.preferences, .appearance, .models, .network])
                         group(text("Activity", "Активность"), [.status, .system, .performance])
-                        group(text("Advanced", "Дополнительно"), [.server, .network, .logs])
+                        if expert || !route.search.isEmpty || [.server, .logs].contains(route.page) {
+                            group(text("Advanced", "Дополнительно"), [.server, .logs])
+                        }
+                        group("ZUN", [.about])
                         if !route.search.isEmpty && !Page.allCases.contains(where: {
                             $0 != .chat && $0.title.localizedCaseInsensitiveContains(route.search)
                         }) {
@@ -293,14 +299,13 @@ struct SettingsWindow<Preferences: View>: View {
             profile
             endpoints
         case .network:
-            heading(text("Loopback only", "Только на этом Mac"))
-            LabeledContent(text("Listen address", "Адрес прослушивания"), value: "127.0.0.1:8003").tile()
-            endpoints
+            apiPanel
         case .performance:
             profile
             heading(text("Chat defaults", "Параметры чата"))
             VStack(spacing: 15) {
-                Stepper(text("Maximum output: ", "Лимит токенов ответа: ") + "\(runtime.limit)", value: $runtime.limit, in: 64...1024, step: 64)
+                Stepper(text("Maximum output: ", "Лимит токенов ответа: ") + "\(runtime.limit)", value: $runtime.limit, in: 64...2048, step: 64)
+                    .disabled(runtime.asking || runtime.pendingQuestion != nil)
                 reasoning
             }.tile()
             heading(text("Memory planning", "Планирование памяти"))
@@ -321,7 +326,83 @@ struct SettingsWindow<Preferences: View>: View {
                 Text(text("Light", "Светлая")).tag("light")
                 Text(text("Dark", "Тёмная")).tag("dark")
             }.pickerStyle(.segmented).tile()
+        case .about: AboutZUN()
         case .chat, .preferences, .models: EmptyView()
+        }
+    }
+
+    @ViewBuilder private var apiPanel: some View {
+        HStack(spacing: 14) {
+            Image(systemName: "terminal").font(.title2).foregroundStyle(.orange)
+                .frame(width: 46, height: 46).background(.orange.opacity(0.13), in: RoundedRectangle(cornerRadius: 12))
+            VStack(alignment: .leading, spacing: 5) {
+                Text("OpenAI · Chat Completions").font(.headline)
+                Text(text("Chat and apps share one GGUF model on this Mac.",
+                          "Чат и приложения используют одну GGUF-модель на этом Mac."))
+                    .foregroundStyle(.secondary)
+            }
+        }.tile()
+        if catalog.gguf != nil || runtime.apiModel != nil {
+            banner
+            if let alias = runtime.apiModel {
+                if let command = runtime.terminalExample {
+                    heading(text("Connect an app", "Подключение приложений"))
+                    VStack(spacing: 12) {
+                        apiField("Base URL", Runtime.endpoint)
+                        apiField("Model ID", alias)
+                        apiField("API key", "••••••••••••", secret: true)
+                        Text(text("The key clears from the clipboard after 60 seconds.",
+                                  "Ключ удаляется из буфера обмена через 60 секунд."))
+                            .font(.caption).foregroundStyle(.secondary)
+                    }.tile()
+                    heading(text("Try in Terminal", "Проверка в Терминале"))
+                    VStack(alignment: .leading, spacing: 10) {
+                        Text(text("Run the command, then copy and paste the API key at the prompt. Input is hidden.",
+                                  "Выполните команду, затем скопируйте и вставьте ключ API по запросу. Ввод скрыт."))
+                        apiField("curl", command, compact: true)
+                    }.tile()
+                    Text(text("Idle unloading is paused. Stop the server to revoke access. Each launch creates a new key and model ID.",
+                              "Автовыгрузка приостановлена. Остановите сервер, чтобы отозвать доступ. При запуске ключ и ID модели меняются."))
+                        .foregroundStyle(.secondary)
+                } else {
+                    Button(text("Connect other apps", "Подключить другие приложения")) {
+                        copied = ""
+                        runtime.keepForClients()
+                    }.buttonStyle(.borderedProminent).tint(.orange)
+                    Text(text("Keeps the model loaded until the server stops.",
+                              "Отключает выгрузку при простое до остановки сервера.")).foregroundStyle(.secondary)
+                }
+            }
+        } else {
+            Text(text("Select a GGUF model and start it here or send a chat message.",
+                      "Выберите модель GGUF и запустите её здесь или отправьте сообщение в чате."))
+            Button(Page.models.title) { route.page = .models }
+        }
+    }
+
+    private func apiField(_ title: String, _ value: String, secret: Bool = false, compact: Bool = false) -> some View {
+        HStack {
+            Text(title).frame(width: 80, alignment: .leading)
+            if !compact {
+                Text(verbatim: value).font(.callout.monospaced()).lineLimit(1).truncationMode(.middle)
+            }
+            Spacer()
+            Button {
+                if secret {
+                    runtime.copySessionKey()
+                } else {
+                    NSPasteboard.general.clearContents()
+                    NSPasteboard.general.setString(value, forType: .string)
+                }
+                copied = title
+            } label: {
+                Label(copied == title ? text("Copied", "Скопировано") : text("Copy", "Копировать"),
+                      systemImage: copied == title ? "checkmark" : "doc.on.doc")
+            }.accessibilityLabel(text("Copy ", "Скопировать ") + title)
+        }.task(id: copied) {
+            guard copied == title else { return }
+            try? await Task.sleep(for: .seconds(2))
+            if !Task.isCancelled && copied == title { copied = "" }
         }
     }
 

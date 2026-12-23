@@ -7,6 +7,11 @@ struct GGUFModel: Identifiable {
     var id: String { file.path }
     var title: String { file.deletingPathExtension().lastPathComponent }
     let museGlimmer: Bool
+    var smartQwen: Bool {
+        SmartSelect.candidates.contains {
+            $0.asset.size == size && $0.asset.name.lowercased() == file.lastPathComponent.lowercased()
+        }
+    }
 
     // Probe only the small leading metadata. Do not scan tokenizer strings or
     // allocate using file-supplied lengths. Unknown layouts keep generic GGUF defaults.
@@ -156,7 +161,8 @@ struct GGUFModel: Identifiable {
         let active = mode.resolved
         let threads = active == .eco ? "1" : "2"
         return ["--model", file.path, "--alias", alias, "--host", "127.0.0.1", "--port", "8003",
-         "--offline", "--no-webui", "--no-agent", "--no-warmup", "--parallel", "1",
+         "--offline", "--no-webui", "--no-agent", "--no-slots", "--no-warmup", "--parallel", "1",
+         "--api-key-file", "/dev/stdin",
          "--ctx-size", "4096", "--threads", threads, "--threads-batch", threads, "--batch-size", "128",
          "--ubatch-size", active == .eco ? "32" : active == .performance ? "128" : "64", "--cache-ram", "0"]
     }

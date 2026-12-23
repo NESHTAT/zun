@@ -1,4 +1,5 @@
 import SwiftUI
+import Combine
 
 @MainActor
 let fox: NSImage = {
@@ -24,6 +25,7 @@ final class Studio: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDel
     private var window: NSWindow!
     private var updateWindow: NSPanel?
     private var updates: Task<Void, Never>?
+    private var indicator: AnyCancellable?
     private var checksEnabled: Bool { !UserDefaults.standard.bool(forKey: "disableReleaseChecks") }
 
     static func main() {
@@ -42,6 +44,10 @@ final class Studio: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDel
         window.setFrameAutosaveName("StudioChat")
         item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
         item.button?.image = fox
+        indicator = runtime.objectWillChange.receive(on: RunLoop.main).sink { [weak self] _ in
+            guard let self else { return }
+            self.item.button?.contentTintColor = self.runtime.ready ? .systemOrange : nil
+        }
         item.button?.toolTip = text("ZUN · Right-click for all commands",
                                     "ZUN · Все команды по правому клику")
         item.button?.setAccessibilityLabel("ZUN")
@@ -65,6 +71,7 @@ final class Studio: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDel
         }
         catalog.refresh()
         chat()
+        UpdateTransfer.shared.offer = { [weak self] in self?.showUpdate($0) }
         scheduleUpdates()
     }
 
@@ -104,10 +111,11 @@ final class Studio: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDel
     }
 
     private func showUpdate(_ release: StudioUpdate) {
-        guard updateWindow?.isVisible != true, let url = release.download else { return }
+        guard updateWindow?.isVisible != true, release.download != nil else { return }
         catalog.updateAvailable = true
         let notice = UpdateNotice(version: release.version, notes: release.body ?? "", download: { [weak self] in
-            if NSWorkspace.shared.open(url) { self?.updateWindow?.close() }
+            UpdateTransfer.shared.start(release)
+            self?.updateWindow?.close()
         }, later: { [weak self] in self?.updateWindow?.close() }, skip: { [weak self] in
             UserDefaults.standard.set(release.tag_name, forKey: "skippedRelease")
             self?.catalog.updateAvailable = false
@@ -117,6 +125,8 @@ final class Studio: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDel
         panel.title = "ZUN"
         panel.isReleasedWhenClosed = false
         panel.styleMask = [.titled, .closable]
+        panel.titleVisibility = .hidden
+        panel.titlebarAppearsTransparent = true
         panel.hidesOnDeactivate = false
         panel.center()
         updateWindow = panel
@@ -205,7 +215,11 @@ final class Studio: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDel
         route.visible = false
         if runtime.local != nil { runtime.stop() }
     }
-    func applicationWillTerminate(_ notification: Notification) { web.stop(); runtime.stop() }
+    func applicationWillTerminate(_ notification: Notification) {
+        web.stop()
+        runtime.clearSessionKey()
+        runtime.stop()
+    }
 
     private func show(_ page: Page) {
         panel.close()
@@ -338,36 +352,8 @@ final class Studio: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDel
         catalog.libraryOpen = true
         presentWorkspace()
     }
-    @objc private func about() { NSApp.orderFrontStandardAboutPanel(nil) }
+    @objc private func about() { show(.about) }
     @objc private func quit() { NSApp.terminate(nil) }
-}
-
-struct UpdateNotice: View {
-    let version, notes: String
-    let download, later, skip: () -> Void
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            HStack(spacing: 12) {
-                Image(nsImage: fox).resizable().scaledToFit().frame(width: 44, height: 44)
-                    .foregroundStyle(.orange).accessibilityHidden(true)
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(text("Update available", "Доступно обновление")).font(.headline)
-                    Text(verbatim: "ZUN \(version)").foregroundStyle(.secondary)
-                }
-            }
-            if !notes.isEmpty {
-                Text(verbatim: String(notes.prefix(600))).lineLimit(8).fixedSize(horizontal: false, vertical: true)
-            }
-            Divider()
-            HStack {
-                Button(text("Skip Version", "Пропустить версию"), action: skip)
-                Spacer()
-                Button(text("Later", "Позже"), action: later).keyboardShortcut(.cancelAction)
-                Button(text("Download", "Скачать"), action: download).buttonStyle(.borderedProminent)
-            }
-        }.padding(20).frame(width: 420)
-    }
 }
 
 @MainActor
@@ -463,6 +449,7 @@ struct StudioPanel: View {
                         .font(.caption).foregroundStyle(.secondary).lineLimit(2)
                 }
             }.padding(12).background(.thinMaterial, in: RoundedRectangle(cornerRadius: 12))
+            UpdateRow()
             command(text("Open chat", "Открыть чат"), "bubble.left.fill", .chat)
                 .buttonStyle(.borderedProminent).tint(.orange).controlSize(.large)
             HStack(spacing: 12) {

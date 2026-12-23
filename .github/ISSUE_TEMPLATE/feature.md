@@ -1,10 +1,10 @@
 ---
-name: Предложение
-about: Предложите улучшение движка, приложения или сайта
+name: Feature request
+about: Suggest an improvement to the app, engine or website
 ---
 
-**Какую задачу вы решаете?**
+**What are you trying to do?**
 
-**Как ZUN мог бы помочь?**
+**How could ZUN help?**
 
-**Как проверить результат?**
+**How would you verify the result?**

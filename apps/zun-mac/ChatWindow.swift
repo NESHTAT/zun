@@ -256,8 +256,10 @@ struct ChatWindow: View {
                         catalog.openSearch = true
                         catalog.libraryOpen = true
                     }
-                    Button(text("Model details…", "Сведения о моделях…")) { show(.models) }
-                    Button(text("External server…", "Внешний сервер…")) { show(.server) }
+                    if expert {
+                        Button(text("Model details…", "Сведения о моделях…")) { show(.models) }
+                        Button(text("External server…", "Внешний сервер…")) { show(.server) }
+                    }
                 } label: {
                     HStack(spacing: 6) {
                         Text(model).font(.headline).lineLimit(1).truncationMode(.middle)
@@ -346,6 +348,7 @@ struct ChatWindow: View {
                 .overlay(RoundedRectangle(cornerRadius: 9).stroke(Color.orange.opacity(searchingChats ? 0.8 : 0)))
             VStack(spacing: 1) {
                 shortcut(Page.models.title, Page.models.symbol) { catalog.libraryOpen = true }
+                shortcut(Page.network.title, Page.network.symbol) { show(.network) }
                 shortcut(text("Workshop", "Мастерская"), "slider.horizontal.3") {
                     catalog.openWorkshop = true
                     catalog.libraryOpen = true
@@ -927,6 +930,12 @@ struct ChatWindow: View {
                 if catalog.busy || runtime.local?.checking == true { ProgressView().controlSize(.small) }
                 if catalog.gguf?.museGlimmer == true {
                     reasoningMenu(muse: true)
+                } else if catalog.gguf?.smartQwen == true {
+                    Toggle(isOn: $runtime.qwenThinking) {
+                        Label(text("Think", "Обдумать"), systemImage: "brain")
+                    }.toggleStyle(.button).tint(.orange)
+                        .disabled(runtime.asking || runtime.pendingQuestion != nil)
+                        .help(text("Reasoning shares the reply budget.", "Размышления входят в лимит ответа."))
                 } else if (external || catalog.serverMode) && catalog.gguf == nil && !catalog.mlx {
                     reasoningMenu(muse: false)
                 }
@@ -999,8 +1008,9 @@ struct ChatWindow: View {
                               "До выхода из ZUN. До 512 МиБ, остановка при любом росте."))
                         .font(.caption).foregroundStyle(.secondary)
                     Stepper(text("Tokens: ", "Токены: ") + "\(runtime.limit)", value: $runtime.limit,
-                            in: 64...1024, step: 64).disabled(runtime.asking)
-                    Button(text("Server settings…", "Настройки сервера…")) { show(.server) }
+                            in: 64...2048, step: 64).disabled(runtime.asking || runtime.pendingQuestion != nil)
+                    if catalog.gguf != nil { Button(Page.network.title) { show(.network) } }
+                    if expert { Button(text("Server settings…", "Настройки сервера…")) { show(.server) } }
                 } else {
                     Toggle(text("Paired prefill · beta", "Парный ввод · бета"), isOn: $runtime.paired)
                         .toggleStyle(.switch).disabled(runtime.child != nil)

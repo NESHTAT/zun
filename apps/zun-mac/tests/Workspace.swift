@@ -22,14 +22,21 @@ enum WorkspaceSmoke {
         precondition(route.page == .chat)
         var frame = window.frame
         func check(line: Int = #line) {
+            host.view.layoutSubtreeIfNeeded()
+            window.displayIfNeeded()
             RunLoop.main.run(until: Date().addingTimeInterval(0.35))
+            host.view.layoutSubtreeIfNeeded()
+            window.displayIfNeeded()
             precondition(window.isVisible && window.frame == frame,
                          "Step \(line): expected \(frame), got \(window.frame); visible \(window.isVisible)")
             precondition(runtime.draft == draft && runtime.child == nil && !runtime.asking)
             precondition(catalog.progress == nil && window.attachedSheet == nil)
         }
         check()
-        for page in [Page.preferences, .status, .models, .chat] {
+        precondition(runtime.apiModel == nil && runtime.terminalExample == nil)
+        runtime.keepForClients()
+        precondition(!runtime.servingClients)
+        for page in [Page.preferences, .status, .network, .models, .chat] {
             route.page = page
             check()
         }

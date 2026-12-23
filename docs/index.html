@@ -8,7 +8,7 @@
   <link rel="canonical" href="https://zun.neshtat.ru/">
   <meta property="og:type" content="website">
   <meta property="og:site_name" content="ZUN">
-  <meta property="og:title" content="ZUN — Engineering local AI">
+  <meta property="og:title" content="ZUN — Local AI for Apple Silicon">
   <meta property="og:description" content="Choose, download and run AI models locally on your Mac with ZUN.">
   <meta property="og:url" content="https://zun.neshtat.ru/">
   <meta property="og:image" content="https://zun.neshtat.ru/preview.png">
@@ -48,18 +48,18 @@
     <section class="intro">
       <div class="lead">
         <div class="label">ZUN <span>/</span> Rust <span>/</span> Apple Silicon</div>
-        <h1 lang="en">Engineering<br>local AI<span>.</span></h1>
-        <h1 lang="ru">Инженерия<br>локального ИИ<span>.</span></h1>
-        <p lang="en">Smart Select suggests three Qwen3 models based on your task and your Mac’s resources. Download one in ZUN and ask your first question to start it.</p>
-        <p lang="ru">Smart Select предложит три варианта Qwen3 под вашу задачу и ресурсы Mac. Скачайте модель в ZUN и задайте первый вопрос для запуска.</p>
+        <h1 lang="en">Local AI<br>on your Mac<span>.</span></h1>
+        <h1 lang="ru">Локальный ИИ<br>на вашем Mac<span>.</span></h1>
+        <p lang="en">Smart Select recommends models that fit your Mac. Download one in ZUN and chat offline.</p>
+        <p lang="ru">Smart Select подберёт модель под ваш Mac. Скачайте её в ZUN и общайтесь без интернета.</p>
         <div class="actions">
-          <a class="action studio-zip" href="https://github.com/NESHTAT/zun/releases/download/v0.1.0-alpha.4/ZUN-0.1.0-alpha.4-macos-arm64.zip">
+          <a class="action studio-zip" href="https://github.com/NESHTAT/zun/releases/download/v0.1.0-alpha.5/ZUN-0.1.0-alpha.5-macos-arm64.zip">
             <svg aria-hidden="true" width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12m-5-5 5 5 5-5M4 16v3q0 2 2 2h12q2 0 2-2v-3"/></svg>
             <span lang="en">Download for Mac</span><span lang="ru">Скачать для Mac</span>
           </a>
           <a href="#memory"><span lang="en">My Mac</span><span lang="ru">Мой Mac</span></a>
         </div>
-        <a class="build-info" href="#start">macOS 14+ · Apple Silicon · ZIP · 0.1.0-alpha.4</a>
+        <a class="build-info" href="#start">macOS 14+ · Apple Silicon · ZIP · 0.1.0-alpha.5</a>
       </div>
       <figure class="frame">
         <figcaption>
@@ -215,8 +215,8 @@
           <code>02 / ZUN Q4</code>
           <h3>Qwen4 35B A3B</h3>
           <p><span lang="en">29.25 GiB · 2,946 tensors</span><span lang="ru">29,25 ГиБ · 2 946 тензоров</span></p>
-          <p lang="en">ZUN’s Uncensored build of Qwen4. Compare archived DFlash and Plain runs with inputs from 1K to 32K.</p>
-          <p lang="ru">Сборка Qwen4 Uncensored от ZUN. В архиве можно сравнить DFlash и Plain на входах от 1K до 32K.</p>
+          <p lang="en">The Qwen4 Uncensored configuration allows up to 1,048,576 tokens, including the reply. Usable context depends on the runtime and available memory. The archived DFlash and Plain runs cover 1K–32K inputs.</p>
+          <p lang="ru">В конфигурации Qwen4 Uncensored указано до 1 048 576 токенов вместе с ответом. Рабочее окно зависит от движка и свободной памяти. В архиве — сравнение DFlash и Plain на входах от 1K до 32K.</p>
           <a href="#benchmarks" id="qwen-results"><span lang="en">Compare modes</span><span lang="ru">Сравнить режимы</span></a>
         </article>
         <article>
@@ -444,7 +444,7 @@
         <li><b><span lang="ru">Проверено</span><span lang="en">Verified</span></b><span lang="ru">В тесте встроенного чата ZUN на M5 Max Inkling ответила 4 и 5 без сервера. Запросы заняли 20,68 и 14,21 с. Пик — 49,61 °C, swap — 0, вентиляторы — 0 об/мин.</span><span lang="en">In a ZUN chat integration test on M5 Max, Inkling answered 4 and 5 without a server. Requests took 20.68 and 14.21 seconds. Peak temperature was 49.61 °C, swap was zero and fans reported 0 rpm.</span></li>
         <li><b><span lang="ru">Далее</span><span lang="en">Next</span></b><span lang="ru">Сократить время до первого токена и измерить энергопотребление.</span><span lang="en">Reduce time to first token and measure energy use.</span></li>
         <li><b><span lang="ru">В планах</span><span lang="en">Planned</span></b><span lang="ru">Генерация текста, замеры скорости и энергопотребления.</span><span lang="en">Text generation, speed and energy measurements.</span></li>
-        <li><b><span lang="ru">В планах</span><span lang="en">Planned</span></b><span lang="ru">Локальный API, рассуждения и вызов инструментов.</span><span lang="en">Local API, reasoning and tool calling.</span></li>
+        <li><b><span lang="ru">В планах</span><span lang="en">Planned</span></b><span lang="ru">Вызов инструментов во встроенном движке.</span><span lang="en">Tool calling in the built-in engine.</span></li>
         </ol>
       </details>
     </section>
@@ -455,23 +455,23 @@
       <div class="release-strip">
         <div class="studio-mark"><img src="mark.svg?v=ink" alt="" width="68" height="68"></div>
         <div>
-          <h3>ZUN <small>0.1.0-alpha.4</small></h3>
+          <h3>ZUN <small>0.1.0-alpha.5</small></h3>
           <div class="platform">Apple Silicon · macOS 14+ · arm64</div>
         </div>
         <div class="release-links">
-          <a class="action studio-zip" href="https://github.com/NESHTAT/zun/releases/download/v0.1.0-alpha.4/ZUN-0.1.0-alpha.4-macos-arm64.zip">
+          <a class="action studio-zip" href="https://github.com/NESHTAT/zun/releases/download/v0.1.0-alpha.5/ZUN-0.1.0-alpha.5-macos-arm64.zip">
             <span lang="ru">Скачать ZIP · arm64</span><span lang="en">Download ZIP · arm64</span>
           </a>
-          <div><a href="https://github.com/NESHTAT/zun/releases/tag/v0.1.0-alpha.4"><span lang="ru">О версии</span><span lang="en">Release notes</span></a>
-          <a href="https://github.com/NESHTAT/zun/releases/download/v0.1.0-alpha.4/SHA256SUMS.txt">SHA-256</a></div>
+          <div><a href="https://github.com/NESHTAT/zun/releases/tag/v0.1.0-alpha.5"><span lang="ru">О версии</span><span lang="en">Release notes</span></a>
+          <a href="https://github.com/NESHTAT/zun/releases/download/v0.1.0-alpha.5/SHA256SUMS.txt">SHA-256</a></div>
         </div>
       </div>
-      <p lang="ru">Распакуйте ZIP и откройте ZUN.app. Лисёнок в строке меню открывает чат и библиотеку. Веса и движок для рекомендаций скачиваются отдельно из приложения. Подбор — оценка, а не гарантия запуска. На Mac с 8 ГиБ может не хватить памяти. Подпись локальная, без нотариального заверения Apple.</p>
-      <p lang="en">Unzip and open ZUN.app. Use the fox in the menu bar to reach chat and the library. Download weights and the recommended runtime separately in ZUN. Estimates do not guarantee a model will run, especially on 8 GiB Macs. Ad-hoc signed, not notarized by Apple.</p>
-      <p lang="ru">В alpha.4 нажмите ⌘K для поиска по чатам или ⌘N для нового диалога. В библиотеке выберите «На Mac». Если подходящий файл Qwen3 уже есть, Smart Select проверит его без повторной загрузки.</p>
-      <p lang="en">In alpha.4, press ⌘K to search chats or ⌘N to start a new one. Select “On this Mac” in the library. Smart Select can verify matching Qwen3 files without downloading them again.</p>
-      <p lang="ru">Настройки и модели переносить не нужно. Если у вас есть отдельная панель ZUN.app с «Мини-чатом», установите новую версию в другую папку.</p>
-      <p lang="en">Your settings and models stay in place. If you have the separate legacy ZUN.app with Mini Chat, install this version in a different folder.</p>
+      <p lang="ru">Распакуйте ZIP, перенесите ZUN.app в «Программы» и откройте. Выберите модель и нажмите «Скачать». ZUN установит движок для рекомендованной модели.</p>
+      <p lang="en">Unzip, move ZUN.app to Applications and open it. Choose a model and click Download. ZUN installs the runtime for recommended models.</p>
+      <p lang="ru"><b>Новое в alpha.5</b> · Запустите GGUF из вкладки «На Mac». В разделе «Локальный API» скопируйте команду для Терминала или настройки для другого приложения.</p>
+      <p lang="en"><b>New in alpha.5</b> · Start a GGUF model from “On this Mac”. Open Local API to copy a Terminal command or connection details for another app.</p>
+      <p lang="ru">На Mac с 8 ГиБ может не хватить памяти. Подпись локальная, без нотариального заверения Apple.</p>
+      <p lang="en">8 GiB Macs may have insufficient memory. Ad-hoc signed, not notarized by Apple.</p>
       <h3 lang="ru" class="source-heading">Сборка из исходников</h3>
       <h3 lang="en" class="source-heading">Build from source</h3>
       <p lang="en">Install Git and <a href="https://rustup.rs/">stable Rust</a>. Run these commands in Terminal to build ZUN and check where it looks for models. You don’t need weights for this step.</p>

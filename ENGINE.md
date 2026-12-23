@@ -596,9 +596,9 @@ The different input lengths preclude attributing the timing gap to caching alone
 
 ## ZUN for macOS
 
-[ZUN 0.1.0-alpha.4](https://github.com/NESHTAT/zun/releases/tag/v0.1.0-alpha.4)
-includes Smart Select, chat, the catalog and memory planner. The ZIP is ad-hoc signed, not
-notarized by Apple. Compare `shasum -a 256 ZUN-0.1.0-alpha.4-macos-arm64.zip`
+[ZUN 0.1.0-alpha.5](https://github.com/NESHTAT/zun/releases/tag/v0.1.0-alpha.5)
+includes Smart Select, chat, the catalog, memory planner and [local GGUF API](GUIDE.md#terminal-and-other-apps). The ZIP is ad-hoc signed, not
+notarized by Apple. Compare `shasum -a 256 ZUN-0.1.0-alpha.5-macos-arm64.zip`
 against its entry in `SHA256SUMS.txt`. The CLI is inside `ZUN.app/Contents/Helpers/zun`.
 No weights are bundled. Smart Select installs a pinned llama.cpp build separately for GGUF.
 
@@ -743,8 +743,8 @@ ZUN installs verified data under `GGUF-<sha256>` without fetching
 repository scripts. The GGUF header check is only a format filter; actual
 architecture support is determined by the server. The preflight uses file
 size plus 5 GiB as a heuristic for a 4K context, not a KV calculation.
-The child has one slot, two CPU threads, no built-in UI or agent tools,
-and an ephemeral API key. ZUN checks health and session-specific model
+The child has one slot, one CPU thread in Eco or two otherwise, no built-in UI or agent tools,
+and an ephemeral API key passed through stdin. ZUN checks health and session-specific model
 alias before sending a chat request. The server shares the temperature and
 swap gate with the ZUN 0.1 path, not its power profiles.
 

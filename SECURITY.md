@@ -1,16 +1,15 @@
-# Безопасность ZUN
+# Security
 
-Если вы обнаружили уязвимость, [отправьте закрытый отчёт через GitHub](https://github.com/NESHTAT/zun/security/advisories/new). Не публикуйте детали в Issues или Pull Request до исправления.
+**English** · [Русский](SECURITY.ru.md)
 
-Укажите версию ZUN или коммит, версию macOS, модель чипа, условия воспроизведения и возможные последствия. Для ошибок обработки файлов достаточно минимального синтетического примера. Удалите личные пути, содержимое переписки, токены доступа и данные моделей.
+[Report a vulnerability privately](https://github.com/NESHTAT/zun/security/advisories/new). Include the tag or commit, macOS version, chip, impact and a minimal synthetic example. Keep private paths, credentials, conversations and weights out of reports and public issues.
 
-## Границы доверия
+## What goes where
 
-- При явном поиске ZUN отправляет введённую строку в публичный API Hugging Face. Подсказки работают локально. Переписка, инструкции профилей и список установленных моделей в запрос не входят. Переход на сайт из результата открывает системный браузер.
-- Проверка индекса Safetensors не подтверждает происхождение весов. Используйте модели из доверенных источников.
-- По нажатию «Скачать» ZUN запрашивает четыре файла Inkling Mini M у Hugging Face по HTTPS. Версия и SHA-256 закреплены в `ModelDownload.swift`. Существующие папки не заменяются. Инструкции профилей хранятся локально в настройках приложения в открытом виде; не включайте в них секреты.
-- Встроенный чат передаёт вопросы комплектному CLI через стандартный ввод. Для отдельного режима сервера ZUN запускает выбранное пользователем внешнее приложение. Оно получает доступ к локальным файлам модели. Выбирайте только проверенные сборки.
-- Локальный сервер предназначен для работы на `127.0.0.1`. Не публикуйте его порт в сети.
-- «Чат в браузере» включается из меню ZUN. Ссылка при открытии содержит временный ключ для доступа к текущей переписке. Не передавайте ссылку другим. Команда «Отключить веб-доступ» отзывает ключ и закрывает подключения.
+- **Chat** runs locally. Optional history, exported JSON and profile instructions are plaintext. Treat exports as private. Disabling history does not delete existing files.
+- **Search and downloads** contact Hugging Face for explicit searches and model files. Chat content and profile instructions are not search inputs. Recommended GGUF models use a separate pinned llama.cpp download from GitHub. Update checks and ZIP downloads contact GitHub.
+- **Local API** binds to `127.0.0.1:8003` for GGUF. The server receives a per-launch key over stdin. Share it only with trusted local clients. ZUN marks clipboard copies as sensitive and clears its unchanged copy after a minute. Clipboard managers may retain copies. Stop the server to invalidate the key. Do not forward the port.
+- **Browser chat** is opt-in. The opening URL fragment grants access to the current conversation and is removed by the page. Do not share that link. Disable web access from the fox menu to disconnect all tabs.
+- **Model files and runtimes** have their own trust requirements. Checksums and layout checks do not establish publisher trust. External executables run with your account’s privileges.
 
-Проект находится на стадии alpha. Для воспроизведения исправлений используйте актуальную ветку `main`; в отчёте о выпуске укажите его тег.
+ZUN is in alpha. Report the exact release and, if possible, reproduce against `main`.
