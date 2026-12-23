@@ -128,6 +128,10 @@ enum WorkspaceSmoke {
                 Message(role: "assistant", content: "Используйте функцию `print`:\n```swift\nprint(\"Привет, ZUN!\")\n```")
             ]
             window.appearance = NSAppearance(named: .darkAqua)
+            var example = ChatRecord(messages: [Message(role: "user", content: "Тестовый вопрос")])
+            example.rename("Идеи для проекта")
+            example.togglePin()
+            runtime.history = [ChatRecord(messages: [Message(role: "user", content: "Пример кода на Swift")]), example]
             try capture("conversation-dark")
         }
         #endif
