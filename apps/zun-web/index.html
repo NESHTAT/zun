@@ -1,10 +1,10 @@
 <!doctype html>
-<html lang="ru">
+<html lang="en">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
   <meta name="color-scheme" content="light dark">
-  <title>ZUN · Чат</title>
+  <title data-ru="ZUN · Чат">ZUN · Chat</title>
   <link rel="icon" href="/mark.svg">
   <link rel="stylesheet" href="/chat.css">
   <script defer src="/chat.js"></script>
@@ -23,55 +23,55 @@
   </svg>
   <header>
     <div class="brand"><img src="/mark.svg" alt="">ZUN</div>
-    <span id="status" role="status">Подключение…</span>
-    <button id="theme" title="Сменить тему" aria-label="Сменить тему"><svg><use href="#moon"/></svg></button>
-    <button id="new" disabled title="Новый чат" aria-label="Новый чат"><svg><use href="#plus"/></svg><span>Новый чат</span></button>
+    <span id="status" role="status" data-ru="Подключение…">Connecting…</span>
+    <button id="theme" title="Switch theme" aria-label="Switch theme" data-ru-label="Сменить тему"><svg><use href="#moon"/></svg></button>
+    <button id="new" disabled title="New chat" aria-label="New chat" data-ru-label="Новый чат"><svg><use href="#plus"/></svg><span data-ru="Новый чат">New chat</span></button>
   </header>
   <main>
     <section id="welcome">
       <div class="orbit"><i></i><i></i><img src="/mark.svg" alt=""></div>
-      <h1>О чём поговорим<span>?</span></h1>
-      <p>Локальный чат на вашем Mac</p>
+      <h1><span data-ru="О чём поговорим">What’s on your mind</span><span>?</span></h1>
+      <p data-ru="Локальный чат на вашем Mac">Local chat on your Mac</p>
     </section>
-    <section id="feed" aria-label="Диалог" hidden></section>
+    <section id="feed" aria-label="Conversation" data-ru-label="Диалог" hidden></section>
   </main>
   <footer>
-    <button id="bottom" hidden aria-label="К последнему ответу"><svg><use href="#up"/></svg></button>
+    <button id="bottom" hidden aria-label="Jump to latest reply" data-ru-label="К последнему ответу"><svg><use href="#up"/></svg></button>
     <div id="notice" role="status"></div>
     <form>
-      <textarea maxlength="4095" rows="1" placeholder="Напишите сообщение…" aria-label="Сообщение" disabled></textarea>
+      <textarea maxlength="4095" rows="1" placeholder="Message ZUN…" aria-label="Message" data-ru-label="Сообщение" disabled></textarea>
       <div class="tools">
-        <button type="button" id="profile" popovertarget="settings" title="Параметры чата">
+        <button type="button" id="profile" popovertarget="settings" title="Chat settings" data-ru-label="Параметры чата">
           <svg><use href="#cube"/></svg><span id="model">ZUN</span>
           <svg viewBox="0 0 24 24"><path d="m7 10 5 5 5-5"/></svg>
         </button>
-        <button type="button" id="check" title="Проверить запрос без GPU" aria-label="Проверить запрос без GPU" disabled><svg><use href="#shield"/></svg></button>
-        <button id="send" title="Отправить" aria-label="Отправить" disabled><svg><use href="#up"/></svg></button>
+        <button type="button" id="check" title="Check without GPU" aria-label="Check without GPU" data-ru-label="Проверить запрос без GPU" disabled><svg><use href="#shield"/></svg></button>
+        <button id="send" title="Send" aria-label="Send" data-ru-label="Отправить" disabled><svg><use href="#up"/></svg></button>
       </div>
     </form>
     <aside id="settings" popover>
-      <strong>Лимит ответа</strong>
-      <label id="thinking"><input type="checkbox"> Размышления · бета</label>
-      <div id="limits" aria-label="Токены на ответ">
+      <strong data-ru="Лимит ответа">Reply limit</strong>
+      <label id="thinking"><input type="checkbox"> <span data-ru="Размышления · бета">Thinking · beta</span></label>
+      <div id="limits" aria-label="Tokens per reply" data-ru-label="Токены на ответ">
         <button>8</button><button>16</button><button>32</button><button>64</button>
       </div>
       <p id="explain"></p>
       <dl>
-        <dt>Запросы</dt><dd id="requests"></dd>
-        <dt>Токены · вход / выход</dt><dd id="usage"></dd>
+        <dt data-ru="Запросы">Requests</dt><dd id="requests"></dd>
+        <dt data-ru="Токены · вход / выход">Tokens · in / out</dt><dd id="usage"></dd>
       </dl>
       <dl id="metrics" hidden></dl>
       <p id="timing"></p>
-      <button id="library" type="button">Модели и профили в ZUN…</button>
+      <button id="library" type="button" data-ru="Модели и профили в ZUN…">Models &amp; profiles in ZUN…</button>
     </aside>
-    <div id="hint">Только на этом Mac</div>
+    <div id="hint" data-ru="Только на этом Mac">Only on this Mac</div>
   </footer>
   <template id="response">
     <article>
       <div class="author"><img src="/mark.svg" alt="">ZUN <small></small>
-        <button title="Скопировать ответ" aria-label="Скопировать ответ"><svg><use href="#copy"/></svg></button>
+        <button title="Copy reply" aria-label="Copy reply" data-ru-label="Скопировать ответ"><svg><use href="#copy"/></svg></button>
       </div>
-      <details hidden><summary>Размышления</summary><div></div></details>
+      <details hidden><summary data-ru="Размышления">Reasoning</summary><div></div></details>
       <div class="answer"></div>
     </article>
   </template>

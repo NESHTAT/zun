@@ -34,7 +34,7 @@ main { overflow:auto; overscroll-behavior:contain }
 .orbit i+i { transform:rotate(20deg); animation-direction:reverse; animation-name:cross }
 .orbit i:first-child:after { content:""; position:absolute; right:6px; top:68%; width:7px; height:7px; background:var(--accent); border-radius:50% }
 h1 { margin:18px 0 7px; font-weight:580; font-size:clamp(25px,4vw,36px); line-height:1.2; letter-spacing:-.045em }
-h1 span,#profile svg:first-child { color:var(--accent) }
+h1 span:last-child,#profile svg:first-child { color:var(--accent) }
 p { margin:0; color:var(--muted) }
 #feed,footer { width:min(744px,calc(100% - 32px)); margin:auto }
 #feed { padding:30px 6px 12px; font-size:16px }

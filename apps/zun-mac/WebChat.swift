@@ -150,7 +150,14 @@ final class WebChat: ObservableObject {
         if let (name, type) = assets[request],
            let url = Bundle.main.resourceURL?.appendingPathComponent("Web").appendingPathComponent(name),
            let data = try? Data(contentsOf: url) {
-            reply(id, "200 OK", type, data)
+            // Use the same language as the native app's errors and metrics.
+            if name == "index.html", text("en", "ru") == "ru" {
+                let page = String(decoding: data, as: UTF8.self)
+                    .replacingOccurrences(of: "<html lang=\"en\">", with: "<html lang=\"ru\">")
+                reply(id, "200 OK", type, Data(page.utf8))
+            } else {
+                reply(id, "200 OK", type, data)
+            }
             return
         }
         guard request == "POST /chat HTTP/1.1", fields["origin"] == "http://\(host)",
