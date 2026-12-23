@@ -63,10 +63,10 @@ enum WorkspaceSmoke {
         if ProcessInfo.processInfo.environment["ZUN_WORKSPACE_SNAPSHOTS"] == "1" {
             let folder = URL(fileURLWithPath: "target/workspace-images", isDirectory: true)
             try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-            func capture(_ name: String, expectedRoot: URL? = nil) throws {
+            func capture(_ name: String, expectedRoot: URL? = nil, progress: Double? = nil) throws {
                 RunLoop.main.run(until: Date().addingTimeInterval(0.5))
                 precondition(runtime.child == nil && !runtime.asking && !runtime.storesHistory && catalog.root == expectedRoot)
-                precondition(catalog.progress == nil && !catalog.busy)
+                precondition(catalog.progress == progress && !catalog.busy)
                 let view = host.view
                 view.layoutSubtreeIfNeeded()
                 let bitmap = view.bitmapImageRepForCachingDisplay(in: view.bounds)!
@@ -81,6 +81,9 @@ enum WorkspaceSmoke {
             catalog.useEmptyLibrary(empty, available: 18 * gib)
             precondition(catalog.workspaceEstimate?.options.first?.fits == true)
             try capture("first-launch-dark", expectedRoot: empty)
+            catalog.simulateFirstDownload(true)
+            try capture("first-download-dark", expectedRoot: empty, progress: 0.42)
+            catalog.simulateFirstDownload(false)
             catalog.useWorkspaceFixture()
             try capture("compact-dark")
             catalog.useWorkspaceFixture(server: true)

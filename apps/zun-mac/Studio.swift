@@ -173,6 +173,7 @@ final class Studio: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDel
         case .browser: browser()
         case .disableWeb: disableWeb()
         case .library: library()
+        case .api: localAPI()
         case .server: server()
         case .settings: settings()
         case .more: allCommands()
@@ -281,6 +282,7 @@ final class Studio: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDel
         models.addItem(.separator())
         models.addItem(withTitle: text("Manage models…", "Управление моделями…"), action: #selector(library), keyEquivalent: "").target = self
         add(text("Models", "Модели"), nil, icon: "cube").submenu = models
+        add(Page.network.title, #selector(localAPI), icon: Page.network.symbol)
         add(text("Server settings…", "Настройки сервера…"), #selector(server), icon: "server.rack")
         menu.addItem(.separator())
         for list in [system, service] where list.items.isEmpty {
@@ -345,6 +347,7 @@ final class Studio: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDel
     @objc private func browser() { web.open() }
     @objc private func disableWeb() { web.stop() }
     @objc private func server() { show(.server) }
+    @objc private func localAPI() { show(.network) }
     @objc private func chat() { show(.chat) }
     @objc private func library() {
         panel.close()
@@ -358,7 +361,7 @@ final class Studio: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDel
 
 @MainActor
 struct StudioPanel: View {
-    enum Action { case chat, browser, disableWeb, start, stop, library, server, settings, more, quit, update }
+    enum Action { case chat, browser, disableWeb, start, stop, library, server, api, settings, more, quit, update }
 
     @ObservedObject var runtime: Runtime
     @ObservedObject var catalog: Catalog
@@ -372,11 +375,16 @@ struct StudioPanel: View {
         return catalog.gguf?.title ?? catalog.selection ?? text("Choose a model", "Выберите модель")
     }
     private var status: String {
-        if catalog.progress != nil { return text("Downloading", "Загрузка") }
+        if !running {
+            if catalog.progress != nil { return text("Installing model", "Установка модели") }
+            if !catalog.downloadError.isEmpty { return text("Download failed", "Ошибка загрузки") }
+            if catalog.hasPausedTransfer { return text("Download paused", "Загрузка на паузе") }
+        }
         if catalog.completedDownload != nil && !running { return text("Download complete", "Загрузка завершена") }
         if runtime.status.state == "stopping" { return runtime.label }
         if runtime.cooling { return text("Cooling down", "Охлаждение") }
         if runtime.asking { return text("Generating", "Генерация") }
+        if runtime.servingClients && runtime.ready { return text("Local API active", "Локальный API включён") }
         return running ? runtime.label : text("Idle", "В покое")
     }
     private var needsRuntime: Bool {
@@ -421,6 +429,68 @@ struct StudioPanel: View {
                 icon("gearshape", text("Settings", "Настройки"), .settings)
                 icon("ellipsis.circle", text("All commands", "Все команды"), .more)
             }
+            if catalog.progress != nil || catalog.hasPausedTransfer || !catalog.downloadError.isEmpty {
+                transferRow
+            }
+            let setup = !running && catalog.selection == nil && catalog.ggufs.isEmpty && catalog.models.isEmpty
+            if running || (!setup && catalog.progress == nil && !catalog.hasPausedTransfer) {
+                modelRow
+            }
+            UpdateRow()
+            command(setup ? text("Set up ZUN", "Настроить ZUN") : text("Open chat", "Открыть чат"),
+                    setup ? "sparkles" : "bubble.left.fill", .chat)
+                .buttonStyle(.borderedProminent).tint(.orange).controlSize(.large)
+            HStack(spacing: 12) {
+                Button { action(.library) } label: {
+                    Label(text("Models", "Модели"), systemImage: "square.stack.3d.up")
+                }
+                Button { action(.api) } label: {
+                    Label(Page.network.title, systemImage: Page.network.symbol)
+                }
+                Spacer(minLength: 0)
+                icon("safari", text("Browser chat", "Чат в браузере"), .browser)
+                if web.running {
+                    icon("network.slash", text("Disable web access", "Отключить веб-доступ"), .disableWeb)
+                }
+                icon("power", text("Quit ZUN", "Выйти из ZUN"), .quit)
+            }.buttonStyle(.borderless).font(.callout)
+        }.padding(15).frame(width: 332).fixedSize(horizontal: false, vertical: true)
+            .background(.ultraThinMaterial)
+    }
+
+    private var transferRow: some View {
+        Button { action(.library) } label: {
+            VStack(alignment: .leading, spacing: 7) {
+                HStack {
+                    Image(systemName: "arrow.down.circle").foregroundStyle(.orange)
+                    Text(verbatim: catalog.downloadName).lineLimit(1).truncationMode(.middle)
+                    Spacer(minLength: 0)
+                    Image(systemName: "chevron.right").font(.caption)
+                }
+                if let progress = catalog.progress {
+                    if catalog.preparingRuntime || progress >= 1 {
+                        HStack {
+                            ProgressView().controlSize(.small)
+                            Text(catalog.preparingRuntime ? text("Preparing runtime…", "Подготовка движка…") :
+                                    text("Checking files…", "Проверка файлов…"))
+                        }
+                    } else {
+                        HStack {
+                            ProgressView(value: progress).tint(.orange)
+                            Text(progress, format: .percent.precision(.fractionLength(0)).rounded(rule: .down))
+                        }
+                        Text(verbatim: catalog.transferDetail).lineLimit(2).foregroundStyle(.secondary)
+                    }
+                } else {
+                    Text(catalog.downloadError.isEmpty ? text("Paused · Open to resume", "На паузе · Открыть для продолжения") :
+                         text("Download failed · View details", "Ошибка загрузки · Подробнее")).foregroundStyle(.orange)
+                }
+            }.font(.caption.monospacedDigit()).padding(12)
+                .background(.thinMaterial, in: RoundedRectangle(cornerRadius: 12))
+        }.buttonStyle(.plain)
+    }
+
+    private var modelRow: some View {
             VStack(alignment: .leading, spacing: 10) {
                 Button { action(.library) } label: {
                     HStack(spacing: 8) {
@@ -449,24 +519,6 @@ struct StudioPanel: View {
                         .font(.caption).foregroundStyle(.secondary).lineLimit(2)
                 }
             }.padding(12).background(.thinMaterial, in: RoundedRectangle(cornerRadius: 12))
-            UpdateRow()
-            command(text("Open chat", "Открыть чат"), "bubble.left.fill", .chat)
-                .buttonStyle(.borderedProminent).tint(.orange).controlSize(.large)
-            HStack(spacing: 12) {
-                Button { action(.library) } label: {
-                    Label(text("Models", "Модели"), systemImage: "square.stack.3d.up")
-                }
-                Button { action(.browser) } label: {
-                    Label(text("Browser chat", "Чат в браузере"), systemImage: "safari")
-                }
-                Spacer(minLength: 0)
-                if web.running {
-                    icon("network.slash", text("Disable web access", "Отключить веб-доступ"), .disableWeb)
-                }
-                icon("power", text("Quit ZUN", "Выйти из ZUN"), .quit)
-            }.buttonStyle(.borderless).font(.callout)
-        }.padding(15).frame(width: 332).fixedSize(horizontal: false, vertical: true)
-            .background(.ultraThinMaterial)
     }
 
     private func command(_ title: String, _ symbol: String, _ command: Action) -> some View {
