@@ -209,7 +209,7 @@ struct ModelLibrary: View {
         searchTask = Task {
             defer { if !Task.isCancelled { searching = false } }
             do {
-                let (result, mlx) = try await GGUFVariant.choices(selection)
+                let (result, mlx) = try await selection.choices()
                 try Task.checkCancellation()
                 variants = result
                 bundle = mlx
@@ -635,9 +635,9 @@ struct ModelLibrary: View {
         updateNote = text("Checking Hugging Face…", "Проверка Hugging Face…")
         updateTask = Task {
             do {
-                let (files, _) = try await GGUFVariant.choices(HubSelection(model))
+                let (files, _) = try await HubSelection(model, file: original.path).choices()
                 try Task.checkCancellation()
-                guard let latest = files.first(where: { $0.path == original.path }) else { throw URLError(.fileDoesNotExist) }
+                guard let latest = files.first else { throw URLError(.fileDoesNotExist) }
                 updateNote = original.asset.name + (latest.asset.hash == original.asset.hash
                     ? text(" · Same published checksum", " · Опубликованный хеш не изменился")
                      : text(" · Different file available. Open Find online → ", " · Файл изменился. Откройте Скачать → ") + original.repo)

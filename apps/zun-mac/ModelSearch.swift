@@ -37,10 +37,10 @@ struct HubSelection {
     let revision: String?
     let file: String?
 
-    init(_ model: HubModel) {
+    init(_ model: HubModel, file: String? = nil) {
         self.model = model
         revision = nil
-        file = nil
+        self.file = file
     }
 
     init?(link: String) {
@@ -55,7 +55,7 @@ struct HubSelection {
         if parts.count == 2 { revision = nil; file = nil; return }
         guard parts.count >= 4, ["tree", "blob", "resolve"].contains(parts[2]) else { return nil }
         let ref = parts[3]
-        guard ref == "main" || (ref.utf8.count == 40 && ref.allSatisfy({ $0.isASCII && $0.isHexDigit })) else { return nil }
+        guard ref == "main" || HubManifest.hex(ref, 40) else { return nil }
         revision = ref.lowercased()
         if parts[2] == "tree" {
             guard parts.count == 4 else { return nil }
@@ -68,9 +68,13 @@ struct HubSelection {
         }
     }
 
-    func accepts(_ variant: GGUFVariant) -> Bool {
-        variant.repo == model.id && (file == nil || file == variant.path) &&
-            (revision == nil || revision == "main" || revision == variant.revision)
+    func choices() async throws -> ([GGUFVariant], MLXBundle?) {
+        let suffix = revision.map { "/revision/" + $0 } ?? ""
+        guard model.link != nil,
+              let url = URL(string: "https://huggingface.co/api/models/\(model.id)\(suffix)?blobs=true")
+        else { throw URLError(.badURL) }
+        let data = try await ModelSearch.fetch(url)
+        return try JSONDecoder().decode(HubManifest.self, from: data).choices(for: self)
     }
 }
 
@@ -127,6 +131,79 @@ enum ModelSearch {
     }
 }
 
+// Decode the repository and its file list once, even for mixed GGUF/MLX repositories.
+struct HubManifest: Decodable {
+    struct File: Decodable {
+        struct LFS: Decodable { let sha256: String; let size: Int64 }
+        let rfilename: String
+        let size: Int64?
+        let lfs: LFS?
+        let blobId: String?
+
+        private enum CodingKeys: CodingKey { case rfilename, size, lfs, blobId }
+
+        init(from decoder: Decoder) throws {
+            let fields = try decoder.container(keyedBy: CodingKeys.self)
+            rfilename = try fields.decode(String.self, forKey: .rfilename)
+            size = try fields.decodeIfPresent(Int64.self, forKey: .size)
+            lfs = try fields.decodeIfPresent(LFS.self, forKey: .lfs)
+            // Only non-LFS metadata needs a Git blob ID. Weights always require LFS.
+            blobId = lfs == nil ? (try? fields.decode(String.self, forKey: .blobId)) : nil
+        }
+
+        var lfsDigest: String? {
+            guard let lfs, lfs.size == size, HubManifest.hex(lfs.sha256, 64) else { return nil }
+            return lfs.sha256.lowercased()
+        }
+
+        var ggufAsset: InklingSource.Asset? {
+            guard GGUFVariant.validPath(rfilename), let name = rfilename.split(separator: "/").last,
+                  let size, (24...(1 << 40)).contains(size), let hash = lfsDigest else { return nil }
+            return .init(name: String(name), size: size, hash: hash)
+        }
+    }
+
+    struct MLXInfo: Decodable {
+        struct Config: Decodable { let model_type: String? }
+        let library_name: String?
+        let tags: [String]?
+        let config: Config?
+    }
+
+    let sha: String
+    let siblings: [File]
+    let mlx: MLXInfo?
+
+    static func hex(_ value: String, _ count: Int) -> Bool {
+        value.utf8.count == count && value.allSatisfy { $0.isASCII && $0.isHexDigit }
+    }
+
+    private enum CodingKeys: CodingKey { case sha, siblings }
+
+    init(from decoder: Decoder) throws {
+        let fields = try decoder.container(keyedBy: CodingKeys.self)
+        sha = try fields.decode(String.self, forKey: .sha)
+        guard Self.hex(sha, 40) else { throw URLError(.badServerResponse) }
+        siblings = try fields.decode([File].self, forKey: .siblings)
+        // A malformed MLX config must not hide valid GGUF variants.
+        mlx = try? MLXInfo(from: decoder)
+    }
+
+    func choices(for selection: HubSelection) -> ([GGUFVariant], MLXBundle?) {
+        guard selection.revision == nil || selection.revision == "main" || selection.revision == sha
+        else { return ([], nil) }
+        var seen = Set<String>()
+        let variants = siblings.compactMap { file -> GGUFVariant? in
+            let path = file.rfilename
+            guard selection.file == nil || selection.file == path,
+                  let asset = file.ggufAsset, seen.insert(path).inserted else { return nil }
+            return GGUFVariant(repo: selection.model.id, revision: sha, path: path, asset: asset)
+        }.sorted { $0.asset.size < $1.asset.size }
+        guard selection.file == nil else { return (variants, nil) }
+        return (variants, try? MLXBundle.parse(self, model: selection.model))
+    }
+}
+
 struct GGUFVariant: Identifiable {
     let repo, revision, path: String
     let asset: InklingSource.Asset
@@ -139,51 +216,11 @@ struct GGUFVariant: Identifiable {
         }
     }
 
-    private struct Manifest: Decodable {
-        struct File: Decodable {
-            struct LFS: Decodable { let sha256: String; let size: Int64 }
-            let rfilename: String
-            let size: Int64?
-            let lfs: LFS?
-        }
-        let sha: String
-        let siblings: [File]
-    }
-
-    static func choices(_ selection: HubSelection) async throws -> ([Self], MLXBundle?) {
-        let model = selection.model
-        let suffix = selection.revision.map { "/revision/" + $0 } ?? ""
-        guard model.link != nil,
-              let url = URL(string: "https://huggingface.co/api/models/\(model.id)\(suffix)?blobs=true")
-        else { throw URLError(.badURL) }
-        let data = try await ModelSearch.fetch(url)
-        let variants = try parse(data, repo: model.id).filter(selection.accepts)
-        guard selection.file == nil, let bundle = try? MLXBundle.parse(data, model: model),
-              selection.revision == nil || selection.revision == "main" || selection.revision == bundle.revision
-        else { return (variants, nil) }
-        return (variants, bundle)
-    }
-
     static func validPath(_ path: String) -> Bool {
         let parts = path.split(separator: "/", omittingEmptySubsequences: false)
         return path.count <= 512 && parts.allSatisfy {
             !$0.isEmpty && !$0.hasPrefix(".") && $0.count <= 240 &&
                 $0.allSatisfy { $0.isASCII && ($0.isLetter || $0.isNumber || "-_. +".contains($0)) }
         } && GGUFModel.candidate(path)
-    }
-
-    static func parse(_ data: Data, repo: String) throws -> [Self] {
-        let info = try JSONDecoder().decode(Manifest.self, from: data)
-        guard info.sha.count == 40, info.sha.allSatisfy(\.isHexDigit) else { throw URLError(.badServerResponse) }
-        var seen = Set<String>()
-        return info.siblings.compactMap { file -> Self? in
-            let path = file.rfilename
-            guard validPath(path), let name = path.split(separator: "/").last,
-                  let lfs = file.lfs, lfs.size == file.size,
-                  (24...(1 << 40)).contains(lfs.size), lfs.sha256.count == 64,
-                  lfs.sha256.allSatisfy(\.isHexDigit), seen.insert(path).inserted else { return nil }
-            return Self(repo: repo, revision: info.sha, path: path,
-                        asset: .init(name: String(name), size: lfs.size, hash: lfs.sha256.lowercased()))
-        }.sorted { $0.asset.size < $1.asset.size }
     }
 }

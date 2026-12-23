@@ -7,31 +7,11 @@ struct MLXBundle {
     let total: Int64
     var folder: String { repo.replacingOccurrences(of: "/", with: "--") }
 
-    private struct Manifest: Decodable {
-        struct Config: Decodable { let model_type: String? }
-        struct File: Decodable {
-            struct LFS: Decodable { let sha256: String; let size: Int64 }
-            let rfilename: String
-            let size: Int64?
-            let blobId: String?
-            let lfs: LFS?
-        }
-        let sha: String
-        let library_name: String?
-        let tags: [String]?
-        let config: Config?
-        let siblings: [File]
-    }
-
-    static func parse(_ data: Data, model: HubModel) throws -> Self {
-        let info = try JSONDecoder().decode(Manifest.self, from: data)
-        func hex(_ value: String, _ count: Int) -> Bool {
-            value.utf8.count == count && value.allSatisfy { $0.isASCII && $0.isHexDigit }
-        }
+    static func parse(_ info: HubManifest, model: HubModel) throws -> Self {
         let types = ["qwen2", "qwen3", "qwen3_moe", "qwen3_5", "qwen3_5_moe", "llama", "mistral"]
-        guard model.link != nil, !model.id.hasPrefix("."), hex(info.sha, 40),
-              info.library_name == "mlx" || info.tags?.contains("mlx") == true,
-              let architecture = info.config?.model_type, types.contains(architecture) else { throw URLError(.unsupportedURL) }
+        guard model.link != nil, !model.id.hasPrefix("."), let mlx = info.mlx,
+              mlx.library_name == "mlx" || mlx.tags?.contains("mlx") == true,
+              let architecture = mlx.config?.model_type, types.contains(architecture) else { throw URLError(.unsupportedURL) }
         let required: Set<String> = ["config.json", "tokenizer.json", "tokenizer_config.json"]
         let index = "model.safetensors.index.json"
         let permitted = required.union([index, "generation_config.json", "special_tokens_map.json",
@@ -47,14 +27,14 @@ struct MLXBundle {
                 throw InklingSource.Failure.integrity
             }
             let hash: String
-            if let lfs = file.lfs {
-                guard lfs.size == size, hex(lfs.sha256, 64) else { throw InklingSource.Failure.integrity }
-                hash = lfs.sha256
+            if let digest = file.lfsDigest {
+                hash = digest
             } else {
-                guard !weight, let blob = file.blobId, hex(blob, 40) else { throw InklingSource.Failure.integrity }
-                hash = blob
+                guard file.lfs == nil, !weight, let blob = file.blobId, HubManifest.hex(blob, 40)
+                else { throw InklingSource.Failure.integrity }
+                hash = blob.lowercased()
             }
-            let asset = InklingSource.Asset(name: name, size: size, hash: hash.lowercased())
+            let asset = InklingSource.Asset(name: name, size: size, hash: hash)
             if weight {
                 guard name == "model.safetensors" ||
                         name.range(of: #"^model-[0-9]{5}-of-[0-9]{5}\.safetensors\z"#, options: .regularExpression) != nil,
