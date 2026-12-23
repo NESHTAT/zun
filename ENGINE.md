@@ -596,9 +596,9 @@ The different input lengths preclude attributing the timing gap to caching alone
 
 ## ZUN for macOS
 
-[ZUN 0.1.0-alpha.5](https://github.com/NESHTAT/zun/releases/tag/v0.1.0-alpha.5)
+[ZUN 0.1.0-alpha.6](https://github.com/NESHTAT/zun/releases/tag/v0.1.0-alpha.6)
 includes Smart Select, chat, the catalog, memory planner and [local GGUF API](GUIDE.md#terminal-and-other-apps). The ZIP is ad-hoc signed, not
-notarized by Apple. Compare `shasum -a 256 ZUN-0.1.0-alpha.5-macos-arm64.zip`
+notarized by Apple. Compare `shasum -a 256 ZUN-0.1.0-alpha.6-macos-arm64.zip`
 against its entry in `SHA256SUMS.txt`. The CLI is inside `ZUN.app/Contents/Helpers/zun`.
 No weights are bundled. Smart Select installs a pinned llama.cpp build separately for GGUF.
 
@@ -742,8 +742,21 @@ installation. Discovery pins the Hub revision, file size and LFS SHA-256.
 ZUN installs verified data under `GGUF-<sha256>` without fetching
 repository scripts. The GGUF header check is only a format filter; actual
 architecture support is determined by the server. The preflight uses file
-size plus 5 GiB as a heuristic for a 4K context, not a KV calculation.
-The child has one slot, one CPU thread in Eco or two otherwise, no built-in UI or agent tools,
+size plus 5 GiB as a heuristic for a 4K context. Dense Qwen3 headers with
+explicit context, layer count, KV head count and key/value dimensions can
+enable 8K, 16K and 32K. For `N` tokens the incremental FP16 KV estimate is
+`(N - 4096) × layers × KV heads × (key length + value length) × 2` bytes.
+This is a planning estimate, not a measured working set. Missing or unsupported
+metadata keeps the 4K default. Launch checks the file and budget again after cooldown.
+Auto considers each supported window against the same available-memory sample
+as admission. Windows above 4K require an additional 1 GiB margin. The optional
+llama.cpp `--cache-ram` limit (0, 256, 512 or 1024 MiB) is budgeted in full,
+including at 4K. No disk prompt cache is configured. The final window remains
+fixed for the life of the child process.
+Quiet uses one CPU thread and disables CPU polling for generation and prompt
+processing. Balanced and Max use two threads with runtime-default polling.
+The microbatch sizes are 32, 64 and 128 respectively. Auto resolves at launch.
+The child has one slot, no built-in UI or agent tools,
 and an ephemeral API key passed through stdin. ZUN checks health and session-specific model
 alias before sending a chat request. GGUF and MLX retain the sensor cooldown
 and hard temperature stop. They use macOS memory pressure and estimated

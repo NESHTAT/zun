@@ -289,6 +289,33 @@ final class Runtime: ObservableObject {
     private var watchdog: Task<Void, Never>?
     private var safety: ServerGuard?
     private var ggufSession: (alias: String, key: String, muse: Bool, qwen: Bool)?
+    @Published private(set) var activeMode: SmartSelect.Mode?
+    @Published private var launchChoices: [String: GGUFModel.Options] = [:]
+    @Published private var activeContext: (id: String, tokens: Int)?
+    func options(for model: GGUFModel) -> GGUFModel.Options {
+        var options = launchChoices[model.id] ?? .init()
+        if !model.contexts.contains(options.context ?? 4096) || model.contexts.count == 1 {
+            options.context = 4096
+        }
+        return options
+    }
+
+    func context(for model: GGUFModel, available: Int64? = nil) -> Int {
+        if let activeContext, activeContext.id == model.id { return activeContext.tokens }
+        return model.resolve(options(for: model), available: available)
+    }
+
+    func chooseContext(_ tokens: Int?, for model: GGUFModel) {
+        guard child == nil, !asking, model.contexts.contains(tokens ?? 4096) else { return }
+        launchChoices[model.id, default: .init()].context = tokens
+        clearServerNote()
+    }
+
+    func chooseCache(_ cache: GGUFModel.Cache, for model: GGUFModel) {
+        guard child == nil, !asking else { return }
+        launchChoices[model.id, default: .init()].cache = cache
+        clearServerNote()
+    }
     @Published private(set) var servingClients = false
     var apiModel: String? { ready ? ggufSession?.alias : nil }
     private var clipboardRevision: Int?
@@ -505,6 +532,7 @@ final class Runtime: ObservableObject {
     func start(_ catalog: Catalog, checkOnly: Bool = false, sendDraft: Bool = false) {
         let submittedAt = sendDraft ? ContinuousClock.now : nil
         let gguf = catalog.gguf
+        let options = gguf.map { self.options(for: $0) } ?? .init()
         let mlx = catalog.mlx ? MLXChat() : nil
         guard canStart(catalog), let model = catalog.selection, let root = catalog.root,
               let url = mlx != nil ? MLXChat.executable : (gguf == nil ? helper : GGUFModel.executable),
@@ -518,7 +546,6 @@ final class Runtime: ObservableObject {
         let selectionID = catalog.selectionID
         let stable = stableSwap
         let alias = "zun-" + UUID().uuidString
-        let power = SmartSelect.Mode(rawValue: UserDefaults.standard.string(forKey: "studioMode") ?? "") ?? .auto
         let p = Self.process(url, gguf == nil ? ["start", model, "--" + mode] : [])
         if let mlx {
             mlxSession = mlx
@@ -539,7 +566,7 @@ final class Runtime: ObservableObject {
             do {
                 let plan: ServerPlan
                 if mlx != nil { plan = try await MLXChat.plan(root: root, name: model) }
-                else if let gguf { plan = try gguf.plan() }
+                else if let gguf { plan = try gguf.preflight(options).plan }
                 else { plan = try await Self.preflight(url, root: root, model: model, profile: mode) }
                 guard child === p, !Task.isCancelled else { return }
                 serverNote = plan.summary
@@ -595,10 +622,13 @@ final class Runtime: ObservableObject {
                 guard child === p, !Task.isCancelled else { return }
                 guard catalog.selectionID == selectionID, catalog.root == root, !catalog.busy,
                       catalog.progress == nil else { reset(); return }
+                var context = 4096
                 if gguf != nil || mlx != nil {
                     let current: ServerPlan
-                    if let gguf { current = try gguf.plan() }
-                    else if let inspected {
+                    if let gguf {
+                        (context, current) = try gguf.preflight(options)
+                        serverNote = current.summary
+                    } else if let inspected {
                         current = try MLXChat.plan(inspection: inspected, name: model, free: estimatedFreeRAM())
                     } else { reset(); return }
                     guard current.status == "PREFLIGHT_OK" else { problem = current.summary; reset(); return }
@@ -612,7 +642,11 @@ final class Runtime: ObservableObject {
                 // Power source and thermal state may change during the cold-start wait.
                 if let gguf {
                     guard let session = ggufSession, session.alias == alias else { throw CancellationError() }
-                    p.arguments = gguf.arguments(alias: alias, mode: power)
+                    let requested = SmartSelect.Mode(rawValue: UserDefaults.standard.string(forKey: "studioMode") ?? "") ?? .auto
+                    let resolved = requested.resolved
+                    p.arguments = gguf.arguments(alias: alias, mode: resolved, context: context, cache: options.cache)
+                    activeContext = (gguf.id, context)
+                    activeMode = resolved
                     // Send just one line before exec. No credential in argv, env or a disk file.
                     let input = Pipe()
                     try input.fileHandleForWriting.write(contentsOf: Data((session.key + "\n").utf8))
@@ -768,6 +802,8 @@ final class Runtime: ObservableObject {
         mlxSession = nil
         clearSessionKey()
         ggufSession = nil
+        activeMode = nil
+        activeContext = nil
         servingClients = false
         watchdog?.cancel()
         watchdog = nil

@@ -7,6 +7,38 @@ struct GGUFModel: Identifiable {
     var id: String { file.path }
     var title: String { file.deletingPathExtension().lastPathComponent }
     let museGlimmer: Bool
+    struct ContextLayout: Equatable {
+        let maximum: Int
+        let bytesPerToken: Int64
+    }
+    let layout: ContextLayout?
+    init(file: URL, size: Int64, museGlimmer: Bool, layout: ContextLayout? = nil) {
+        self.file = file
+        self.size = size
+        self.museGlimmer = museGlimmer
+        self.layout = layout
+    }
+    var contexts: [Int] {
+        [4096, 8192, 16384, 32768].filter { $0 <= (layout?.maximum ?? 4096) }
+    }
+    enum Cache: Int, CaseIterable {
+        case off = 0, small = 256, medium = 512, large = 1024
+        var bytes: Int64 { Int64(rawValue) << 20 }
+    }
+    struct Options {
+        var context: Int? = 4096 // nil means automatic
+        var cache: Cache = .off
+    }
+    func resolve(_ options: Options, available: Int64?) -> Int {
+        if let fixed = options.context { return fixed }
+        guard let available else { return 4096 }
+        // Grow beyond the baseline only with an extra GiB of breathing room.
+        return contexts.last { budget(context: $0) + options.cache.bytes + gib <= available } ?? 4096
+    }
+    func budget(context: Int) -> Int64 {
+        // The baseline already budgets for 4K. Charge only extra FP16 K/V rows.
+        Self.budget(size) + Int64(context - 4096) * (layout?.bytesPerToken ?? 0)
+    }
     var smartQwen: Bool {
         SmartSelect.candidates.contains {
             $0.asset.size == size && $0.asset.name.lowercased() == file.lastPathComponent.lowercased()
@@ -15,7 +47,7 @@ struct GGUFModel: Identifiable {
 
     // Probe only the small leading metadata. Do not scan tokenizer strings or
     // allocate using file-supplied lengths. Unknown layouts keep generic GGUF defaults.
-    private static func museText(_ data: Data) -> Bool {
+    private static func metadata(_ data: Data) -> (muse: Bool, layout: ContextLayout?) {
         var cursor = 16
         func take(_ count: Int) -> Data? {
             guard count <= data.count - cursor else { return nil }
@@ -29,31 +61,45 @@ struct GGUFModel: Identifiable {
             guard let length = number(8), length <= 4096 else { return nil }
             return take(Int(length))
         }
-        guard let fields = number(8) else { return false }
-        var architecture = false, layers = false, width = false
+        let unknown: (Bool, ContextLayout?) = (false, nil)
+        guard let fields = number(8) else { return unknown }
+        var architecture: String?
+        var values = [String: Int]()
         for _ in 0..<min(fields, 128) {
-            guard let key = string(), let type = number(4) else { return false }
-            switch String(decoding: key, as: UTF8.self) {
+            guard let raw = string(), let type = number(4) else { return unknown }
+            let key = String(decoding: raw, as: UTF8.self)
+            switch key {
             case "general.architecture":
-                guard type == 8, string() == Data("muse-glimmer".utf8) else { return false }
-                architecture = true
-            case "muse-glimmer.block_count":
-                guard type == 4, number(4) == 52 else { return false }
-                layers = true
-            case "muse-glimmer.embedding_length":
-                guard type == 4, number(4) == 6656 else { return false }
-                width = true
+                guard architecture == nil, type == 8, let value = string() else { return unknown }
+                architecture = String(decoding: value, as: UTF8.self)
+            case "muse-glimmer.block_count", "muse-glimmer.embedding_length", "qwen3.context_length",
+                 "qwen3.block_count", "qwen3.attention.head_count_kv",
+                 "qwen3.attention.key_length", "qwen3.attention.value_length":
+                guard values[key] == nil, type == 4, let n = number(4) else { return unknown }
+                values[key] = Int(n)
             default:
-                if type == 8 {
-                    guard string() != nil else { return false }
+                if type == 9 {
+                    // Some exporters place short arrays of tags before architecture metadata.
+                    guard number(4) == 8, let count = number(8), count <= 128 else { return unknown }
+                    for _ in 0..<count { guard string() != nil else { return unknown } }
+                } else if type == 8 {
+                    guard string() != nil else { return unknown }
                 } else {
                     let sizes = [1, 1, 2, 2, 4, 4, 4, 1, 0, 0, 8, 8, 8]
-                    guard type < sizes.count, type != 9, take(sizes[Int(type)]) != nil else { return false }
+                    guard type < sizes.count, take(sizes[Int(type)]) != nil else { return unknown }
                 }
             }
-            if architecture && layers && width { return true }
+            if architecture == "muse-glimmer", values["muse-glimmer.block_count"] == 52,
+               values["muse-glimmer.embedding_length"] == 6656 { return (true, nil) }
+            if architecture == "qwen3", let maximum = values["qwen3.context_length"], (8192...1_048_576).contains(maximum),
+               let layers = values["qwen3.block_count"], (1...256).contains(layers),
+               let heads = values["qwen3.attention.head_count_kv"], (1...128).contains(heads),
+               let k = values["qwen3.attention.key_length"], (1...512).contains(k),
+               let v = values["qwen3.attention.value_length"], (1...512).contains(v) {
+                return (false, ContextLayout(maximum: maximum, bytesPerToken: Int64(2 * layers * heads * (k + v))))
+            }
         }
-        return false
+        return unknown
     }
     static var executable: URL? {
         let url = FileManager.default.homeDirectoryForCurrentUser
@@ -118,7 +164,8 @@ struct GGUFModel: Identifiable {
               header.starts(with: [71, 71, 85, 70]), [2, 3].contains(header[4]),
               header[5..<8].allSatisfy({ $0 == 0 }), header[8..<16].contains(where: { $0 != 0 })
         else { throw InklingSource.Failure.integrity }
-        return Self(file: file, size: Int64(size), museGlimmer: museText(header))
+        let info = metadata(header)
+        return Self(file: file, size: Int64(size), museGlimmer: info.muse, layout: info.layout)
     }
 
     static func scan(_ root: URL) -> [Self] {
@@ -136,34 +183,38 @@ struct GGUFModel: Identifiable {
             .compactMap { try? inspect($0) }.sorted { $0.title < $1.title }
     }
 
-    func plan() throws -> ServerPlan {
+    func preflight(_ options: Options) throws -> (context: Int, plan: ServerPlan) {
         guard file.resolvingSymlinksInPath().standardizedFileURL == file.standardizedFileURL,
               case let current = try Self.inspect(file), current.size == size,
-              current.museGlimmer == museGlimmer, let available = estimatedFreeRAM()
+              current.museGlimmer == museGlimmer, current.layout == layout
         else { throw InklingSource.Failure.integrity }
-        return estimate(available: available)
+        guard let available = estimatedFreeRAM() else { throw InferenceGuard.Failure.memory }
+        let context = resolve(options, available: available)
+        guard contexts.contains(context) else { throw InklingSource.Failure.integrity }
+        return (context, estimate(available: available, context: context, cache: options.cache))
     }
 
     static func budget(_ size: Int64) -> Int64 { size + 5 * gib }
 
-    func estimate(available: Int64) -> ServerPlan {
-        // Planning heuristic, not a model-specific KV allocation.
-        let required = Self.budget(size)
+    func estimate(available: Int64, context: Int = 4096, cache: Cache = .off) -> ServerPlan {
+        let required = budget(context: context) + cache.bytes
         let ok = available >= required
         return ServerPlan(status: ok ? "PREFLIGHT_OK" : "BLOCKED", model: id, server: nil,
                           memory_estimate: .init(estimated_available_gib: Double(available) / Double(gib),
-                            scenarios: [.init(context: 4096, budget_gib: Double(required) / Double(gib),
+                            scenarios: [.init(context: context, budget_gib: Double(required) / Double(gib),
                                               margin_gib: Double(available - required) / Double(gib))]),
                           problems: [])
     }
 
-    func arguments(alias: String, mode: SmartSelect.Mode = .balance) -> [String] {
+    func arguments(alias: String, mode: SmartSelect.Mode = .balance, context: Int = 4096, cache: Cache = .off) -> [String] {
         let active = mode.resolved
         let threads = active == .eco ? "1" : "2"
-        return ["--model", file.path, "--alias", alias, "--host", "127.0.0.1", "--port", "8003",
+        var args = ["--model", file.path, "--alias", alias, "--host", "127.0.0.1", "--port", "8003",
          "--offline", "--no-webui", "--no-agent", "--no-slots", "--no-warmup", "--parallel", "1",
          "--api-key-file", "/dev/stdin",
-         "--ctx-size", "4096", "--threads", threads, "--threads-batch", threads, "--batch-size", "128",
-         "--ubatch-size", active == .eco ? "32" : active == .performance ? "128" : "64", "--cache-ram", "0"]
+         "--ctx-size", String(context), "--threads", threads, "--threads-batch", threads, "--batch-size", "128",
+         "--ubatch-size", active == .eco ? "32" : active == .performance ? "128" : "64", "--cache-ram", String(cache.rawValue)]
+        if active == .eco { args += ["--poll", "0", "--poll-batch", "0"] }
+        return args
     }
 }

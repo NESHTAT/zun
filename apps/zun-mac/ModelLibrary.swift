@@ -158,10 +158,18 @@ struct ModelLibrary: View {
         }.padding(24).frame(maxWidth: 920, maxHeight: .infinity, alignment: .topLeading).tint(.orange)
         .onAppear {
             edit(runtime.persona)
-            if catalog.openSearch { tab = 1; catalog.openSearch = false }
-            if catalog.openWorkshop { tab = 2; catalog.openWorkshop = false }
+            openRequestedTab()
         }
+        // SwiftUI can reuse the outgoing view if the library reopens mid-transition.
+        .onChange(of: catalog.openSearch) { openRequestedTab() }
+        .onChange(of: catalog.openWorkshop) { openRequestedTab() }
         .onDisappear { searchTask?.cancel(); updateTask?.cancel() }
+    }
+
+    private func openRequestedTab() {
+        guard catalog.libraryOpen else { return }
+        if catalog.openSearch { tab = 1; catalog.openSearch = false }
+        if catalog.openWorkshop { tab = 2; catalog.openWorkshop = false }
     }
 
     private var term: String { query.trimmingCharacters(in: .whitespacesAndNewlines) }
@@ -281,7 +289,8 @@ struct ModelLibrary: View {
                         HStack {
                             VStack(alignment: .leading, spacing: 4) {
                                 Text(verbatim: variant.path).lineLimit(2).truncationMode(.middle)
-                                GGUFMemoryLabel(size: variant.asset.size, available: available)
+                                GGUFMemoryLabel(size: variant.asset.size, available: available,
+                                                budget: GGUFModel.budget(variant.asset.size), context: 4096)
                             }
                             Spacer()
                             if let existing = variant.installed(in: catalog.ggufs) {
@@ -596,10 +605,11 @@ struct ModelLibrary: View {
     private struct GGUFMemoryLabel: View {
         let size: Int64
         let available: Int64?
+        let budget: Int64
+        let context: Int
 
         var body: some View {
-            let budget = GGUFModel.budget(size)
-            let caption = "GGUF · \(memory(size)) · RAM ≈ \(memory(budget))"
+            let caption = "GGUF · \(memory(size)) · \(context / 1024)K · RAM ≈ \(memory(budget))"
             Group {
                 if let available, available < budget {
                     Text(caption + text(" · Short by ", " · Не хватает ") + memory(budget - available))
@@ -615,7 +625,9 @@ struct ModelLibrary: View {
         LazyVStack(spacing: 10) {
             ForEach(files) { model in
                 modelRow(model.title, selected: catalog.gguf?.id == model.id) {
-                    GGUFMemoryLabel(size: model.size, available: available)
+                    let context = runtime.context(for: model, available: available)
+                    GGUFMemoryLabel(size: model.size, available: available,
+                                    budget: model.budget(context: context) + runtime.options(for: model).cache.bytes, context: context)
                     if let original = SmartSelect.candidates.first(where: { $0.installed(in: [model]) != nil }) {
                         Button(text("Check revision", "Проверить версию")) { checkRevision(original) }
                             .buttonStyle(.link).font(.caption)

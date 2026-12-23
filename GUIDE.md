@@ -1,15 +1,15 @@
 # ZUN for Mac
 
-**English** · [Русский](GUIDE.ru.md) · [Download](https://github.com/NESHTAT/zun/releases/tag/v0.1.0-alpha.5)
+**English** · [Русский](GUIDE.ru.md) · [Download](https://github.com/NESHTAT/zun/releases/tag/v0.1.0-alpha.6)
 
 ## First chat
 
-1. On Apple Silicon with macOS 14+, download `ZUN-0.1.0-alpha.5-macos-arm64.zip`. The Studio archive is identical and supports older updaters. The app is ad-hoc signed, not notarized by Apple.
+1. On Apple Silicon with macOS 14+, download `ZUN-0.1.0-alpha.6-macos-arm64.zip`. The Studio archive is identical and supports older updaters. The app is ad-hoc signed, not notarized by Apple.
 2. Unzip, move **ZUN.app** to Applications and open it. Use the fox in the menu bar to return to chat.
 3. Pick your task in **Smart Select**. Download a recommended Qwen3 GGUF or verify an existing copy. ZUN installs the recommended runtime separately. No Terminal or Python setup is needed for this path.
 4. Type a question and press **Enter**. **Shift+Enter** inserts a line break. Use **⌘K** to search and **⌘N** for a new conversation.
 
-## Organize chats · source builds
+## Organize chats
 
 Use **…** beside a past chat to pin it, rename it or delete it. Pinned chats appear below the current conversation. **⌘K** searches both titles and messages. Clear the title to restore the first message as its label.
 
@@ -22,6 +22,14 @@ Names and pins are included in JSON exports and saved across launches when local
 Recommendations are estimates. GGUF uses a 4,096-token context and a planning budget of file size plus 5 GiB. If startup is blocked, close memory-heavy apps or select a smaller model. **Auto** accounts for power and temperature at launch. In supported Qwen3 chats, **Think** shares the reply budget with the final answer.
 
 **Source builds · GGUF and MLX:** Existing swap does not block launch. ZUN checks the model budget, memory pressure and temperature. Once loaded, a model can stay active during a memory warning. Critical pressure, less than 1 GiB available or serious thermal stress stops the session.
+
+**GGUF performance:** Use the speedometer in chat or the fox menu. **Auto** selects **Quiet** on battery, in Low Power Mode or when warm; otherwise it selects **Balanced**. **Max** uses a larger processing batch. While running, the label shows the active profile. Changes apply at the next model start, independently of **Think**.
+
+**Qwen3 context:** Before starting the model, open **Chat parameters → Profile → Context**. Compatible GGUF headers unlock 8K, 16K and 32K up to the file’s declared limit. The default is 4K. The estimate includes extra KV cache for longer windows. The choice applies to chat and API for that model until you quit ZUN.
+
+**Auto context** selects the largest supported window that fits, reserving an extra 1 GiB before expanding beyond 4K. ZUN checks again just before launch. A manual selection is never silently reduced.
+
+**Extra RAM cache** lets the GGUF server keep prompt state for reuse until it stops. Choose Off (default), 256, 512 or 1024 MiB. The full limit counts toward the estimate and may reduce Auto context. This is separate from the active conversation’s KV cache.
 
 ## Terminal and other apps
 

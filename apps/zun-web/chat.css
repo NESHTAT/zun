@@ -55,8 +55,11 @@ details div { padding-left:14px; border-left:2px solid var(--line); margin:10px 
 .answer,.user,details div { white-space:pre-wrap }
 .live .answer::after { content:""; display:inline-block; width:7px; height:7px; margin:0 5px 1px; border-radius:50%; background:var(--accent); animation:pulse 1.2s ease-in-out infinite }
 footer { position:relative; padding:6px 0 max(14px,env(safe-area-inset-bottom)) }
-#bottom { position:absolute; left:calc(50% - 19px); top:-45px; background:var(--panel); border:1px solid var(--line); border-radius:50% }
-#bottom svg { transform:rotate(180deg) }
+#bottom { position:absolute; left:calc(50% - 17px); top:-42px; width:34px; height:34px; padding:6px;
+  background:rgb(255 90 0 / 85%); color:white; border:1px solid rgb(255 90 0 / 32%); border-radius:50%;
+  box-shadow:0 6px 16px rgb(255 90 0 / 22%) }
+#bottom:hover:enabled { background:#ff6b1a }
+#bottom svg { width:20px; height:20px; transform:rotate(180deg) }
 form { padding:16px 16px 12px; background:var(--panel); border:1px solid var(--line); border-radius:26px;
   box-shadow:0 6px 26px #00000006,0 1px 3px #00000005; transition:box-shadow .25s,border-color .25s; animation:arrive .4s both }
 form:focus-within { border-color:color-mix(in srgb,var(--ink) 27%,var(--line)); box-shadow:0 10px 34px #00000009 }

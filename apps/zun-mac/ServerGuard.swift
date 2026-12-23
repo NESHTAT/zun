@@ -104,13 +104,15 @@ struct ServerPlan: Decodable {
 
     var summary: String {
         guard let estimate = memory_estimate, let free = estimate.estimated_available_gib,
-              let row = estimate.scenarios.first(where: { $0.context == 4096 }) else {
+              let row = estimate.scenarios.first(where: { $0.context == 4096 }) ??
+                (estimate.scenarios.count == 1 ? estimate.scenarios.first : nil) else {
             return text("Unable to estimate memory.", "Не удалось оценить память.")
         }
         let available = free.formatted(.number.precision(.fractionLength(2)))
         let required = row.budget_gib.formatted(.number.precision(.fractionLength(2)))
-        var result = text("4K: \(available) GiB available, \(required) GiB needed.",
-                          "4K: доступно \(available) ГиБ, нужно \(required) ГиБ.")
+        let window = row.context % 1024 == 0 ? "\(row.context / 1024)K" : String(row.context)
+        var result = text("\(window): \(available) GiB available, \(required) GiB needed.",
+                          "\(window): доступно \(available) ГиБ, нужно \(required) ГиБ.")
         if let margin = row.margin_gib, margin < 0 {
             let amount = (-margin).formatted(.number.precision(.fractionLength(2)))
             result += text(" Short by \(amount) GiB.", " Не хватает \(amount) ГиБ.")

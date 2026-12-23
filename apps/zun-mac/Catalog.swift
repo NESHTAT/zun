@@ -140,6 +140,7 @@ final class Catalog: ObservableObject {
 
     #if ZUN_WORKSPACE_TEST
     private(set) var workspaceEstimate: SmartSelect?
+    @Published var previewProfile = false
 
     func useEmptyLibrary(_ directory: URL, available: Int64) {
         let ram = 24 * gib
@@ -158,6 +159,15 @@ final class Catalog: ObservableObject {
         downloadSize = SmartSelect.candidates[3].asset.size
         progress = active ? 0.42 : nil
         transferDetail = active ? "2.1 GB / 5.0 GB · 24 MB/s" : ""
+    }
+
+    func useGGUFFixture() {
+        let variant = SmartSelect.candidates[3]
+        let file = URL(fileURLWithPath: "/\(variant.folder)/\(variant.asset.name)")
+        let model = GGUFModel(file: file, size: variant.asset.size, museGlimmer: false,
+                              layout: .init(maximum: 32768, bytesPerToken: 147456))
+        ggufs = [model]
+        selectGGUF(model, remember: false)
     }
 
     func useWorkspaceFixture(server: Bool = false) {

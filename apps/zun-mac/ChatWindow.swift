@@ -184,6 +184,9 @@ struct ChatWindow: View {
                 }
             }.padding(20).frame(width: 520, height: 380)
         }
+        #if ZUN_WORKSPACE_TEST
+        .onChange(of: catalog.previewProfile) { inspector = catalog.previewProfile }
+        #endif
         .onAppear {
             applyTheme()
             focused = true
@@ -489,8 +492,8 @@ struct ChatWindow: View {
             Text("\(info.chip)\(gpu) · RAM \(memory(info.ram))").font(.headline)
             Text(verbatim: "\(text("Available", "Свободно")) · RAM \(available) · \(text("Disk", "Диск")) \(disk)")
                 .foregroundStyle(.secondary)
-            Text(text("All six Qwen3 options are multilingual. Code and reasoning favor larger models. Documents leave more room for other apps. This is an estimate, not a speed test. Chat context: 4096 tokens. No tools are run.",
-                      "Все шесть Qwen3 многоязычные. Для кода и рассуждений приоритет у крупных моделей, для документов оставляем больше памяти другим программам. Это оценка, не замер скорости. Контекст — 4096 токенов. Инструменты не запускаются."))
+            Text(text("All six Qwen3 options are multilingual. Code and reasoning favor larger models. Documents leave more room for other apps. Estimates use the default 4K context. No tools are run.",
+                      "Все шесть Qwen3 многоязычные. Для кода и рассуждений приоритет у крупных моделей, для документов оставляем больше памяти другим программам. Оценка для стандартного контекста 4K. Инструменты не запускаются."))
                 .font(.callout).foregroundStyle(.secondary)
         }
     }
@@ -620,7 +623,8 @@ struct ChatWindow: View {
                     }
                     TimelineView(.periodic(from: .now, by: 5)) { _ in
                         if let available = estimatedFreeRAM() {
-                            let plan = file.estimate(available: available)
+                            let plan = file.estimate(available: available, context: runtime.context(for: file, available: available),
+                                                     cache: runtime.options(for: file).cache)
                             if expert || plan.status == "BLOCKED" {
                                 Text(plan.summary).font(.callout)
                                     .foregroundStyle(plan.status == "BLOCKED" ? Color.orange : Color.secondary)
@@ -693,10 +697,16 @@ struct ChatWindow: View {
             }
             .overlay(alignment: .bottom) {
                 if !followBottom {
-                    icon("arrow.down", text("Latest message", "К последнему сообщению")) {
+                    let title = text("Latest message", "К последнему сообщению")
+                    Button {
                         followBottom = true
                         withAnimation(motion) { reader.scrollTo("end", anchor: .bottom) }
-                    }.background(.regularMaterial, in: Circle()).padding(8)
+                    } label: {
+                        Image(systemName: "arrow.down").font(.system(size: 15, weight: .medium))
+                            .frame(width: 34, height: 34).foregroundStyle(.white)
+                            .background(Color(red: 1, green: 90/255, blue: 0).opacity(0.85), in: Circle())
+                            .contentShape(Circle()).shadow(color: .orange.opacity(0.22), radius: 8, y: 6)
+                    }.buttonStyle(.plain).help(title).accessibilityLabel(title).padding(.bottom, 14)
                 }
             }
             }
@@ -963,6 +973,9 @@ struct ChatWindow: View {
                 }
                 Spacer(minLength: 0)
                 if catalog.busy || runtime.local?.checking == true { ProgressView().controlSize(.small) }
+                if catalog.gguf != nil {
+                    PerformanceMenu(active: runtime.activeMode)
+                }
                 if catalog.gguf?.museGlimmer == true {
                     reasoningMenu(muse: true)
                 } else if catalog.gguf?.smartQwen == true {
@@ -1028,10 +1041,8 @@ struct ChatWindow: View {
                     }
                     if catalog.mlx {
                         Text(text("MLX · 4K · local process", "MLX · 4K · локальный процесс"))
-                    } else if catalog.gguf != nil {
-                        Text(text("llama.cpp · 4K · estimated RAM: file + 5 GiB",
-                                  "llama.cpp · 4K · оценка памяти: файл + 5 ГиБ"))
-                            .font(.caption).foregroundStyle(.secondary)
+                    } else if let gguf = catalog.gguf {
+                        contextControls(gguf)
                     } else {
                         Picker(text("Mode", "Режим"), selection: $runtime.profile) {
                             ForEach(Runtime.profiles, id: \.self) { Text($0.capitalized).tag($0) }
@@ -1124,8 +1135,8 @@ struct ChatWindow: View {
             }
             if !transferError.isEmpty { Text(transferError).foregroundStyle(.orange) }
             Divider()
-            modePicker.help(text("Applied on selection and next GGUF launch. Auto prefers Eco on battery or when warm.",
-                                 "При подборе и следующем запуске GGUF. Авто экономит заряд при работе от батареи и при нагреве."))
+            modePicker.help(text("Applied on selection and next GGUF launch. Auto uses Quiet on battery, in Low Power Mode or when warm.",
+                                 "При подборе и следующем запуске GGUF. Авто выбирает тихий режим на батарее, при энергосбережении или нагреве."))
             Picker(text("Unload idle model", "Выгрузка при простое"), selection: $idle) {
                 Text(text("Never", "Никогда")).tag(0)
                 ForEach([5, 15, 30, 60], id: \.self) { n in Text("\(n) " + text("min", "мин")).tag(n) }
@@ -1133,6 +1144,56 @@ struct ChatWindow: View {
             Divider()
             Toggle(text("Expert controls", "Экспертные настройки"), isOn: $expert)
         }.toggleStyle(.switch).padding(.horizontal, 22).padding(.bottom, 28).frame(maxWidth: 590, alignment: .leading)
+    }
+
+    private func contextControls(_ model: GGUFModel) -> some View {
+        let options = runtime.options(for: model)
+        let locked = runtime.child != nil || runtime.asking
+        return VStack(alignment: .leading, spacing: 6) {
+            if model.contexts.count > 1 {
+                Picker(text("Context", "Контекст"), selection: Binding(
+                    get: { runtime.options(for: model).context },
+                    set: { runtime.chooseContext($0, for: model) }
+                )) {
+                    Text(text("Auto", "Авто")).tag(nil as Int?)
+                    ForEach(model.contexts, id: \.self) { size in Text("\(size / 1024)K").tag(Optional(size)) }
+                }.disabled(locked)
+            } else {
+                Text("llama.cpp · 4K")
+            }
+            Picker(text("Extra RAM cache", "Доп. кеш в ОЗУ"), selection: Binding(
+                get: { runtime.options(for: model).cache },
+                set: { runtime.chooseCache($0, for: model) }
+            )) {
+                ForEach(GGUFModel.Cache.allCases, id: \.self) { cache in
+                    Text(cache == .off ? text("Off", "Выкл.") : "\(cache.rawValue)" + text(" MiB", " МиБ")).tag(cache)
+                }
+            }.disabled(locked)
+            Text(locked ? text("Stop the model to change these settings.", "Для изменения настроек остановите модель.")
+                 : text("Extra prompt cache is cleared when the server stops.",
+                        "Дополнительный кеш запросов очищается при остановке сервера."))
+                .font(.caption).foregroundStyle(.secondary)
+            TimelineView(.periodic(from: .now, by: 5)) { _ in
+                let free = estimatedFreeRAM()
+                let tokens = runtime.context(for: model, available: free)
+                let required = model.budget(context: tokens) + options.cache.bytes
+                let extra = model.budget(context: tokens) - GGUFModel.budget(model.size)
+                Text("\(tokens / 1024)K · RAM ≈ \(memory(required))")
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                if extra > 0 {
+                    Text("+\(memory(extra))" + text(" KV vs 4K", " для KV сверх 4K"))
+                        .font(.caption).foregroundStyle(.secondary)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                if !locked, let free, required > free {
+                    Text(text("Short by ", "Не хватает ") + memory(required - free))
+                        .font(.caption).foregroundStyle(.orange)
+                } else if !locked && options.context == nil {
+                    Text(text("Auto checks free RAM again at launch.", "Авто повторно проверит память при запуске."))
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+            }
+        }
     }
 
     private func transfer(importing: Bool) {
@@ -1161,6 +1222,35 @@ struct ChatWindow: View {
                 try JSONEncoder().encode(runtime.exportable).write(to: url, options: .atomic)
             }
         } catch { transferError = error.localizedDescription }
+    }
+}
+
+struct PerformanceMenu: View {
+    let active: SmartSelect.Mode?
+    @AppStorage("studioMode") private var mode: SmartSelect.Mode = .auto
+
+    var body: some View {
+        let title = text("Performance", "Производительность")
+        Menu {
+            if let active {
+                Text(text("Running: ", "Сейчас: ") + active.title)
+                Divider()
+            }
+            Picker(active == nil ? title : text("Next launch", "При следующем запуске"), selection: $mode) {
+                ForEach(SmartSelect.Mode.allCases, id: \.self) { option in
+                    Text(option.title).tag(option)
+                }
+            }.pickerStyle(.inline)
+        } label: {
+            Label((active ?? mode).title, systemImage: "speedometer")
+                .lineLimit(1)
+        }
+        .menuStyle(.borderlessButton).fixedSize()
+        .accessibilityLabel(title).accessibilityValue((active ?? mode).title)
+        .help(active == nil
+            ? text("Auto chooses Quiet on battery, in Low Power Mode or when warm. Otherwise it uses Balanced.",
+                   "Авто выбирает тихий режим на батарее, при энергосбережении или нагреве. В остальных случаях — баланс.")
+            : text("Changes apply the next time the model starts.", "Изменения вступят в силу при следующем запуске модели."))
     }
 }
 
