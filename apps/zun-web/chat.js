@@ -4,6 +4,18 @@ const $ = selector => document.querySelector(selector);
 const main = $('main'), feed = $('#feed'), input = $('textarea'), send = $('#send');
 const key = location.hash.slice(1);
 history.replaceState(null, '', '/');
+const russian = document.documentElement.lang === 'ru';
+const text = (en, ru) => russian ? ru : en;
+if (russian) {
+  for (const root of [document, $('#response').content]) {
+    for (const el of root.querySelectorAll('[data-ru]')) el.textContent = el.dataset.ru;
+    for (const el of root.querySelectorAll('[data-ru-label]')) {
+      if (el.hasAttribute('title')) el.title = el.dataset.ruLabel;
+      if (el.hasAttribute('aria-label')) el.setAttribute('aria-label', el.dataset.ruLabel);
+    }
+  }
+  input.placeholder = 'Напишите сообщение…';
+}
 let state, sending = false, follow = true, submitted = '', transaction = '', prior = '';
 
 function theme(dark) {
@@ -48,14 +60,15 @@ function message(index, row) {
         await navigator.clipboard.writeText(node.querySelector('.answer').textContent);
         copy.querySelector('use').setAttribute('href', '#tick');
         setTimeout(() => copy.querySelector('use').setAttribute('href', '#copy'), 1300);
-      } catch { $('#notice').textContent = 'Выделите ответ и нажмите ⌘C.'; }
+      } catch { $('#notice').textContent = text('Select the reply and press ⌘C.', 'Выделите ответ и нажмите ⌘C.'); }
     };
     feed.append(node);
   }
   node.classList.toggle('live', !!row.live);
   node.querySelector('button').hidden = !row.content;
-  put(node.querySelector('small'), row.live ? (row.reasoning && !row.content ? 'размышляет' : 'отвечает') :
-    row.partial ? 'неполный ответ' : '');
+  put(node.querySelector('small'), row.live ? (row.reasoning && !row.content ?
+    text('thinking', 'размышляет') : text('replying', 'отвечает')) :
+    row.partial ? text('incomplete reply', 'неполный ответ') : '');
   const details = node.querySelector('details');
   details.hidden = !row.reasoning;
   put(details.querySelector('div'), row.reasoning || '');
@@ -69,8 +82,8 @@ function controls() {
   send.disabled = sending || (!state?.busy && (!idle || !prompt));
   send.classList.toggle('stop', !!state?.busy);
   send.querySelector('use').setAttribute('href', state?.busy ? '#square' : '#up');
-  send.title = state?.starting ? 'Отменить запуск' : state?.busy ? 'Остановить' :
-    state?.startable ? 'Запустить и отправить' : 'Отправить';
+  send.title = state?.starting ? text('Cancel launch', 'Отменить запуск') : state?.busy ? text('Stop', 'Остановить') :
+    state?.startable ? text('Start and send', 'Запустить и отправить') : text('Send', 'Отправить');
   send.setAttribute('aria-label', send.title);
   $('#check').hidden = !state?.check;
   $('#check').disabled = !idle || !prompt;
@@ -98,7 +111,7 @@ function update(next) {
     if (next.transaction !== transaction || next.retry) input.value = submitted;
     submitted = '';
   }
-  put($('#model'), next.model || 'Выберите модель в ZUN');
+  put($('#model'), next.model || text('Choose a model in ZUN', 'Выберите модель в ZUN'));
   $('#thinking').hidden = next.external;
   $('#thinking input').checked = next.thinking;
   $('#thinking input').disabled = !next.adjustable;
@@ -107,9 +120,11 @@ function update(next) {
     button.disabled = !next.adjustable;
     button.setAttribute('aria-pressed', Number(button.textContent) === next.limit);
   }
-  put($('#explain'), next.external ? `${next.limit} токенов · Настраивается в ZUN` :
-    next.thinking ? 'Один вопрос. 64 токена на размышления, ответ и маркеры вместе.' :
-    next.adjustable ? 'Включая маркеры конца ответа.' : 'Лимит можно изменить после завершения сессии.');
+  put($('#explain'), next.external ? `${next.limit} ${text('tokens · Adjust in ZUN', 'токенов · Настраивается в ZUN')}` :
+    next.thinking ? text('One question. 64 tokens for reasoning, reply and markers combined.',
+      'Один вопрос. 64 токена на размышления, ответ и маркеры вместе.') :
+    next.adjustable ? text('Includes end markers.', 'Включая маркеры конца ответа.') :
+      text('End the session to change the limit.', 'Лимит можно изменить после завершения сессии.'));
   put($('#requests'), String(next.requests));
   put($('#usage'), `${next.input} / ${next.output}`);
   const metrics = $('#metrics');
@@ -123,17 +138,19 @@ function update(next) {
     }));
   }
   put($('#timing'), next.note);
-  put($('#status'), next.starting ? next.note || 'Запуск…' :
-    next.checking ? 'Проверка…' : next.busy ? 'Генерация' : 'На этом Mac');
+  put($('#status'), next.starting ? next.note || text('Starting…', 'Запуск…') :
+    next.checking ? text('Checking…', 'Проверка…') : next.busy ? text('Generating', 'Генерация') : text('On this Mac', 'На этом Mac'));
   $('#status').classList.add('online');
-  put($('#notice'), next.error || (next.draft ? 'В ZUN есть черновик. Отправьте или очистите его.' :
-    !next.ready && !next.busy ? 'Выберите доступную модель в ZUN.' :
+  put($('#notice'), next.error || (next.draft ? text('Send or clear the draft in ZUN first.', 'В ZUN есть черновик. Отправьте или очистите его.') :
+    !next.ready && !next.busy ? text('Select an available model in ZUN.', 'Выберите доступную модель в ZUN.') :
     next.note && !next.messages.length ? next.note : ''));
-  put($('#hint'), next.starting ? 'Запуск можно отменить' :
-    next.startable ? (next.ended ? 'Enter запустит модель в новом чате' : 'Enter — запустить и отправить · Shift+Enter — новая строка') :
-    next.ended ? 'Следующее сообщение начнёт новый чат' :
-    next.thinking ? 'Размышления · Один вопрос · 64 токена' :
-    `До ${next.limit} токенов на ответ · ${next.external ? 'Локальный сервер' : 'ZUN Metal'}`);
+  put($('#hint'), next.starting ? text('You can cancel startup', 'Запуск можно отменить') :
+    next.startable ? (next.ended ? text('Enter starts the model in a new chat', 'Enter запустит модель в новом чате') :
+      text('Enter to start and send · Shift+Enter for a new line', 'Enter — запустить и отправить · Shift+Enter — новая строка')) :
+    next.ended ? text('Your next message starts a new chat', 'Следующее сообщение начнёт новый чат') :
+    next.thinking ? text('Thinking · One question · 64 tokens', 'Размышления · Один вопрос · 64 токена') :
+    text(`Up to ${next.limit} tokens per reply`, `До ${next.limit} токенов на ответ`) +
+      ' · ' + (next.external ? text('Local server', 'Локальный сервер') : 'ZUN Metal'));
   controls();
   if (next.ready && !previous?.ready && !sending) input.focus({preventScroll:true});
   if (follow) bottom();
@@ -156,11 +173,11 @@ async function act(action) {
     prior = state.transaction;
     transaction = crypto.randomUUID();
     if (new TextEncoder().encode(prompt).length >= 4096) {
-      put($('#notice'), 'Сократите сообщение до 4095 байт.');
+      put($('#notice'), text('Shorten the message to 4,095 bytes.', 'Сократите сообщение до 4095 байт.'));
       return;
     }
     if (!state.external && (/[\r\n]/.test(prompt) || prompt === '/exit')) {
-      put($('#notice'), 'Введите одну короткую строку.');
+      put($('#notice'), text('Enter one short line.', 'Введите одну короткую строку.'));
       return;
     }
   }
@@ -174,7 +191,7 @@ async function act(action) {
     // The watch stream may confirm this command before its POST response is lost.
     if (action === 'send' && (!submitted || state?.transaction === transaction)) return;
     if (action === 'send') { input.value = prompt; submitted = ''; }
-    put($('#notice'), 'Команда не выполнена. Проверьте состояние ZUN.');
+    put($('#notice'), text('Command failed. Check ZUN’s status.', 'Команда не выполнена. Проверьте состояние ZUN.'));
   } finally {
     sending = false;
     controls();
@@ -203,13 +220,13 @@ $('#thinking input').onchange = async event => {
   catch {
     box.checked = !!state?.thinking;
     box.disabled = !state?.adjustable;
-    put($('#notice'), 'Не удалось изменить режим размышлений.');
+    put($('#notice'), text('Could not change thinking mode.', 'Не удалось изменить режим размышлений.'));
   }
 };
 $('#limits').onclick = async event => {
   if (!event.target.matches('button:enabled')) return;
   try { await post('limit', '', event.target.textContent); }
-  catch { put($('#notice'), 'Не удалось изменить лимит ответа.'); }
+  catch { put($('#notice'), text('Could not change the reply limit.', 'Не удалось изменить лимит ответа.')); }
 };
 
 async function connect() {
@@ -230,8 +247,8 @@ async function connect() {
     if (submitted) input.value = submitted;
     controls();
     $('#status').classList.remove('online');
-    put($('#status'), 'Нет связи');
-    put($('#notice'), 'Откройте «Чат в браузере» из меню ZUN.');
+    put($('#status'), text('Disconnected', 'Нет связи'));
+    put($('#notice'), text('Open “Chat in browser” from the ZUN menu.', 'Откройте «Чат в браузере» из меню ZUN.'));
   }
 }
 connect().catch(() => {});
