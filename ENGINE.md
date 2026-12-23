@@ -743,7 +743,10 @@ ZUN installs verified data under `GGUF-<sha256>` without fetching
 repository scripts. The GGUF header check is only a format filter; actual
 architecture support is determined by the server. The preflight uses file
 size plus 5 GiB as a heuristic for a 4K context, not a KV calculation.
-The child has one slot, one CPU thread in Eco or two otherwise, no built-in UI or agent tools,
+Quiet uses one CPU thread and disables CPU polling for generation and prompt
+processing. Balanced and Max use two threads with runtime-default polling.
+The microbatch sizes are 32, 64 and 128 respectively. Auto resolves at launch.
+The child has one slot, no built-in UI or agent tools,
 and an ephemeral API key passed through stdin. ZUN checks health and session-specific model
 alias before sending a chat request. GGUF and MLX retain the sensor cooldown
 and hard temperature stop. They use macOS memory pressure and estimated

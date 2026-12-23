@@ -132,6 +132,11 @@ enum MLXBundleTests {
                         precondition(model.smartQwen && args.contains("--no-slots"))
                         precondition(value("--api-key-file") == "/dev/stdin" && !args.contains("--api-key"))
                         precondition(value("--threads") == (mode == .eco ? "1" : "2"))
+                        if mode == .eco {
+                            precondition(value("--poll") == "0" && value("--poll-batch") == "0")
+                        } else {
+                            precondition(!args.contains("--poll") && !args.contains("--poll-batch"))
+                        }
                         precondition(value("--ubatch-size") == (mode == .eco ? "32" : mode == .performance ? "128" : "64"))
                         // Other applications can consume the headroom between selection and launch.
                         let depleted = GGUFModel.budget(asset.size) - 1

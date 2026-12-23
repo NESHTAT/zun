@@ -158,10 +158,18 @@ struct ModelLibrary: View {
         }.padding(24).frame(maxWidth: 920, maxHeight: .infinity, alignment: .topLeading).tint(.orange)
         .onAppear {
             edit(runtime.persona)
-            if catalog.openSearch { tab = 1; catalog.openSearch = false }
-            if catalog.openWorkshop { tab = 2; catalog.openWorkshop = false }
+            openRequestedTab()
         }
+        // SwiftUI can reuse the outgoing view if the library reopens mid-transition.
+        .onChange(of: catalog.openSearch) { openRequestedTab() }
+        .onChange(of: catalog.openWorkshop) { openRequestedTab() }
         .onDisappear { searchTask?.cancel(); updateTask?.cancel() }
+    }
+
+    private func openRequestedTab() {
+        guard catalog.libraryOpen else { return }
+        if catalog.openSearch { tab = 1; catalog.openSearch = false }
+        if catalog.openWorkshop { tab = 2; catalog.openWorkshop = false }
     }
 
     private var term: String { query.trimmingCharacters(in: .whitespacesAndNewlines) }

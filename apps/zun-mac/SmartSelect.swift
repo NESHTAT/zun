@@ -21,9 +21,9 @@ struct SmartSelect {
         var title: String {
             switch self {
             case .auto: return text("Auto", "Авто")
-            case .eco: return text("Eco", "Экономия")
+            case .eco: return text("Quiet", "Тихий")
             case .balance: return text("Balanced", "Баланс")
-            case .performance: return text("Performance", "Производительность")
+            case .performance: return text("Max", "Макс.")
             }
         }
         var resolved: Mode {

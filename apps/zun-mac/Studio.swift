@@ -501,6 +501,13 @@ struct StudioPanel: View {
                     }.contentShape(Rectangle())
                 }.buttonStyle(.plain).help(model)
                     .accessibilityLabel(text("Models", "Модели")).accessibilityValue(model)
+                if catalog.gguf != nil {
+                    HStack {
+                        Text(text("Performance", "Производительность")).foregroundStyle(.secondary)
+                        Spacer(minLength: 0)
+                        PerformanceMenu(active: runtime.activeMode)
+                    }.font(.callout)
+                }
                 if let issue {
                     Text(verbatim: issue).font(.caption).foregroundStyle(.secondary)
                         .lineLimit(2).help(issue)

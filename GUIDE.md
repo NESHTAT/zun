@@ -23,6 +23,8 @@ Recommendations are estimates. GGUF uses a 4,096-token context and a planning bu
 
 **Source builds · GGUF and MLX:** Existing swap does not block launch. ZUN checks the model budget, memory pressure and temperature. Once loaded, a model can stay active during a memory warning. Critical pressure, less than 1 GiB available or serious thermal stress stops the session.
 
+**GGUF performance · source builds:** Use the speedometer in chat or the fox menu. **Auto** selects **Quiet** on battery, in Low Power Mode or when warm; otherwise it selects **Balanced**. **Max** uses a larger processing batch. While running, the label shows the active profile. Changes apply at the next model start, independently of **Think**.
+
 ## Terminal and other apps
 
 Choose a GGUF model, open **Local API**, start the server and click **Connect other apps**. Use **Copy** beside `curl` to run a sample request in Terminal. Copy the key separately when prompted. The prompt hides input.

@@ -160,6 +160,14 @@ final class Catalog: ObservableObject {
         transferDetail = active ? "2.1 GB / 5.0 GB · 24 MB/s" : ""
     }
 
+    func useGGUFFixture() {
+        let variant = SmartSelect.candidates[3]
+        let file = URL(fileURLWithPath: "/\(variant.folder)/\(variant.asset.name)")
+        let model = GGUFModel(file: file, size: variant.asset.size, museGlimmer: false)
+        ggufs = [model]
+        selectGGUF(model, remember: false)
+    }
+
     func useWorkspaceFixture(server: Bool = false) {
         workspaceEstimate = nil
         root = nil

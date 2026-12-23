@@ -289,6 +289,7 @@ final class Runtime: ObservableObject {
     private var watchdog: Task<Void, Never>?
     private var safety: ServerGuard?
     private var ggufSession: (alias: String, key: String, muse: Bool, qwen: Bool)?
+    @Published private(set) var activeMode: SmartSelect.Mode?
     @Published private(set) var servingClients = false
     var apiModel: String? { ready ? ggufSession?.alias : nil }
     private var clipboardRevision: Int?
@@ -518,7 +519,6 @@ final class Runtime: ObservableObject {
         let selectionID = catalog.selectionID
         let stable = stableSwap
         let alias = "zun-" + UUID().uuidString
-        let power = SmartSelect.Mode(rawValue: UserDefaults.standard.string(forKey: "studioMode") ?? "") ?? .auto
         let p = Self.process(url, gguf == nil ? ["start", model, "--" + mode] : [])
         if let mlx {
             mlxSession = mlx
@@ -612,7 +612,10 @@ final class Runtime: ObservableObject {
                 // Power source and thermal state may change during the cold-start wait.
                 if let gguf {
                     guard let session = ggufSession, session.alias == alias else { throw CancellationError() }
-                    p.arguments = gguf.arguments(alias: alias, mode: power)
+                    let requested = SmartSelect.Mode(rawValue: UserDefaults.standard.string(forKey: "studioMode") ?? "") ?? .auto
+                    let resolved = requested.resolved
+                    p.arguments = gguf.arguments(alias: alias, mode: resolved)
+                    activeMode = resolved
                     // Send just one line before exec. No credential in argv, env or a disk file.
                     let input = Pipe()
                     try input.fileHandleForWriting.write(contentsOf: Data((session.key + "\n").utf8))
@@ -768,6 +771,7 @@ final class Runtime: ObservableObject {
         mlxSession = nil
         clearSessionKey()
         ggufSession = nil
+        activeMode = nil
         servingClients = false
         watchdog?.cancel()
         watchdog = nil

@@ -963,6 +963,9 @@ struct ChatWindow: View {
                 }
                 Spacer(minLength: 0)
                 if catalog.busy || runtime.local?.checking == true { ProgressView().controlSize(.small) }
+                if catalog.gguf != nil {
+                    PerformanceMenu(active: runtime.activeMode)
+                }
                 if catalog.gguf?.museGlimmer == true {
                     reasoningMenu(muse: true)
                 } else if catalog.gguf?.smartQwen == true {
@@ -1124,8 +1127,8 @@ struct ChatWindow: View {
             }
             if !transferError.isEmpty { Text(transferError).foregroundStyle(.orange) }
             Divider()
-            modePicker.help(text("Applied on selection and next GGUF launch. Auto prefers Eco on battery or when warm.",
-                                 "При подборе и следующем запуске GGUF. Авто экономит заряд при работе от батареи и при нагреве."))
+            modePicker.help(text("Applied on selection and next GGUF launch. Auto uses Quiet on battery, in Low Power Mode or when warm.",
+                                 "При подборе и следующем запуске GGUF. Авто выбирает тихий режим на батарее, при энергосбережении или нагреве."))
             Picker(text("Unload idle model", "Выгрузка при простое"), selection: $idle) {
                 Text(text("Never", "Никогда")).tag(0)
                 ForEach([5, 15, 30, 60], id: \.self) { n in Text("\(n) " + text("min", "мин")).tag(n) }
@@ -1161,6 +1164,35 @@ struct ChatWindow: View {
                 try JSONEncoder().encode(runtime.exportable).write(to: url, options: .atomic)
             }
         } catch { transferError = error.localizedDescription }
+    }
+}
+
+struct PerformanceMenu: View {
+    let active: SmartSelect.Mode?
+    @AppStorage("studioMode") private var mode: SmartSelect.Mode = .auto
+
+    var body: some View {
+        let title = text("Performance", "Производительность")
+        Menu {
+            if let active {
+                Text(text("Running: ", "Сейчас: ") + active.title)
+                Divider()
+            }
+            Picker(active == nil ? title : text("Next launch", "При следующем запуске"), selection: $mode) {
+                ForEach(SmartSelect.Mode.allCases, id: \.self) { option in
+                    Text(option.title).tag(option)
+                }
+            }.pickerStyle(.inline)
+        } label: {
+            Label((active ?? mode).title, systemImage: "speedometer")
+                .lineLimit(1)
+        }
+        .menuStyle(.borderlessButton).fixedSize()
+        .accessibilityLabel(title).accessibilityValue((active ?? mode).title)
+        .help(active == nil
+            ? text("Auto chooses Quiet on battery, in Low Power Mode or when warm. Otherwise it uses Balanced.",
+                   "Авто выбирает тихий режим на батарее, при энергосбережении или нагреве. В остальных случаях — баланс.")
+            : text("Changes apply the next time the model starts.", "Изменения вступят в силу при следующем запуске модели."))
     }
 }
 

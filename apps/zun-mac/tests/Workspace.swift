@@ -133,6 +133,9 @@ enum WorkspaceSmoke {
             example.togglePin()
             runtime.history = [ChatRecord(messages: [Message(role: "user", content: "Пример кода на Swift")]), example]
             try capture("conversation-dark")
+            catalog.useGGUFFixture()
+            precondition(catalog.gguf?.smartQwen == true)
+            try capture("gguf-performance-dark")
         }
         #endif
         window.orderOut(nil)
