@@ -19,3 +19,14 @@
 xcuserdata/
 DerivedData/
 *.xcuserstate
+*.sqlite*
+*.db-wal
+*.db-shm
+*.onnx
+*.mlmodelc/
+*.jsonl
+search.json
+*.local.json
+node_modules/
+__pycache__/
+.venv/

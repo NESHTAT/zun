@@ -117,6 +117,8 @@ final class Studio: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDel
         panel.title = "ZUN"
         panel.isReleasedWhenClosed = false
         panel.styleMask = [.titled, .closable]
+        panel.titleVisibility = .hidden
+        panel.titlebarAppearsTransparent = true
         panel.hidesOnDeactivate = false
         panel.center()
         updateWindow = panel
@@ -340,34 +342,6 @@ final class Studio: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDel
     }
     @objc private func about() { NSApp.orderFrontStandardAboutPanel(nil) }
     @objc private func quit() { NSApp.terminate(nil) }
-}
-
-struct UpdateNotice: View {
-    let version, notes: String
-    let download, later, skip: () -> Void
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            HStack(spacing: 12) {
-                Image(nsImage: fox).resizable().scaledToFit().frame(width: 44, height: 44)
-                    .foregroundStyle(.orange).accessibilityHidden(true)
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(text("Update available", "Доступно обновление")).font(.headline)
-                    Text(verbatim: "ZUN \(version)").foregroundStyle(.secondary)
-                }
-            }
-            if !notes.isEmpty {
-                Text(verbatim: String(notes.prefix(600))).lineLimit(8).fixedSize(horizontal: false, vertical: true)
-            }
-            Divider()
-            HStack {
-                Button(text("Skip Version", "Пропустить версию"), action: skip)
-                Spacer()
-                Button(text("Later", "Позже"), action: later).keyboardShortcut(.cancelAction)
-                Button(text("Download", "Скачать"), action: download).buttonStyle(.borderedProminent)
-            }
-        }.padding(20).frame(width: 420)
-    }
 }
 
 @MainActor

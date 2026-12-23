@@ -26,7 +26,8 @@ export MACOSX_DEPLOYMENT_TARGET=14.0
 sh apps/zun-cli/build-worker.sh target/release
 if [ "${ZUN_PACKAGE:-0}" = 1 ]; then
     sep=$(printf '\037')
-    export CARGO_ENCODED_RUSTFLAGS="--remap-path-prefix=${CARGO_HOME:-$HOME/.cargo}=cargo${sep}--remap-path-prefix=$PWD=project"
+    sysroot=$(rustc +stable --print sysroot)
+    export CARGO_ENCODED_RUSTFLAGS="--remap-path-prefix=${CARGO_HOME:-$HOME/.cargo}=cargo${sep}--remap-path-prefix=$PWD=project${sep}--remap-path-prefix=$sysroot=rust"
 fi
 build cargo +stable build -p zun-cli --features compiled-worker --release --locked -j 1 --target-dir target
 cp target/release/zun "$contents/Helpers/zun"

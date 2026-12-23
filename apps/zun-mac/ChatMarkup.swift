@@ -3,8 +3,8 @@ import SwiftUI
 struct CopyButton: View {
     let value: String
     let title: String
-    @SwiftUI.State private var feedback: UUID?
-    @SwiftUI.State private var failed = false
+    @ViewState private var feedback: UUID?
+    @ViewState private var failed = false
     @Environment(\.accessibilityReduceMotion) private var reducedMotion
 
     var body: some View {
