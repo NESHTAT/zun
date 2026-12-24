@@ -64,8 +64,28 @@ window.addEventListener("load", () => {
   document.getElementById("optimize").click();
   const auto = metrics().join() === "32768,500,1776";
   const blocked = !rows[6].classList.contains("fits");
-  choose("device", "Mac Studio");
-  choose("chip", "M5 Ultra");
+  const mac = document.getElementById("device-picker");
+  const chip = document.getElementById("chip-picker");
+  const press = (node, key) => node.dispatchEvent(new KeyboardEvent("keydown", {key, bubbles:true}));
+  mac.scrollIntoView({block:"center", behavior:"instant"});
+  mac.click();
+  const popup = document.getElementById("device-list");
+  const bounds = popup.getBoundingClientRect();
+  const fits = !popup.hidden && bounds.left >= 0 && bounds.right <= innerWidth &&
+    bounds.bottom <= innerHeight && bounds.height > 100 && popup.scrollWidth <= popup.clientWidth;
+  press(mac, "End");
+  press(mac, "ArrowUp");
+  press(mac, "Enter");
+  const studio = mac.innerText.includes("Mac Studio") && popup.hidden && chip.innerText.includes("M5 Ultra");
+  chip.click();
+  press(chip, "Home");
+  press(chip, "Escape");
+  const cancelled = chip.innerText.includes("M5 Ultra") && document.getElementById("chip-list").hidden;
+  chip.click();
+  document.querySelector("#chip-list [role=option]").click();
+  const firstChip = ram.value === "32";
+  chip.click();
+  document.querySelector("#chip-list [role=option]:last-child").click();
   const sizes = [...document.querySelectorAll("#capacities button")].map(b => b.innerText).join();
   document.querySelector("#capacities button:last-child").click();
   const verified = document.querySelectorAll("#top-models button").length === 3 && !rows[12].offsetWidth;
@@ -74,7 +94,7 @@ window.addEventListener("load", () => {
   document.querySelector('#ranking [value="context"]').click();
   const longest = document.querySelector("#top-models strong").innerText.includes("Qwen4");
   zip[0].focus();
-  if (ok && small && limited && preview && blocked && fixed && auto && verified && largest && longest && sizes === "96,256,512" &&
+  if (ok && fits && studio && cancelled && firstChip && small && limited && preview && blocked && fixed && auto && verified && largest && longest && sizes === "96,256,512" &&
       document.documentElement.scrollWidth <= innerWidth + 1 && document.activeElement === zip[0]) document.body.dataset.accepted = "yes";
 });
 </script>
