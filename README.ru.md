@@ -10,7 +10,7 @@
 
 Задавайте вопросы, сокращайте тексты и составляйте планы на Mac без интернета.
 
-[Скачать для Mac](https://github.com/NESHTAT/zun/releases/tag/v0.1.0-alpha.14) · [Сайт](https://zun.neshtat.ru/?lang=ru) · [Расчёт памяти](https://zun.neshtat.ru/?lang=ru#memory)
+[Скачать для Mac](https://github.com/NESHTAT/zun/releases/tag/v0.1.0-alpha.14) · [Сайт](https://zun.neshtat.ru/?lang=ru) · [Калькулятор Mac: модели, кеш и токены](https://zun.neshtat.ru/?lang=ru#memory)
 
 macOS 14+ · Apple Silicon · [Apache 2.0](LICENSE)
 

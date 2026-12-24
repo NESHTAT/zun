@@ -10,7 +10,7 @@
 
 Ask questions, summarize text and plan your day offline on your Mac.
 
-[Download for Mac](https://github.com/NESHTAT/zun/releases/tag/v0.1.0-alpha.14) · [Website](https://zun.neshtat.ru/?lang=en) · [Memory calculator](https://zun.neshtat.ru/?lang=en#memory)
+[Download for Mac](https://github.com/NESHTAT/zun/releases/tag/v0.1.0-alpha.14) · [Website](https://zun.neshtat.ru/?lang=en) · [Mac calculator: models, cache and tokens](https://zun.neshtat.ru/?lang=en#memory)
 
 macOS 14+ · Apple Silicon · [Apache 2.0](LICENSE)
 

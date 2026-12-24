@@ -261,12 +261,44 @@ input[type=range] { accent-color: var(--accent); flex: 1; cursor: pointer; min-w
 .segments input:focus-visible + span { outline: 2px solid #bd4d21; outline-offset: 2px }
 #length label { flex: 1 }
 #length label span { font: 13px Menlo, monospace; padding: 0 .45rem; min-width: 48px }
-.planner { display: grid; grid-template-columns: 2fr 3fr; margin-top: 2rem; border: 1px solid var(--line) }
+.planner { display: grid; grid-template-columns: 2fr 3fr; margin-top: 2rem; border: 1px solid var(--line); border-radius: 20px; overflow: clip }
 #mac, .result { min-width: 0; padding: clamp(18px, 3vw, 42px) }
 #mac { display: grid; grid-template-columns: 100%; gap: 1.2rem; margin: 0; color: var(--ink) }
 #mac .segments label { flex: 1 }
 #mac .segments label > span { padding: 0 .25rem; font-size: .82rem; min-height: 40px }
-#variant { margin-top: .35rem }
+.hardware { display: grid; grid-template-columns: 1.25fr 1fr; gap: .6rem }
+.hardware select { display: block; width: 100%; padding: .65rem .35rem; margin-top: .4rem; border-radius: 8px; border: 1px solid var(--line); color: inherit; background: white; font: inherit }
+#capacities { display: flex; gap: .35rem; margin-top: -.65rem }
+#capacities button { flex: 1; padding: .5rem .15rem; font-variant-numeric: tabular-nums }
+#capacities button[aria-pressed=true], #optimize { background: var(--ink); color: white }
+#optimize { min-height: 44px; border-radius: 12px }
+#optimize:hover:not(:disabled) { background: #ad4014 }
+#optimize:disabled { opacity: .45; cursor: default }
+#metrics { display: grid; grid-template-columns: repeat(3, 1fr); gap: .4rem; color: var(--gray); font-size: .82rem; margin-top: 1.5rem }
+#metrics strong { display: block; font-size: clamp(16px, 1.85vw, 29px); color: var(--ink); font-weight: 550; letter-spacing: -.04em }
+#metrics div:first-child strong { color: #aa4014 }
+#machine { scroll-margin-top: 2rem }
+#models-fit { margin-top: 2rem }
+#fit-list { font-variant-numeric: tabular-nums; margin: 1.2rem 0 2rem }
+#fit-list > * { display: grid; width: 100%; grid-template-columns: 1.6fr repeat(4, 1fr); align-items: center; padding: .8rem 1rem; text-align: right; gap: .25rem }
+#fit-list > div { color: var(--gray); font-size: .8rem }
+#fit-list button { border-color: transparent; border-top-color: var(--line); border-radius: 0; background: transparent }
+#fit-list span:first-child { text-align: left; font-weight: 550 }
+#fit-list small { display: block; color: var(--gray); font-weight: 400 }
+#fit-list button span:last-child { color: #a4350c }
+#fit-list .fits span:last-child { color: #236043 }
+#fit-list button:hover { background: #f7f8f4 }
+#fit-list button[aria-pressed=true] { border-radius: 12px; background: #fff3ea; border-color: #e9986a }
+@media (max-width: 680px) {
+  #fit-list > * { padding: .75rem .45rem; grid-template-columns: repeat(3, 1fr); text-align: left; font-size: .78rem }
+  #fit-list span:first-child { grid-column: span 2 }
+  #fit-list button span:first-child { font-size: .96rem }
+  #fit-list span:last-child { grid-column: 3; grid-row: 1; text-align: right }
+  #fit-list span:nth-child(3) { text-align: center }
+  #fit-list span:nth-child(4) { text-align: right }
+  #fit-list > div { display: none }
+  #fit-list button span:nth-child(2)::before, #fit-list button span:nth-child(3)::before, #fit-list button span:nth-child(4)::before { content: attr(data-caption); display: block; color: var(--gray); font-size: .7rem; margin-top: .4rem }
+}
 .allocation { display: flex; align-items: center; gap: .55rem }
 #ram { margin-left: auto; width: 5rem; border: 1px solid var(--line); background: white; color: inherit; padding: .5rem; font: inherit }
 #ram-error { color: #a4350c }
@@ -276,11 +308,13 @@ input[type=range] { accent-color: var(--accent); flex: 1; cursor: pointer; min-w
 #machine { font: 13px Menlo, monospace; color: #aa4014; margin-bottom: 1.4rem }
 .result h3 { font-size: clamp(27px, 3vw, 40px) }
 #estimate { border-top: 1px solid var(--line); padding-top: 1.2rem; margin-top: 1.4rem; font-size: .91rem; font-weight: 550 }
-.distribution { display: flex; height: 18px; margin: 1rem 0 }
+.distribution { display: flex; height: 14px; margin: 1rem 0; border-radius: 12px; overflow: hidden }
 #parts { display: grid; grid-template-columns: 1fr auto; gap: .35rem; font-size: .86rem }
 #parts dt::before { content: ""; display: inline-block; width: .68rem; height: .68rem; margin-right: .6rem; background: var(--key) }
 #parts dd { margin: 0; text-align: right }
 #reference { border-top: 1px solid var(--line); padding-top: 1rem; font-size: .87rem }
+#reference span { display: block }
+#reference span:first-child { color: var(--ink); font-weight: 600 }
 #compare { font-size: .9rem; font-weight: 500 }
 @media (max-width: 960px) {
   .planner { grid-template-columns: 1fr }

@@ -30,11 +30,6 @@ for (const group of document.querySelectorAll(".examples, .stages")) {
 document.querySelector("#qwen-results").addEventListener("click", () => {
   document.querySelector('#model [value="qwen4"]').click();
 });
-document.querySelector('#models a[href="#memory"]').addEventListener("click", () => {
-  document.querySelector('#context [value="4"]').click();
-  document.querySelector('#priority [value="quiet"]').click();
-});
-
 // Keep content visible without JavaScript and animate each section only once.
 if ("IntersectionObserver" in window && !matchMedia("(prefers-reduced-motion: reduce)").matches) {
   const observer = new IntersectionObserver(entries => {
