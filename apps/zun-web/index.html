@@ -21,16 +21,31 @@
     <symbol id="tick" viewBox="0 0 24 24"><path d="m4 12 5 5L20 6"/></symbol>
     <symbol id="cube" viewBox="0 0 24 24"><path d="m12 2 9 5v10l-9 5-9-5V7Zm0 20V12l9-5M3 7l9 5"/></symbol>
   </svg>
+  <button id="shade" hidden tabindex="-1" aria-label="Close sidebar" data-ru-label="Закрыть панель"></button>
+  <nav id="rail" aria-label="Chats" data-ru-label="Чаты">
+    <div class="brand"><img src="/mark.svg" alt="">ZUN<button id="collapse" aria-label="Hide sidebar" data-ru-label="Скрыть панель"><svg viewBox="0 0 24 24"><path d="m15 6-6 6 6 6"/></svg></button></div>
+    <button id="new" disabled><svg><use href="#plus"/></svg><span data-ru="Новый чат">New chat</span></button>
+    <button id="models" disabled><svg><use href="#cube"/></svg><span data-ru="Модели">Models</span></button>
+    <button id="server" disabled><svg viewBox="0 0 24 24"><path d="M12 2v10M6 5a9 9 0 1 0 12 0"/></svg><span data-ru="Управление на Mac">Manage on Mac</span></button>
+    <section id="history" hidden>
+      <input type="search" id="search" placeholder="Search titles" aria-label="Search titles" data-ru-label="Поиск по названиям">
+      <div id="past"></div>
+      <p id="noChats"></p>
+    </section>
+    <button id="privacy" disabled></button>
+    <button id="preferences" disabled><svg viewBox="0 0 24 24"><path d="M3 7h3m5 0h10M3 17h10m5 0h3"/><circle cx="8.5" cy="7" r="2.5"/><circle cx="15.5" cy="17" r="2.5"/></svg><span data-ru="Настройки">Settings</span></button>
+  </nav>
   <header>
-    <div class="brand"><img src="/mark.svg" alt="">ZUN</div>
+    <button id="fold" aria-controls="rail" aria-label="Sidebar" data-ru-label="Боковая панель"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M10 4v16"/></svg></button>
     <span id="status" role="status" data-ru="Подключение…">Connecting…</span>
-    <button id="theme" title="Switch theme" aria-label="Switch theme" data-ru-label="Сменить тему"><svg><use href="#moon"/></svg></button>
-    <button id="new" disabled title="New chat" aria-label="New chat" data-ru-label="Новый чат"><svg><use href="#plus"/></svg><span data-ru="Новый чат">New chat</span></button>
+    <label id="theme"><svg><use href="#moon"/></svg><select disabled aria-label="ZUN theme" data-ru-label="Тема ZUN">
+      <option value="system" data-ru="Системная">System</option><option value="light" data-ru="Светлая">Light</option><option value="dark" data-ru="Тёмная">Dark</option>
+    </select></label>
+    <button id="quickNew" disabled aria-label="New chat" data-ru-label="Новый чат"><svg><use href="#plus"/></svg></button>
   </header>
   <main>
     <section id="welcome">
-      <div class="orbit"><i></i><i></i><img src="/mark.svg" alt=""></div>
-      <h1><span data-ru="Чем могу помочь">How can I help</span><span>?</span></h1>
+      <h1><img src="/mark.svg" alt=""><span data-ru="Чем могу помочь?">How can I help?</span></h1>
       <div id="starters" hidden>
         <button data-ru="Сократить текст" data-start="summary">Summarize</button>
         <button data-ru="Найти идеи" data-start="ideas">Brainstorm</button>
@@ -54,6 +69,13 @@
       </div>
     </form>
     <aside id="settings" popover>
+      <div id="performance" hidden>
+        <label><span data-ru="Режим">Mode</span><select id="mode">
+          <option value="auto" data-ru="Авто">Auto</option><option value="eco" data-ru="Тихий">Quiet</option>
+          <option value="balance" data-ru="Баланс">Balanced</option><option value="performance" data-ru="Макс.">Max</option>
+        </select></label>
+        <p id="activeMode"></p>
+      </div>
       <strong data-ru="Лимит ответа">Reply limit</strong>
       <label id="thinking"><input type="checkbox"> <span data-ru="Размышления · бета">Thinking · beta</span></label>
       <div id="limits" aria-label="Tokens per reply" data-ru-label="Токены на ответ">
@@ -70,6 +92,10 @@
     </aside>
     <div id="hint" data-ru="Только на этом Mac">Only on this Mac</div>
   </footer>
+  <dialog id="archive" aria-labelledby="archiveTitle">
+    <form method="dialog"><strong id="archiveTitle"></strong><button autofocus data-ru="Закрыть">Close</button></form>
+    <div id="transcript"></div>
+  </dialog>
   <template id="response">
     <article>
       <div class="author"><img src="/mark.svg" alt="">ZUN <small></small>

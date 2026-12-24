@@ -22,8 +22,108 @@ function theme(dark) {
   document.documentElement.classList.toggle('dark', dark);
   $('#theme use').setAttribute('href', dark ? '#sun' : '#moon');
 }
-theme(matchMedia('(prefers-color-scheme: dark)').matches);
-$('#theme').onclick = () => theme(!document.documentElement.classList.contains('dark'));
+const systemTheme = matchMedia('(prefers-color-scheme: dark)');
+const appearance = $('#theme select'), mode = $('#mode');
+function syncPreferences() {
+  appearance.value = state?.appearance || 'system';
+  theme(appearance.value === 'system' ? systemTheme.matches : appearance.value === 'dark');
+  $('#performance').hidden = !state?.mode;
+  mode.value = state?.mode || 'auto';
+  const active = state?.activeMode && [...mode.options].find(option => option.value === state.activeMode);
+  put($('#activeMode'), active ? text(`Now: ${active.text}. Changes apply on next launch.`,
+    `Сейчас: ${active.text}. Изменения вступят в силу при следующем запуске модели.`) : '');
+}
+systemTheme.onchange = syncPreferences;
+syncPreferences();
+for (const [select, action] of [[appearance,'theme'],[mode,'mode']]) {
+  select.onchange = async () => {
+    try { await post(action, '', select.value); }
+    catch {
+      syncPreferences();
+      put($('#notice'), text('Could not change this setting.', 'Не удалось изменить настройку.'));
+    }
+  };
+}
+
+const narrow = matchMedia('(max-width:767px)');
+const rail = $('#rail'), search = $('#search'), archive = $('#archive');
+function sidebar(open) {
+  const drawer = narrow.matches && open;
+  rail.inert = !open;
+  document.body.classList.toggle('folded', !open);
+  $('#shade').hidden = !drawer;
+  for (const el of [$('header'),main,$('footer')]) el.inert = drawer;
+  $('#fold').setAttribute('aria-expanded', String(open));
+  if (drawer) $('#collapse').focus();
+}
+narrow.onchange = () => sidebar(!narrow.matches);
+sidebar(!narrow.matches);
+$('#fold').onclick = () => sidebar(rail.inert);
+$('#shade').onclick = $('#collapse').onclick = () => { sidebar(false); $('#fold').focus(); };
+rail.onkeydown = event => { if (event.key === 'Escape') $('#collapse').click(); };
+for (const [id,action] of [['models','library'],['preferences','settings'],['privacy','settings'],['server','server']]) {
+  $(`#${id}`).onclick = () => {
+    if (narrow.matches) sidebar(false);
+    act(action);
+  };
+}
+
+let past = [], historyRequest = 0, previewRequest = 0;
+function renderHistory() {
+  const needle = search.value.trim().toLocaleLowerCase();
+  const matches = past.filter(row => row.title.toLocaleLowerCase().includes(needle));
+  $('#past').replaceChildren(...matches.map(row => {
+    const button = document.createElement('button');
+    button.textContent = (row.pinned ? '★ ' : '') + (row.title || text('Chat','Чат'));
+    button.onclick = () => preview(row);
+    return button;
+  }));
+  put($('#noChats'), matches.length ? '' : needle ? text('No matches','Ничего не найдено') :
+    text('No past chats yet','Прошлых чатов пока нет'));
+}
+if (russian) search.placeholder = 'Поиск по названиям';
+search.oninput = renderHistory;
+function clearPreview() {
+  previewRequest++;
+  if (archive.open) archive.close();
+  $('#transcript').replaceChildren();
+  put($('#archiveTitle'), '');
+}
+archive.onclose = () => { if (!archive.open) clearPreview(); };
+async function preview(row) {
+  const ticket = ++previewRequest;
+  try {
+    const rows = await (await post('archive','',row.id)).json();
+    if (ticket !== previewRequest || !state?.historyVersion) return;
+    put($('#archiveTitle'), row.title);
+    $('#transcript').replaceChildren(...rows.map(message => {
+      const el = document.createElement('p');
+      if (message.role === 'user') el.className = 'user';
+      el.textContent = message.content;
+      return el;
+    }));
+    archive.showModal();
+    archive.scrollTop = 0;
+  } catch {
+    if (ticket === previewRequest) put($('#noChats'), text('Chat unavailable.', 'Чат недоступен.'));
+  }
+}
+async function refreshHistory() {
+  const ticket = ++historyRequest;
+  clearPreview();
+  past = [];
+  $('#past').replaceChildren();
+  $('#history').hidden = !state?.historyVersion;
+  if (!state?.historyVersion) { search.value = ''; return; }
+  try {
+    const rows = await (await post('history')).json();
+    if (ticket !== historyRequest) return;
+    past = rows.sort((a,b) => Number(b.pinned) - Number(a.pinned));
+    renderHistory();
+  } catch {
+    if (ticket === historyRequest) put($('#noChats'), text('History unavailable.', 'История недоступна.'));
+  }
+}
 
 function bottom() {
   follow = true;
@@ -88,13 +188,21 @@ function controls() {
   send.setAttribute('aria-label', send.title);
   $('#check').hidden = !state?.check;
   $('#check').disabled = !idle || !prompt;
-  $('#new').disabled = !state || sending || state.busy || state.draft;
+  $('#quickNew').disabled = $('#new').disabled = !state || sending || state.busy || state.draft || !!input.value || !!submitted;
+  for (const id of ['models','preferences','privacy','server']) $(`#${id}`).disabled = !state || sending;
+  appearance.disabled = !state;
+  mode.disabled = !state?.mode || state.busy;
   $('#profile').disabled = !state;
 }
 
 function update(next) {
   const previous = state;
   state = next;
+  syncPreferences();
+  if (previous?.historyVersion !== next.historyVersion) refreshHistory();
+  put($('#privacy'), !next.historyVersion ? text('Show past chats…','Показывать прошлые чаты…') :
+    next.saved ? text('Chats saved on this Mac','Чаты сохраняются на Mac') :
+    text('Chats aren’t saved on quit','Чаты не сохраняются при выходе'));
   const rows = [...next.messages];
   if (next.busy && !next.checking && !next.starting) {
     rows.push({role:'user', content:next.prompt}, {live:true, content:next.answer, reasoning:next.reasoning});
@@ -146,12 +254,9 @@ function update(next) {
     !next.ready && !next.busy ? text('Select an available model in ZUN.', 'Выберите доступную модель в ZUN.') :
     next.note && !next.messages.length ? next.note : ''));
   put($('#hint'), next.starting ? text('You can cancel startup', 'Запуск можно отменить') :
-    next.startable ? (next.ended ? text('Enter starts the model in a new chat', 'Enter запустит модель в новом чате') :
-      text('Enter to start and send · Shift+Enter for a new line', 'Enter — запустить и отправить · Shift+Enter — новая строка')) :
     next.ended ? text('Your next message starts a new chat', 'Следующее сообщение начнёт новый чат') :
     next.thinking ? text('Thinking · One question · 64 tokens', 'Размышления · Один вопрос · 64 токена') :
-    text(`Up to ${next.limit} tokens per reply`, `До ${next.limit} токенов на ответ`) +
-      ' · ' + (next.external ? text('Local server', 'Локальный сервер') : 'ZUN Metal'));
+    text('Enter to send · Shift+Enter for a new line', 'Enter — отправить · Shift+Enter — новая строка'));
   controls();
   if (next.ready && !previous?.ready && !sending) input.focus({preventScroll:true});
   if (follow) bottom();
@@ -168,6 +273,7 @@ async function post(action, prompt = '', value = '') {
 
 async function act(action) {
   if (sending || !state) return;
+  if (action === 'new' && (input.value || submitted || state.draft || state.busy)) return;
   const prompt = input.value.trim();
   if (action === 'send' || action === 'check') {
     if (!prompt || !state.ready || submitted) return;
@@ -187,7 +293,6 @@ async function act(action) {
   controls();
   try {
     await post(action, action === 'send' || action === 'check' ? prompt : '');
-    if (action === 'new') { input.value = ''; submitted = ''; }
   } catch {
     // The watch stream may confirm this command before its POST response is lost.
     if (action === 'send' && (!submitted || state?.transaction === transaction)) return;
@@ -223,7 +328,10 @@ input.onkeydown = event => {
     if (!send.disabled) $('form').requestSubmit();
   }
 };
-$('#new').onclick = () => act('new');
+$('#quickNew').onclick = $('#new').onclick = () => {
+  if (narrow.matches) sidebar(false);
+  act('new');
+};
 $('#check').onclick = () => act('check');
 $('#library').onclick = () => { $('#settings').hidePopover(); act('library'); };
 $('#thinking input').onchange = async event => {
@@ -257,6 +365,8 @@ async function connect() {
     }
   } finally {
     state = null;
+    refreshHistory();
+    put($('#privacy'), '');
     if (submitted) input.value = submitted;
     controls();
     $('#status').classList.remove('online');
