@@ -1,5 +1,31 @@
 import SwiftUI
 
+struct SessionStrip: View {
+    let totals: Totals
+    let peak: Float?
+
+    var body: some View {
+        HStack(spacing: 8) {
+            metric(text("Requests", "Запросы"), totals.requests.formatted())
+            Divider()
+            metric(text("Output tokens", "Токенов ответа"), totals.generated.formatted())
+            if let peak {
+                Divider()
+                metric(text("GPU peak", "Пик GPU"), peak.formatted(.number.precision(.fractionLength(1))) + " °C")
+            }
+        }.fixedSize(horizontal: false, vertical: true)
+            .padding(.vertical, 7).background(.primary.opacity(0.045), in: RoundedRectangle(cornerRadius: 9))
+    }
+
+    private func metric(_ title: String, _ value: String) -> some View {
+        VStack(spacing: 3) {
+            Text(value).font(.callout.weight(.medium)).monospacedDigit()
+            Text(title).font(.caption2).foregroundStyle(.secondary)
+        }.lineLimit(1).minimumScaleFactor(0.78).frame(maxWidth: .infinity)
+            .accessibilityElement(children: .ignore).accessibilityLabel(title).accessibilityValue(value)
+    }
+}
+
 struct AnswerMetrics: View {
     let info: AnswerInfo
 

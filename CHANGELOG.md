@@ -4,6 +4,8 @@
 
 ## 0.1.0-alpha.16
 
+- The menu bar fox shows the active server port on hover. Open the menu to see session requests and output tokens when reported.
+
 One Apple Silicon download includes compact Mac and browser chat, the menu bar fox, GGUF and Qwen4 Mirai-M. Models and optional service settings stay on your Mac.
 
 - Choose Auto, Quiet, Balanced or Max in chat, the menu bar or a browser tab before starting GGUF or Qwen4. The Qwen4 memory bar compares available memory with the launch threshold, not peak use.

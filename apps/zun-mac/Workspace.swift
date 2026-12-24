@@ -279,6 +279,10 @@ struct WorkspaceMenu: View {
     struct Snapshot: Decodable {
         struct Usage: Decodable {
             let requests, prompt, completion, measured: Int
+            var menuTotals: Totals? {
+                guard requests > 0, requests == measured, completion >= 0 else { return nil }
+                return Totals(requests: requests, generated: completion)
+            }
         }
         let session, totals: Usage?
         let active, idle_minutes: Int?
@@ -414,6 +418,9 @@ struct WorkspaceMenu: View {
                         Spacer()
                         Text("GPU \(live.gpu.map { String(Int($0.rounded())) } ?? "—") °C")
                     }.font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+                    if let totals = live.session?.menuTotals {
+                        SessionStrip(totals: totals, peak: nil)
+                    }
                     Picker("Профиль", selection: Binding(get: { live.mode }, set: { run("mode", ["mode": $0]) })) {
                         Text("Авто").tag("auto")
                         Text("Тихий").tag("quiet")

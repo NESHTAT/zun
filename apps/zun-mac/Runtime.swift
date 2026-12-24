@@ -1431,11 +1431,14 @@ final class Runtime: ObservableObject {
 
     private func record(prompt: Int, generated: Int, cached: Int, seconds: Double) {
         for target in [\Runtime.session, \Runtime.lifetime] {
-            self[keyPath: target].requests += 1
-            self[keyPath: target].seconds += seconds
-            self[keyPath: target].prompt += prompt
-            self[keyPath: target].cached += cached
-            self[keyPath: target].generated += generated
+            // Publish one consistent snapshot per counter, including to the menu.
+            var totals = self[keyPath: target]
+            totals.requests += 1
+            totals.seconds += seconds
+            totals.prompt += prompt
+            totals.cached += cached
+            totals.generated += generated
+            self[keyPath: target] = totals
         }
         UserDefaults.standard.set(try? JSONEncoder().encode(lifetime), forKey: "Totals")
     }
