@@ -2,7 +2,7 @@
 from pathlib import Path
 import json
 import os
-import plistlib
+import sys
 import re
 import shutil
 import subprocess
@@ -10,15 +10,33 @@ import tempfile
 
 chrome = os.environ.get("CHROME_BIN", "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome")
 docs = Path(__file__).resolve().parents[1] / "docs"
-version = plistlib.loads((docs.parent / "apps/zun-mac/Info.plist").read_bytes())["CFBundleGetInfoString"].removeprefix("ZUN ")
 feed = (docs / "releases.json").read_bytes()
 release = json.loads(feed)[0]
+version = release["tag_name"].removeprefix("v")
+if not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+(?:-alpha\.[0-9]+)?", version):
+    raise SystemExit("Invalid release version")
 assets = {item["name"]: item for item in release["assets"] if item["state"] == "uploaded"}
 package = assets[f"ZUN-{version}-macos-arm64.zip"]
 if (len(feed) > 131072 or release["draft"] or release["tag_name"] != "v" + version
         or release["prerelease"] != ("-alpha." in version) or "SHA256SUMS.txt" not in assets
         or not 0 < package["size"] <= 536870912 or not re.fullmatch("sha256:[0-9a-f]{64}", package["digest"])):
     raise SystemExit("Invalid ZUN update feed")
+tag = release["tag_name"]
+for name in ("README.md", "README.ru.md"):
+    if f"(https://github.com/NESHTAT/zun/releases/tag/{tag})" not in (docs.parent / name).read_text():
+        raise SystemExit(f"{name}: download link does not match the update feed")
+if "--published" in sys.argv:
+    # Deliberately anonymous: a maintainer's credentials can see draft assets.
+    url = f"https://api.github.com/repos/NESHTAT/zun/releases/tags/{tag}"
+    public = json.loads(subprocess.check_output(["curl", "-q", "-fsSL", "--retry", "2", "--max-time", "30", url]))
+    if any(public[key] != release[key] for key in ("tag_name", "draft", "prerelease")):
+        raise SystemExit("GitHub release status differs from the update feed")
+    uploaded = {item["name"]: item for item in public["assets"] if item["state"] == "uploaded"}
+    legacy = f"ZUN-Studio-{version}-macos-arm64.zip"
+    for name, expected in [(package["name"], package), (legacy, package), ("SHA256SUMS.txt", assets["SHA256SUMS.txt"])]:
+        if name not in uploaded or any(uploaded[name].get(k) != expected[k] for k in ("size", "digest")):
+            raise SystemExit(f"Missing or mismatched public asset: {name}")
+    print("Public GitHub assets match:", tag)
 script = """
 <script>
 window.addEventListener("load", () => {
@@ -28,9 +46,9 @@ window.addEventListener("load", () => {
   const ok = document.documentElement.lang === lang &&
     document.documentElement.scrollWidth <= innerWidth + 1 &&
     zip.length === 2 && zip.every(a => a.offsetWidth > 0 && a.href ===
-      "https://github.com/NESHTAT/zun/releases/download/v0.1.0-alpha.16/ZUN-0.1.0-alpha.16-macos-arm64.zip") &&
-    document.querySelector('.release-links a[href$="/tag/v0.1.0-alpha.16"]') !== null &&
-    document.querySelector('.release-links a[href$="/v0.1.0-alpha.16/SHA256SUMS.txt"]') !== null &&
+      "https://github.com/NESHTAT/zun/releases/download/v@VERSION@/ZUN-@VERSION@-macos-arm64.zip") &&
+    document.querySelector('.release-links a[href="https://github.com/NESHTAT/zun/releases/tag/v@VERSION@"]') !== null &&
+    document.querySelector('.release-links a[href="https://github.com/NESHTAT/zun/releases/download/v@VERSION@/SHA256SUMS.txt"]') !== null &&
     document.body.innerText.includes(lang === "ru" ? "На Mac" : "On this Mac") &&
     !document.body.innerText.includes("ZUN Studio") &&
     document.body.innerText.includes("Smart Select") &&
@@ -103,7 +121,7 @@ with tempfile.TemporaryDirectory() as temp:
     root = Path(temp)
     shutil.copytree(docs, root / "site")
     page = root / "site/index.html"
-    page.write_text(page.read_text().replace("</body>", script + "</body>"))
+    page.write_text(page.read_text().replace("</body>", script.replace("@VERSION@", version) + "</body>"))
     for language in ("ru", "en"):
         for width in (375, 1280):
             output = subprocess.check_output([

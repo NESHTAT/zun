@@ -20,7 +20,7 @@ Expect an empty JSON catalog. Record the SHA, platform, passed and skipped check
 
 ## Website
 
-Before merging a release, run `python3 -I scripts/release-feed.py <artifact-directory> <public-notes.md>` on the verified ZIP and checksum file. Commit `docs/releases.json` with the website. Compare the staged GitHub asset digest and size with this file. Publish the exact staged assets as soon as the source tree is verified on `main`. Verify the live feed after Pages deploys.
+Merge the verified application source first, keeping the previous public downloads in both READMEs and Pages. Prepare `docs/releases.json` locally with `python3 -I scripts/release-feed.py <artifact-directory> <public-notes.md>`. Once the approved GitHub release is public, update the site and both README download links in a follow-up PR. Run `python3 -I scripts/check-site.py --published` to compare the anonymous GitHub asset sizes and digests against the feed. Wait for Public downloads CI before merging. Verify the live feed after Pages deploys.
 
 GitHub Pages publishes `main:/docs` on merge. Review both languages, mobile layout, the memory calculator and anonymous download links to the exact release. To roll back, restore the previous `docs/` in a new PR.
 
