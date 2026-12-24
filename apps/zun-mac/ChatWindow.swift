@@ -698,7 +698,8 @@ struct ChatWindow: View {
                     }
                     TimelineView(.periodic(from: .now, by: 5)) { _ in
                         if let available = estimatedFreeRAM() {
-                            let plan = file.estimate(available: available)
+                            let plan = file.estimate(available: available, context: runtime.context(for: file, available: available),
+                                                     cache: runtime.options(for: file).cache)
                             if expert || plan.status == "BLOCKED" {
                                 Text(plan.summary).font(.callout)
                                     .foregroundStyle(plan.status == "BLOCKED" ? Color.orange : Color.secondary)
@@ -1265,6 +1266,9 @@ struct ChatWindow: View {
                 Text(text("Current session", "Текущая сессия")).font(.headline)
                 LabeledContent(text("Requests", "Запросы"), value: "\(runtime.session.requests)")
                 LabeledContent(text("Input tokens", "Входные токены"), value: "\(runtime.session.prompt)")
+                if runtime.session.cached > 0 {
+                    LabeledContent(text("Reused tokens", "Токенов из кеша"), value: "\(runtime.session.cached)")
+                }
                 LabeledContent(text("Output tokens", "Выходные токены"), value: "\(runtime.session.generated)")
                 if !runtime.localNote.isEmpty { Text(runtime.localNote).textSelection(.enabled) }
                 if !runtime.turnMetrics.isEmpty {
@@ -1304,26 +1308,21 @@ struct ChatWindow: View {
                     }
                     if catalog.mirai {
                         Label("Metal · 128K · DFlash", systemImage: "cpu")
-                        LabeledContent(text("Cached tokens", "Токенов из кеша"), value: "\(runtime.session.cached)")
                     } else if catalog.mlx {
                         Text(text("MLX · 4K · local process", "MLX · 4K · локальный процесс"))
-                    } else if catalog.gguf?.daily == true {
-                        Text("Qwen3.5 · 8K · Vision").font(.caption).foregroundStyle(.secondary)
-                    } else if catalog.gguf != nil {
-                        Text(text("4K · estimated RAM: file + 5 GiB",
-                                  "4K · оценка памяти: файл + 5 ГиБ"))
-                            .font(.caption).foregroundStyle(.secondary)
+                    } else if let file = catalog.gguf {
+                        contextControls(file)
                     } else {
                         Picker(text("Mode", "Режим"), selection: $runtime.profile) {
                             ForEach(Runtime.profiles, id: \.self) { Text($0.capitalized).tag($0) }
                         }.disabled(runtime.child != nil)
                     }
                     if !catalog.hasPowerMode && !catalog.mlx {
-                    Toggle(text("Stable swap", "Swap без роста"), isOn: $runtime.stableSwap)
-                        .toggleStyle(.switch).disabled(runtime.child != nil)
-                    Text(text("Until ZUN quits. Up to 512 MiB, stop on any increase.",
-                              "До выхода из ZUN. До 512 МиБ, остановка при любом росте."))
-                        .font(.caption).foregroundStyle(.secondary)
+                        Toggle(text("Stable swap", "Swap без роста"), isOn: $runtime.stableSwap)
+                            .toggleStyle(.switch).disabled(runtime.child != nil)
+                        Text(text("Until ZUN quits. Up to 512 MiB, stop on any increase.",
+                                  "До выхода из ZUN. До 512 МиБ, остановка при любом росте."))
+                            .font(.caption).foregroundStyle(.secondary)
                     }
                     Stepper(text("Tokens: ", "Токены: ") + "\(runtime.limit)", value: $runtime.limit,
                             in: 64...1024, step: 64).disabled(runtime.asking)
@@ -1415,6 +1414,67 @@ struct ChatWindow: View {
             }
             Toggle(text("Expert controls", "Экспертные настройки"), isOn: $expert)
         }.toggleStyle(.switch).padding(.horizontal, 22).padding(.bottom, 28).frame(maxWidth: 590, alignment: .leading)
+    }
+
+    private func contextControls(_ model: GGUFModel) -> some View {
+        let options = runtime.options(for: model)
+        let locked = runtime.child != nil || runtime.asking
+        return VStack(alignment: .leading, spacing: 6) {
+            if model.contexts.count > 1 {
+                Picker(text("Context", "Контекст"), selection: Binding(
+                    get: { runtime.options(for: model).context },
+                    set: { runtime.chooseContext($0, for: model) }
+                )) {
+                    Text(text("Auto", "Авто")).tag(nil as Int?)
+                    ForEach(model.contexts, id: \.self) { size in Text("\(size / 1024)K").tag(Optional(size)) }
+                }.disabled(locked)
+            } else {
+                Text(model.daily ? "Qwen3.5 · 8K · Vision" : "GGUF · 4K")
+            }
+            Picker(text("Extra RAM cache", "Доп. кеш в ОЗУ"), selection: Binding(
+                get: { runtime.options(for: model).cache },
+                set: { runtime.chooseCache($0, for: model) }
+            )) {
+                ForEach(GGUFModel.Cache.allCases, id: \.self) { cache in
+                    Text(cache == .off ? text("Off", "Выкл.") : "\(cache.rawValue)" + text(" MiB", " МиБ")).tag(cache)
+                }
+            }.disabled(locked)
+            Text(locked ? text("Stop the model to change these settings.", "Для изменения настроек остановите модель.")
+                 : text("Extra prompt cache is cleared when the server stops.",
+                        "Дополнительный кеш запросов очищается при остановке сервера."))
+                .font(.caption).foregroundStyle(.secondary)
+            TimelineView(.periodic(from: .now, by: 5)) { _ in
+                let free = estimatedFreeRAM()
+                let tokens = runtime.context(for: model, available: free)
+                let required = model.budget(context: tokens) + options.cache.bytes
+                let extra = model.budget(context: tokens) - GGUFModel.budget(model.size)
+                HStack {
+                    Label("\(tokens / 1024)K", systemImage: "text.alignleft")
+                    Spacer()
+                    Text("RAM ≈ \(memory(required))").monospacedDigit()
+                }.font(.callout.weight(.medium))
+                if !locked, let free {
+                    ProgressView(value: Double(min(free, required)), total: Double(required))
+                        .tint(required > free ? .orange : .green)
+                        .accessibilityLabel(text("Available memory for launch", "Доступно памяти для запуска"))
+                }
+                if extra > 0 && !model.daily {
+                    Text("+\(memory(extra))" + text(" KV vs 4K", " для KV сверх 4K"))
+                        .font(.caption).foregroundStyle(.secondary)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                if !locked, let free, required > free {
+                    Text(text("Short by ", "Не хватает ") + memory(required - free))
+                        .font(.caption).foregroundStyle(.orange)
+                } else if !locked && options.context == nil {
+                    Text(text("Auto checks free RAM again at launch.", "Авто повторно проверит память при запуске."))
+                        .font(.caption).foregroundStyle(.secondary)
+                } else if !locked, let free {
+                    Text(text("Estimated headroom: ", "Расчётный запас: ") + memory(free - required))
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+            }
+        }
     }
 
     private func transfer(importing: Bool) {

@@ -568,7 +568,8 @@ struct StudioPanel: View {
                     .accessibilityLabel(text("Models", "Модели")).accessibilityValue(model)
                 if catalog.hasPowerMode {
                     HStack {
-                        Text(catalog.mirai ? "Metal · 128K" : "GGUF · \((catalog.gguf?.context ?? 4096) / 1024)K")
+                        let tokens = catalog.gguf.map { runtime.context(for: $0, available: estimatedFreeRAM()) }
+                        Text(tokens.map { "GGUF · \($0 / 1024)K" } ?? "Metal · 128K")
                             .font(.caption).foregroundStyle(.secondary)
                         Spacer()
                         PowerModeMenu(runtime: runtime, catalog: catalog)

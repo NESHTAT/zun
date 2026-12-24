@@ -435,6 +435,32 @@ final class Runtime: ObservableObject {
     private var watchdog: Task<Void, Never>?
     private var safety: ServerGuard?
     private var apiSession: (alias: String, key: String, muse: Bool, daily: Bool)?
+    @Published private var launchChoices: [String: GGUFModel.Options] = [:]
+    @Published private var activeContext: (id: String, tokens: Int)?
+    func options(for model: GGUFModel) -> GGUFModel.Options {
+        var options = launchChoices[model.id] ?? .init()
+        if !model.contexts.contains(options.context ?? model.context) || model.contexts.count == 1 {
+            options.context = model.context
+        }
+        return options
+    }
+
+    func context(for model: GGUFModel, available: Int64? = nil) -> Int {
+        if let activeContext, activeContext.id == model.id { return activeContext.tokens }
+        return model.resolve(options(for: model), available: available)
+    }
+
+    func chooseContext(_ tokens: Int?, for model: GGUFModel) {
+        guard child == nil, !asking, model.contexts.contains(tokens ?? model.context) else { return }
+        launchChoices[model.id, default: .init()].context = tokens
+        clearServerNote()
+    }
+
+    func chooseCache(_ cache: GGUFModel.Cache, for model: GGUFModel) {
+        guard child == nil, !asking else { return }
+        launchChoices[model.id, default: .init()].cache = cache
+        clearServerNote()
+    }
     @Published private(set) var servingClients = false
     var apiModel: String? { ready ? apiSession?.alias : nil }
     private var clipboardRevision: Int?
@@ -741,6 +767,7 @@ final class Runtime: ObservableObject {
         }
         let mode = mirai ? "Metal" : gguf != nil ? "GGUF" : mlx != nil ? "MLX" : target?.profile ?? profile
         let selectionID = catalog.selectionID
+        let options = gguf.map { self.options(for: $0) } ?? .init()
         let daily = gguf?.daily == true
         let stable = stableSwap || daily
         let folder = root.appendingPathComponent(model)
@@ -756,7 +783,6 @@ final class Runtime: ObservableObject {
             mlx.configure(p, folder: root.appendingPathComponent(model))
         } else if let gguf {
             apiSession = (alias, UUID().uuidString, gguf.museGlimmer, gguf.daily)
-            p.environment?["LLAMA_API_KEY"] = apiSession?.key
             p.qualityOfService = .utility
         } else { p.environment?["ZUN_MODELS"] = root.path }
         let errors = Pipe()
@@ -772,17 +798,18 @@ final class Runtime: ObservableObject {
                 let plan: ServerPlan
                 // A failed file check must not take down a working local API.
                 if mirai { try Mirai.validate(folder) }
+                if !checkOnly, WorkspaceChat.shared.ownsServer { try gguf?.validate() }
                 if !checkOnly, !catalog.optimized, WorkspaceChat.shared.ownsServer {
                     try await WorkspaceChat.shared.yieldToLocalModel()
                     guard child === p, !Task.isCancelled else { return }
                 }
                 if mirai { plan = try Mirai.currentPlan(model: model) }
                 else if mlx != nil { plan = try await MLXChat.plan(root: root, name: model) }
-                else if let gguf { plan = try gguf.plan() }
+                else if let gguf { plan = try gguf.preflight(options).plan }
                 else if let target { plan = try await Self.preflight(url, root: root, target: target) }
                 else { throw MetalProfile.Failure.catalog }
                 guard child === p, !Task.isCancelled else { return }
-                serverNote = plan.summary(context: mirai ? 131072 : target?.context ?? gguf?.context ?? 4096)
+                serverNote = target.map { plan.summary(context: $0.context) } ?? plan.summary
                 if checkOnly, let mlx, plan.problems.isEmpty {
                     // This child exits before importing MLX or opening weights.
                     // A full model budget is still mandatory on every launch.
@@ -844,10 +871,14 @@ final class Runtime: ObservableObject {
                 guard child === p, !Task.isCancelled else { return }
                 guard catalog.selectionID == selectionID, catalog.root == root, !catalog.busy,
                       catalog.progress == nil else { reset(); return }
+                var context = gguf?.context ?? 4096
                 if mirai || gguf != nil || mlx != nil {
                     let current: ServerPlan
                     if mirai { current = try Mirai.plan(folder) }
-                    else if let gguf { current = try gguf.plan() }
+                    else if let gguf {
+                        (context, current) = try gguf.preflight(options)
+                        serverNote = current.summary
+                    }
                     else if let inspected {
                         current = try MLXChat.plan(inspection: inspected, name: model, free: estimatedFreeRAM())
                     } else { reset(); return }
@@ -871,10 +902,16 @@ final class Runtime: ObservableObject {
                     try input.fileHandleForWriting.write(contentsOf: Data((session.key + "\n").utf8))
                     miraiPipe = input
                     p.standardInput = input.fileHandleForReading
-                } else if let gguf {
+                } else if let gguf, let session = apiSession {
                     let resolved = power.resolved
                     activeMode = resolved
-                    p.arguments = gguf.arguments(alias: alias, mode: resolved)
+                    activeContext = (gguf.id, context)
+                    p.arguments = gguf.arguments(alias: alias, mode: resolved, context: context, cache: options.cache)
+                    // llama.cpp reads the file to EOF. Keep the key out of argv and the environment.
+                    let input = Pipe()
+                    try input.fileHandleForWriting.write(contentsOf: Data((session.key + "\n").utf8))
+                    try input.fileHandleForWriting.close()
+                    p.standardInput = input.fileHandleForReading
                 }
                 let runAt = ContinuousClock.now
                 try p.run()
@@ -1039,6 +1076,7 @@ final class Runtime: ObservableObject {
         try? miraiPipe?.fileHandleForWriting.close()
         miraiPipe = nil
         activeMode = nil
+        activeContext = nil
         servingClients = false
         clearSessionKey()
         apiSession = nil

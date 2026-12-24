@@ -172,6 +172,7 @@ enum MLXBundleTests {
                             return args[i + 1]
                         }
                         precondition(value("--model") == file.path && value("--host") == "127.0.0.1")
+                        precondition(value("--api-key-file") == "/dev/stdin" && args.contains("--no-slots"))
                         precondition(value("--ctx-size") == "4096" && value("--parallel") == "1")
                         precondition(args.contains("--offline") && args.contains("--no-agent"))
                         precondition(value("--threads") == (mode == .eco ? "1" : "2"))
@@ -537,7 +538,7 @@ enum MLXBundleTests {
             let models = GGUFModel.scan(URL(fileURLWithPath: root, isDirectory: true))
             let local = models.filter { $0.museGlimmer && $0.size == muse.size }
             precondition(local.count == 1)
-            let plan = try local[0].plan()
+            let plan = try local[0].preflight(.init()).plan
             print("Muse GGUF catalog:", local[0].title, plan.status, plan.summary)
         }
         let end = try JSONDecoder().decode(Completion.self, from: Data(#"{"choices":[{"finish_reason":"length"}]}"#.utf8))
@@ -679,7 +680,7 @@ enum MLXBundleTests {
         precondition(GGUFModel.portAvailable(port))
     }
 
-    static func checkGGUF(_ tmp: URL, officialName: String) throws {
+    @MainActor static func checkGGUF(_ tmp: URL, officialName: String) throws {
         var header = Data("GGUF".utf8)
         func integer<T: FixedWidthInteger>(_ value: T) {
             withUnsafeBytes(of: value.littleEndian) { header.append(contentsOf: $0) }
@@ -699,13 +700,70 @@ enum MLXBundleTests {
         precondition(model.museGlimmer)
         header[header.count - 1] = 1
         try header.write(to: renamed)
-        precondition((try? model.plan()) == nil)
+        precondition((try? model.preflight(.init())) == nil)
         let impostor = tmp.appendingPathComponent(officialName)
         header.removeSubrange(24...)
         integer(UInt64.max)
         try header.write(to: impostor)
         let generic = try GGUFModel.inspect(impostor)
         precondition(!generic.museGlimmer)
+        precondition(generic.contexts == [4096])
+        header.removeSubrange(16...)
+        integer(UInt64(7))
+        string("general.architecture"); integer(UInt32(8)); string("qwen3")
+        string("general.tags"); integer(UInt32(9)); integer(UInt32(8)); integer(UInt64(1)); string("chat")
+        func field(_ key: String, _ value: UInt32) {
+            string("qwen3." + key); integer(UInt32(4)); integer(value)
+        }
+        field("context_length", 24576)
+        field("block_count", 36)
+        field("attention.head_count_kv", 8)
+        field("attention.key_length", 128)
+        field("attention.value_length", 128)
+        try header.write(to: renamed)
+        let qwen = try GGUFModel.inspect(renamed)
+        precondition(qwen.contexts == [4096, 8192, 16384])
+        let runtime = Runtime()
+        runtime.chooseContext(16384, for: qwen)
+        runtime.chooseContext(32768, for: qwen)
+        precondition(runtime.context(for: qwen) == 16384 && runtime.context(for: generic) == 4096)
+        let needed = GGUFModel.budget(qwen.size) + (1728 << 20)
+        let plan = qwen.estimate(available: needed, context: 16384)
+        precondition(plan.status == "PREFLIGHT_OK" && plan.summary.hasPrefix("16K:"))
+        precondition(qwen.estimate(available: needed - 1, context: 16384).status == "BLOCKED")
+        let args = qwen.arguments(alias: "fixture", context: 16384)
+        precondition(args[args.firstIndex(of: "--ctx-size")! + 1] == "16384")
+        precondition((try? qwen.preflight(.init(context: 32768))) == nil)
+        precondition(runtime.context(for: qwen, available: 1) == 16384)
+        runtime.chooseContext(nil, for: qwen)
+        precondition(runtime.context(for: qwen, available: needed + gib) == 16384)
+        precondition(runtime.context(for: qwen, available: needed + gib - 1) == 8192)
+        precondition(runtime.context(for: qwen, available: nil) == 4096)
+        runtime.chooseCache(.medium, for: qwen)
+        precondition(runtime.context(for: qwen, available: needed + gib) == 8192)
+        precondition(runtime.context(for: qwen, available: needed + gib + (512 << 20)) == 16384)
+        precondition(runtime.options(for: generic).cache == .off)
+        precondition(qwen.estimate(available: needed, context: 16384, cache: .medium).status == "BLOCKED")
+        for cache in GGUFModel.Cache.allCases {
+            let command = qwen.arguments(alias: "fixture", context: 8192, cache: cache)
+            precondition(command[command.firstIndex(of: "--cache-ram")! + 1] == String(cache.rawValue))
+            precondition(!command.contains("--cache-disk"))
+        }
+        header.replaceSubrange((header.count - 4)..., with: [255, 255, 255, 255])
+        try header.write(to: renamed)
+        let invalid = try GGUFModel.inspect(renamed)
+        precondition(invalid.contexts == [4096] && runtime.context(for: invalid) == 4096)
+        precondition((try? qwen.preflight(.init(context: 16384))) == nil)
+        let vision = GGUFModel(file: tmp.appendingPathComponent(GGUFModel.dailyName + "-Q4_K_M.gguf"),
+                               size: 5_627_044_224, museGlimmer: false)
+        let visionBudget = GGUFModel.budget(vision.size) + 921_704_448 + (256 << 20)
+        runtime.chooseContext(4096, for: vision)
+        runtime.chooseCache(.small, for: vision)
+        precondition(runtime.context(for: vision) == 8192)
+        precondition(vision.estimate(available: visionBudget - 1, cache: .small).status == "BLOCKED")
+        precondition(vision.estimate(available: visionBudget, cache: .small).status == "PREFLIGHT_OK")
+        let visionArgs = vision.arguments(alias: "vision", cache: .small)
+        precondition(visionArgs.contains("--mmproj") && visionArgs[visionArgs.firstIndex(of: "--ctx-size")! + 1] == "8192")
     }
 
     static func checkResume(_ tmp: URL) async throws {

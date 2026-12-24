@@ -125,7 +125,7 @@ struct LibraryView: View {
                         Text(catalog.selection ?? text("Model library", "Библиотека моделей"))
                             .font(.system(size: 27, weight: .medium, design: .serif))
                             .textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
-                        Report(catalog: catalog, compact: false)
+                        Report(catalog: catalog, runtime: runtime, compact: false)
                     }.frame(maxWidth: .infinity, alignment: .leading).padding(28)
                 }
                 Divider()
@@ -146,6 +146,7 @@ struct LibraryView: View {
 
 private struct Report: View {
     @ObservedObject var catalog: Catalog
+    @ObservedObject var runtime: Runtime
     let compact: Bool
 
     var body: some View {
@@ -158,8 +159,15 @@ private struct Report: View {
             if file.museGlimmer { Text("Muse Glimmer · 52 " + text("layers", "слоя")) }
             TimelineView(.periodic(from: .now, by: 5)) { _ in
                 if let free = estimatedFreeRAM() {
-                    let plan = file.estimate(available: free)
-                    Text(plan.summary).foregroundStyle(plan.status == "BLOCKED" ? Color.orange : Color.secondary)
+                    let tokens = runtime.context(for: file, available: free)
+                    let cache = runtime.options(for: file).cache
+                    if runtime.ready {
+                        Text("\(tokens / 1024)K · RAM ≈ \(memory(file.budget(context: tokens) + cache.bytes))")
+                            .foregroundStyle(.secondary)
+                    } else {
+                        let plan = file.estimate(available: free, context: tokens, cache: cache)
+                        Text(plan.summary).foregroundStyle(plan.status == "BLOCKED" ? Color.orange : Color.secondary)
+                    }
                 }
             }
         } else if let model = catalog.current, !model.missing.isEmpty {
