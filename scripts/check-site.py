@@ -49,15 +49,19 @@ window.addEventListener("load", () => {
   choose("device", "MacBook Pro");
   choose("chip", "M5 Max");
   choose("available", 22);
-  const preview = rows[6].classList.contains("fits");
+  const preview = rows[6].classList.contains("fits") && document.getElementById("advanced").hidden &&
+    !document.getElementById("all-models").open;
   choose("available", 21);
+  document.getElementById("fit-count").click();
   rows[4].click();
+  document.querySelector("#advanced summary").click();
   document.querySelector('#context [value="4"]').click();
   document.querySelector('#prompt-cache [value="1024"]').click();
   const metrics = () => [...document.querySelectorAll("#metrics strong")].map(n => n.innerText.replace(/[^0-9]/g, ""));
-  const fixed = metrics().join() === "4096,063,1438";
+  const fixed = metrics().join() === "4,1438,662" && !document.getElementById("advanced").hidden;
   document.getElementById("optimize").click();
-  const auto = metrics().join() === "32768,500,1776";
+  const auto = metrics().join() === "32,1776,324" &&
+    document.querySelector("#reference span:nth-child(2)").innerText.replace(/[^0-9]/g, "") === "409632768";
   const blocked = !rows[6].classList.contains("fits");
   const mac = document.getElementById("device-picker");
   const chip = document.getElementById("chip-picker");

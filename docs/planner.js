@@ -66,7 +66,7 @@ function initPlanner(series, showResults) {
   }));
   configure(true);
   options("ranking", ["scale", "context", "light"], "scale",
-    [t("Parameters", "Параметры"), t("Context", "Контекст"), t("Least RAM", "Меньше ОЗУ")]);
+    [t("Larger model", "Модель крупнее"), t("Long chat", "Долгий чат"), t("Less RAM", "Меньше ОЗУ")]);
   function options(id, values, initial, labels = values) {
     values.forEach((value, i) => {
       const radio = document.createElement("input");
@@ -122,10 +122,9 @@ function initPlanner(series, showResults) {
       return {name: `Qwen3 ${scale}B`, scale: Number(scale), type: i < 2 ? "Q8_0" : "Q4_K_M",
         weights, k, cache, kv: k * perK, required: need(k), reserve: 5 - 4 * perK};
     });
-    const peak = size(series.qwen4.find(r => r[0] === "DFlash" && r[1] === 4096)[6]);
     rows.push({name: mirai, scale: 35, type: "Mirai-M · Preview", k: 128, required: 22,
-      blocked: total < 32, note: t(`macOS 27+ · 32 GiB RAM · 34 GB disk. Dynamic prefix cache. Earlier Qwen4 test (M5 Max, DFlash, 4K input): ${peak} peak, not a 128K estimate.`,
-        `macOS 27+ · от 32 ГиБ памяти · 34 ГБ на диске. Кеш префиксов динамический. Архивный тест Qwen4 (M5 Max, DFlash, вход 4K): пик ${peak}. Это не оценка для 128K.`)});
+      blocked: total < 32, note: t("Requires macOS 27+ and 34 GB of disk space. The cache grows with the conversation, so a full 128K chat may need more memory.",
+        "Нужны macOS 27+ и 34 ГБ на диске. Кеш растёт по мере диалога, поэтому для полных 128K может потребоваться больше памяти.")});
     const weights = 14966223860 / gib, kv = 562298880 / gib, reserve = 3 + 3833856 / gib;
     rows.push({name: inkling, type: "ZUN Q4 · CLI", weights, k: 4, kv, reserve,
       required: weights + kv + reserve, note: t("Experimental CLI plan, including history.", "Экспериментальный расчёт CLI с учётом истории.")});
@@ -176,6 +175,7 @@ function initPlanner(series, showResults) {
   function update(event) {
     const input = event?.target;
     if (input) comparison = null;
+    if (input?.name === "ranking") selected = null;
     if (input === device || input === chip) configure(input === device);
     available.max = total;
     if ([capacities, device, chip].includes(input)) {
@@ -185,6 +185,8 @@ function initPlanner(series, showResults) {
     for (const b of capacities.children) b.setAttribute("aria-pressed", Number(b.value) === total);
     const budget = available.valueAsNumber;
     get("amount").value = `${budget} ${unit}`;
+    get("system-share").textContent = t(`Leaving ${total - budget} ${unit} for macOS and apps. This is an estimate.`,
+      `Для macOS и приложений оставляем ${total - budget} ${unit}. Это оценка.`);
     get("bytes").textContent = budget * gib;
     const rows = plans(budget);
     const visible = rows.filter(row => !row.repo || get("include-external").checked);
@@ -195,17 +197,21 @@ function initPlanner(series, showResults) {
       return b.scale - a.scale || a.required - b.required;
     }).slice(0, 3);
     current = visible.find(row => row.name === selected) || top[0] || rows[0];
+    get("top-title").textContent = {scale: t("Largest models that fit", "Самые крупные модели"),
+      context: t("Longest conversations", "Самые длинные диалоги"),
+      light: t("Lowest memory use", "Минимум памяти")}[rank];
     get("top-models").replaceChildren(...top.map((row, i) => {
       const card = element("button", "");
-      card.append(element("small", `0${i+1} · ${row.type}`), element("strong", row.name),
-        element("span", `${row.k}K · ${size(row.required)}`));
+      const badge = row.repo ? t("Estimate only", "Только расчёт") : row.name === mirai ? "macOS 27+" : "GGUF";
+      card.append(element("small", `0${i+1} · ${badge}`), element("strong", row.name),
+        element("span", `${row.k}K ${t("tokens", "токенов")} · ${size(row.required)}`));
       card.setAttribute("aria-pressed", row === current);
       card.onclick = () => buttons[rows.indexOf(row)].click();
       return card;
     }));
     if (!top.length) get("top-models").textContent = t("No chat model fits this budget.", "Для чата пока не хватает памяти.");
     const count = visible.filter(row => row.fits).length;
-    get("fit-count").textContent = t(`Within memory budget: ${count} of ${visible.length}`, `По памяти подходят: ${count} из ${visible.length}`);
+    get("fit-count").textContent = t(`Compare all models · ${count} of ${visible.length} fit in memory`, `Сравнить все модели · по памяти подходят ${count} из ${visible.length}`);
     const status = row => row.blocked ? t("32 GiB RAM min.", "От 32 ГиБ ОЗУ") : row.fits ?
       t("Fits", "Подходит") : `+${size(Math.ceil((row.required - budget) * 100) / 100)}`;
     rows.forEach((row, i) => {
@@ -219,21 +225,31 @@ function initPlanner(series, showResults) {
       b.setAttribute("aria-label", values.map((v, j) => `${headings[j]}: ${v}`).join(", "));
     });
     const {name, type, k, kv, cache, weights, reserve, required, note} = current;
-    get("machine").textContent = `${device.value} · ${chip.value} · ${total} ${unit}`;
+    get("machine").textContent = current.fits ? (current.repo ? t("Estimate only", "Только расчёт") :
+      t("Fits in memory", "По памяти подходит")) : t("Not enough memory", "Не хватает памяти");
+    get("machine").classList.toggle("short", !current.fits);
     get("recommendation").textContent = name;
     const margin = budget - required;
     const result = current.blocked ? status(current) : margin < 0 ?
       t(`Short by ${status(current).slice(1)}`, `Не хватает ${status(current).slice(1)}`) :
       t(`${size(margin)} left`, `Останется ${size(margin)}`);
-    get("reason").textContent = `${type} · ${result}`;
-    const metrics = [[t("Tokens", "Токенов"), tokens(k)], [t("KV cache", "KV-кеш"), kv ? size(kv) : "—"],
-      [t("Required", "Нужно"), size(required)]];
+    get("reason").textContent = !current.fits ? result + t(". Try a smaller model or free up memory.", ". Выберите модель поменьше или освободите память.") :
+      name === mirai ? t("For long conversations and documents · macOS 27+", "Для длинных диалогов и документов · macOS 27+") :
+      current.repo ? t("Not tested in ZUN", "Запуск в ZUN не проверен") :
+      name === inkling ? t("Experimental command-line model", "Экспериментальная модель для терминала") :
+      current.scale < 2 ? t("For short, simple questions", "Для коротких простых вопросов") :
+      current.scale < 14 ? t("For everyday conversations and writing", "Для общения и работы с текстом") :
+      t("For analysis and code", "Для анализа и кода");
+    const metrics = [[t("Context", "Контекст"), `${k}K`],
+      [name === mirai ? t("To start", "Для запуска") : t("Required", "Нужно"), size(required)],
+      [margin < 0 ? t("Short by", "Не хватает") : t("Headroom", "Запас"), size(Math.abs(margin))]];
     get("metrics").replaceChildren(...metrics.map(([key, value]) => {
       const cell = element("div", key);
       cell.append(element("strong", value));
       return cell;
     }));
-    get("estimate").textContent = t(`Memory budget · ${budget} ${unit}`, `Доступно для ZUN · ${budget} ${unit}`);
+    get("estimate").textContent = t(`${tokens(k)} tokens for messages, history and reply`,
+      `${tokens(k)} токенов на вопрос, историю и ответ`);
     const parts = weights ? [
       [t("Weights", "Веса"), weights, "#282a26"], ["KV", kv, "#ed6026"],
       [t("Overhead & reserve", "Служебная память и резерв"), reserve, "#959b8e"],
@@ -241,8 +257,8 @@ function initPlanner(series, showResults) {
     if (cache) parts.push([t("Prompt cache", "Кеш запросов"), cache, "#b78543"]);
     if (margin > 0) parts.push([t("Remaining", "Остаток"), margin, "#dee0d8"]);
     breakdown(parts);
-    get("reference").textContent = note || t("Auto fits the longest context with headroom. The prompt cache is separate from KV.",
-        "«Авто» выбирает самый длинный контекст с запасом памяти. Кеш запросов учитывается отдельно от KV.");
+    get("reference").textContent = note || t(`Download: ${size(weights)} · ${type}. KV cache for this conversation: ${size(kv)}.`,
+      `Скачать: ${size(weights)} · ${type}. Кеш диалога (KV): ${size(kv)}.`);
     if (comparison) {
       get("reference").replaceChildren(...[
         t("Before → after", "До → после"),
@@ -258,7 +274,7 @@ function initPlanner(series, showResults) {
       get("reference").append(" ", link);
     }
     get("compare").hidden = !note || !!current.repo;
-    get("optimize").disabled = !!note && !current.repo;
+    get("advanced").hidden = !!note && !current.repo;
   }
   get("optimize").onclick = () => {
     comparison = current;

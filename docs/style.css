@@ -311,7 +311,16 @@ input[type=range] { accent-color: var(--accent); flex: 1; cursor: pointer; min-w
 #metrics div:first-child strong { color: #aa4014 }
 #machine { scroll-margin-top: 2rem }
 #models-fit { margin-top: 2rem }
-#ranking { width: fit-content; max-width: 100%; margin: 1rem 0; font-size: .85rem; flex-wrap: wrap }
+#mac { align-content: start; align-items: start }
+#mac legend, .setting-title { font: inherit; letter-spacing: inherit; text-transform: none; margin-bottom: .45rem }
+#mac #ranking label { flex: 1 1 auto }
+#mac #ranking span { font-size: .78rem; min-height: 44px; line-height: 1.25; text-align: center }
+#system-share { display: block; color: var(--gray); margin-top: .55rem; font-size: .8rem }
+#advanced, #breakdown { border-bottom: 0; border-top: 1px solid var(--line); padding: 1rem 0 0; font-size: .88rem }
+#advanced fieldset, #advanced button { margin-top: 1rem; width: 100% }
+#advanced[hidden] { display: none }
+.top-heading { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .75rem }
+.top-heading h3 { font-size: clamp(21px, 2.3vw, 30px) }
 .external-models { font-size: .88rem; cursor: pointer; accent-color: var(--accent) }
 #top-models { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr)); gap: .75rem; margin: 1rem 0 }
 #top-models button { display: grid; gap: .35rem; padding: 1rem; text-align: left; border-radius: 14px; font-variant-numeric: tabular-nums }
@@ -343,14 +352,17 @@ input[type=range] { accent-color: var(--accent); flex: 1; cursor: pointer; min-w
 #amount { float: right; font-weight: 550 }
 #available { width: 100%; margin: .85rem 0 0; display: block }
 .result { background: #f7f8f4; border-left: 1px solid var(--line); font-variant-numeric: tabular-nums }
-#machine { font: 13px Menlo, monospace; color: #aa4014; margin-bottom: 1.4rem }
+#machine { display: inline-flex; gap: .5rem; align-items: center; font-size: .84rem; font-weight: 550; color: #246145; margin-bottom: .8rem }
+#machine::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: currentColor }
+#machine.short { color: #aa4014 }
+#reason { margin: .4rem 0; font-size: .95rem }
 .result h3 { font-size: clamp(27px, 3vw, 40px) }
-#estimate { border-top: 1px solid var(--line); padding-top: 1.2rem; margin-top: 1.4rem; font-size: .91rem; font-weight: 550 }
+#estimate { color: var(--gray); margin-top: .55rem; font-size: .82rem }
 .distribution { display: flex; height: 14px; margin: 1rem 0; border-radius: 12px; overflow: hidden }
 #parts { display: grid; grid-template-columns: 1fr auto; gap: .35rem; font-size: .86rem }
 #parts dt::before { content: ""; display: inline-block; width: .68rem; height: .68rem; margin-right: .6rem; background: var(--key) }
 #parts dd { margin: 0; text-align: right }
-#reference { border-top: 1px solid var(--line); padding-top: 1rem; font-size: .87rem }
+#reference { margin: .85rem 0 .45rem; font-size: .87rem }
 #reference span { display: block }
 #reference span:first-child { color: var(--ink); font-weight: 600 }
 #compare { font-size: .9rem; font-weight: 500 }
