@@ -45,17 +45,67 @@ enum ChatStorage {
         guard info.st_uid == getuid(), info.st_nlink == 1, info.st_mode & 0o077 == 0 else {
             throw CocoaError(.fileReadNoPermission)
         }
-        let records = try JSONDecoder().decode([ChatRecord].self, from: readFile(file, limit: maximum))
+        return try decode(readFile(file, limit: maximum))
+    }
+
+    static func decode(_ data: Data) throws -> [ChatRecord] {
+        var records = try JSONDecoder().decode([ChatRecord].self, from: data)
         guard records.allSatisfy({ !$0.messages.isEmpty && $0.messages.allSatisfy {
             $0.role == "user" || $0.role == "assistant"
         } }) else { throw CocoaError(.fileReadCorruptFile) }
+        // Scope identities to this import, even when the same file is imported twice.
+        var groups: [Int: (family: UUID, index: Int)] = [:]
+        var answers: [ChatRecord.Link: (UUID, String)] = [:]
+        for i in records.indices {
+            for (index, link) in records[i].versions ?? [:] {
+                guard link.group >= 0, (0..<records.count).contains(link.rank),
+                      records[i].messages.indices.contains(index), index > 0,
+                      records[i].messages[index-1].role == "user",
+                      records[i].messages[index].role == "assistant" else { throw CocoaError(.fileReadCorruptFile) }
+                let message = records[i].messages[index]
+                let group = groups[link.group] ?? (UUID(), index)
+                let answer = answers[link] ?? (message.id, message.content)
+                guard group.1 == index, answer.1 == message.content else { throw CocoaError(.fileReadCorruptFile) }
+                groups[link.group] = group
+                answers[link] = answer
+                records[i].restore(index, family: group.0, id: answer.0, rank: link.rank)
+            }
+            records[i].versions = nil
+        }
         return records
     }
 
     static func encode(_ records: [ChatRecord]) throws -> Data {
-        let data = try JSONEncoder().encode(records)
+        let data = try export(records)
         guard data.count <= maximum else { throw CocoaError(.fileWriteOutOfSpace) }
         return data
+    }
+
+    static func export(_ records: [ChatRecord]) throws -> Data {
+        // Only multi-version answers need links. Shared prefixes keep one rank.
+        var families: [UUID: [UUID: Message]] = [:]
+        for record in records {
+            for answer in record.messages where answer.role == "assistant" {
+                families[answer.family, default: [:]][answer.id] = answer
+            }
+        }
+        var links: [UUID: ChatRecord.Link] = [:]
+        for variants in families.values where variants.count > 1 {
+            let group = links.count
+            for (rank, answer) in variants.values.sorted(by: Message.older).enumerated() {
+                links[answer.id] = .init(group: group, rank: rank)
+            }
+        }
+        let archive = records.map { record in
+            var copy = record
+            var versions: [Int: ChatRecord.Link] = [:]
+            for (index, message) in record.messages.enumerated() {
+                if let link = links[message.id] { versions[index] = link }
+            }
+            copy.versions = versions.isEmpty ? nil : versions
+            return copy
+        }
+        return try JSONEncoder().encode(archive)
     }
 
     static func save(_ records: [ChatRecord], in root: URL = folder) throws {

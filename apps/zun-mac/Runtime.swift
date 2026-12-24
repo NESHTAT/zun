@@ -30,7 +30,16 @@ struct Persona: Codable, Identifiable {
 
 struct ChatRecord: Codable, Identifiable {
     let id = UUID()
-    let messages: [Message]
+    private(set) var messages: [Message]
+    struct Link: Codable, Hashable {
+        let group, rank: Int
+    }
+    var versions: [Int: Link]?
+    mutating func restore(_ index: Int, family: UUID, id: UUID, rank: Int) {
+        messages[index].family = family
+        messages[index].id = id
+        messages[index].restoredRank = rank
+    }
     // Keep local presentation data out of model requests.
     private let details: [Int: AnswerInfo]?
     init(messages: [Message]) {
@@ -40,7 +49,7 @@ struct ChatRecord: Codable, Identifiable {
     }
     private var name: String?
     private var pinned: Bool?
-    enum CodingKeys: String, CodingKey { case messages, details, name, pinned }
+    enum CodingKeys: String, CodingKey { case messages, details, name, pinned, versions }
     init(from decoder: Decoder) throws {
         let values = try decoder.container(keyedBy: CodingKeys.self)
         var turns = try values.decode([Message].self, forKey: .messages)
@@ -49,6 +58,7 @@ struct ChatRecord: Codable, Identifiable {
             turns[i].info = info
         }
         self.init(messages: turns)
+        versions = try values.decodeIfPresent([Int: Link].self, forKey: .versions)
         name = try values.decodeIfPresent(String.self, forKey: .name)
         pinned = try values.decodeIfPresent(Bool.self, forKey: .pinned)
     }
@@ -125,7 +135,12 @@ struct Message: Codable, Identifiable {
     var info: AnswerInfo?
     var family = UUID()
     let created = ContinuousClock.now
-    let id = UUID()
+    var id = UUID()
+    var restoredRank: Int?
+    static func older(_ lhs: Message, _ rhs: Message) -> Bool {
+        let a = lhs.restoredRank ?? Int.max, b = rhs.restoredRank ?? Int.max
+        return a == b ? lhs.created < rhs.created : a < b
+    }
     enum CodingKeys: String, CodingKey { case role, content }
 }
 
@@ -353,11 +368,11 @@ final class Runtime: ObservableObject {
             let other = record.messages[index]
             if other.family == answer.family && seen.insert(other.id).inserted { siblings.append(other) }
         }
-        return siblings.sorted { $0.created < $1.created }.map(\.id)
+        return siblings.sorted(by: Message.older).map(\.id)
     }
 
     @discardableResult
-    func answerAction(_ action: String, id: UUID, catalog: Catalog) -> Bool {
+    func answerAction(_ action: String, id: UUID, catalog: Catalog, allowHistory: Bool = true) -> Bool {
         guard !asking, pendingQuestion == nil,
               let i = messages.firstIndex(where: { $0.id == id }), i > 0,
               messages[i].role == "assistant", messages[i-1].role == "user" else { return false }
@@ -375,7 +390,7 @@ final class Runtime: ObservableObject {
             next.append(Message(role: "assistant", content: answer.content, reasoning: answer.reasoning,
                                 info: answer.info, family: answer.family))
         } else {
-            guard action == "previous" || action == "next" else { return false }
+            guard allowHistory, action == "previous" || action == "next" else { return false }
             let ids = versions(of: answer)
             guard let position = ids.firstIndex(of: id) else { return false }
             let newPosition = position + (action == "next" ? 1 : -1)

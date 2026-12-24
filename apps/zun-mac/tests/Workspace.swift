@@ -66,6 +66,36 @@ enum WorkspaceSmoke {
         let catalog = Catalog()
         #if ZUN_WORKSPACE_TEST
         precondition(!runtime.hasUnfinishedChat)
+        do {
+            let question = Message(role: "user", content: "q")
+            let first = Message(role: "assistant", content: "a")
+            let second = Message(role: "assistant", content: "b", family: first.family)
+            let followUp = Message(role: "assistant", content: "c")
+            let archive = try ChatStorage.encode([
+                ChatRecord(messages: [question, second]),
+                ChatRecord(messages: [question, first, question, followUp]),
+                ChatRecord(messages: [question, first])
+            ])
+            let restored = try ChatStorage.decode(archive)
+            let imported = try ChatStorage.decode(archive)
+            let session = Runtime()
+            let model = Catalog()
+            model.optimized = true
+            session.messages = restored[0].messages
+            session.history = Array(restored.dropFirst()) + imported
+            let current = session.messages[1]
+            precondition(session.versions(of: current) == [restored[1].messages[1].id, current.id])
+            precondition(!session.answerAction("previous", id: current.id, catalog: model, allowHistory: false))
+            precondition(session.messages[1].id == current.id)
+            precondition(session.answerAction("previous", id: current.id, catalog: model))
+            precondition(session.messages.last?.content == "c")
+            precondition(session.answerAction("next", id: session.messages[1].id, catalog: model))
+            precondition(session.messages[1].id == current.id)
+            let request = String(decoding: try JSONEncoder().encode(session.messages), as: UTF8.self)
+            precondition(!request.contains("rank") && !request.contains("family") && !request.contains("versions"))
+            let corrupt = Data(#"[{"messages":[{"role":"user","content":"q"}],"versions":{"0":{"group":0,"rank":0}}}]"#.utf8)
+            precondition((try? ChatStorage.decode(corrupt)) == nil)
+        }
         runtime.draft = "unsent"
         precondition(runtime.hasUnfinishedChat)
         runtime.draft = ""

@@ -17,7 +17,7 @@ Choose **Summarize**, **Brainstorm** or **Make a plan** to start a draft. Add yo
 
 Use **…** beside a past chat to pin it, rename it or delete it. Pinned chats appear below the current conversation. **⌘K** searches both titles and messages. Clear the title to restore the first message as its label.
 
-Names and pins are included in JSON exports and saved across launches when local history is enabled. Deleting a chat while history is off only removes the in-memory copy.
+Names, pins and answer versions are included in JSON exports and saved across launches when local history is enabled. Use the arrows below an answer to switch branches. Each import is independent. Older archives without version links still open as separate chats. Deleting a chat while history is off only removes the in-memory copy.
 
 ## Models and memory
 
@@ -56,7 +56,7 @@ The app and API share one generation slot. Clients supply their own message hist
 
 **Chat in browser** shares the current conversation on this Mac. The theme changes across windows. Click the model name to select a performance mode for the next launch. Models, server controls and settings open in the Mac app.
 
-To browse earlier conversations, turn on **Settings → Show chat history in the browser** on Mac. Search titles and open a read-only preview without leaving your current chat. This also covers imports. Saving chats to disk is a separate choice. Disable web access from the fox menu to disconnect tabs. See [Security](SECURITY.md).
+To browse earlier conversations or switch answer versions, turn on **Settings → Show chat history in the browser** on Mac. Resuming a chat changes the active conversation on Mac and in connected tabs. This also covers imports. Saving chats to disk is a separate choice. Disable web access from the fox menu to disconnect tabs. See [Security](SECURITY.md).
 
 ZUN checks [the ZUN website](https://zun.neshtat.ru/releases.json) daily. If the feed is unavailable or invalid, ZUN tries GitHub Releases. After both fail it retries in an hour. Hosts see your IP address; checks send no chats, model names or Mac specifications. ZIPs come from GitHub.
 

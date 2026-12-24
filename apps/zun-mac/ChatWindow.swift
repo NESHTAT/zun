@@ -865,12 +865,12 @@ struct ChatWindow: View {
                     archive = nil
                     focused = !runtime.asking && !choosing
                 }.keyboardShortcut(.cancelAction)
-                if catalog.optimized {
-                    Button("Продолжить этот чат") {
+                if catalog.optimized || runtime.ready {
+                    Button(text("Continue this chat", "Продолжить этот чат")) {
                         runtime.resumeChat(saved)
                         archive = nil
                         focused = true
-                    }.buttonStyle(.borderedProminent).disabled(!runtime.canBranch || runtime.editing != nil)
+                    }.buttonStyle(.borderedProminent).disabled(!runtime.canBranch || !runtime.interrupted.isEmpty)
                 }
             }.controlSize(.large)
         } else {
@@ -1488,10 +1488,8 @@ struct ChatWindow: View {
                 picker.allowedContentTypes = [.json]
                 guard picker.runModal() == .OK, let url = picker.url else { return }
                 let data = try ChatStorage.readFile(url, limit: ChatStorage.maximum)
-                let records = try JSONDecoder().decode([ChatRecord].self, from: data)
-                guard !records.isEmpty, records.allSatisfy({ item in
-                    !item.messages.isEmpty && item.messages.allSatisfy { ["user", "assistant"].contains($0.role) }
-                }) else { throw CocoaError(.fileReadCorruptFile) }
+                let records = try ChatStorage.decode(data)
+                guard !records.isEmpty else { throw CocoaError(.fileReadCorruptFile) }
                 _ = try ChatStorage.encode(records + runtime.exportable)
                 runtime.history.insert(contentsOf: records, at: 0)
                 archive = records.first
@@ -1503,7 +1501,7 @@ struct ChatWindow: View {
                 picker.allowedContentTypes = [.json]
                 picker.nameFieldStringValue = "ZUN Chats.json"
                 guard picker.runModal() == .OK, let url = picker.url else { return }
-                try JSONEncoder().encode(runtime.exportable).write(to: url, options: .atomic)
+                try ChatStorage.export(runtime.exportable).write(to: url, options: .atomic)
             }
         } catch { transferError = error.localizedDescription }
     }

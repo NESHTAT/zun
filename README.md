@@ -32,6 +32,8 @@ In Chat parameters → Profile, choose Auto or 4K–32K for compatible Qwen3 GGU
 
 Click the chart below a reply for token reuse, time to first text and sampled GPU peak when available. Qwen4 reports DFlash verification passes when used. Approximate generation rates are marked ≈.
 
+Saved chats and JSON exports now preserve answer versions. Browser tabs need history access to switch versions.
+
 **[Qwen4 Mirai-M](MIRAI.md)** · Search for **Qwen4** in **Find a verified model** for a 128K chat with the built-in Metal engine. Requires macOS 27+, 32 GiB unified memory, 22 GiB available at launch and 34 GB of free disk space.
 
 To keep conversations after quitting, enable **Settings → Save chats on this Mac**. **⌘K** searches chats. **⌘N** starts a new one.

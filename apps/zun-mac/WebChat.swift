@@ -278,7 +278,7 @@ final class WebChat: ObservableObject {
             guard !busy, command["selection"] == catalog.selectionID.uuidString,
                   let target = command["target"].flatMap(UUID.init(uuidString:)),
                   let op = command["value"],
-                  runtime.answerAction(op, id: target, catalog: catalog)
+                  runtime.answerAction(op, id: target, catalog: catalog, allowHistory: sharesHistory)
             else { reply(id, "409 Conflict"); return }
         case "lookup":
             guard !busy, catalog.optimized, command["selection"] == catalog.selectionID.uuidString,
@@ -355,11 +355,11 @@ final class WebChat: ObservableObject {
         if stream { publish(id) }
     }
 
-    private func browserMessage(_ message: Message, at index: Int) -> [String:Any] {
+    private func browserMessage(_ message: Message, at index: Int, historyEnabled: Bool) -> [String:Any] {
         var result: [String:Any] = ["role": message.role, "content": message.content,
                                     "reasoning": message.reasoning, "id": message.id.uuidString]
         if message.role == "assistant" {
-            let ids = runtime.versions(of: message, at: index)
+            let ids = historyEnabled ? runtime.versions(of: message, at: index) : [message.id]
             result["count"] = ids.count
             result["position"] = (ids.firstIndex(of: message.id) ?? 0) + 1
             if let info = message.info {
@@ -389,7 +389,7 @@ final class WebChat: ObservableObject {
             "appearance": appearance, "saved": runtime.storesHistory,
             "historyEnabled": historyEnabled, "chats": chats,
             "canResume": historyEnabled && (catalog.optimized || runtime.ready) && runtime.canBranch && available && runtime.interrupted.isEmpty,
-            "messages": runtime.messages.enumerated().map { browserMessage($0.element, at: $0.offset) },
+            "messages": runtime.messages.enumerated().map { browserMessage($0.element, at: $0.offset, historyEnabled: historyEnabled) },
             "branchable": catalog.optimized || runtime.ready,
             "selection": catalog.selectionID.uuidString, "transaction": submissionID, "retry": retry,
             "busy": busy, "checking": checking, "ready": available, "starting": starting,
