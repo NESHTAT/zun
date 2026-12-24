@@ -214,7 +214,8 @@ struct GGUFModel: Identifiable {
          "--api-key-file", "/dev/stdin",
          "--ctx-size", String(context), "--threads", threads, "--threads-batch", threads, "--batch-size", "128",
          "--ubatch-size", active == .eco ? "32" : active == .performance ? "128" : "64", "--cache-ram", String(cache.rawValue)]
-        if active == .eco { args += ["--poll", "0", "--poll-batch", "0"] }
+        // Do not spin CPU workers while waiting for Metal outside Max.
+        if active != .performance { args += ["--poll", "0", "--poll-batch", "0"] }
         return args
     }
 }

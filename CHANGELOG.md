@@ -2,6 +2,11 @@
 
 **English** · [Подробная история на русском](CHANGELOG.ru.md)
 
+## [0.1.0-alpha.14](https://github.com/NESHTAT/zun/releases/tag/v0.1.0-alpha.14)
+
+- Install future updates from the fox menu. ZUN checks for unsaved work and restores the previous app if the replacement fails to launch.
+- Smart Select keeps a 4B recommendation over a smaller local copy when the Mac has room. Balanced GGUF workers stop busy-waiting between jobs.
+
 ## [0.1.0-alpha.13](https://github.com/NESHTAT/zun/releases/tag/v0.1.0-alpha.13)
 
 - Start Qwen3 and other compatible GGUF models directly from chat. ZUN includes the runtime and automatically restores missing components, even offline.

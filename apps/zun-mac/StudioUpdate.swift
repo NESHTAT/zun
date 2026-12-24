@@ -116,6 +116,17 @@ struct StudioUpdate: Codable {
         throw URLError(.badServerResponse)
     }
 
+    // The website can advertise updates, but automatic replacement also
+    // requires an independent match against the official GitHub asset.
+    func confirmForInstall(current: String) async throws {
+        let data = try await Self.readFeed(.github)
+        guard let official = try Self.newest(data, current: current, skipped: nil),
+              official.tag_name == tag_name, let asset = official.package,
+              asset.digest == package?.digest, asset.size == package?.size else {
+            throw URLError(.cannotDecodeContentData)
+        }
+    }
+
     private static func readFeed(_ source: Source) async throws -> Data {
         let config = URLSessionConfiguration.ephemeral
         config.httpCookieStorage = nil

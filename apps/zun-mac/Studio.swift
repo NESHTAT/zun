@@ -80,6 +80,19 @@ final class Studio: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDel
         catalog.refresh()
         chat()
         UpdateTransfer.shared.offer = { [weak self] in self?.showUpdate($0) }
+        UpdateTransfer.shared.beforeRestart = { [weak self] in
+            guard let self, runtime.child == nil, !runtime.asking, runtime.pendingQuestion == nil,
+                  catalog.progress == nil, !web.running else {
+                return text("Finish downloads, stop the model and close browser access first.",
+                            "Дождитесь загрузки, остановите модель и отключите доступ из браузера.")
+            }
+            guard runtime.draft.isEmpty, runtime.interrupted.isEmpty, runtime.historyWarning.isEmpty,
+                  runtime.storesHistory || (runtime.messages.isEmpty && runtime.history.isEmpty) else {
+                return text("Save your chats and clear any draft before restarting.",
+                            "Сохраните чаты и уберите черновик перед перезапуском.")
+            }
+            return nil
+        }
         UpdateTransfer.shared.preferencesChanged = { [weak self] in self?.scheduleUpdates() }
         scheduleUpdates()
     }
@@ -143,7 +156,7 @@ final class Studio: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDel
         updateWindow?.close()
         UpdateTransfer.shared.remember(release)
         let notice = UpdateNotice(release: release, download: {
-            UpdateTransfer.shared.start(release)
+            UpdateTransfer.shared.start(release, restart: true)
         }, later: { [weak self] in self?.updateWindow?.close() }, skip: { [weak self] in
             UserDefaults.standard.set(release.tag_name, forKey: "skippedRelease")
             UpdateTransfer.shared.forget()
@@ -152,6 +165,7 @@ final class Studio: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDel
         let host = NSHostingController(rootView: notice)
         host.sizingOptions = [.preferredContentSize]
         let panel = NSPanel(contentViewController: host)
+        panel.delegate = self
         panel.title = "ZUN"
         panel.isReleasedWhenClosed = false
         panel.styleMask = [.titled, .closable]
@@ -237,11 +251,18 @@ final class Studio: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDel
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        UpdateTransfer.shared.installing ? .terminateCancel : .terminateNow
+    }
     func windowDidChangeOcclusionState(_ notification: Notification) {
         guard notification.object as? NSWindow === window else { return }
         route.visible = window.occlusionState.contains(.visible)
     }
     func windowWillClose(_ notification: Notification) {
+        if notification.object as? NSWindow === updateWindow {
+            UpdateTransfer.shared.postponeRestart()
+            return
+        }
         guard notification.object as? NSWindow === window else { return }
         route.visible = false
         if runtime.local != nil { runtime.stop() }

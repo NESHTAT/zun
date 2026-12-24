@@ -134,7 +134,7 @@ struct SmartSelect {
     static func rank(ram: Int64, available: Int64?, disk: Int64?, cores: Int?, root: URL? = nil,
                      installed: [GGUFModel] = [], keeping id: String? = nil,
                      goal: Goal = .chat, mode: Mode = .balance) -> [Option] {
-        let labels = [text("Light chat", "Короткие ответы"), text("Everyday chat", "Повседневный чат"),
+        let labels = [text("Simple prompts · check facts", "Простые вопросы · проверяйте факты"), text("Everyday chat", "Повседневный чат"),
                       text("Writing", "Работа с текстом"), text("General purpose", "Универсальная"),
                       text("Code and analysis", "Код и анализ"), text("Complex tasks", "Сложные задачи")]
         let all = candidates.enumerated().map { i, variant -> Option in
@@ -183,15 +183,16 @@ struct SmartSelect {
         case .reasoning: target = min(5, base + 2)
         }
         let effective = mode.resolved
-        let limit = effective == .eco ? min(2, target - 1) : target + (effective == .performance ? 1 : 0)
-        let preferred = all.indices.last { i in
-            i <= limit && all[i].fits && GGUFModel.budget(all[i].variant.asset.size) + gib <= min(ram, available ?? 0)
-        } ?? all.firstIndex(where: \.fits) ?? 0
+        // Quiet paces the engine, but need not drop below 4B on a capable Mac.
+        let limit = effective == .eco ? 2 : max(2, target + (effective == .performance ? 1 : 0))
         let fitting = all.indices.filter { all[$0].fits }
+        let preferred = fitting.last { i in
+            i <= limit && GGUFModel.budget(all[i].variant.asset.size) + gib <= min(ram, available ?? 0)
+        } ?? fitting.last(where: { $0 <= limit }) ?? fitting.first ?? 0
         // Prefer a nearby local model, never a heavier model or a much smaller
         // model just to avoid a download. Keep the original suggestion available.
         let local = fitting.last { $0 <= preferred && all[$0].local.fileID != nil }
-        let best = local.flatMap { preferred - $0 <= 1 ? $0 : nil } ?? preferred
+        let best = local.flatMap { $0 >= 2 && preferred - $0 <= 1 ? $0 : nil } ?? preferred
         let lighter = fitting.last(where: { $0 < best }) ?? best
         let priority = [best, preferred, local ?? lighter, lighter, fitting.last ?? best]
         var seen = Set<Int>()

@@ -177,7 +177,7 @@ enum MLXBundleTests {
                         precondition(model.smartQwen && args.contains("--no-slots"))
                         precondition(value("--api-key-file") == "/dev/stdin" && !args.contains("--api-key"))
                         precondition(value("--threads") == (mode == .eco ? "1" : "2"))
-                        if mode == .eco {
+                        if mode != .performance {
                             precondition(value("--poll") == "0" && value("--poll-batch") == "0")
                         } else {
                             precondition(!args.contains("--poll") && !args.contains("--poll-batch"))
@@ -214,6 +214,14 @@ enum MLXBundleTests {
                              size: asset.size, museGlimmer: false)
         }
         let manual = model(3)
+        for mode in [SmartSelect.Mode.eco, .balance] {
+            let chat = SmartSelect.rank(ram: 16*gib, available: 10*gib, disk: 20*gib, cores: 8,
+                                        installed: [model(1)], mode: mode)
+            precondition(chat.first?.id == variants[2].asset.hash && chat.contains { $0.local.fileID != nil })
+        }
+        let constrained = SmartSelect.rank(ram: 16*gib, available: 8*gib, disk: 20*gib, cores: 8,
+                                           installed: [model(0)])
+        precondition(constrained.first?.id == variants[1].asset.hash)
         let local = SmartSelect.rank(ram: 36*gib, available: 21*gib, disk: 40*gib, cores: 32, installed: [manual])
         precondition(local.first?.local.fileID == manual.id && local.first?.fits == true)
         precondition(local.contains { $0.id == variants[4].asset.hash && $0.fits })

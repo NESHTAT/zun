@@ -60,12 +60,9 @@ struct UpdateNotice: View {
                     VStack(alignment: .leading, spacing: 12) {
                         Label(text("Size and SHA-256 verified", "Размер и SHA-256 проверены"), systemImage: "checkmark.seal.fill")
                             .foregroundStyle(.green).font(.callout.weight(.medium))
-                        step("1", text("Show the ZIP in Finder and double-click to unzip it.",
-                                       "Покажите ZIP в Finder и дважды нажмите на него для распаковки."))
-                        step("2", text("Save any open work, stop the server and quit ZUN (⌘Q).",
-                                       "Сохраните нужные чаты, остановите сервер и завершите ZUN (⌘Q)."))
-                        step("3", text("Drag the new ZUN.app into the folder with the old one. Choose Replace, then open ZUN.",
-                                       "Перетащите новый ZUN.app в папку со старым. Выберите «Заменить» и откройте ZUN."))
+                        step("1", text("Save chats and stop the model.", "Сохраните чаты и остановите модель."))
+                        step("2", text("ZUN will restart and restore the old version if launch fails.",
+                                       "ZUN перезапустится. Если запуск не удастся, вернётся предыдущая версия."))
                         Text(text("Your models stay in place.", "Повторно скачивать модели не нужно."))
                             .font(.caption).foregroundStyle(.secondary)
                     }.frame(maxWidth: .infinity, alignment: .leading).padding(18)
@@ -92,9 +89,7 @@ struct UpdateNotice: View {
             Divider()
             HStack(spacing: 10) {
                 if ready {
-                    Button(text("Current app", "Текущая версия")) {
-                        NSWorkspace.shared.activateFileViewerSelecting([Bundle.main.bundleURL])
-                    }.buttonStyle(.plain)
+                    Button(text("Show ZIP", "Показать ZIP")) { transfer.reveal() }.buttonStyle(.plain)
                 } else if transfer.percent == nil {
                     Button(text("Skip Version", "Пропустить версию"), action: skip)
                         .buttonStyle(.plain).foregroundStyle(.secondary)
@@ -104,16 +99,16 @@ struct UpdateNotice: View {
                 if transfer.percent != nil {
                     Button(text("Cancel download", "Отменить загрузку")) { transfer.cancel() }
                 } else if ready {
-                    Button(text("Show ZIP in Finder", "Показать ZIP в Finder")) { transfer.reveal() }
+                    Button(text("Install and restart", "Установить и перезапустить")) { transfer.install(release) }
                         .buttonStyle(.borderedProminent).tint(.orange)
                 } else if let size = release.package?.size {
                     Button(action: download) {
-                        Text(text("Download", "Скачать") + " · " + ByteCountFormatter.string(fromByteCount: Int64(size), countStyle: .file))
+                        Text(text("Update and restart", "Обновить и перезапустить") + " · " + ByteCountFormatter.string(fromByteCount: Int64(size), countStyle: .file))
                     }.buttonStyle(.borderedProminent).tint(.orange)
                 } else {
                     Link(text("View releases", "Открыть релизы"), destination: URL(string: "https://github.com/NESHTAT/zun/releases")!)
                 }
-            }.controlSize(.large).padding(.horizontal, 24).padding(.vertical, 16)
+            }.disabled(transfer.installing).controlSize(.large).padding(.horizontal, 24).padding(.vertical, 16)
         }.frame(width: 510)
     }
 }
