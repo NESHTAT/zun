@@ -10,11 +10,13 @@
 
 Ask questions, summarize text and plan your day offline on your Mac.
 
-[Download for Mac](https://github.com/NESHTAT/zun/releases/tag/v0.1.0-alpha.16) · [Website](https://zun.neshtat.ru/?lang=en) · [Mac calculator: models, cache and tokens](https://zun.neshtat.ru/?lang=en#memory)
+[Download for Mac](https://github.com/NESHTAT/zun/releases/tag/v0.1.0-alpha.15) · [Website](https://zun.neshtat.ru/?lang=en) · [Mac calculator: models, cache and tokens](https://zun.neshtat.ru/?lang=en#memory)
 
 macOS 14+ · Apple Silicon · [Apache 2.0](LICENSE)
 
 </div>
+
+**Available download: Alpha.15.** The features described below reflect the Alpha.16 source preview.
 
 One Apple Silicon download includes compact Mac and browser chat, the menu bar fox, GGUF and Qwen4 Mirai-M. Models and optional service settings stay on your Mac.
 

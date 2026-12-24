@@ -10,11 +10,13 @@
 
 Задавайте вопросы, сокращайте тексты и составляйте планы на Mac без интернета.
 
-[Скачать для Mac](https://github.com/NESHTAT/zun/releases/tag/v0.1.0-alpha.16) · [Сайт](https://zun.neshtat.ru/?lang=ru) · [Калькулятор Mac: модели, кеш и токены](https://zun.neshtat.ru/?lang=ru#memory)
+[Скачать для Mac](https://github.com/NESHTAT/zun/releases/tag/v0.1.0-alpha.15) · [Сайт](https://zun.neshtat.ru/?lang=ru) · [Калькулятор Mac: модели, кеш и токены](https://zun.neshtat.ru/?lang=ru#memory)
 
 macOS 14+ · Apple Silicon · [Apache 2.0](LICENSE)
 
 </div>
+
+**Для скачивания доступна Alpha.15.** Ниже описаны возможности готовящейся Alpha.16.
 
 Единая сборка для Apple Silicon включает компактный чат на Mac и в браузере, лисёнка в строке меню, GGUF и Qwen4 Mirai-M. Модели и настройки дополнительных сервисов остаются на вашем Mac.
 
