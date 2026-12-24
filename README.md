@@ -18,6 +18,8 @@ macOS 14+ · Apple Silicon · [Apache 2.0](LICENSE)
 
 ## Get started
 
+[Qwen4 Mirai-M preview](MIRAI.md) · Requires a build with the optional Metal worker. The alpha.12 download uses GGUF for first chat.
+
 1. Unzip the download, move **ZUN.app** to Applications and open it.
 2. Click **Download** on the recommendation or choose a compatible single-file GGUF in the library. ZUN prepares the engine, checks the file and opens chat.
 3. Type your question and press **Enter**. Your first message starts the model.

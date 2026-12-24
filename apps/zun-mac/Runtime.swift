@@ -288,7 +288,8 @@ final class Runtime: ObservableObject {
     private var monitor: Task<Void, Never>?
     private var watchdog: Task<Void, Never>?
     private var safety: ServerGuard?
-    private var ggufSession: (alias: String, key: String, muse: Bool, qwen: Bool)?
+    private var apiSession: (alias: String, key: String, muse: Bool, qwen: Bool)?
+    private var miraiPipe: Pipe?
     @Published private(set) var activeMode: SmartSelect.Mode?
     @Published private var launchChoices: [String: GGUFModel.Options] = [:]
     @Published private var activeContext: (id: String, tokens: Int)?
@@ -317,11 +318,11 @@ final class Runtime: ObservableObject {
         clearServerNote()
     }
     @Published private(set) var servingClients = false
-    var apiModel: String? { ready ? ggufSession?.alias : nil }
+    var apiModel: String? { ready ? apiSession?.alias : nil }
     private var clipboardRevision: Int?
 
     func copySessionKey() {
-        guard ready, servingClients, let key = ggufSession?.key else { return }
+        guard ready, servingClients, let key = apiSession?.key else { return }
         let board = NSPasteboard.general
         board.clearContents()
         board.setData(Data(), forType: .init("org.nspasteboard.ConcealedType"))
@@ -363,7 +364,7 @@ final class Runtime: ObservableObject {
     private var lastActivity = ContinuousClock.now
     private weak var idleChild: Process?
     func checkIdle(minutes: Int) {
-        guard !servingClients, [5, 15, 30, 60].contains(minutes), let child, ready, ggufSession != nil || mlxSession != nil,
+        guard !servingClients, [5, 15, 30, 60].contains(minutes), let child, ready, apiSession != nil || mlxSession != nil,
               !asking, pendingQuestion == nil, !cooling, draft.isEmpty else {
             idleChild = nil
             return
@@ -437,6 +438,7 @@ final class Runtime: ObservableObject {
     func canStart(_ catalog: Catalog) -> Bool {
         guard child == nil, !asking, !catalog.busy, catalog.root != nil, catalog.progress == nil else { return false }
         if catalog.gguf != nil { return GGUFModel.executable != nil }
+        if catalog.mirai { return true }
         if catalog.mlx { return MLXChat.executable != nil && catalog.inspection?.weights.shards != nil }
         return helper != nil && catalog.inspection != nil && Self.models.contains(catalog.selection ?? "")
     }
@@ -510,8 +512,8 @@ final class Runtime: ObservableObject {
     }
 
     private func liveStatus(_ url: URL, model: String) async throws -> RuntimeStatus {
-        guard let session = ggufSession else { return try await Self.readStatus(url) }
-        if status.state == "loading" {
+        guard let session = apiSession else { return try await Self.readStatus(url) }
+        if status.state == "loading" && miraiPipe == nil {
             let health = URLRequest(url: URL(string: "http://127.0.0.1:8003/health")!, timeoutInterval: 3)
             let (_, response) = try await http.data(for: health)
             guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw URLError(.cannotConnectToHost) }
@@ -520,22 +522,25 @@ final class Runtime: ObservableObject {
         req.setValue("Bearer " + session.key, forHTTPHeaderField: "Authorization")
         let (data, response) = try await http.data(for: req)
         struct Models: Decodable {
-            struct Item: Decodable { let id: String }
+            struct Item: Decodable { let id: String; let context_length: Int? }
             let data: [Item]
         }
         guard (response as? HTTPURLResponse)?.statusCode == 200,
-              try JSONDecoder().decode(Models.self, from: data).data.contains(where: { $0.id == session.alias })
+              try JSONDecoder().decode(Models.self, from: data).data.contains(where: {
+                  $0.id == session.alias && (miraiPipe == nil || $0.context_length == 131072)
+              })
         else { throw URLError(.badServerResponse) }
-        return RuntimeStatus(state: "ready", model: model, port: 8003, profile: "GGUF")
+        return RuntimeStatus(state: "ready", model: model, port: 8003, profile: miraiPipe == nil ? "GGUF" : "Metal")
     }
 
     func start(_ catalog: Catalog, checkOnly: Bool = false, sendDraft: Bool = false) {
         let submittedAt = sendDraft ? ContinuousClock.now : nil
         let gguf = catalog.gguf
+        let mirai = catalog.mirai
         let options = gguf.map { self.options(for: $0) } ?? .init()
         let mlx = catalog.mlx ? MLXChat() : nil
         guard canStart(catalog), let model = catalog.selection, let root = catalog.root,
-              let url = mlx != nil ? MLXChat.executable : (gguf == nil ? helper : GGUFModel.executable),
+              let url = mirai ? Mirai.worker : (mlx != nil ? MLXChat.executable : (gguf == nil ? helper : GGUFModel.executable)),
               Self.profiles.contains(profile) else { return }
         if sendDraft {
             guard !checkOnly, catalog.serverMode,
@@ -545,13 +550,18 @@ final class Runtime: ObservableObject {
         let mode = profile
         let selectionID = catalog.selectionID
         let stable = stableSwap
-        let alias = "zun-" + UUID().uuidString
+        let alias = mirai ? model : "zun-" + UUID().uuidString
+        let folder = root.appendingPathComponent(model)
         let p = Self.process(url, gguf == nil ? ["start", model, "--" + mode] : [])
-        if let mlx {
+        if mirai {
+            apiSession = (model, UUID().uuidString.lowercased(), false, false)
+            p.environment?["HF_HUB_OFFLINE"] = "1"
+            p.environment?["MIRAI_FILE_LOG"] = "0"
+        } else if let mlx {
             mlxSession = mlx
             mlx.configure(p, folder: root.appendingPathComponent(model))
         } else if let gguf {
-            ggufSession = (alias, UUID().uuidString, gguf.museGlimmer, gguf.smartQwen)
+            apiSession = (alias, UUID().uuidString, gguf.museGlimmer, gguf.smartQwen)
             p.qualityOfService = .utility
         } else { p.environment?["ZUN_MODELS"] = root.path }
         let errors = Pipe()
@@ -565,7 +575,8 @@ final class Runtime: ObservableObject {
             guard child === p, !Task.isCancelled else { return }
             do {
                 let plan: ServerPlan
-                if mlx != nil { plan = try await MLXChat.plan(root: root, name: model) }
+                if mirai { plan = try Mirai.plan(folder) }
+                else if mlx != nil { plan = try await MLXChat.plan(root: root, name: model) }
                 else if let gguf { plan = try gguf.preflight(options).plan }
                 else { plan = try await Self.preflight(url, root: root, model: model, profile: mode) }
                 guard child === p, !Task.isCancelled else { return }
@@ -595,11 +606,11 @@ final class Runtime: ObservableObject {
                     return
                 }
                 if checkOnly {
-                    if gguf != nil { try AdaptiveMemory().gate().check() }
+                    if gguf != nil || mirai { try AdaptiveMemory().gate().check() }
                     reset()
                     return
                 }
-                if let helper {
+                if !mirai, let helper {
                     let existing = try await Self.readStatus(helper)
                     guard self.child === p, !Task.isCancelled else { return }
                     guard existing.state == "stopped" else {
@@ -608,7 +619,7 @@ final class Runtime: ObservableObject {
                         return
                     }
                 }
-                let guardrail = try ServerGuard(stable: stable, adaptive: gguf != nil || mlx != nil)
+                let guardrail = try ServerGuard(stable: stable, adaptive: mirai || gguf != nil || mlx != nil)
                 status.state = "cooling"
                 try await guardrail.awaitCold()
                 guard child === p, !Task.isCancelled else { return }
@@ -623,9 +634,12 @@ final class Runtime: ObservableObject {
                 guard catalog.selectionID == selectionID, catalog.root == root, !catalog.busy,
                       catalog.progress == nil else { reset(); return }
                 var context = 4096
-                if gguf != nil || mlx != nil {
+                if mirai || gguf != nil || mlx != nil {
                     let current: ServerPlan
-                    if let gguf {
+                    if mirai {
+                        current = try Mirai.plan(folder)
+                        context = 131072
+                    } else if let gguf {
                         (context, current) = try gguf.preflight(options)
                         serverNote = current.summary
                     } else if let inspected {
@@ -640,8 +654,17 @@ final class Runtime: ObservableObject {
                     }
                 }
                 // Power source and thermal state may change during the cold-start wait.
-                if let gguf {
-                    guard let session = ggufSession, session.alias == alias else { throw CancellationError() }
+                if mirai, let session = apiSession {
+                    let requested = SmartSelect.Mode(rawValue: UserDefaults.standard.string(forKey: "studioMode") ?? "") ?? .auto
+                    p.arguments = Mirai.arguments(folder: folder, mode: requested)
+                    activeMode = requested
+                    activeContext = (model, context)
+                    let input = Pipe()
+                    try input.fileHandleForWriting.write(contentsOf: Data((session.key + "\n").utf8))
+                    miraiPipe = input
+                    p.standardInput = input.fileHandleForReading
+                } else if let gguf {
+                    guard let session = apiSession, session.alias == alias else { throw CancellationError() }
                     let requested = SmartSelect.Mode(rawValue: UserDefaults.standard.string(forKey: "studioMode") ?? "") ?? .auto
                     let resolved = requested.resolved
                     p.arguments = gguf.arguments(alias: alias, mode: resolved, context: context, cache: options.cache)
@@ -737,21 +760,21 @@ final class Runtime: ObservableObject {
                         next = try await liveStatus(url, model: model)
                     } catch {
                         guard self.child === p, !Task.isCancelled, status.state != "stopping" else { return }
-                        if gguf != nil {
+                        if mirai || gguf != nil {
                             if status.state == "loading" {
                                 if ContinuousClock.now < deadline { continue }
                             } else if health.shouldRetry(error) {
                                 status.state = "unknown"
                                 continue
                             }
-                            problem = text("GGUF server unavailable.", "Сервер GGUF не отвечает.")
+                            problem = text("Model server unavailable.", "Сервер модели не отвечает.")
                             stop()
                             return
                         }
                         if status.state != "loading" { status.state = "unknown" }
                         continue
                     }
-                    if firstReady, gguf != nil, next.state == "ready", next.model == model, next.port == 8003 {
+                    if firstReady, mirai || gguf != nil, next.state == "ready", next.model == model, next.port == 8003 {
                         await guardrail.markResident()
                     }
                     guard self.child === p, !Task.isCancelled, status.state != "stopping" else { return }
@@ -801,7 +824,9 @@ final class Runtime: ObservableObject {
         pendingQuestion = nil
         mlxSession = nil
         clearSessionKey()
-        ggufSession = nil
+        apiSession = nil
+        try? miraiPipe?.fileHandleForWriting.close()
+        miraiPipe = nil
         activeMode = nil
         activeContext = nil
         servingClients = false
@@ -833,7 +858,7 @@ final class Runtime: ObservableObject {
         // Only signal the process started here, never a server owned by another app.
         if p.isRunning {
             p.terminate()
-            if ggufSession != nil || mlxSession != nil {
+            if apiSession != nil || mlxSession != nil {
                 Task { [weak self] in
                     try? await Task.sleep(for: .seconds(2))
                     guard self?.child === p, p.isRunning else { return }
@@ -1169,7 +1194,7 @@ final class Runtime: ObservableObject {
                 try await safety.awaitCold()
                 guard token == id, !Task.isCancelled else { return }
                 guard ready else { throw URLError(.cannotConnectToHost) }
-                if ggufSession != nil || mlxSession != nil {
+                if apiSession != nil || mlxSession != nil {
                     try TurnAdmission.check(available: estimatedFreeRAM(), physical: Int64(ProcessInfo.processInfo.physicalMemory))
                 }
                 cooling = false
@@ -1195,17 +1220,17 @@ final class Runtime: ObservableObject {
                         let stream_options: [String: Bool]?
                         let stream = true
                     }
-                    if let session = ggufSession {
+                    if let session = apiSession {
                         req.setValue("Bearer " + session.key, forHTTPHeaderField: "Authorization")
                     }
-                    let muse = ggufSession?.muse == true
-                    req.httpBody = try JSONEncoder().encode(Body(model: ggufSession?.alias ?? model, messages: turns,
-                                                                reasoning_effort: muse ? museEffort : (ggufSession == nil ? effort : nil),
-                                                                chat_template_kwargs: ggufSession?.qwen == true ? ["enable_thinking": qwenThinking] : nil,
-                                                                temperature: muse ? 1.0 : nil, top_p: muse ? 0.95 : nil,
+                    let muse = apiSession?.muse == true
+                    req.httpBody = try JSONEncoder().encode(Body(model: apiSession?.alias ?? model, messages: turns,
+                                                                reasoning_effort: muse ? museEffort : (miraiPipe != nil ? (effort == "default" ? "low" : effort) : (apiSession == nil ? effort : nil)),
+                                                                chat_template_kwargs: apiSession?.qwen == true ? ["enable_thinking": qwenThinking] : nil,
+                                                                temperature: muse ? 1.0 : (miraiPipe != nil ? 0 : nil), top_p: muse ? 0.95 : nil,
                                                                 top_k: muse ? 64 : nil,
                                                                 max_tokens: limit,
-                                                                stream_options: ggufSession != nil ? ["include_usage": true] : nil))
+                                                                stream_options: apiSession != nil ? ["include_usage": true] : nil))
                     let (bytes, response) = try await http.bytes(for: req)
                     guard id == token, let status = (response as? HTTPURLResponse)?.statusCode else {
                         throw URLError(.badServerResponse)
@@ -1227,7 +1252,7 @@ final class Runtime: ObservableObject {
                     guard id == token, !Task.isCancelled else { return }
                     try stream.validate(hasAnswer: liveReply.hasAnswerText, hasReasoning: !liveReply.reasoning.isEmpty, limit: limit)
                     usage = stream.usage
-                    if ggufSession != nil { serverTimings = stream.timings }
+                    if apiSession != nil { serverTimings = stream.timings }
                 }
                 guard id == token, liveReply.hasAnswerText else { throw URLError(.badServerResponse) }
                 let seconds = ContinuousClock.now.seconds(since: start)

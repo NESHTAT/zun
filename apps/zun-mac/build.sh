@@ -58,6 +58,12 @@ if [ "${ZUN_PACKAGE:-0}" = 1 ]; then
     python3 -I apps/zun-mac/notices.py "$contents/Resources/Notices"
 fi
 codesign --force --sign - "$contents/Helpers/zun"
+if [ -n "${ZUN_QWEN4_WORKER:-}" ]; then
+    test "${ZUN_PACKAGE:-0}" = 1
+    cp "$ZUN_QWEN4_WORKER/zun-qwen4" "$contents/Helpers/zun-qwen4"
+    cp -R "$ZUN_QWEN4_WORKER/Notices" "$contents/Resources/Notices/Qwen4"
+    codesign --force --sign - "$contents/Helpers/zun-qwen4"
+fi
 codesign --force --sign - "$app"
 codesign --verify --deep --strict "$app"
 dest="target/ZUN.app"

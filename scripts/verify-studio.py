@@ -42,7 +42,16 @@ def verify(app):
     if app.is_symlink() or not app.is_dir():
         raise ValueError("expected an application directory")
     contents = app / "Contents"
-    required = set(COPIES) | GENERATED | set(EXECUTABLES)
+    executables = list(EXECUTABLES)
+    additional = {}
+    if source := os.environ.get("ZUN_QWEN4_WORKER"):
+        executables.append("Helpers/zun-qwen4")
+        for name in ("Dependencies.txt", "LICENSE.txt", "COPYRIGHT-library.html",
+                     "licenses/Apache-2.0.txt", "licenses/MIT.txt"):
+            additional["Resources/Notices/Qwen4/" + name] = Path(source) / "Notices" / name
+        for license in (Path(source) / "Notices/licenses").glob("*.txt"):
+            additional["Resources/Notices/Qwen4/licenses/" + license.name] = license
+    required = set(COPIES) | GENERATED | set(executables) | set(additional)
     licenses = set()
     for file in app.rglob("*"):
         if file.is_symlink() or not file.is_relative_to(contents):
@@ -58,6 +67,8 @@ def verify(app):
             raise ValueError("unexpected file in application")
         required.discard(rel)
         actual = scan(file)
+        if rel in additional and actual != scan(additional[rel]):
+            raise ValueError(f"incorrect Qwen4 notice: {rel}")
         if rel in COPIES and actual != scan(ROOT / COPIES[rel]):
             raise ValueError(f"resource differs from checkout: {rel}")
     if required:
@@ -73,7 +84,7 @@ def verify(app):
                    if line.startswith("version = "))
     if info.get("CFBundleGetInfoString") != "ZUN " + version:
         raise ValueError("bundle and workspace versions differ")
-    for rel in EXECUTABLES:
+    for rel in executables:
         file = contents / rel
         if not os.access(file, os.X_OK):
             raise ValueError(f"not executable: {rel}")

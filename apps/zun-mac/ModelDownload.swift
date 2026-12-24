@@ -115,11 +115,12 @@ enum InklingSource {
         }
     }
 
-    static func install(at root: URL, variant: GGUFVariant? = nil, bundle: MLXBundle? = nil, pause: Pause,
+    static func install(at root: URL, variant: GGUFVariant? = nil, bundle: MLXBundle? = nil, mirai: Bool = false, pause: Pause,
                         progress: @escaping @Sendable (Double) -> Void) async throws {
         guard variant == nil || bundle == nil else { throw Failure.integrity }
-        let folder = bundle?.folder ?? variant?.folder ?? Self.folder
-        let assets = bundle?.assets ?? variant.map { [$0.asset] } ?? Self.assets
+        guard !mirai || (variant == nil && bundle == nil) else { throw Failure.integrity }
+        let folder = mirai ? Mirai.standard : (bundle?.folder ?? variant?.folder ?? Self.folder)
+        let assets = mirai ? Mirai.assets : (bundle?.assets ?? variant.map { [$0.asset] } ?? Self.assets)
         let total = bundle?.total ?? variant?.asset.size ?? Self.total
         let fs = FileManager.default
         try fs.createDirectory(at: root, withIntermediateDirectories: true)
@@ -142,6 +143,9 @@ enum InklingSource {
         defer { try? fs.removeItem(at: stagingRoot) }
         let stage = stagingRoot.appendingPathComponent(folder)
         try fs.createDirectory(at: stage, withIntermediateDirectories: false)
+        if mirai {
+            try fs.createDirectory(at: stage.appendingPathComponent("speculator"), withIntermediateDirectories: false)
+        }
         var completed: [(URL, URL)] = []
         var installed = false
         defer {
@@ -169,7 +173,7 @@ enum InklingSource {
             }
             let base = done
             let repo = bundle?.repo ?? variant?.repo ?? "trymirai/\(folder)"
-            let ref = bundle?.revision ?? variant?.revision ?? revision
+            let ref = mirai ? Mirai.revision : (bundle?.revision ?? variant?.revision ?? revision)
             let url = URL(string: "https://huggingface.co")!.appendingPathComponent(repo)
                 .appendingPathComponent("resolve").appendingPathComponent(ref)
                 .appendingPathComponent(variant?.path ?? asset.name)
@@ -216,6 +220,11 @@ enum InklingSource {
             guard inspection.weights.shards != nil, inspection.estimate != nil else { throw Failure.integrity }
             try Task.checkCancellation()
         }
+        if mirai {
+            try Data(#"[{"name":"qwen4","type":"hanashi"}]"#.utf8)
+                .write(to: stage.appendingPathComponent("encoding.json"), options: .withoutOverwriting)
+        }
+        try Task.checkCancellation()
         try fs.moveItem(at: stage, to: target)
         installed = true
     }

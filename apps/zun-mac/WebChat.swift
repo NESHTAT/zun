@@ -202,7 +202,7 @@ final class WebChat: ObservableObject {
             else { reply(id, "409 Conflict"); return }
             UserDefaults.standard.set(value, forKey: "appearance")
         case "mode":
-            guard !busy, catalog.gguf != nil, command["selection"] == catalog.selectionID.uuidString,
+            guard !busy, catalog.gguf != nil || catalog.mirai, command["selection"] == catalog.selectionID.uuidString,
                   let value = command["value"], let mode = SmartSelect.Mode(rawValue: value)
             else { reply(id, "409 Conflict"); return }
             UserDefaults.standard.set(mode.rawValue, forKey: "studioMode")
@@ -290,7 +290,7 @@ final class WebChat: ObservableObject {
             "appearance": defaults.string(forKey: "appearance") ?? "system",
             "historyVersion": sharesHistory ? historyVersion.uuidString : "",
             "saved": runtime.storesHistory,
-            "mode": catalog.gguf != nil ? (defaults.string(forKey: "studioMode") ?? "auto") : "",
+            "mode": catalog.gguf != nil || catalog.mirai ? (defaults.string(forKey: "studioMode") ?? "auto") : "",
             "activeMode": runtime.activeMode?.rawValue ?? "",
             "messages": runtime.messages.map { ["role": $0.role, "content": $0.content, "reasoning": $0.reasoning] },
             "selection": catalog.selectionID.uuidString, "transaction": submissionID, "retry": retry,
