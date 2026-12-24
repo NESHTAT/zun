@@ -1,6 +1,7 @@
 """Verify the Pages download and planner in an isolated Chromium profile."""
 from pathlib import Path
 import json
+import hashlib
 import os
 import sys
 import re
@@ -26,16 +27,21 @@ for name in ("README.md", "README.ru.md"):
     if f"(https://github.com/NESHTAT/zun/releases/tag/{tag})" not in (docs.parent / name).read_text():
         raise SystemExit(f"{name}: download link does not match the update feed")
 if "--published" in sys.argv:
-    # Deliberately anonymous: a maintainer's credentials can see draft assets.
-    url = f"https://api.github.com/repos/NESHTAT/zun/releases/tags/{tag}"
-    public = json.loads(subprocess.check_output(["curl", "-q", "-fsSL", "--retry", "2", "--max-time", "30", url]))
-    if any(public[key] != release[key] for key in ("tag_name", "draft", "prerelease")):
-        raise SystemExit("GitHub release status differs from the update feed")
-    uploaded = {item["name"]: item for item in public["assets"] if item["state"] == "uploaded"}
+    # Check the anonymous download path directly, without shared API quotas.
+    base = f"https://github.com/NESHTAT/zun/releases/download/{tag}"
     legacy = f"ZUN-Studio-{version}-macos-arm64.zip"
     for name, expected in [(package["name"], package), (legacy, package), ("SHA256SUMS.txt", assets["SHA256SUMS.txt"])]:
-        if name not in uploaded or any(uploaded[name].get(k) != expected[k] for k in ("size", "digest")):
-            raise SystemExit(f"Missing or mismatched public asset: {name}")
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / name
+            subprocess.run(["curl", "-q", "-fsSL", "--retry", "2", "--max-time", "60",
+                            "--max-filesize", str(min(expected["size"], 536870912)),
+                            "-o", str(path), f"{base}/{name}"], check=True)
+            digest = hashlib.sha256()
+            with path.open("rb") as stream:
+                for block in iter(lambda: stream.read(1024 * 1024), b""):
+                    digest.update(block)
+            if path.stat().st_size != expected["size"] or "sha256:" + digest.hexdigest() != expected["digest"]:
+                raise SystemExit(f"Mismatched public asset: {name}")
     print("Public GitHub assets match:", tag)
 script = """
 <script>

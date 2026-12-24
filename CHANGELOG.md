@@ -10,6 +10,7 @@ One Apple Silicon download includes compact Mac and browser chat, the menu bar f
 - In Chat parameters → Profile, choose Auto or 4K–32K for compatible Qwen3 GGUF files. The RAM estimate includes the optional prompt cache (up to 1 GiB).
 - Click the chart below a reply for token reuse, time to first text and sampled GPU peak when available. Qwen4 reports DFlash verification passes when used. Approximate generation rates are marked ≈.
 - Saved chats and JSON exports now preserve answer versions. Browser tabs need history access to switch versions.
+- When text arrives in a burst, chat catches up immediately and animates the last few words. Browser tabs no longer split the whole answer into words on every frame.
 - Find Qwen4 in verified search. The built-in Metal runtime needs macOS 27+, 32 GiB RAM, 22 GiB available at launch and 34 GB of free storage.
 - Review dictated text before sending. Updates wait for drafts, attachments and active sessions.
 - macOS 14+ for GGUF. Ad-hoc signed, not notarized by Apple.

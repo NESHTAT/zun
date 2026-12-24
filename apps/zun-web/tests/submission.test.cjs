@@ -41,8 +41,18 @@ function fixture() {
   input.value = 'hello';
   return {watch, input, notice: element('#notice'), commands, send: () => context.act('send'),
     start: key => element('#starters').onclick({target: {dataset: {start: key}}}),
-    newChat: () => context.act('new'), element};
+    newChat: () => context.act('new'), element, fadingWords: context.fadingWords};
 }
+
+test('stream fades keep Unicode words intact and skip large unbroken runs', () => {
+  const {fadingWords} = fixture();
+  for (const text of ['  ', '👩‍💻\nПривет  мир', 'a b c d e  ', 'код\tи\u00a0текст\n']) {
+    assert.deepEqual([...fadingWords(text)], text.match(/\S+\s*/gu)?.slice(-4) || []);
+  }
+  const long = '👩‍💻'.repeat(5000);
+  assert.deepEqual([...fadingWords(long)], []);
+  assert.deepEqual([...fadingWords(long + '  один два')], ['один ', 'два']);
+});
 
 test('new chat cannot discard a local draft', async () => {
   const f = fixture();

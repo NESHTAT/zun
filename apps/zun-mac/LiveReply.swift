@@ -90,14 +90,17 @@ final class LiveReply: NSObject, ObservableObject {
     private func advance() {
         let now = ContinuousClock.now
         if !queue.isEmpty {
-            let count = queue.count
-            let pace: Int
-            switch count {
-            case _ where finishing: pace = max(4, (count + 2) / 3)
-            case ...20: pace = 1
-            case ...120: pace = 2 + (count - 21) / 25
-            default: pace = min(12, 6 + (count - 120) / 80)
+            // After a burst or a suspended window, animate only the trailing
+            // text. Avoid rescanning and shifting a large Unicode string per frame.
+            if queue.utf8.count > 512 || queue.count > 96 {
+                let split = queue.index(queue.endIndex, offsetBy: -24, limitedBy: queue.startIndex) ?? queue.endIndex
+                visible += queue[..<split]
+                solid = visible
+                tail.removeAll(keepingCapacity: true)
+                queue = String(queue[split...])
             }
+            let count = queue.count
+            let pace = finishing ? max(4, (count + 2) / 3) : max(1, (count + 7) / 8)
             let end = queue.index(queue.startIndex, offsetBy: min(count, pace))
             let piece = String(queue[..<end])
             queue.removeSubrange(..<end)
@@ -121,9 +124,10 @@ final class LiveReply: NSObject, ObservableObject {
         var result = AttributedString(solid)
         for (index, part) in tail.enumerated() {
             let progress = min(1, now.seconds(since: part.born) / 0.18)
+            let eased = 1 - (1 - progress) * (1 - progress)
             let distance = Double(tail.count - index - 1) / 4
             var fresh = AttributedString(part.text)
-            fresh.foregroundColor = Color.primary.opacity(0.3 + 0.7 * max(distance, progress))
+            fresh.foregroundColor = Color.primary.opacity(0.4 + 0.6 * max(distance, eased))
             result += fresh
         }
         frame = result
