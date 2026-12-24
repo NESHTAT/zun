@@ -19,7 +19,7 @@
   <link rel="icon" type="image/svg+xml" sizes="any" href="favicon.svg">
   <link rel="preload" href="serif-latin.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="preload" href="inter-latin.woff2" as="font" type="font/woff2" crossorigin>
-  <link rel="stylesheet" href="style.css?v=picker2">
+  <link rel="stylesheet" href="style.css?v=simple1">
   <script src="cache.js?v=1" defer></script>
   <script src="island.js?v=1" defer></script>
   <script src="projection.js?v=auto" defer></script>
@@ -231,31 +231,41 @@
     </section>
     <section id="memory">
       <div class="chapter"><span>03</span><span lang="en">Configuration</span><span lang="ru">Подбор модели</span></div>
-      <h2 lang="en">Model calculator for Mac</h2>
-      <h2 lang="ru">Калькулятор моделей для Mac</h2>
-      <p lang="ru">Выберите свой Mac и объём памяти из меню  → «Об этом Mac». Уточните, сколько памяти доступно после запуска ваших приложений.</p>
-      <p lang="en">Choose your Mac and memory from Apple menu → About This Mac. Adjust the memory available after opening your usual apps.</p>
+      <h2 lang="en">Which model fits my Mac?</h2>
+      <h2 lang="ru">Какая модель подойдёт моему Mac?</h2>
+      <p lang="ru">Выберите Mac, чип и память. Их можно посмотреть в меню  → «Об этом Mac».</p>
+      <p lang="en">Choose your Mac, chip and memory. Find them in the Apple menu → About This Mac.</p>
       <div class="planner">
         <form id="mac" class="filters">
           <div class="hardware">
             <div><label for="device" id="device-label">Mac</label><select id="device"><option>MacBook Neo</option><option>MacBook Air</option><option selected>MacBook Pro</option><option>Mac mini</option><option>iMac</option><option>Mac Studio</option><option>Mac Pro</option></select></div>
             <div><label for="chip" id="chip-label"><span lang="ru">Чип</span><span lang="en">Chip</span></label><select id="chip"></select></div>
           </div>
-          <div id="capacities" role="group"></div>
+          <div><div class="setting-title"><span lang="ru">Память Mac</span><span lang="en">Mac memory</span></div>
+            <div id="capacities" role="group"></div>
+          </div>
+          <fieldset>
+            <legend><span lang="ru">Что важнее?</span><span lang="en">What matters most?</span></legend>
+            <div id="ranking" class="segments"></div>
+          </fieldset>
           <div>
             <label for="available"><span lang="ru">Доступно для ZUN</span><span lang="en">Available to ZUN</span></label>
             <output id="amount" for="available"></output>
-            <input id="available" type="range" min="1" max="36" value="24">
+            <input id="available" type="range" min="1" max="36" value="24" aria-describedby="system-share">
+            <small id="system-share"></small>
           </div>
-          <fieldset>
-            <legend><span lang="ru">Контекст GGUF</span><span lang="en">GGUF context</span></legend>
-            <div class="segments" id="context"></div>
-          </fieldset>
-          <fieldset>
-            <legend><span lang="ru">Кеш запросов GGUF · МиБ</span><span lang="en">GGUF prompt cache · MiB</span></legend>
-            <div class="segments" id="prompt-cache"></div>
-          </fieldset>
-          <button type="button" id="optimize"><span lang="ru">Оптимизировать контекст без кеша запросов</span><span lang="en">Auto-fit context &amp; disable prompt cache</span></button>
+          <details id="advanced">
+            <summary><span lang="ru">Контекст и кеш GGUF</span><span lang="en">GGUF context and cache</span></summary>
+            <fieldset>
+              <legend><span lang="ru">Длина диалога в токенах</span><span lang="en">Conversation length in tokens</span></legend>
+              <div class="segments" id="context"></div>
+            </fieldset>
+            <fieldset>
+              <legend><span lang="ru">Кеш запросов · МиБ</span><span lang="en">Prompt cache · MiB</span></legend>
+              <div class="segments" id="prompt-cache"></div>
+            </fieldset>
+            <button type="button" id="optimize"><span lang="ru">Подобрать контекст без кеша запросов</span><span lang="en">Auto-fit without prompt cache</span></button>
+          </details>
         </form>
         <div class="result" aria-live="polite">
           <div id="machine"></div>
@@ -264,22 +274,26 @@
           <div id="metrics"></div>
           <div id="estimate"></div>
           <div class="distribution" aria-hidden="true"></div>
-          <dl id="parts"></dl>
+          <details id="breakdown">
+            <summary><span lang="ru">На что уходит память</span><span lang="en">Memory breakdown</span></summary>
+            <dl id="parts"></dl>
+          </details>
           <p id="reference"></p>
           <a href="#benchmarks" id="compare"><span lang="ru">Архив замеров</span><span lang="en">Archived measurements</span></a>
         </div>
       </div>
       <div id="models-fit">
-        <h3 lang="ru">Топ-3 для вашего Mac</h3><h3 lang="en">Top 3 for your Mac</h3>
-        <div id="ranking" class="segments"></div>
-        <label class="external-models"><input type="checkbox" id="include-external"> <span lang="ru">Сравнить с другими GGUF до 480B · только расчёт</span><span lang="en">Compare other GGUFs up to 480B · estimates only</span></label>
+        <div class="top-heading">
+          <h3 id="top-title"></h3>
+          <label class="external-models"><input type="checkbox" id="include-external"> <span lang="ru">Включить непроверенные GGUF до 480B</span><span lang="en">Include untested GGUFs up to 480B</span></label>
+        </div>
         <div id="top-models"></div>
-        <p lang="ru">Топ учитывает доступную память и выбранный критерий, а не качество ответов. Для Qwen4 нужна macOS 27+. Сборки «Расчёт» не проверялись в ZUN, в том числе многотомные GGUF.</p>
-        <p lang="en">Ranking uses available memory and your criterion, not answer quality. Qwen4 requires macOS 27+. Estimate-only builds, including split GGUFs, are untested in ZUN.</p>
-        <h3 id="fit-count"></h3>
-        <p lang="ru">Выберите модель, чтобы увидеть расчёт выше. Контекст включает вопрос, историю и ответ.</p>
-        <p lang="en">Choose a model to inspect its memory above. Context includes your prompt, history and reply.</p>
-        <div id="fit-list"></div>
+        <details id="all-models">
+          <summary id="fit-count"></summary>
+          <p lang="ru">Выберите строку для подробного расчёта. «Расчёт» означает, что запуск в ZUN не проверен. Для Qwen4 нужна macOS 27+. Рейтинг не оценивает качество ответов.</p>
+          <p lang="en">Select a row for details. Estimate-only models are untested in ZUN. Qwen4 requires macOS 27+. Ranking does not measure answer quality.</p>
+          <div id="fit-list"></div>
+        </details>
       </div>
       <details>
         <summary><span lang="ru">Как устроен расчёт</span><span lang="en">How the estimate works</span></summary>
@@ -529,7 +543,7 @@ open "target/ZUN.app"</code></pre>
     <a href="https://github.com/NESHTAT/zun#readme"><span lang="en">Docs</span><span lang="ru">Документация</span></a>
     <a href="https://github.com/NESHTAT/zun/issues"><span lang="en">Feedback</span><span lang="ru">Обратная связь</span></a>
   </footer>
-  <script src="planner.js?v=picker2" defer></script>
+  <script src="planner.js?v=simple1" defer></script>
   <script src="benchmarks.js?v=zunq4" defer></script>
 </body>
 </html>
