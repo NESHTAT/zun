@@ -1,15 +1,17 @@
 # ZUN for Mac
 
-**English** · [Русский](GUIDE.ru.md) · [Download](https://github.com/NESHTAT/zun/releases/tag/v0.1.0-alpha.9)
+**English** · [Русский](GUIDE.ru.md) · [Download](https://github.com/NESHTAT/zun/releases/tag/v0.1.0-alpha.10)
 
 ## First chat
 
-1. On Apple Silicon with macOS 14+, download `ZUN-0.1.0-alpha.9-macos-arm64.zip`. The Studio archive is identical and supports older updaters. The app is ad-hoc signed, not notarized by Apple.
+1. On Apple Silicon with macOS 14+, download `ZUN-0.1.0-alpha.10-macos-arm64.zip`. The Studio archive is identical and supports older updaters. The app is ad-hoc signed, not notarized by Apple.
 2. Unzip, move **ZUN.app** to Applications and open it. Use the fox in the menu bar to return to chat.
-3. Pick your task in **Smart Select**. Download a recommended Qwen3 GGUF or verify an existing copy. ZUN installs the recommended runtime separately. No Terminal or Python setup is needed for this path.
+3. Click **Download** to use the model suggested for this Mac. ZUN installs what it needs and opens chat after verification. **Other options** lets you change the task and compare models. No Terminal or Python setup is needed for the recommendation.
 4. Type a question and press **Enter**. **Shift+Enter** inserts a line break. Use **⌘K** to search and **⌘N** for a new conversation.
 
 ## Organize chats
+
+Choose **Summarize**, **Brainstorm** or **Make a plan** to start a draft. Add your text before sending. Chats are temporary by default. To keep them after quitting, enable **Settings → Save chats on this Mac**. This stores unencrypted text locally.
 
 Use **…** beside a past chat to pin it, rename it or delete it. Pinned chats appear below the current conversation. **⌘K** searches both titles and messages. Clear the title to restore the first message as its label.
 

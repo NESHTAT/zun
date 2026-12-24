@@ -79,6 +79,7 @@ function controls() {
   const idle = state?.ready && !sending && !submitted;
   const prompt = input.value.trim();
   input.disabled = !idle;
+  $('#starters').hidden = !idle || !!input.value || state.draft || state.busy;
   send.disabled = sending || (!state?.busy && (!idle || !prompt));
   send.classList.toggle('stop', !!state?.busy);
   send.querySelector('use').setAttribute('href', state?.busy ? '#square' : '#up');
@@ -202,6 +203,18 @@ async function act(action) {
 $('form').onsubmit = event => {
   event.preventDefault();
   act(state?.busy ? 'stop' : 'send');
+};
+const starters = {
+  summary: text('Summarize the main points of this text:\n', 'Кратко изложи главное в этом тексте:\n'),
+  ideas: text('Suggest five ideas for ', 'Предложи пять идей для '),
+  plan: text('Help me make a step-by-step plan for ', 'Помоги составить пошаговый план для ')
+};
+$('#starters').onclick = event => {
+  const key = event.target.dataset.start;
+  if (!Object.hasOwn(starters, key) || input.disabled || input.value || state?.draft || state?.busy) return;
+  input.value = starters[key];
+  controls();
+  input.focus();
 };
 input.oninput = controls;
 input.onkeydown = event => {

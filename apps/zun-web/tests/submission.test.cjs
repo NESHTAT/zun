@@ -32,8 +32,23 @@ function fixture() {
   watch({});
   const input = element('textarea');
   input.value = 'hello';
-  return {watch, input, notice: element('#notice'), commands, send: () => context.act('send')};
+  return {watch, input, notice: element('#notice'), commands, send: () => context.act('send'),
+    start: key => element('#starters').onclick({target: {dataset: {start: key}}})};
 }
+
+test('starter edits only an empty draft, never sends or replaces user text', () => {
+  const f = fixture();
+  f.start('ideas');
+  assert.equal(f.input.value, 'hello');
+  f.input.value = '';
+  f.watch({draft: true});
+  f.start('plan');
+  assert.equal(f.input.value, '');
+  f.watch({});
+  f.start('summary');
+  assert.match(f.input.value, /^Summarize/);
+  assert.equal(f.commands.length, 0);
+});
 
 for (const retry of [false, true]) {
   test(`watch finishes before failed POST, retry=${retry}`, async () => {

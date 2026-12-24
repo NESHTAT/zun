@@ -242,7 +242,7 @@ checksum = "29666d0abbfad1e3dc4dcf6144730dd3a3ab225bbbdac83319345b1b44ccfc1b"
 
 [[package]]
 name = "zun-cli"
-version = "0.1.0-alpha.9"
+version = "0.1.0-alpha.10"
 dependencies = [
  "serde_json",
  "tempfile",
@@ -254,7 +254,7 @@ dependencies = [
 
 [[package]]
 name = "zun-core"
-version = "0.1.0-alpha.9"
+version = "0.1.0-alpha.10"
 dependencies = [
  "serde",
  "zun-model",
@@ -262,7 +262,7 @@ dependencies = [
 
 [[package]]
 name = "zun-metal"
-version = "0.1.0-alpha.9"
+version = "0.1.0-alpha.10"
 dependencies = [
  "serde_json",
  "zun-core",
@@ -271,7 +271,7 @@ dependencies = [
 
 [[package]]
 name = "zun-model"
-version = "0.1.0-alpha.9"
+version = "0.1.0-alpha.10"
 dependencies = [
  "regex",
  "serde",
@@ -280,7 +280,7 @@ dependencies = [
 
 [[package]]
 name = "zun-system"
-version = "0.1.0-alpha.9"
+version = "0.1.0-alpha.10"
 dependencies = [
  "serde",
  "serde_json",

@@ -13,7 +13,7 @@ struct ModelTransfer: View {
                     ZunFox(size: 34, mood: .working).foregroundStyle(.orange)
                     VStack(alignment: .leading, spacing: 3) {
                         fileName
-                        Text(preparing ? text("Preparing llama.cpp…", "Подготовка llama.cpp…") :
+                        Text(preparing ? text("Preparing the app…", "Подготовка приложения…") :
                             checking ? text("Checking files…", "Проверка файлов…") :
                             text("Downloading model", "Скачивание модели"))
                             .font(.callout).foregroundStyle(.secondary)
@@ -48,7 +48,7 @@ struct ModelTransfer: View {
                     Spacer(minLength: 0)
                     Button(text("Resume", "Продолжить")) { catalog.resumeDownload() }
                         .buttonStyle(.borderedProminent).disabled(locked || catalog.busy)
-                    Button(text("Discard partial file", "Удалить частичный файл"), role: .destructive) {
+                    Button(text("Discard download", "Удалить загрузку"), role: .destructive) {
                         catalog.discardDownload()
                     }.disabled(locked || catalog.busy)
                 }
@@ -78,7 +78,9 @@ struct ModelTransfer: View {
     }
 
     private var fileName: some View {
-        Text(verbatim: catalog.downloadName).font(.headline).lineLimit(1)
+        let name = SmartSelect.candidates.first { $0.asset.name == catalog.downloadName }
+            .map { $0.path.split(separator: "-").prefix(2).joined(separator: " ") } ?? catalog.downloadName
+        return Text(verbatim: name).font(.headline).lineLimit(1)
             .truncationMode(.middle).help(catalog.downloadName)
     }
 }

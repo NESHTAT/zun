@@ -47,6 +47,7 @@ struct SmartSelect {
         let variant: GGUFVariant
         let local: LocalMatch
         let reason: String?
+        let recovery: String?
         var fits: Bool { reason == nil }
         var id: String { variant.asset.hash }
     }
@@ -142,18 +143,32 @@ struct SmartSelect {
             let saved = root.flatMap { try? WeightTransfer.saved(WeightTransfer.path($0, asset), size: asset.size) } ?? 0
             let need = GGUFModel.budget(asset.size)
             let reason: String?
-            if available == nil { reason = text("RAM unknown", "Нет оценки памяти") }
+            let recovery: String?
+            if available == nil {
+                reason = text("Couldn’t check free memory", "Не удалось проверить память")
+                recovery = text("Try checking again in a moment.", "Повторите проверку через несколько секунд.")
+            }
             else if need > min(available ?? 0, ram) {
                 reason = text("Available RAM required: ", "Нужно свободной памяти: ") + memory(need)
+                recovery = need > ram
+                    ? text("This model needs more memory than this Mac has.", "Этой модели нужно больше памяти, чем есть на Mac.")
+                    : text("Available now: ", "Сейчас свободно: ") + memory(available ?? 0) +
+                      text(". Close unused apps and check again.", ". Закройте ненужные приложения и повторите проверку.")
             } else if local == .conflict {
                 reason = text("File conflict. Choose manually.", "Конфликт файлов. Выберите вручную.")
-            } else if local.fileID != nil { reason = nil }
-            else if disk == nil { reason = text("Disk space unknown", "Нет оценки места") }
+                recovery = text("Open the library and check the existing file.", "Откройте библиотеку и проверьте файл модели.")
+            } else if local.fileID != nil { reason = nil; recovery = nil }
+            else if disk == nil {
+                reason = text("Couldn’t check disk space", "Не удалось проверить место на диске")
+                recovery = text("Check access to the models folder.", "Проверьте доступ к папке моделей.")
+            }
             else if (disk ?? 0) <= asset.size - saved + 2 * gib {
-                reason = text("Not enough disk space", "Недостаточно места")
-            } else { reason = nil }
+                reason = text("Not enough disk space", "Не хватает места на диске")
+                recovery = text("Free up disk space or choose another folder. Space needed: ",
+                                "Освободите место или выберите другую папку. Нужно свободного места: ") + memory(asset.size - saved + 2 * gib)
+            } else { reason = nil; recovery = nil }
             return Option(title: String(variant.path.dropLast(5)), purpose: labels[i], variant: variant,
-                          local: local, reason: reason)
+                          local: local, reason: reason, recovery: recovery)
         }
         // Prefer breathing room over the largest model that barely fits.
         // Missing IORegistry data is not evidence of a high-end GPU.
