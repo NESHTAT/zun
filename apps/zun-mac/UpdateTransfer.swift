@@ -39,7 +39,10 @@ final class UpdateTransfer: ObservableObject {
     @Published private(set) var message = ""
     @Published private(set) var checking = false
     @Published private(set) var lastCheck = UserDefaults.standard.object(forKey: "lastReleaseCheck") as? Date
-    func checked() {
+    @Published private(set) var source = StudioUpdate.Source(rawValue: UserDefaults.standard.string(forKey: "releaseSource") ?? "")
+    func checked(_ source: StudioUpdate.Source) {
+        self.source = source
+        UserDefaults.standard.set(source.rawValue, forKey: "releaseSource")
         lastCheck = Date()
         UserDefaults.standard.set(lastCheck, forKey: "lastReleaseCheck")
     }
@@ -93,9 +96,9 @@ final class UpdateTransfer: ObservableObject {
         Task {
             defer { checking = false }
             do {
-                let data = try await StudioUpdate.fetch()
+                let (data, source) = try await StudioUpdate.fetch()
                 let latest = try StudioUpdate.newest(data, current: tag, skipped: nil)
-                checked()
+                checked(source)
                 if let latest {
                     if UserDefaults.standard.string(forKey: "skippedRelease") == latest.tag_name {
                         UserDefaults.standard.removeObject(forKey: "skippedRelease")
@@ -105,7 +108,8 @@ final class UpdateTransfer: ObservableObject {
                     forget()
                     message = text("Up to date", "Установлена последняя версия")
                 }
-            } catch { message = text("Could not check for updates", "Не удалось проверить обновления") }
+            } catch { message = text("Could not check for updates. Try again or open Releases below.",
+                                     "Проверка не удалась. Повторите позже или откройте «Релизы» ниже.") }
         }
     }
 
@@ -226,14 +230,22 @@ struct AboutZUN: View {
                 }
             }
             Divider()
-            UpdateRow(alwaysVisible: true)
-            Toggle(text("Check GitHub daily", "Проверять GitHub ежедневно"), isOn: Binding(
-                get: { !disabled }, set: { disabled = !$0; UpdateTransfer.shared.preferencesChanged?() }
-            )).toggleStyle(.switch).controlSize(.small).tint(.orange)
-            if let lastCheck = transfer.lastCheck {
-                Text(text("Last checked: ", "Последняя проверка: ") + lastCheck.formatted(date: .abbreviated, time: .shortened))
-                    .font(.caption).foregroundStyle(.secondary)
-            }
+            VStack(alignment: .leading, spacing: 12) {
+                Toggle(isOn: Binding(get: { !disabled }, set: {
+                    disabled = !$0
+                    transfer.preferencesChanged?()
+                })) {
+                    Label(text("Daily update check", "Ежедневная проверка обновлений"), systemImage: "arrow.triangle.2.circlepath")
+                        .font(.headline).frame(maxWidth: .infinity, alignment: .leading)
+                }.toggleStyle(.switch).controlSize(.small).tint(.orange)
+                if let lastCheck = transfer.lastCheck {
+                    Text(text("Last checked: ", "Последняя проверка: ") +
+                         lastCheck.formatted(date: .abbreviated, time: .shortened) +
+                         (transfer.source.map { " · " + $0.rawValue } ?? ""))
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+                UpdateRow(alwaysVisible: true)
+            }.padding(14).background(.primary.opacity(0.045), in: RoundedRectangle(cornerRadius: 14))
             Text(text("Updates appear in the fox menu. ZUN verifies the ZIP before you replace the app in Finder. Models stay in place.",
                       "Обновления появятся в меню лисёнка. ZUN проверит ZIP и подскажет, как заменить приложение в Finder. Модели останутся на месте."))
                 .font(.callout).foregroundStyle(.secondary)

@@ -2,6 +2,10 @@
 
 **English** · [Подробная история на русском](CHANGELOG.ru.md)
 
+## [0.1.0-alpha.8](https://github.com/NESHTAT/zun/releases/tag/v0.1.0-alpha.8)
+
+- Check the ZUN website first, with GitHub Releases as a fallback. About & updates shows the source and time of the last successful check.
+
 ## [0.1.0-alpha.7](https://github.com/NESHTAT/zun/releases/tag/v0.1.0-alpha.7)
 
 - See updates in the fox menu without a pop-up interrupting chat. Manage daily checks and see the last successful check in Settings.

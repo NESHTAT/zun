@@ -1,10 +1,10 @@
 # ZUN for Mac
 
-**English** · [Русский](GUIDE.ru.md) · [Download](https://github.com/NESHTAT/zun/releases/tag/v0.1.0-alpha.7)
+**English** · [Русский](GUIDE.ru.md) · [Download](https://github.com/NESHTAT/zun/releases/tag/v0.1.0-alpha.8)
 
 ## First chat
 
-1. On Apple Silicon with macOS 14+, download `ZUN-0.1.0-alpha.7-macos-arm64.zip`. The Studio archive is identical and supports older updaters. The app is ad-hoc signed, not notarized by Apple.
+1. On Apple Silicon with macOS 14+, download `ZUN-0.1.0-alpha.8-macos-arm64.zip`. The Studio archive is identical and supports older updaters. The app is ad-hoc signed, not notarized by Apple.
 2. Unzip, move **ZUN.app** to Applications and open it. Use the fox in the menu bar to return to chat.
 3. Pick your task in **Smart Select**. Download a recommended Qwen3 GGUF or verify an existing copy. ZUN installs the recommended runtime separately. No Terminal or Python setup is needed for this path.
 4. Type a question and press **Enter**. **Shift+Enter** inserts a line break. Use **⌘K** to search and **⌘N** for a new conversation.
@@ -48,7 +48,9 @@ The app and API share one generation slot. Clients supply their own message hist
 
 **Chat in browser** shares the current conversation on this Mac. Disable web access from the menu to disconnect tabs. Local history is optional and stored as plaintext. See [Security](SECURITY.md).
 
-ZUN checks GitHub once a day. Open the fox menu to see an available update without interrupting chat. In **Settings → About & updates** you can disable daily checks or check manually, including a skipped version.
+ZUN checks [the ZUN website](https://zun.neshtat.ru/releases.json) daily. If the feed is unavailable or invalid, ZUN tries GitHub Releases. After both fail it retries in an hour. Hosts see your IP address; checks send no chats, model names or Mac specifications. ZIPs come from GitHub.
+
+Open the fox menu to see an available update without interrupting chat. In **Settings → About & updates** you can see the last successful check and its source, disable daily checks or check manually, including a skipped version.
 
 1. Select the update, review the changes and click **Download**. You can cancel or close the window and return from the fox menu.
 2. After the size and SHA-256 checks, click **Show ZIP in Finder** and double-click the archive. **Current app** shows the copy you are using.

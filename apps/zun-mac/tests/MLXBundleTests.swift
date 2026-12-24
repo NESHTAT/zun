@@ -49,7 +49,7 @@ enum MLXBundleTests {
         print("History, attachment limits, Markdown and 20 goal/mode pairs passed")
     }
 
-    static func checkUpdates() throws {
+    static func checkUpdates() async throws {
         precondition(StudioUpdate.currentTag("ZUN 0.1.0-alpha.3") == "v0.1.0-alpha.3")
         precondition(StudioUpdate.currentTag("ZUN Studio 0.1.0-alpha.2") == "v0.1.0-alpha.2")
         precondition(StudioUpdate.currentTag("Other v0.1.0") == nil)
@@ -88,6 +88,29 @@ enum MLXBundleTests {
         let restored = try StudioUpdate.newest(cached, current: "v0.1.0-alpha.9", skipped: nil)
         precondition(restored?.version == "0.1.0-alpha.10")
         precondition(restored?.package == nil)
+        let complete = StudioUpdate(tag_name: archive.tag_name, draft: false, prerelease: false,
+            body: nil, assets: archive.assets + [.init(name: "SHA256SUMS.txt", state: "uploaded", digest: nil, size: nil)])
+        let valid = try JSONEncoder().encode([complete])
+        let direct = try await StudioUpdate.fetch { source in
+            precondition(source == .site)
+            return valid
+        }
+        precondition(direct.source == .site)
+        for bad in [Data("<html>".utf8), Data("[]".utf8), cached] {
+            let fallback = try await StudioUpdate.fetch { $0 == .site ? bad : valid }
+            precondition(fallback.source == .github)
+        }
+        do {
+            _ = try await StudioUpdate.fetch { source in
+                precondition(source == .site)
+                throw CancellationError()
+            }
+            preconditionFailure("Cancellation ignored")
+        } catch is CancellationError {}
+        do {
+            _ = try await StudioUpdate.fetch { _ in throw URLError(.timedOut) }
+            preconditionFailure("Offline check succeeded")
+        } catch URLError.timedOut {}
         let temp = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: temp) }
         try Data("abc".utf8).write(to: temp)
@@ -431,7 +454,7 @@ enum MLXBundleTests {
         try checkLoadedSessions()
         try await checkStream()
         try checkExperience()
-        try checkUpdates()
+        try await checkUpdates()
         try checkSmartSelect()
         try await checkLocalCandidates()
         try checkChatTimingAndHistory()
