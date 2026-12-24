@@ -16,9 +16,20 @@ macOS 14+ · Apple Silicon · [Бенчмарки](#бенчмарки) · [Apac
 
 </div>
 
-| Приложение для Mac · тёмная тема | Чат в браузере · светлая тема |
+| Qwen4 · локальный чат | Qwen4 · память перед запуском |
 |:---:|:---:|
-| [![ZUN для Mac с историей чатов и выбором модели](docs/chat.png)](docs/chat.png) | [![Локальный чат в браузере с выбранной моделью Inkling Mini](docs/web-chat.png)](docs/web-chat.png) |
+| [![Qwen4 объясняет, что такое контекст, в приложении для Mac](.github/screens/metal-chat.png)](.github/screens/metal-chat.png) | [![Сравнение доступной памяти с порогом запуска Qwen4](.github/screens/qwen4-memory-light.png)](.github/screens/qwen4-memory-light.png) |
+
+<details>
+<summary>Пример кода на Swift и статистика ответа</summary>
+
+| Inkling Mini · ответ на Swift | Статистика ответа |
+|:---:|:---:|
+| ![Приветствие на Swift с кнопкой копирования кода](.github/screens/conversation-dark.png) | <img src=".github/screens/stats-dark.png" width="270" alt="Использование кеша, время до первого текста и скорость генерации"> |
+
+На скриншотах приложения для Mac показаны демонстрационные данные. Результаты замеров — в разделе [«Бенчмарки»](#бенчмарки).
+
+</details>
 
 **Для скачивания доступна Alpha.15.** Ниже описаны возможности готовящейся Alpha.16.
 

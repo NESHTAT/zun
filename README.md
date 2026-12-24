@@ -16,9 +16,20 @@ macOS 14+ · Apple Silicon · [Benchmarks](#benchmarks) · [Apache 2.0](LICENSE)
 
 </div>
 
-| Mac app · dark mode | Browser chat · light mode |
+| Qwen4 · local chat | Qwen4 · memory before launch |
 |:---:|:---:|
-| [![ZUN for Mac with chat history and model picker](docs/chat.png)](docs/chat.png) | [![Local browser chat with Inkling Mini selected](docs/web-chat.png)](docs/web-chat.png) |
+| [![Qwen4 explaining context in the Mac app](.github/screens/metal-chat.png)](.github/screens/metal-chat.png) | [![Qwen4 comparing available memory with the launch threshold](.github/screens/qwen4-memory-light.png)](.github/screens/qwen4-memory-light.png) |
+
+<details>
+<summary>Swift code example and response statistics</summary>
+
+| Inkling Mini · Swift reply | Response statistics |
+|:---:|:---:|
+| ![A Swift greeting with a copy button](.github/screens/conversation-dark.png) | <img src=".github/screens/stats-dark.png" width="270" alt="Cache hits, time to first text and generation speed"> |
+
+These Mac app previews use sample data. See [benchmarks](#benchmarks) for measured results.
+
+</details>
 
 **Available download: Alpha.15.** The features described below reflect the Alpha.16 source preview.
 
