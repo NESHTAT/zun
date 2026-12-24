@@ -2,6 +2,12 @@
 
 **English** · [Подробная история на русском](CHANGELOG.ru.md)
 
+## [0.1.0-alpha.15](https://github.com/NESHTAT/zun/releases/tag/v0.1.0-alpha.15)
+
+- ZUN now uses macOS thermal status when direct sensor readings are unavailable for Qwen. Memory and overheating checks stay active.
+- Choose **Find a verified model** or **Suggest for this Mac**. The library shows installed models. Search shows pinned builds with Hugging Face repository downloads and likes. A dash means no data.
+- [Mac calculator](https://zun.neshtat.ru/?lang=en#memory) · M5 Ultra · Top 3 by parameters, context or RAM.
+
 ## [0.1.0-alpha.14](https://github.com/NESHTAT/zun/releases/tag/v0.1.0-alpha.14)
 
 - Install future updates from the fox menu. ZUN checks for unsaved work and restores the previous app if the replacement fails to launch.

@@ -85,20 +85,51 @@ enum ModelSearch {
                         completionHandler: @escaping (URLRequest?) -> Void) { completionHandler(nil) }
     }
 
-    static func find(_ name: String, gguf: Bool = false, recent: Bool = false) async throws -> [HubModel] {
-        var url = URLComponents(string: "https://huggingface.co/api/models")!
-        url.queryItems = [
-            URLQueryItem(name: "search", value: name), URLQueryItem(name: "limit", value: "30"),
-            URLQueryItem(name: "sort", value: recent ? "createdAt" : "downloads"), URLQueryItem(name: "direction", value: "-1")
-        ] + ["downloads", "safetensors", "tags"].map { URLQueryItem(name: "expand", value: $0) }
-        if name.isEmpty { url.queryItems?.removeAll { $0.name == "search" } }
-        if gguf { url.queryItems?.append(URLQueryItem(name: "filter", value: "gguf")) }
-        guard let endpoint = url.url else { throw URLError(.badURL) }
-        let data = try await fetch(endpoint)
-        var seen = Set<String>()
-        let matches = try JSONDecoder().decode([HubModel].self, from: data)
-            .filter { $0.link != nil && seen.insert($0.id).inserted }
-        return matches.filter(\.supported) + matches.filter { !$0.supported }
+    // Only the pinned revision and asset in ZUN can be installed. Hub responses
+    // contribute counters, never repository names, paths or checksums.
+    struct Verified: Identifiable {
+        enum Source { case gguf(GGUFVariant), mirai, inkling }
+        let id, revision, label: String
+        let source: Source
+        var stats: Stats?
+        struct Stats: Decodable {
+            let id: String
+            let downloadsAllTime, downloads, likes: Int?
+        }
+        func accepts(_ link: HubSelection) -> Bool {
+            guard link.model.id == id, link.revision == nil || link.revision == "main" || link.revision == revision else { return false }
+            guard let file = link.file else { return true }
+            guard case .gguf(let variant) = source else { return false }
+            return file == variant.path
+        }
+    }
+
+    static func verified(_ query: String, mirai: Bool) -> [Verified] {
+        var choices = SmartSelect.candidates.map {
+            Verified(id: $0.repo, revision: $0.revision, label: $0.asset.name, source: .gguf($0))
+        }
+        if mirai {
+            choices.append(Verified(id: "trymirai/\(Mirai.standard)", revision: Mirai.revision,
+                                    label: "Qwen4 35B A3B · Mirai-M", source: .mirai))
+        }
+        choices.append(Verified(id: "trymirai/\(InklingSource.folder)", revision: InklingSource.revision,
+                                label: "Inkling Mini · Metal", source: .inkling))
+        if query.contains("://") {
+            guard let link = HubSelection(link: query) else { return [] }
+            return choices.filter { $0.accepts(link) }
+        }
+        let words = query.split(whereSeparator: \.isWhitespace)
+        return choices.filter { item in
+            words.allSatisfy { (item.id + " " + item.label).localizedCaseInsensitiveContains(String($0)) }
+        }
+    }
+
+    static func counters(_ item: Verified) async throws -> Verified.Stats {
+        var url = URLComponents(string: "https://huggingface.co/api/models/\(item.id)")!
+        url.queryItems = ["downloadsAllTime", "downloads", "likes"].map { URLQueryItem(name: "expand", value: $0) }
+        let stats = try JSONDecoder().decode(Verified.Stats.self, from: await fetch(url.url!))
+        guard stats.id == item.id else { throw URLError(.badServerResponse) }
+        return stats
     }
 
     static func fetch(_ endpoint: URL) async throws -> Data {

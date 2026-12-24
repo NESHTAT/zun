@@ -2,8 +2,8 @@ import Foundation
 import Darwin
 import IOKit
 
-// Read-only AppleSMC telemetry. Fail closed if this Mac does not expose
-// the expected floating-point sensors. Never change power or fan controls.
+// Read-only AppleSMC telemetry. Only adaptive sessions with a separate
+// macOS thermal gate can operate without the model-specific SMC keys.
 final class InferenceGuard {
     enum Failure: Error { case sensors, temperature, cooldown, thermalTimeout, pressure, swap, swapLimit, swapGrowth, swapSensor, memory, reserve, thermalState }
     final class MemoryGate {
@@ -44,6 +44,7 @@ final class InferenceGuard {
 
         // Adaptive sessions require a continuous cool window, independent of swap.
         var cooldownBaseline: UInt64? { adaptive == nil ? previous : 0 }
+        fileprivate var adaptiveSession: Bool { adaptive != nil }
     }
 
     private let memory: MemoryGate
@@ -54,6 +55,11 @@ final class InferenceGuard {
     init(memory: MemoryGate) throws {
         self.memory = memory
         try memory.check()
+        do { try connectSensors() }
+        catch Failure.sensors where memory.adaptiveSession { return }
+    }
+
+    private func connectSensors() throws {
         let service = IOServiceGetMatchingService(kIOMainPortDefault, IOServiceMatching("AppleSMC"))
         guard service != 0 else { throw Failure.sensors }
         defer { IOObjectRelease(service) }
@@ -62,9 +68,11 @@ final class InferenceGuard {
             var input = [UInt8](repeating: 0, count: 80)
             input[0..<4] = ArraySlice(key.utf8.reversed())
             input[42] = 9
-            let info = try read(input)
-            guard info[28..<32].elementsEqual([4,0,0,0]),
-                  info[32..<36].reversed().elementsEqual("flt ".utf8) else { throw Failure.sensors }
+            guard let info = try? read(input), info[28..<32].elementsEqual([4,0,0,0]),
+                  info[32..<36].reversed().elementsEqual("flt ".utf8) else {
+                if memory.adaptiveSession { continue }
+                throw Failure.sensors
+            }
             input[28..<40] = info[28..<40]
             input[42] = 5
             requests.append(input)
@@ -87,11 +95,15 @@ final class InferenceGuard {
 
     private func sample() throws -> Float {
         try memory.check()
-        var hottest: Float = 0
-        for request in requests {
-            let value = try read(request).withUnsafeBytes { $0.loadUnaligned(fromByteOffset: 48, as: Float.self) }
-            guard value > 0, value < 125 else { throw Failure.sensors }
-            hottest = max(hottest, value)
+        return try Self.hottest(requests.map { request in
+            try? read(request).withUnsafeBytes { $0.loadUnaligned(fromByteOffset: 48, as: Float.self) }
+        }, adaptive: memory.adaptiveSession)
+    }
+
+    static func hottest(_ readings: [Float?], adaptive: Bool) throws -> Float {
+        let valid = readings.compactMap { $0 }.filter { $0 > 0 && $0 < 125 }
+        guard let hottest = valid.max(), adaptive || valid.count == readings.count else {
+            throw Failure.sensors
         }
         return hottest
     }
@@ -143,8 +155,14 @@ final class InferenceGuard {
     private var idle = IdleWindow()
     @discardableResult
     func idleSample() throws -> Bool {
-        let temperature = try sample()
-        return try idle.record(temperature, used: memory.cooldownBaseline)
+        do {
+            let temperature = try sample()
+            return try idle.record(temperature, used: memory.cooldownBaseline)
+        } catch Failure.sensors where memory.adaptiveSession {
+            // sample() already checked thermalState, pressure and available RAM.
+            idle = IdleWindow()
+            return true
+        }
     }
 
     func start() throws {

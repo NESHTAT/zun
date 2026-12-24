@@ -8,8 +8,8 @@
   <key>CFBundleDisplayName</key><string>ZUN</string>
   <key>CFBundleIconFile</key><string>Studio.icns</string>
   <key>CFBundlePackageType</key><string>APPL</string>
-  <key>CFBundleVersion</key><string>15</string>
-  <key>CFBundleGetInfoString</key><string>ZUN 0.1.0-alpha.14</string>
+  <key>CFBundleVersion</key><string>16</string>
+  <key>CFBundleGetInfoString</key><string>ZUN 0.1.0-alpha.15</string>
   <key>CFBundleShortVersionString</key><string>0.1.0</string>
   <key>LSMinimumSystemVersion</key><string>14.0</string>
   <key>NSHighResolutionCapable</key><true/>

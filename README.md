@@ -10,7 +10,7 @@
 
 Ask questions, summarize text and plan your day offline on your Mac.
 
-[Download for Mac](https://github.com/NESHTAT/zun/releases/tag/v0.1.0-alpha.14) · [Website](https://zun.neshtat.ru/?lang=en) · [Mac calculator: models, cache and tokens](https://zun.neshtat.ru/?lang=en#memory)
+[Download for Mac](https://github.com/NESHTAT/zun/releases/tag/v0.1.0-alpha.15) · [Website](https://zun.neshtat.ru/?lang=en) · [Mac calculator: models, cache and tokens](https://zun.neshtat.ru/?lang=en#memory)
 
 macOS 14+ · Apple Silicon · [Apache 2.0](LICENSE)
 
@@ -19,16 +19,18 @@ macOS 14+ · Apple Silicon · [Apache 2.0](LICENSE)
 ## Get started
 
 1. Unzip the download, move **ZUN.app** to Applications and open it.
-2. Click **Download** on the recommendation or choose a compatible GGUF such as Qwen3. ZUN checks the file and opens chat. Everything needed to run it is included.
+2. Choose **Find a verified model** or **Suggest for this Mac**. The library shows installed models. Search shows pinned builds with Hugging Face repository downloads and likes. A dash means no data.
+
+ZUN now uses macOS thermal status when direct sensor readings are unavailable for Qwen. Memory and overheating checks stay active.
 3. Type your question and press **Enter**. Your first message starts the model.
 
-**[Qwen4 Mirai-M](MIRAI.md)** · Choose **Other options** for a 128K chat with the built-in Metal engine. Requires macOS 27+, 32 GiB unified memory, 22 GiB available at launch and 34 GB of free disk space.
+**[Qwen4 Mirai-M](MIRAI.md)** · Choose **Suggest for this Mac** for a 128K chat with the built-in Metal engine. Requires macOS 27+, 32 GiB unified memory, 22 GiB available at launch and 34 GB of free disk space.
 
 To keep conversations after quitting, enable **Settings → Save chats on this Mac**. **⌘K** searches chats. **⌘N** starts a new one.
 
 **Browser chat** · Open the fox menu → **Chat in browser** to continue the same conversation. Theme and performance mode are shared. Past chats stay private to the app unless you enable browser history access.
 
-**Updates** · Install alpha.14 in Finder. For future releases, choose **Update and restart** in the fox menu.
+From alpha.14 use **Update and restart** in the fox menu. For older versions, quit ZUN and replace the app in Finder.
 
 [Update ZUN](GUIDE.md#privacy-and-updates) · [Models and memory](GUIDE.md#models-and-memory)
 

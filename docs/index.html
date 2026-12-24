@@ -19,11 +19,11 @@
   <link rel="icon" type="image/svg+xml" sizes="any" href="favicon.svg">
   <link rel="preload" href="serif-latin.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="preload" href="inter-latin.woff2" as="font" type="font/woff2" crossorigin>
-  <link rel="stylesheet" href="style.css?v=mac15">
+  <link rel="stylesheet" href="style.css?v=mac16">
   <script src="cache.js?v=1" defer></script>
   <script src="island.js?v=1" defer></script>
   <script src="projection.js?v=auto" defer></script>
-  <script src="site.js?v=mac15" defer></script>
+  <script src="site.js?v=mac16" defer></script>
   <script src="geometry.js?v=auto" defer></script>
 </head>
 <body id="top">
@@ -53,13 +53,13 @@
         <p lang="en">Ask questions, summarize text and make plans offline. Smart Select suggests a model for your Mac.</p>
         <p lang="ru">Задавайте вопросы, сокращайте тексты и составляйте планы без интернета. Smart Select подберёт модель для вашего Mac.</p>
         <div class="actions">
-          <a class="action studio-zip" href="https://github.com/NESHTAT/zun/releases/download/v0.1.0-alpha.14/ZUN-0.1.0-alpha.14-macos-arm64.zip">
+          <a class="action studio-zip" href="https://github.com/NESHTAT/zun/releases/download/v0.1.0-alpha.15/ZUN-0.1.0-alpha.15-macos-arm64.zip">
             <svg aria-hidden="true" width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12m-5-5 5 5 5-5M4 16v3q0 2 2 2h12q2 0 2-2v-3"/></svg>
             <span lang="en">Download for Mac</span><span lang="ru">Скачать для Mac</span>
           </a>
           <a href="#memory"><span lang="en">My Mac</span><span lang="ru">Мой Mac</span></a>
         </div>
-        <a class="build-info" href="#start">macOS 14+ · Apple Silicon · ZIP · 0.1.0-alpha.14</a>
+        <a class="build-info" href="#start">macOS 14+ · Apple Silicon · ZIP · 0.1.0-alpha.15</a>
       </div>
       <figure class="frame">
         <figcaption>
@@ -238,7 +238,7 @@
       <div class="planner">
         <form id="mac" class="filters">
           <div class="hardware">
-            <label>Mac<select id="device"><option>MacBook Air</option><option selected>MacBook Pro</option><option>Mac mini</option><option>iMac</option><option>Mac Studio</option><option>Mac Pro</option></select></label>
+            <label>Mac<select id="device"><option>MacBook Neo</option><option>MacBook Air</option><option selected>MacBook Pro</option><option>Mac mini</option><option>iMac</option><option>Mac Studio</option><option>Mac Pro</option></select></label>
             <label><span lang="ru">Чип</span><span lang="en">Chip</span><select id="chip"></select></label>
           </div>
           <div class="allocation">
@@ -254,11 +254,11 @@
             <input id="available" type="range" min="1" max="36" value="24">
           </div>
           <fieldset>
-            <legend><span lang="ru">Контекст Qwen3</span><span lang="en">Qwen3 context</span></legend>
+            <legend><span lang="ru">Контекст GGUF</span><span lang="en">GGUF context</span></legend>
             <div class="segments" id="context"></div>
           </fieldset>
           <fieldset>
-            <legend><span lang="ru">Кеш запросов Qwen3 · МиБ</span><span lang="en">Qwen3 prompt cache · MiB</span></legend>
+            <legend><span lang="ru">Кеш запросов GGUF · МиБ</span><span lang="en">GGUF prompt cache · MiB</span></legend>
             <div class="segments" id="prompt-cache"></div>
           </fieldset>
           <button type="button" id="optimize"><span lang="ru">Оптимизировать контекст без кеша запросов</span><span lang="en">Auto-fit context &amp; disable prompt cache</span></button>
@@ -276,6 +276,12 @@
         </div>
       </div>
       <div id="models-fit">
+        <h3 lang="ru">Топ-3 для вашего Mac</h3><h3 lang="en">Top 3 for your Mac</h3>
+        <div id="ranking" class="segments"></div>
+        <label class="external-models"><input type="checkbox" id="include-external"> <span lang="ru">Сравнить с другими GGUF до 480B · только расчёт</span><span lang="en">Compare other GGUFs up to 480B · estimates only</span></label>
+        <div id="top-models"></div>
+        <p lang="ru">Топ учитывает доступную память и выбранный критерий, а не качество ответов. Для Qwen4 нужна macOS 27+. Сборки «Расчёт» не проверялись в ZUN, в том числе многотомные GGUF.</p>
+        <p lang="en">Ranking uses available memory and your criterion, not answer quality. Qwen4 requires macOS 27+. Estimate-only builds, including split GGUFs, are untested in ZUN.</p>
         <h3 id="fit-count"></h3>
         <p lang="ru">Выберите модель, чтобы увидеть расчёт выше. Контекст включает вопрос, историю и ответ.</p>
         <p lang="en">Choose a model to inspect its memory above. Context includes your prompt, history and reply.</p>
@@ -464,25 +470,25 @@
       <div class="release-strip">
         <div class="studio-mark"><img src="mark.svg?v=ink" alt="" width="68" height="68"></div>
         <div>
-          <h3>ZUN <small>0.1.0-alpha.14</small></h3>
+          <h3>ZUN <small>0.1.0-alpha.15</small></h3>
           <div class="platform">Apple Silicon · macOS 14+ · arm64</div>
         </div>
         <div class="release-links">
-          <a class="action studio-zip" href="https://github.com/NESHTAT/zun/releases/download/v0.1.0-alpha.14/ZUN-0.1.0-alpha.14-macos-arm64.zip">
+          <a class="action studio-zip" href="https://github.com/NESHTAT/zun/releases/download/v0.1.0-alpha.15/ZUN-0.1.0-alpha.15-macos-arm64.zip">
             <span lang="ru">Скачать ZIP · arm64</span><span lang="en">Download ZIP · arm64</span>
           </a>
-          <div><a href="https://github.com/NESHTAT/zun/releases/tag/v0.1.0-alpha.14"><span lang="ru">О версии</span><span lang="en">Release notes</span></a>
-          <a href="https://github.com/NESHTAT/zun/releases/download/v0.1.0-alpha.14/SHA256SUMS.txt">SHA-256</a></div>
+          <div><a href="https://github.com/NESHTAT/zun/releases/tag/v0.1.0-alpha.15"><span lang="ru">О версии</span><span lang="en">Release notes</span></a>
+          <a href="https://github.com/NESHTAT/zun/releases/download/v0.1.0-alpha.15/SHA256SUMS.txt">SHA-256</a></div>
         </div>
       </div>
-      <p lang="ru">Распакуйте ZIP, перенесите ZUN.app в «Программы» и откройте. Скачайте рекомендованную модель или выберите Qwen3 в библиотеке. Чат откроется автоматически. Напишите вопрос — всё для запуска уже в ZUN.</p>
-      <p lang="en">Unzip, move ZUN.app to Applications and open it. Download the suggested model or choose Qwen3 in the library. Chat opens automatically. Ask your first question — everything needed to run the model is included.</p>
-      <p lang="ru"><b>Qwen4 Mirai-M · 128K</b> — выберите «Другие варианты» и скачайте модель. Движок Metal уже в приложении. Нужны macOS 27+, от 32 ГиБ памяти, 22 ГиБ доступной памяти при запуске и 34 ГБ на диске.</p>
-      <p lang="en"><b>Qwen4 Mirai-M · 128K</b> — choose “Other options” and download the model. The Metal engine is built in. Requires macOS 27+, 32 GiB of memory, 22 GiB available at launch and 34 GB of free disk space.</p>
+      <p lang="ru">Распакуйте ZIP, перенесите ZUN.app в «Программы» и откройте. Нажмите «Найти проверенную модель» или «Подобрать для этого Mac» и скачайте модель. Чат откроется автоматически. Напишите вопрос — всё для запуска уже в ZUN.</p>
+      <p lang="en">Unzip, move ZUN.app to Applications and open it. Choose “Find a verified model” or “Suggest for this Mac” and download a model. Chat opens automatically. Ask your first question — everything needed to run the model is included.</p>
+      <p lang="ru"><b>Qwen4 Mirai-M · 128K</b> — выберите «Подобрать для этого Mac» и скачайте модель. Движок Metal уже в приложении. Нужны macOS 27+, от 32 ГиБ памяти, 22 ГиБ доступной памяти при запуске и 34 ГБ на диске.</p>
+      <p lang="en"><b>Qwen4 Mirai-M · 128K</b> — choose “Suggest for this Mac” and download the model. The Metal engine is built in. Requires macOS 27+, 32 GiB of memory, 22 GiB available at launch and 34 GB of free disk space.</p>
       <p lang="ru">Чтобы продолжить разговор в браузере, нажмите на лисёнка → «Чат в браузере». Тема и режим работы общие. Доступ к прошлым чатам включается в настройках на Mac.</p>
       <p lang="en">To continue in your browser, open the fox menu → Chat in browser. Theme and performance mode are shared. Allow access to earlier conversations in Mac settings if you need it.</p>
-      <p lang="ru"><b>Обновление ZUN</b> · Для перехода на alpha.14 сохраните чаты, завершите ZUN (⌘Q), распакуйте ZIP и замените приложение в Finder. Для следующих версий выберите «Обновить и перезапустить» в меню лисёнка. Модели останутся во вкладке «На Mac».</p>
-      <p lang="en"><b>Updating ZUN</b> · To install alpha.14, save chats, quit ZUN (⌘Q), unzip and replace the app in Finder. For future releases choose “Update and restart” from the fox menu. Your models stay under “On this Mac”.</p>
+      <p lang="ru"><b>Обновление ZUN</b> · В alpha.14 выберите «Обновить и перезапустить» в меню лисёнка. Для более ранних версий завершите ZUN и замените приложение в Finder. Установленные модели останутся в разделе «На Mac».</p>
+      <p lang="en"><b>Updating ZUN</b> · In alpha.14 choose “Update and restart” from the fox menu. For older versions quit ZUN and replace the app in Finder. Installed models stay under “On this Mac”.</p>
       <p lang="ru">На Mac с 8 ГиБ может не хватить памяти. Подпись локальная, без нотариального заверения Apple.</p>
       <p lang="en">8 GiB Macs may have insufficient memory. Ad-hoc signed, not notarized by Apple.</p>
       <h3 lang="ru" class="source-heading">Сборка из исходников</h3>
@@ -529,7 +535,7 @@ open "target/ZUN.app"</code></pre>
     <a href="https://github.com/NESHTAT/zun#readme"><span lang="en">Docs</span><span lang="ru">Документация</span></a>
     <a href="https://github.com/NESHTAT/zun/issues"><span lang="en">Feedback</span><span lang="ru">Обратная связь</span></a>
   </footer>
-  <script src="planner.js?v=mac15" defer></script>
+  <script src="planner.js?v=mac16" defer></script>
   <script src="benchmarks.js?v=zunq4" defer></script>
 </body>
 </html>

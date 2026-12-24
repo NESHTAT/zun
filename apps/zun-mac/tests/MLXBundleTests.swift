@@ -425,6 +425,21 @@ enum MLXBundleTests {
     }
 
     private static func checkLoadedSessions() throws {
+        let hot = try InferenceGuard.hottest([nil, 47, .nan, 82], adaptive: true)
+        var window = InferenceGuard.IdleWindow()
+        do { _ = try window.record(hot, used: 0); fatalError("ignored partial hot reading") }
+        catch InferenceGuard.Failure.temperature {}
+        do { _ = try InferenceGuard.hottest([nil, 40], adaptive: false); fatalError("strict guard accepted missing key") }
+        catch InferenceGuard.Failure.sensors {}
+        let search = ModelSearch.verified("qwen", mirai: true)
+        precondition(search.count == 7 && ModelSearch.verified("qwen4", mirai: false).isEmpty)
+        let item = SmartSelect.candidates[2]
+        let link = "https://huggingface.co/\(item.repo)/blob/"
+        precondition(ModelSearch.verified(link + item.revision + "/" + item.path, mirai: false).count == 1)
+        for invalid in [link + "main/other.gguf", link + String(repeating: "a", count: 40) + "/" + item.path,
+                        "https://huggingface.co/unverified/Qwen3-4B-GGUF"] {
+            precondition(ModelSearch.verified(invalid, mirai: true).isEmpty)
+        }
         let policy = AdaptiveMemory()
         let gate = InferenceGuard.MemoryGate(adaptive: {
             try policy.check(pressure: $0, available: gib, thermal: .fair)
