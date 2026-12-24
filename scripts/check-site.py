@@ -33,9 +33,9 @@ window.addEventListener("load", () => {
   const ok = document.documentElement.lang === lang &&
     document.documentElement.scrollWidth <= innerWidth + 1 &&
     zip.length === 2 && zip.every(a => a.offsetWidth > 0 && a.href ===
-      "https://github.com/NESHTAT/zun/releases/download/v0.1.0-alpha.14/ZUN-0.1.0-alpha.14-macos-arm64.zip") &&
-    document.querySelector('.release-links a[href$="/tag/v0.1.0-alpha.14"]') !== null &&
-    document.querySelector('.release-links a[href$="/v0.1.0-alpha.14/SHA256SUMS.txt"]') !== null &&
+      "https://github.com/NESHTAT/zun/releases/download/v0.1.0-alpha.15/ZUN-0.1.0-alpha.15-macos-arm64.zip") &&
+    document.querySelector('.release-links a[href$="/tag/v0.1.0-alpha.15"]') !== null &&
+    document.querySelector('.release-links a[href$="/v0.1.0-alpha.15/SHA256SUMS.txt"]') !== null &&
     document.body.innerText.includes(lang === "ru" ? "На Mac" : "On this Mac") &&
     !document.body.innerText.includes("ZUN Studio") &&
     document.body.innerText.includes("Smart Select") &&
@@ -63,8 +63,18 @@ window.addEventListener("load", () => {
   const fixed = metrics().join() === "4096,063,1438";
   document.getElementById("optimize").click();
   const auto = metrics().join() === "32768,500,1776";
+  const blocked = !rows[6].classList.contains("fits");
+  choose("device", "Mac Studio");
+  choose("chip", "M5 Ultra");
+  const sizes = [...document.querySelectorAll("#capacities button")].map(b => b.innerText).join();
+  document.querySelector("#capacities button:last-child").click();
+  const verified = document.querySelectorAll("#top-models button").length === 3 && !rows[12].offsetWidth;
+  document.getElementById("include-external").click();
+  const largest = document.querySelector("#top-models strong").innerText.includes("480B");
+  document.querySelector('#ranking [value="context"]').click();
+  const longest = document.querySelector("#top-models strong").innerText.includes("Qwen4");
   zip[0].focus();
-  if (ok && small && limited && preview && !rows[6].classList.contains("fits") && fixed && auto &&
+  if (ok && small && limited && preview && blocked && fixed && auto && verified && largest && longest && sizes === "96,256,512" &&
       document.documentElement.scrollWidth <= innerWidth + 1 && document.activeElement === zip[0]) document.body.dataset.accepted = "yes";
 });
 </script>

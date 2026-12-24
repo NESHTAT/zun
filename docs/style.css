@@ -279,6 +279,15 @@ input[type=range] { accent-color: var(--accent); flex: 1; cursor: pointer; min-w
 #metrics div:first-child strong { color: #aa4014 }
 #machine { scroll-margin-top: 2rem }
 #models-fit { margin-top: 2rem }
+#ranking { width: fit-content; max-width: 100%; margin: 1rem 0; font-size: .85rem; flex-wrap: wrap }
+.external-models { font-size: .88rem; cursor: pointer; accent-color: var(--accent) }
+#top-models { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr)); gap: .75rem; margin: 1rem 0 }
+#top-models button { display: grid; gap: .35rem; padding: 1rem; text-align: left; border-radius: 14px; font-variant-numeric: tabular-nums }
+#top-models button:hover, #top-models button[aria-pressed=true] { border-color: #e9986a; background: #fff3ea }
+#top-models small { color: #aa4014 }
+#top-models strong { font-size: 1.1rem; font-weight: 550 }
+#models-fit p + h3 { margin-top: 2rem }
+#fit-list > [hidden] { display: none }
 #fit-list { font-variant-numeric: tabular-nums; margin: 1.2rem 0 2rem }
 #fit-list > * { display: grid; width: 100%; grid-template-columns: 1.6fr repeat(4, 1fr); align-items: center; padding: .8rem 1rem; text-align: right; gap: .25rem }
 #fit-list > div { color: var(--gray); font-size: .8rem }

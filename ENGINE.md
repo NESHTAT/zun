@@ -596,9 +596,9 @@ The different input lengths preclude attributing the timing gap to caching alone
 
 ## ZUN for macOS
 
-[ZUN 0.1.0-alpha.14](https://github.com/NESHTAT/zun/releases/tag/v0.1.0-alpha.14)
+[ZUN 0.1.0-alpha.15](https://github.com/NESHTAT/zun/releases/tag/v0.1.0-alpha.15)
 includes Smart Select, chat, the catalog, memory planner and [local GGUF and Qwen4 Mirai-M API](GUIDE.md#terminal-and-other-apps). The ZIP is ad-hoc signed, not
-notarized by Apple. Compare `shasum -a 256 ZUN-0.1.0-alpha.14-macos-arm64.zip`
+notarized by Apple. Compare `shasum -a 256 ZUN-0.1.0-alpha.15-macos-arm64.zip`
 against its entry in `SHA256SUMS.txt`. The CLI is inside `ZUN.app/Contents/Helpers/zun`.
 No weights are bundled. Release builds include a pinned llama.cpp archive for GGUF. ZUN verifies the archive, server and libraries before use.
 

@@ -524,8 +524,14 @@ struct ChatWindow: View {
 
     @ViewBuilder private func smartChoices(_ info: SmartSelect) -> some View {
         let best = info.options.first(where: \.fits)?.id
-        if firstRun && !alternativesOpen, let choice = info.options.first(where: \.fits) ?? info.options.first {
-            starter(choice)
+        if firstRun && !alternativesOpen {
+            Button {
+                catalog.openSearch = true
+                catalog.libraryOpen = true
+            } label: {
+                Label(text("Find a verified model", "Найти проверенную модель"), systemImage: "magnifyingglass")
+                    .frame(maxWidth: .infinity, minHeight: 34)
+            }.buttonStyle(.borderedProminent).buttonBorderShape(.capsule).tint(.orange)
         } else if best == nil && !firstRun {
             HStack {
                 Label(text("No model fits right now.", "Пока нет подходящей модели."), systemImage: "exclamationmark.triangle")
@@ -566,7 +572,7 @@ struct ChatWindow: View {
         }
         if firstRun && info.options.count > 1 {
             Button { withAnimation(motion) { alternativesOpen.toggle() } } label: {
-                Label(alternativesOpen ? text("Back to suggestion", "К рекомендации") : text("Other options", "Другие варианты"),
+                Label(alternativesOpen ? text("Hide options", "Скрыть варианты") : text("Suggest for this Mac", "Подобрать для этого Mac"),
                       systemImage: alternativesOpen ? "chevron.up" : "chevron.down")
             }.buttonStyle(.borderless).padding(.top, 6)
         }
@@ -591,41 +597,6 @@ struct ChatWindow: View {
         snapshot = current
         guard current.options.contains(where: { $0.id == option.id && $0.fits && $0.local == option.local }) else { return }
         catalog.installRecommended(option.variant)
-    }
-
-    private func starter(_ option: SmartSelect.Option) -> some View {
-        let local = option.local.fileID != nil
-        let name = option.title.split(separator: "-").prefix(2).joined(separator: " ")
-        return VStack(alignment: .leading, spacing: 14) {
-            if let reason = option.reason {
-                Label(reason, systemImage: "exclamationmark.circle").font(.headline)
-                if let recovery = option.recovery {
-                    Text(recovery).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-                }
-                Button(text("Check again", "Проверить снова")) { refreshSmartSelect() }
-                    .controlSize(.large).buttonBorderShape(.capsule)
-            } else {
-                HStack(spacing: 12) {
-                    Image(systemName: "checkmark.circle.fill").font(.title2).foregroundStyle(.green)
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text(text("Recommended for your Mac", "Рекомендуем для вашего Mac")).font(.headline)
-                        Text("\(name) · \(option.purpose)").foregroundStyle(.secondary).help(option.title)
-                    }
-                    Spacer()
-                }
-                Button { choose(option) } label: {
-                    Label(local ? text("Check and open", "Проверить и открыть") :
-                            text("Download", "Скачать") + " · " + ByteCountFormatter.string(fromByteCount: option.variant.asset.size, countStyle: .file),
-                          systemImage: local ? "checkmark" : "arrow.down.circle")
-                        .font(.system(size: 15, weight: .semibold)).frame(maxWidth: .infinity).frame(height: 44)
-                        .foregroundStyle(.white).background(Color(red: 0.84, green: 0.29, blue: 0), in: Capsule())
-                        .contentShape(Capsule())
-                }.buttonStyle(.plain).disabled(catalog.busy || catalog.root == nil || catalog.preparingRuntime)
-                Text(text("Your messages stay on this Mac.", "Ваши сообщения остаются на этом Mac."))
-                    .font(.caption).foregroundStyle(.secondary).frame(maxWidth: .infinity)
-            }
-        }.padding(20).frame(maxWidth: .infinity, alignment: .leading)
-            .background(.primary.opacity(0.045), in: RoundedRectangle(cornerRadius: 20))
     }
 
     private func smartCard(_ option: SmartSelect.Option, recommended: Bool) -> some View {

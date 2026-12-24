@@ -8,14 +8,16 @@ function initPlanner(series, showResults) {
   const size = n => `${decimal(n, 2)} ${unit}`;
   const gib = 2 ** 30;
   const devices = {
+    "MacBook Neo": ["A18 Pro"],
     "MacBook Air": ["M1", "M2", "M3", "M4", "M5"],
-    "MacBook Pro": ["M1", "M2", "M3", "M4", "M5"].flatMap(m => [m, `${m} Pro`, `${m} Max`]),
-    "Mac mini": ["M1", "M2", "M2 Pro", "M4", "M4 Pro"],
-    iMac: ["M1", "M3", "M4"],
-    "Mac Studio": ["M1 Max", "M1 Ultra", "M2 Max", "M2 Ultra", "M3 Ultra", "M4 Max", "M5 Max"],
+    "MacBook Pro": [...["M1", "M2", "M3", "M4", "M5"].flatMap(m => [m, `${m} Pro`, `${m} Max`]), "M6"],
+    "Mac mini": ["M1", "M2", "M2 Pro", "M4", "M4 Pro", "M5 Pro", "M6"],
+    iMac: ["M1", "M3", "M4", "M6"],
+    "Mac Studio": ["M1 Max", "M1 Ultra", "M2 Max", "M2 Ultra", "M3 Ultra", "M4 Max", "M5 Max", "M5 Ultra"],
     "Mac Pro": ["M2 Ultra"],
   };
   const presets = {
+    "A18 Pro": [8], M6: [16, 24, 32], "M5 Ultra": [96, 256, 512],
     M1: [8, 16], M2: [8, 16, 24], M3: [8, 16, 24], M4: [16, 24, 32], M5: [16, 24, 32],
     "M1 Pro": [16, 32], "M2 Pro": [16, 32], "M3 Pro": [18, 36],
     "M4 Pro": [24, 48, 64], "M5 Pro": [24, 48, 64],
@@ -34,7 +36,7 @@ function initPlanner(series, showResults) {
     if (changeDevice) {
       const chips = devices[device.value];
       chip.replaceChildren(...chips.map(name => new Option(name, name)));
-      chip.value = chips.at(-1);
+      chip.value = device.value === "MacBook Pro" ? "M5 Max" : chips.at(-1);
     }
     const sizes = device.value === "MacBook Pro" && chip.value === "M4 Pro" ? [24, 48] : presets[chip.value];
     get("capacities").replaceChildren(...sizes.map(n => {
@@ -46,6 +48,8 @@ function initPlanner(series, showResults) {
     ram.value = sizes[0];
   }
   configure(true);
+  options("ranking", ["scale", "context", "light"], "scale",
+    [t("Parameters", "Параметры"), t("Context", "Контекст"), t("Least RAM", "Меньше ОЗУ")]);
   function options(id, values, initial, labels = values) {
     values.forEach((value, i) => {
       const radio = document.createElement("input");
@@ -98,16 +102,32 @@ function initPlanner(series, showResults) {
       const perK = 1024 * layers * 8 * 256 * 2 / gib;
       const need = k => weights + 5 + (k - 4) * perK + cache;
       const k = fixed || [32, 16, 8].find(n => need(n) + 1 <= budget) || 4;
-      return {name: `Qwen3 ${scale}B`, type: i < 2 ? "Q8_0" : "Q4_K_M",
+      return {name: `Qwen3 ${scale}B`, scale: Number(scale), type: i < 2 ? "Q8_0" : "Q4_K_M",
         weights, k, cache, kv: k * perK, required: need(k), reserve: 5 - 4 * perK};
     });
     const peak = size(series.qwen4.find(r => r[0] === "DFlash" && r[1] === 4096)[6]);
-    rows.push({name: mirai, type: "Mirai-M · Preview", k: 128, required: 22,
+    rows.push({name: mirai, scale: 35, type: "Mirai-M · Preview", k: 128, required: 22,
       blocked: ram.valueAsNumber < 32, note: t(`macOS 27+ · 32 GiB RAM · 34 GB disk. Dynamic prefix cache. Earlier Qwen4 test (M5 Max, DFlash, 4K input): ${peak} peak, not a 128K estimate.`,
         `macOS 27+ · от 32 ГиБ памяти · 34 ГБ на диске. Кеш префиксов динамический. Архивный тест Qwen4 (M5 Max, DFlash, вход 4K): пик ${peak}. Это не оценка для 128K.`)});
     const weights = 14966223860 / gib, kv = 562298880 / gib, reserve = 3 + 3833856 / gib;
     rows.push({name: inkling, type: "ZUN Q4 · CLI", weights, k: 4, kv, reserve,
       required: weights + kv + reserve, note: t("Experimental CLI plan, including history.", "Экспериментальный расчёт CLI с учётом истории.")});
+    // Q4_K_M bytes summed across every shard, FP16 K/V with head_dim 128.
+    for (const [name, scale, bytes, layers, heads, repo] of [
+      ["Qwen3 30B A3B", 30, 18556685824, 48, 4, "Qwen/Qwen3-30B-A3B-GGUF"],
+      ["Llama 3.1 70B", 70, 42520398400, 80, 8, "bartowski/Meta-Llama-3.1-70B-Instruct-GGUF"],
+      ["Qwen3 235B A22B", 235, 142154074176, 94, 4, "Qwen/Qwen3-235B-A22B-GGUF"],
+      ["Qwen3 235B 2507", 235, 142154074880, 94, 4, "unsloth/Qwen3-235B-A22B-Instruct-2507-GGUF"],
+      ["Qwen3 Coder 480B", 480, 290058826208, 62, 8, "unsloth/Qwen3-Coder-480B-A35B-Instruct-GGUF"],
+    ]) {
+      const weights = bytes / gib, perK = layers * heads * 512 * 1024 / gib;
+      const k = fixed || [32, 16, 8].find(n => weights + n * perK + cache + 6 <= budget) || 4;
+      const kv = k * perK;
+      rows.push({name, scale, repo, type: t("Estimate", "Расчёт") + " · Q4_K_M", weights, kv, k, cache,
+        reserve: 5, required: weights + kv + cache + 5,
+        note: t("Estimate only: weights + full FP16 KV + prompt cache + 5 GiB reserve. Runtime support unverified.",
+          "Только расчёт: веса + весь KV в FP16 + кеш запросов + 5 ГиБ резерва. Запуск в ZUN не проверен.")});
+    }
     for (const row of rows) row.fits = !row.blocked && row.required <= budget;
     return rows;
   }
@@ -156,15 +176,30 @@ function initPlanner(series, showResults) {
     get("amount").value = `${budget} ${unit}`;
     get("bytes").textContent = budget * gib;
     const rows = plans(budget);
-    const gguf = rows.slice(0, files.length);
-    current = rows.find(row => row.name === selected) ||
-      gguf.findLast(row => row.required + 1 <= budget) || gguf.findLast(row => row.fits) || rows[0];
-    const count = rows.filter(row => row.fits).length;
-    get("fit-count").textContent = t(`Within memory budget: ${count} of ${rows.length}`, `По памяти подходят: ${count} из ${rows.length}`);
+    const visible = rows.filter(row => !row.repo || get("include-external").checked);
+    const rank = get("ranking").querySelector(":checked").value;
+    const top = visible.filter(row => row.fits && row.scale).sort((a, b) => {
+      if (rank === "light") return a.required - b.required;
+      if (rank === "context") return b.k - a.k || a.required - b.required;
+      return b.scale - a.scale || a.required - b.required;
+    }).slice(0, 3);
+    current = visible.find(row => row.name === selected) || top[0] || rows[0];
+    get("top-models").replaceChildren(...top.map((row, i) => {
+      const card = element("button", "");
+      card.append(element("small", `0${i+1} · ${row.type}`), element("strong", row.name),
+        element("span", `${row.k}K · ${size(row.required)}`));
+      card.setAttribute("aria-pressed", row === current);
+      card.onclick = () => buttons[rows.indexOf(row)].click();
+      return card;
+    }));
+    if (!top.length) get("top-models").textContent = t("No chat model fits this budget.", "Для чата пока не хватает памяти.");
+    const count = visible.filter(row => row.fits).length;
+    get("fit-count").textContent = t(`Within memory budget: ${count} of ${visible.length}`, `По памяти подходят: ${count} из ${visible.length}`);
     const status = row => row.blocked ? t("32 GiB RAM min.", "От 32 ГиБ ОЗУ") : row.fits ?
       t("Fits", "Подходит") : `+${size(Math.ceil((row.required - budget) * 100) / 100)}`;
     rows.forEach((row, i) => {
       const b = buttons[i];
+      b.hidden = !visible.includes(row);
       b.setAttribute("aria-pressed", row === current);
       b.classList.toggle("fits", row.fits);
       const values = [row.name, `${row.k}K`, row.kv ? size(row.kv) : t("Dynamic", "Динамич."), size(row.required), status(row)];
@@ -206,8 +241,13 @@ function initPlanner(series, showResults) {
         `${t("Total", "Всего")}: ${size(comparison.required)} → ${size(required)}`,
       ].map(line => element("span", line)));
     }
-    get("compare").hidden = !note;
-    get("optimize").disabled = !!note;
+    if (current.repo) {
+      const link = element("a", "Hugging Face ↗");
+      link.href = `https://huggingface.co/${current.repo}`;
+      get("reference").append(" ", link);
+    }
+    get("compare").hidden = !note || !!current.repo;
+    get("optimize").disabled = !!note && !current.repo;
   }
   get("optimize").onclick = () => {
     comparison = current;
@@ -225,5 +265,9 @@ function initPlanner(series, showResults) {
   };
   form.addEventListener("submit", event => event.preventDefault());
   form.addEventListener("input", update);
+  get("models-fit").addEventListener("input", () => {
+    selected = comparison = null;
+    update();
+  });
   update();
 }

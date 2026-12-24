@@ -123,9 +123,7 @@ struct ModelLibrary: View {
     @ViewState private var query = ""
     @FocusState private var searchFocused: Bool
     @ViewState private var localQuery = ""
-    @ViewState private var installedOnly = false
-    @ViewState private var matches: [HubModel] = []
-    @ViewState private var ggufOnly = false
+    @ViewState private var matches: [ModelSearch.Verified] = []
     @ViewState private var bundle: MLXBundle?
     @ViewState private var repository: HubModel?
     @ViewState private var variants: [GGUFVariant] = []
@@ -198,34 +196,24 @@ struct ModelLibrary: View {
 
     private var term: String { query.trimmingCharacters(in: .whitespacesAndNewlines) }
     private var validTerm: Bool { (2...(term.contains("://") ? 2048 : 256)).contains(term.count) }
-    private func search(browse: Bool = false, recent: Bool = false) {
-        let name = term
+    private func search(browse: Bool = false) {
         guard validTerm || browse else { return }
         searchTask?.cancel()
         repository = nil
-        searchNote = ""
-        matches = []
-        if name.contains("://") {
-            searching = false
-            guard let selection = HubSelection(link: name) else {
-                searchNote = text("Use a Hugging Face repository or single GGUF link (main or full commit ID).",
-                                  "Вставьте ссылку на репозиторий Hugging Face или отдельный GGUF (main или полный хеш коммита).")
-                return
-            }
-            showFiles(selection)
-            return
-        }
-        searching = true
+        matches = ModelSearch.verified(browse ? "" : term, mirai: Mirai.worker != nil)
+        searchNote = matches.isEmpty ? text("No verified builds found", "Нет проверенных сборок") : ""
+        searching = !matches.isEmpty
+        let results = matches
         searchTask = Task {
             defer { if !Task.isCancelled { searching = false } }
-            do {
-                let result = try await ModelSearch.find(name, gguf: ggufOnly || browse, recent: recent)
-                try Task.checkCancellation()
-                matches = result
-                if matches.isEmpty { searchNote = text("No models found", "Модели не найдены") }
-            } catch {
-                if !Task.isCancelled { searchNote = text("Hugging Face is unavailable. Try again.",
-                                                        "Hugging Face недоступен. Повторите поиск.") }
+            await withTaskGroup(of: (String, ModelSearch.Verified.Stats?).self) { group in
+                for item in results {
+                    group.addTask { (item.id, try? await ModelSearch.counters(item)) }
+                }
+                for await (id, stats) in group {
+                    guard !Task.isCancelled else { return }
+                    if let index = matches.firstIndex(where: { $0.id == id }) { matches[index].stats = stats }
+                }
             }
         }
     }
@@ -408,31 +396,9 @@ struct ModelLibrary: View {
             }.padding(.horizontal, 12).frame(height: 38)
                 .background(.primary.opacity(0.045), in: RoundedRectangle(cornerRadius: 10))
                 .overlay(RoundedRectangle(cornerRadius: 10).stroke(Color.orange.opacity(searchFocused ? 0.65 : 0)))
-            Toggle("GGUF", isOn: $ggufOnly).toggleStyle(.checkbox)
-                .help(text("Only search for GGUF files", "Искать только GGUF"))
-                .onChange(of: ggufOnly) { if validTerm { search() } }
             Button(text("Search", "Найти")) { search() }
                 .controlSize(.large).disabled(!validTerm || searching)
         }
-    }
-
-    private var suggestions: some View {
-        HStack(spacing: 12) {
-            Button(text("Popular GGUF", "Популярные GGUF")) { query = ""; search(browse: true) }
-            Button(text("New GGUF", "Новые GGUF")) { query = ""; search(browse: true, recent: true) }
-            Menu(text("Categories", "Категории")) {
-                Section("GGUF") {
-                    Button(text("Code", "Код")) { query = "Coder"; search(browse: true) }
-                    Button(text("Chat", "Общение")) { query = "Instruct"; search(browse: true) }
-                    Button(text("Lightweight", "Лёгкие")) { query = "1.5B"; search(browse: true) }
-                    Button("Uncensored") { query = "Uncensored"; search(browse: true) }
-                }
-                Button("ZUN Q4") { tab = 0 }
-            }.menuStyle(.borderlessButton).fixedSize()
-            Spacer()
-            Text(text("Search sends your query to Hugging Face.", "Запрос отправляется на Hugging Face."))
-                .font(.callout).foregroundStyle(.secondary)
-        }.buttonStyle(.borderless).tint(.primary)
     }
 
     @ViewBuilder private var discovery: some View {
@@ -442,60 +408,79 @@ struct ModelLibrary: View {
     private var searchPage: some View {
         VStack(alignment: .leading, spacing: 16) {
             searchBar
-            suggestions
-            if matches.isEmpty && !searching {
-                VStack(spacing: 16) {
-                    Image(systemName: "square.stack.3d.up").font(.system(size: 30, weight: .light)).foregroundStyle(.secondary)
-                    Text(searchNote.isEmpty ? text("Try a model family", "Семейства моделей") : searchNote)
-                        .font(.title3.weight(.medium)).multilineTextAlignment(.center)
-                    HStack {
-                        ForEach(["Qwen", "Gemma", "Llama", "Mistral", "DeepSeek"], id: \.self) { name in
-                            Button(name) { query = name; search() }
-                        }
-                    }
+            HStack {
+                Button(text("Show verified builds", "Показать проверенные сборки")) { query = ""; search(browse: true) }
+                Spacer()
+                Text(text("Hugging Face · repository downloads and likes", "Hugging Face · скачивания и лайки репозитория"))
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+            if matches.isEmpty {
+                VStack(spacing: 12) {
+                    Image(systemName: "checkmark.shield").font(.largeTitle).foregroundStyle(.orange)
+                    Text(searchNote.isEmpty ? text("Search verified models", "Поиск проверенных моделей") : searchNote).font(.headline)
+                    Text(text("ZUN checks each downloaded file against its pinned SHA-256.",
+                              "ZUN сверяет каждый скачанный файл с сохранённой суммой SHA-256."))
+                        .foregroundStyle(.secondary)
                 }.frame(maxWidth: .infinity, maxHeight: .infinity)
-            } else { searchResults }
-        }
-    }
-
-    private var searchResults: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            ScrollView {
-                LazyVStack(alignment: .leading, spacing: 10) {
-                    ForEach(matches) { item in
-                        HStack {
-                            VStack(alignment: .leading, spacing: 5) {
-                                Text(verbatim: item.id).lineLimit(1).truncationMode(.middle).font(.headline)
-                                HStack(spacing: 10) {
-                                    Text(item.format)
-                                    if let license = item.tags?.first(where: { $0.hasPrefix("license:") }) {
-                                        Text(verbatim: String(license.dropFirst(8))).lineLimit(1)
-                                    }
-                                    if let size = item.size {
-                                        Text(memory(size)).foregroundStyle(size > Int64(catalog.capacity) * gib ? Color.orange : Color.secondary)
-                                    }
-                                    if let count = item.downloads {
-                                        Label(count.formatted(.number.notation(.compactName)), systemImage: "arrow.down")
-                                    }
-                                }.font(.caption).foregroundStyle(.secondary)
+            } else {
+                ScrollView {
+                    LazyVStack(alignment: .leading, spacing: 12) {
+                        ForEach(matches) { item in
+                            HStack {
+                                VStack(alignment: .leading, spacing: 5) {
+                                    Label(item.label, systemImage: "checkmark.seal").font(.headline)
+                                    verifiedSize(item)
+                                    Text(item.id).font(.caption).foregroundStyle(.secondary)
+                                    HStack(spacing: 14) {
+                                        let stats = item.stats
+                                        Label((stats?.downloadsAllTime ?? stats?.downloads)?.formatted() ?? "—", systemImage: "arrow.down.circle")
+                                        if stats?.downloadsAllTime == nil && stats?.downloads != nil { Text(text("30 days", "30 дней")) }
+                                        Label(stats?.likes?.formatted() ?? "—", systemImage: "heart")
+                                    }.font(.callout).monospacedDigit().foregroundStyle(.secondary)
+                                }
+                                Spacer()
+                                installVerified(item).disabled(locked || catalog.busy || catalog.progress != nil || catalog.hasPausedTransfer || catalog.root == nil)
                             }
-                            Spacer()
-                            if item.format == "GGUF" || item.format == "MLX" || ggufOnly {
-                                Button(text("Files", "Файлы")) { showFiles(HubSelection(item)) }
-                            } else if item.supported {
-                                Button(text("In ZUN", "В ZUN")) { tab = 0 }.buttonStyle(.borderedProminent)
-                            } else if let url = item.link {
-                                Link(text("View ↗", "На сайт ↗"), destination: url)
-                            }
+                            Divider()
                         }
-                        Divider()
                     }
                 }
             }
-            if !matches.isEmpty {
-                Text(text("Mac · \(catalog.capacity) GiB RAM. File sizes only, not runtime memory.",
-                          "Mac · \(catalog.capacity) ГиБ памяти. Указан размер файлов, а не расход памяти."))
-                    .font(.caption).foregroundStyle(.secondary)
+        }
+    }
+
+    @ViewBuilder private func verifiedSize(_ item: ModelSearch.Verified) -> some View {
+        let sizes: (Int64, Int64) = {
+            switch item.source {
+            case .gguf(let variant): return (variant.asset.size, GGUFModel.budget(variant.asset.size))
+            case .mirai: return (Mirai.total, 22 * gib)
+            case .inkling: return (InklingSource.total, 0)
+            }
+        }()
+        let detail = sizes.1 == 0 ? "" : " · RAM " + memory(sizes.1)
+        Text(memory(sizes.0) + detail).font(.caption)
+            .foregroundStyle(sizes.1 > (estimatedFreeRAM() ?? 0) ? Color.orange : Color.secondary)
+    }
+
+    @ViewBuilder private func installVerified(_ item: ModelSearch.Verified) -> some View {
+        let title = text("Download", "Скачать")
+        switch item.source {
+        case .gguf(let variant):
+            let match = SmartSelect.localMatch(variant, in: catalog.ggufs)
+            if match.fileID != nil {
+                Button(text("Verify and open", "Проверить и открыть")) { catalog.installRecommended(variant) }
+            } else {
+                downloadButton([variant.asset], title: title) { catalog.installRecommended(variant) }
+                    .disabled((estimatedFreeRAM() ?? 0) < GGUFModel.budget(variant.asset.size))
+            }
+        case .mirai, .inkling:
+            let mirai = item.revision == Mirai.revision
+            let folder = mirai ? Mirai.standard : InklingSource.folder
+            if catalog.models.contains(where: { $0.name == folder && $0.missing.isEmpty }) {
+                Button(text("Use", "Выбрать")) { catalog.select(folder); catalog.libraryOpen = false }
+            } else {
+                downloadButton(mirai ? Mirai.assets : InklingSource.assets, title: title) { catalog.download(mirai: mirai) }
+                    .disabled(mirai && (estimatedFreeRAM() ?? 0) < 22 * gib)
             }
         }
     }
@@ -516,8 +501,7 @@ struct ModelLibrary: View {
         let local = Mirai.worker == nil ? [Runtime.models[1]] : Mirai.names
         return (local + [Runtime.models[0], InklingSource.folder]).filter { folder in
             let installed = catalog.models.contains { $0.name == folder && $0.missing.isEmpty }
-            if folder == Mirai.names[1] && !installed { return false }
-            return (!installedOnly || installed) && localMatch(standardTitle(folder) + " " + folder)
+            return installed && localMatch(standardTitle(folder) + " " + folder)
         }
     }
 
@@ -528,8 +512,7 @@ struct ModelLibrary: View {
         let count = files.count + bundles.count + folders.count
         return VStack(alignment: .leading, spacing: 14) {
             HStack(spacing: 16) {
-                LibraryTabs(titles: [text("All", "Все"), text("On this Mac", "На Mac")],
-                            selection: Binding(get: { installedOnly ? 1 : 0 }, set: { installedOnly = $0 == 1 }))
+                Text(text("On this Mac", "На Mac")).font(.headline)
                 HStack {
                     Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
                     TextField(text("Filter by name or format", "Название или формат"), text: $localQuery)
@@ -586,7 +569,6 @@ struct ModelLibrary: View {
                     Text("GGUF · " + memory(catalog.ggufs.reduce(Int64(0)) { $0 + $1.size }))
                         .font(.caption).foregroundStyle(.secondary)
                 }
-                Link("Inkling Mini · Apache 2.0", destination: URL(string: "https://huggingface.co/trymirai/Inkling-2-Mini-M")!)
             }
         }
     }
@@ -600,7 +582,7 @@ struct ModelLibrary: View {
                 Text(localQuery.isEmpty ? text("No models in this folder", "В этой папке пока нет моделей")
                      : text("No matching models", "Модели не найдены")).font(.headline)
                 HStack {
-                    Button(text("Show all", "Показать все")) { localQuery = ""; installedOnly = false }
+                    if !localQuery.isEmpty { Button(text("Clear filter", "Сбросить фильтр")) { localQuery = "" } }
                     Button(text("Find on Hugging Face", "Найти на Hugging Face")) { tab = 1 }
                 }
             }
