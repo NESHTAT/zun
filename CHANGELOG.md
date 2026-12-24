@@ -2,6 +2,11 @@
 
 **English** · [Подробная история на русском](CHANGELOG.ru.md)
 
+## [0.1.0-alpha.11](https://github.com/NESHTAT/zun/releases/tag/v0.1.0-alpha.11)
+
+- Share theme and GGUF mode between Mac and browser. Open Mac settings, models and server controls from the new sidebar.
+- Allow read-only access to earlier chats from Mac settings. Search titles and preview chats without replacing a draft.
+
 ## [0.1.0-alpha.10](https://github.com/NESHTAT/zun/releases/tag/v0.1.0-alpha.10)
 
 - Start with one model recommendation and a clear download size. Get specific help when memory or disk space runs low.

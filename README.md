@@ -10,7 +10,7 @@
 
 Ask questions, summarize text and plan your day offline on your Mac.
 
-[Download for Mac](https://github.com/NESHTAT/zun/releases/tag/v0.1.0-alpha.10) · [Website](https://zun.neshtat.ru/?lang=en) · [Memory calculator](https://zun.neshtat.ru/?lang=en#memory)
+[Download for Mac](https://github.com/NESHTAT/zun/releases/tag/v0.1.0-alpha.11) · [Website](https://zun.neshtat.ru/?lang=en) · [Memory calculator](https://zun.neshtat.ru/?lang=en#memory)
 
 macOS 14+ · Apple Silicon · [Apache 2.0](LICENSE)
 
@@ -23,6 +23,8 @@ macOS 14+ · Apple Silicon · [Apache 2.0](LICENSE)
 3. Type a question or choose **Make a plan**, finish your request and press **Enter**.
 
 To keep conversations after quitting, enable **Settings → Save chats on this Mac**. **⌘K** searches chats. **⌘N** starts a new one.
+
+**Browser chat** · Open the fox menu → **Chat in browser** to continue the same conversation. Theme and GGUF mode are shared. Past chats stay private to the app unless you enable browser history access.
 
 [Update ZUN](GUIDE.md#privacy-and-updates) · [Models and memory](GUIDE.md#models-and-memory)
 

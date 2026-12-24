@@ -18,7 +18,7 @@ function fixture() {
   }
   const commands = [];
   const context = vm.createContext({
-    document: {querySelector: element, documentElement: element('html')},
+    document: {querySelector: element, documentElement: element('html'), body: element('body')},
     matchMedia: () => ({matches: false}), ResizeObserver: class { observe() {} },
     location: {hash: ''}, history: {replaceState() {}}, TextEncoder,
     crypto: {randomUUID: () => `tx-${commands.length}`},
@@ -33,8 +33,27 @@ function fixture() {
   const input = element('textarea');
   input.value = 'hello';
   return {watch, input, notice: element('#notice'), commands, send: () => context.act('send'),
-    start: key => element('#starters').onclick({target: {dataset: {start: key}}})};
+    start: key => element('#starters').onclick({target: {dataset: {start: key}}}),
+    newChat: () => context.act('new'), element};
 }
+
+test('new chat cannot discard a local draft', async () => {
+  const f = fixture();
+  await f.newChat();
+  assert.equal(f.input.value, 'hello');
+  assert.equal(f.commands.length, 0);
+});
+
+test('a late history response cannot reveal titles after revocation', async () => {
+  const f = fixture();
+  f.watch({historyVersion:'enabled'});
+  assert.equal(f.commands[0].action, 'history');
+  f.watch({historyVersion:''});
+  f.commands[0].resolve({ok:true,json:async () => [{title:'private'}]});
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(f.element('#history').hidden, true);
+  assert.equal(f.element('#noChats').textContent, undefined);
+});
 
 test('starter edits only an empty draft, never sends or replaces user text', () => {
   const f = fixture();

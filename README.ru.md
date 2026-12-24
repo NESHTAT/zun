@@ -10,7 +10,7 @@
 
 Задавайте вопросы, сокращайте тексты и составляйте планы на Mac без интернета.
 
-[Скачать для Mac](https://github.com/NESHTAT/zun/releases/tag/v0.1.0-alpha.10) · [Сайт](https://zun.neshtat.ru/?lang=ru) · [Расчёт памяти](https://zun.neshtat.ru/?lang=ru#memory)
+[Скачать для Mac](https://github.com/NESHTAT/zun/releases/tag/v0.1.0-alpha.11) · [Сайт](https://zun.neshtat.ru/?lang=ru) · [Расчёт памяти](https://zun.neshtat.ru/?lang=ru#memory)
 
 macOS 14+ · Apple Silicon · [Apache 2.0](LICENSE)
 
@@ -23,6 +23,8 @@ macOS 14+ · Apple Silicon · [Apache 2.0](LICENSE)
 3. Напишите вопрос или выберите **Составить план**, дополните запрос и нажмите **Enter**.
 
 Чтобы вернуться к разговорам после выхода, включите **Настройки → Сохранять чаты на этом Mac**. **⌘K** — поиск по чатам, **⌘N** — новый диалог.
+
+**Чат в браузере** · Откройте меню лисёнка → **Чат в браузере**, чтобы продолжить текущий разговор. Тема и режим GGUF общие. Доступ к прошлым чатам включается отдельно на Mac.
 
 [Как обновиться](GUIDE.ru.md#уведомления-об-обновлениях) · [Как ZUN выбирает модель](GUIDE.ru.md#как-работает-smart-select)
 

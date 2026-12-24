@@ -23,6 +23,7 @@ struct ChatWindow: View {
     @Environment(\.colorScheme) private var scheme
     @Environment(\.accessibilityReduceMotion) private var reducedMotion
     @AppStorage("appearance") private var theme = "system"
+    @AppStorage("browserChatHistory") private var browserHistory = false
     @ViewState private var sidebar = true
     @ViewState private var inspector = false
     @ViewState private var metrics = false
@@ -1205,6 +1206,10 @@ struct ChatWindow: View {
                 Text(text("Dark", "Тёмная")).tag("dark")
             }.pickerStyle(.segmented)
             Divider()
+            Toggle(text("Show chat history in the browser", "Показывать историю чатов в браузере"), isOn: $browserHistory)
+            Text(text("Connected ZUN tabs can read past chats, including imports. This does not turn on saving.",
+                      "Подключённые вкладки ZUN смогут читать прошлые чаты, включая импортированные. Сохранение на диске включается отдельно."))
+                .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             Toggle(text("Save chats on this Mac", "Сохранять чаты на этом Mac"),
                    isOn: Binding(get: { runtime.storesHistory }, set: { enabled in
                        if enabled { confirmStorage = true } else { runtime.storeHistory(false) }

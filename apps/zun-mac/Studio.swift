@@ -36,6 +36,13 @@ final class Studio: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDel
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        web.navigate = { [weak self] destination in
+            switch destination {
+            case .chat: self?.show(.chat)
+            case .preferences: self?.show(.preferences)
+            case .server: self?.show(.server)
+            }
+        }
         let view = ChatWindow(catalog: catalog, runtime: runtime, route: route) { [weak self] page in self?.show(page) }
         window = workspaceWindow(NSHostingController(rootView: view))
         window.delegate = self

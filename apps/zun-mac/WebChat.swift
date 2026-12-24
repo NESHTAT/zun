@@ -3,7 +3,7 @@ import Combine
 import Network
 
 // A browser is another view of the current Studio conversation. Only the
-// menu can create a listener. No model folders or imported archives are served.
+// menu can create a listener. Past conversations require separate opt-in on Mac.
 @MainActor
 final class WebChat: ObservableObject {
     let runtime: Runtime
@@ -16,6 +16,12 @@ final class WebChat: ObservableObject {
     private var sending = Set<UUID>()
     private var pending = Set<UUID>()
     private var observation: AnyCancellable?
+    private var preferences: AnyCancellable?
+    private var historyChanges: AnyCancellable?
+    private var historyVersion = UUID()
+    private var sharesHistory: Bool { UserDefaults.standard.bool(forKey: "browserChatHistory") }
+    enum Destination { case chat, preferences, server }
+    var navigate: ((Destination) -> Void)?
     private var submitted: String?
     private var submissionID = ""
     private var retry = false
@@ -69,6 +75,20 @@ final class WebChat: ObservableObject {
                         for id in self.streams { self.publish(id) }
                     }
                 }
+            historyChanges = runtime.$history.sink { [weak self] _ in
+                self?.historyVersion = UUID()
+            }
+            preferences = NotificationCenter.default.publisher(for: UserDefaults.didChangeNotification)
+                .map { _ in
+                    let defaults = UserDefaults.standard
+                    return ["appearance", "studioMode", "browserChatHistory"].map { defaults.string(forKey: $0) }
+                }.removeDuplicates()
+                .sink { [weak self] _ in
+                    Task { @MainActor in
+                        guard let self else { return }
+                        for id in self.streams { self.publish(id) }
+                    }
+                }
             server.start(queue: .main)
         } catch { failed() }
     }
@@ -87,6 +107,8 @@ final class WebChat: ObservableObject {
 
     func stop() {
         observation = nil
+        historyChanges = nil
+        preferences = nil
         submitted = nil
         submissionID = ""
         retry = false
@@ -175,9 +197,31 @@ final class WebChat: ObservableObject {
             return
         case "stop" where runtime.pendingQuestion != nil: runtime.stop()
         case "stop" where runtime.asking: runtime.cancelAnswer()
+        case "theme":
+            guard let value = command["value"], ["system", "dark", "light"].contains(value)
+            else { reply(id, "409 Conflict"); return }
+            UserDefaults.standard.set(value, forKey: "appearance")
+        case "mode":
+            guard !busy, catalog.gguf != nil, command["selection"] == catalog.selectionID.uuidString,
+                  let value = command["value"], let mode = SmartSelect.Mode(rawValue: value)
+            else { reply(id, "409 Conflict"); return }
+            UserDefaults.standard.set(mode.rawValue, forKey: "studioMode")
+        case "history" where sharesHistory:
+            let rows = runtime.history.map { ["id": $0.id.uuidString, "title": $0.title, "pinned": $0.isPinned] as [String:Any] }
+            guard let data = try? JSONSerialization.data(withJSONObject: rows) else { reply(id, "500 Error"); return }
+            reply(id, "200 OK", "application/json", data)
+            return
+        case "archive" where sharesHistory:
+            guard let record = runtime.history.first(where: { $0.id.uuidString == command["value"] }),
+                  let data = try? JSONSerialization.data(withJSONObject: record.messages.map {
+                      ["role": $0.role, "content": $0.content]
+                  }) else { reply(id, "404 Not Found"); return }
+            reply(id, "200 OK", "application/json", data)
+            return
+        case "settings": navigate?(.preferences)
+        case "server": navigate?(.server)
         case "library":
-            NSApp.activate(ignoringOtherApps: true)
-            NSApp.windows.first { $0.frameAutosaveName == "StudioChat" }?.makeKeyAndOrderFront(nil)
+            navigate?(.chat)
             catalog.libraryOpen = true
         case "new" where !busy && runtime.draft.isEmpty: runtime.newChat()
         case "thinking":
@@ -241,7 +285,13 @@ final class WebChat: ObservableObject {
         let active = runtime.asking && !checking
         let external = catalog.serverMode || (runtime.child != nil && runtime.local == nil)
         let starting = runtime.pendingQuestion != nil
+        let defaults = UserDefaults.standard
         let state: [String:Any] = [
+            "appearance": defaults.string(forKey: "appearance") ?? "system",
+            "historyVersion": sharesHistory ? historyVersion.uuidString : "",
+            "saved": runtime.storesHistory,
+            "mode": catalog.gguf != nil ? (defaults.string(forKey: "studioMode") ?? "auto") : "",
+            "activeMode": runtime.activeMode?.rawValue ?? "",
             "messages": runtime.messages.map { ["role": $0.role, "content": $0.content, "reasoning": $0.reasoning] },
             "selection": catalog.selectionID.uuidString, "transaction": submissionID, "retry": retry,
             "busy": busy, "checking": checking, "ready": available, "starting": starting,

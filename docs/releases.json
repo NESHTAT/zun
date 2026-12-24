@@ -1,20 +1,20 @@
 [
   {
-    "tag_name": "v0.1.0-alpha.10",
+    "tag_name": "v0.1.0-alpha.11",
     "draft": false,
     "prerelease": true,
-    "body": "**Apple Silicon · macOS 14+** · [Download / Скачать ZIP](https://github.com/NESHTAT/zun/releases/download/v0.1.0-alpha.10/ZUN-0.1.0-alpha.10-macos-arm64.zip)\n\n### English\n- One model recommendation with the download size. Choose Other options to compare, or follow the tips if your Mac needs more free memory or disk space.\n- Summarize, brainstorm or make a plan. Prompts start an editable draft on Mac and in the browser.\n- The sidebar shows when chats won’t be saved on quit. Click the reminder to open Settings.\n\nSave chats, unzip, quit ZUN (⌘Q) and replace the app in Finder. Models stay in place. Both ZIPs are identical. Ad-hoc signed, not notarized by Apple.\n\n### Русский\n- Одна рекомендация с размером загрузки. Сравнить модели можно в разделе «Другие варианты». Если не хватает памяти или места на диске, ZUN подскажет, что делать.\n- «Сократить текст», «Найти идеи» и «Составить план» начинают черновик на Mac и в браузере.\n- Если чаты не сохраняются при выходе, в боковой панели появится подсказка. Нажмите на неё, чтобы открыть настройки.\n\nСохраните чаты, распакуйте ZIP, завершите ZUN (⌘Q) и замените приложение в Finder. Модели останутся на месте. Оба ZIP идентичны. Подпись локальная, без нотариального заверения Apple.\n",
+    "body": "**Apple Silicon · macOS 14+** · [Download / Скачать ZIP](https://github.com/NESHTAT/zun/releases/download/v0.1.0-alpha.11/ZUN-0.1.0-alpha.11-macos-arm64.zip)\n\n### English\n- Continue the same conversation in the browser. The sidebar opens models, settings and server controls on Mac.\n- Theme changes sync across windows. Pick a GGUF mode for the next launch from the model menu.\n- Optional: enable **Show chat history in the browser** on Mac to search titles and read earlier chats, including imports. New chat no longer clears an unsent browser draft.\n\nSave chats, quit ZUN (⌘Q), unzip and replace the app in Finder. Models stay in place. Both archives are identical. Ad-hoc signed, not notarized by Apple.\n\n### Русский\n- Продолжайте диалог в браузере. Из боковой панели можно открыть модели, настройки и управление сервером на Mac.\n- Тема меняется сразу во всех окнах. В меню модели можно выбрать режим GGUF для следующего запуска.\n- Включите «Показывать историю чатов в браузере» на Mac для поиска по названиям и чтения прошлых чатов, включая импортированные. Кнопка нового чата больше не стирает черновик.\n\nСохраните чаты, завершите ZUN (⌘Q), распакуйте ZIP и замените приложение в Finder. Модели останутся на месте. Оба архива идентичны. Подпись локальная, без нотариального заверения Apple.\n",
     "assets": [
       {
-        "name": "ZUN-0.1.0-alpha.10-macos-arm64.zip",
-        "size": 4803963,
-        "digest": "sha256:0f87ba47eab6b03c4b71720cd10030ad0a74b21ea6879746e88dc8b7bbb2282a",
+        "name": "ZUN-0.1.0-alpha.11-macos-arm64.zip",
+        "size": 4817927,
+        "digest": "sha256:35a8431bdc1d89a8c253ce21e403673cffe2185b413d0c13b0f664bd068ff332",
         "state": "uploaded"
       },
       {
         "name": "SHA256SUMS.txt",
         "size": 209,
-        "digest": "sha256:9498f2fabadf06d56a7dc50ee04a640e3b10abb532ce5c58c1ddb4abb50fe0b5",
+        "digest": "sha256:bb7f196256877e780f779c310e97259b0698bbc74b53e8a6536d45a9bb564736",
         "state": "uploaded"
       }
     ]
