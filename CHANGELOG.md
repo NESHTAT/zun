@@ -2,6 +2,11 @@
 
 **English** · [Подробная история на русском](CHANGELOG.ru.md)
 
+## [0.1.0-alpha.12](https://github.com/NESHTAT/zun/releases/tag/v0.1.0-alpha.12)
+
+- Download a compatible GGUF from the library and go straight to chat. ZUN prepares llama.cpp and verifies the file. The first message starts the model.
+- Keep your draft and any newer model selection, including across pause and resume in the same session.
+
 ## [0.1.0-alpha.11](https://github.com/NESHTAT/zun/releases/tag/v0.1.0-alpha.11)
 
 - Share theme and GGUF mode between Mac and browser. Open Mac settings, models and server controls from the new sidebar.

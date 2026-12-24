@@ -10,7 +10,7 @@
 
 Ask questions, summarize text and plan your day offline on your Mac.
 
-[Download for Mac](https://github.com/NESHTAT/zun/releases/tag/v0.1.0-alpha.11) · [Website](https://zun.neshtat.ru/?lang=en) · [Memory calculator](https://zun.neshtat.ru/?lang=en#memory)
+[Download for Mac](https://github.com/NESHTAT/zun/releases/tag/v0.1.0-alpha.12) · [Website](https://zun.neshtat.ru/?lang=en) · [Memory calculator](https://zun.neshtat.ru/?lang=en#memory)
 
 macOS 14+ · Apple Silicon · [Apache 2.0](LICENSE)
 
@@ -19,8 +19,8 @@ macOS 14+ · Apple Silicon · [Apache 2.0](LICENSE)
 ## Get started
 
 1. Unzip the download, move **ZUN.app** to Applications and open it.
-2. Click **Download** on the recommendation for your Mac. ZUN shows the size before you start and sets up the model for you.
-3. Type a question or choose **Make a plan**, finish your request and press **Enter**.
+2. Click **Download** on the recommendation or choose a compatible single-file GGUF in the library. ZUN prepares the engine, checks the file and opens chat.
+3. Type your question and press **Enter**. Your first message starts the model.
 
 To keep conversations after quitting, enable **Settings → Save chats on this Mac**. **⌘K** searches chats. **⌘N** starts a new one.
 
