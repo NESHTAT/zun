@@ -1,9 +1,10 @@
 import SwiftUI
 
+private typealias CopyState<Value> = SwiftUI.State<Value>
+
 struct CopyButton: View {
     let value: String
     let title: String
-    private typealias CopyState<Value> = SwiftUI.State<Value>
     @CopyState private var feedback: UUID?
     @CopyState private var failed = false
     @Environment(\.accessibilityReduceMotion) private var reducedMotion
@@ -42,38 +43,70 @@ struct ChatMarkup: View {
         VStack(alignment: .leading, spacing: 5) {
             ForEach(parts.indices, id: \.self) { i in
                 switch parts[i] {
-                case .line(let s): inline(s)
+                case .line(let s): prose(s)
                 case .code(let language, let code):
                     VStack(alignment: .leading, spacing: 0) {
                         HStack {
                             Text(verbatim: language.isEmpty ? text("Code", "Код") : language)
-                                .font(.caption.bold()).lineLimit(1)
+                                .font(.chat(12, weight: .medium)).foregroundStyle(.secondary).lineLimit(1)
                             Spacer()
                             CopyButton(value: code, title: text("Copy code", "Скопировать код"))
                         }.padding(.leading, 15).padding(.trailing, 7).padding(.vertical, 3)
-                        Divider()
+                            .background(.primary.opacity(0.035))
                         ScrollView(.horizontal) {
                             Text(verbatim: code).font(.system(size: 14, design: .monospaced))
-                                .fixedSize().padding(15)
-                        }
-                    }.background(.primary.opacity(0.035), in: RoundedRectangle(cornerRadius: 14))
+                                .lineSpacing(5).fixedSize().padding(15)
+                        }.frame(maxWidth: .infinity, alignment: .leading)
+                    }.background(.primary.opacity(0.035))
+                        .clipShape(RoundedRectangle(cornerRadius: 14))
+                        .overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(.primary.opacity(0.08)))
                         .padding(.vertical, 6)
                 case .table(let rows):
                     ScrollView(.horizontal) {
-                        Grid(alignment: .leading) {
+                        Grid(alignment: .leading, horizontalSpacing: 0, verticalSpacing: 0) {
                             ForEach(rows.indices, id: \.self) { r in
                                 GridRow {
                                     ForEach(rows[r].indices, id: \.self) { c in
-                                        inline(rows[r][c]).bold(r == 0).padding(4)
+                                        inline(rows[r][c]).font(.chat(14, weight: r == 0 ? .semibold : .regular))
+                                            .padding(.horizontal, 14).padding(.vertical, 9)
+                                            .frame(maxWidth: .infinity, alignment: .leading)
                                             .accessibilityLabel(Text(verbatim: r == 0 ? rows[r][c] : "\(rows[0][c]): \(rows[r][c])"))
                                     }
                                 }
+                                .background(.primary.opacity(r == 0 ? 0.055 : 0))
+                                if r < rows.count - 1 {
+                                    Divider().gridCellUnsizedAxes(.horizontal)
+                                }
                             }
-                        }
-                    }
+                        }.clipShape(RoundedRectangle(cornerRadius: 12))
+                            .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(.primary.opacity(0.1)))
+                    }.padding(.vertical, 5)
                 }
             }
         }.textSelection(.enabled)
+    }
+
+    @ViewBuilder private func prose(_ line: String) -> some View {
+        let level = line.prefix(while: { $0 == "#" }).count
+        if line.isEmpty {
+            Color.clear.frame(height: 3)
+        } else if (1...3).contains(level), line.dropFirst(level).first == " " {
+            inline(String(line.dropFirst(level + 1)))
+                .font(.chat(level == 1 ? 22 : level == 2 ? 19 : 17, weight: .semibold))
+                .tracking(-0.4).padding(.vertical, 4)
+        } else if line.hasPrefix("- ") || line.hasPrefix("* ") {
+            HStack(alignment: .firstTextBaseline, spacing: 9) {
+                Text("•").foregroundStyle(.secondary)
+                inline(String(line.dropFirst(2)))
+            }.padding(.leading, 6)
+        } else if line.hasPrefix("> ") {
+            inline(String(line.dropFirst(2))).foregroundStyle(.secondary).padding(.leading, 14)
+                .overlay(alignment: .leading) { Capsule().fill(.secondary.opacity(0.45)).frame(width: 3) }
+        } else if line == "---" {
+            Divider().padding(.vertical, 7)
+        } else {
+            inline(line)
+        }
     }
 
     private func inline(_ s: String) -> Text {
@@ -100,7 +133,10 @@ struct ChatMarkup: View {
         guard lines.count <= 256 else { return [.line(source)] }
         func cells(_ s: String) -> [String] {
             guard s.contains("|") else { return [] }
-            return s.trimmingCharacters(in: CharacterSet(charactersIn: "| ")).components(separatedBy: "|").map { $0.trimmingCharacters(in: .whitespaces) }
+            var row = s.trimmingCharacters(in: .whitespaces)
+            if row.hasPrefix("|") { row.removeFirst() }
+            if row.hasSuffix("|") { row.removeLast() }
+            return row.components(separatedBy: "|").map { $0.trimmingCharacters(in: .whitespaces) }
         }
         var result: [Block] = [], i = 0
         while i < lines.count {

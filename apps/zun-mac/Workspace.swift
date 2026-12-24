@@ -1,0 +1,476 @@
+import AppKit
+import SwiftUI
+
+enum WebLookup: String, CaseIterable {
+    case off, auto, once
+    var title: String {
+        switch self {
+        case .off: return "Без поиска"
+        case .auto: return "Авто"
+        case .once: return "Искать один раз"
+        }
+    }
+
+    func query(_ prompt: String, attached: Bool) -> String? {
+        guard self != .off, !attached, !prompt.isEmpty, prompt.count <= 400,
+              !prompt.contains(where: \.isNewline), !prompt.contains("```") else { return nil }
+        if self == .once { return prompt }
+        let pattern = #"(?i)\b(сегодня|сейчас|новост[ьи]|свежие|актуальн\p{L}*|последн(яя|ие|ий)|погода|курс валют|найди в интернете|поищи|latest|today|news|current|weather|search the web)\b"#
+        return prompt.range(of: pattern, options: .regularExpression) == nil ? nil : prompt
+    }
+}
+
+struct LookupSource: Codable {
+    let address: String
+    var title: String?
+    var headline: String {
+        let line = (title ?? "").split(whereSeparator: \.isWhitespace).joined(separator: " ")
+        return line.isEmpty ? (url?.host ?? "") : String(line.prefix(160))
+    }
+    var url: URL? {
+        guard let value = URL(string: address), ["http", "https"].contains(value.scheme?.lowercased() ?? ""),
+              value.user == nil, value.password == nil, value.host?.isEmpty == false else { return nil }
+        return value
+    }
+}
+
+// A local integration is opt-in. Never infer one from a source checkout.
+struct WorkspaceInstallation {
+    let root, python: URL
+
+    static func resolve(in support: URL) -> Self? {
+        let fs = FileManager.default
+        let source = support.appendingPathComponent("Source")
+        let python = support.appendingPathComponent("venv/bin/python")
+        guard let target = try? fs.destinationOfSymbolicLink(atPath: source.path),
+              target.hasPrefix("/"), fs.isExecutableFile(atPath: python.path) else { return nil }
+        let root = source.resolvingSymlinksInPath()
+        let script = root.appendingPathComponent("scripts/workspace/server.py")
+        guard script.resolvingSymlinksInPath().path == script.path,
+              (try? script.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true,
+              fs.isReadableFile(atPath: script.path) else { return nil }
+        return Self(root: root, python: python)
+    }
+
+    #if ZUN_WORKSPACE_TEST
+    static let current: Self? = nil
+    #else
+    static let current = resolve(in: FileManager.default.homeDirectoryForCurrentUser
+        .appendingPathComponent("Library/Application Support/ZUN/Workspace"))
+    #endif
+}
+var hasWorkspace: Bool { WorkspaceInstallation.current != nil }
+
+@MainActor
+final class WorkspaceChat {
+    static let shared = WorkspaceChat()
+    #if ZUN_WORKSPACE_TEST
+    var endpoint = URL(string: "http://127.0.0.1:1")!
+    #else
+    private let endpoint = URL(string: "http://127.0.0.1:8001")!
+    #endif
+    let modelID = "Qwen4-35B-A3B-Uncensored-Mirai-M"
+    var completionURL: URL { endpoint.appendingPathComponent("v1/chat/completions") }
+    let http: URLSession = {
+        let config = URLSessionConfiguration.ephemeral
+        config.connectionProxyDictionary = [:]
+        config.urlCache = nil
+        config.timeoutIntervalForResource = 1800
+        return URLSession(configuration: config, delegate: LocalOnly(), delegateQueue: nil)
+    }()
+    private var child: Process?
+    private var recoverChild = false
+    private var lastRecovery: ContinuousClock.Instant?
+    var presentChat: (() -> Void)?
+    var presentBrowser: (() -> Void)?
+    var presentDashboard: (() -> Void)?
+    private var connecting = false
+    private let owner = UUID().uuidString
+    var ownsServer: Bool { child?.isRunning == true }
+    var blocksRestart: Bool { connecting || ownsServer }
+    func acceptsBrowserRequest(_ request: String) -> Bool {
+        if ownsServer { return true }
+        let marker = FileManager.default.homeDirectoryForCurrentUser
+            .appendingPathComponent("Library/Application Support/ZUN/Workspace/browser-request")
+        guard request.count == 24, request.allSatisfy(\.isHexDigit),
+              let info = try? marker.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey, .contentModificationDateKey]),
+              info.isRegularFile == true, info.isSymbolicLink == false,
+              let date = info.contentModificationDate, abs(date.timeIntervalSinceNow) < 10,
+              (try? String(contentsOf: marker, encoding: .utf8)) == request else { return false }
+        try? FileManager.default.removeItem(at: marker)
+        return true
+    }
+    struct Health: Decodable {
+        let service: String
+        let online, busy, ready: Bool
+        let openBrowser: String?
+    }
+    func health() async -> Health? {
+        let url = endpoint.appendingPathComponent("health")
+        let request = URLRequest(url:url,cachePolicy:.reloadIgnoringLocalCacheData,timeoutInterval:2)
+        guard let (data, response) = try? await http.data(for:request),
+              response.url == url, (response as? HTTPURLResponse)?.statusCode == 200,
+              let info = try? JSONDecoder().decode(Health.self,from:data),
+              info.service == "zun-workspace", info.online else { return nil }
+        return info
+    }
+    func stopServer() async throws {
+        guard ownsServer else { throw URLError(.cannotConnectToHost) }
+        _ = try await control("drain", parameters:["owner":owner])
+        recoverChild = false
+    }
+
+    func yieldToLocalModel() async throws {
+        guard let managed = child, managed.isRunning, !connecting,
+              let state = await health(), !state.busy, child === managed else {
+            throw ModelCLI.Failure(error: text("Wait for the local API to finish.", "Дождитесь завершения работы локального API."))
+        }
+        // The server checks its owner token and queue under the same drain operation.
+        try await stopServer()
+        let deadline = ContinuousClock.now + .seconds(15)
+        while managed.isRunning {
+            guard ContinuousClock.now < deadline else { throw URLError(.timedOut) }
+            try await Task.sleep(for: .milliseconds(100))
+        }
+    }
+
+    func recoverExitedServer() {
+        guard recoverChild, !connecting, let child, !child.isRunning else { return }
+        recoverChild = false
+        // Never loop on a broken installation or restart a slow but live server.
+        let now = ContinuousClock.now
+        if let lastRecovery, now - lastRecovery < .seconds(60) { return }
+        lastRecovery = now
+        open(serverOnly: true)
+    }
+
+    private func available() async -> Bool {
+        let url = endpoint.appendingPathComponent("v1/models")
+        guard let (data, response) = try? await http.data(for:
+            URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 1)),
+              response.url == url, let result = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let models = result["data"] as? [[String: Any]] else { return false }
+        return models.first?["id"] as? String == modelID
+    }
+
+    func lookup(_ query: String) async throws -> (context: String, sources: [LookupSource]) {
+        let data = try await control("search", parameters: ["query": query])
+        let rows = try JSONDecoder().decode([[String]].self, from: data)
+        var sources = [LookupSource]()
+        var excerpts = [String]()
+        for row in rows.prefix(5) where row.count >= 2 {
+            // Older servers join the page title and excerpt with ": ".
+            let heading = row.count > 2 ? row[2] : row[1].range(of: ": ").map { String(row[1][..<$0.lowerBound]) }
+            let source = LookupSource(address: row[0], title: heading.map { String($0.prefix(160)) })
+            guard let host = source.url?.host else { continue }
+            sources.append(source)
+            excerpts.append("[\(sources.count)] \(host): \(row[1].prefix(1100))")
+        }
+        guard !sources.isEmpty else { throw URLError(.badServerResponse) }
+        return (excerpts.joined(separator: "\n"), sources)
+    }
+
+    func context(_ messages: [Message], photo: ChatPhoto? = nil) async throws -> [Message] {
+        guard await available(), await health() != nil else {
+            throw ModelCLI.Failure(error: "Сервер ZUN недоступен. Нажмите «Запустить».")
+        }
+        try Task.checkCancellation()
+        var request = URLRequest(url: endpoint.appendingPathComponent("ui/budget"), timeoutInterval: 60)
+        request.httpMethod = "POST"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        let body = try JSONEncoder().encode(["messages": messages])
+        request.httpBody = try photo?.attach(to: body) ?? body
+        let (data, response) = try await http.data(for: request)
+        if (response as? HTTPURLResponse)?.statusCode == 400 {
+            throw ModelCLI.Failure(error: "Вопрос не помещается в контекст. Сократите его или увеличьте окно.")
+        }
+        guard (response as? HTTPURLResponse)?.statusCode == 200,
+              let drop = try? JSONDecoder().decode(Int.self, from: data),
+              drop >= 0, drop < messages.count, drop.isMultiple(of: 2) else { throw URLError(.badServerResponse) }
+        return Array(messages.dropFirst(drop))
+    }
+
+    func open(browser: Bool = false, section: String? = nil, serverOnly: Bool = false, warmup: Bool = false,
+              completion: (() -> Void)? = nil) {
+        guard let install = WorkspaceInstallation.current, !connecting else { completion?(); return }
+        connecting = true
+        Task {
+            defer { connecting = false; completion?() }
+            if await health() == nil {
+                guard GGUFModel.portAvailable(8001) else {
+                    let alert = NSAlert()
+                    alert.messageText = text("Local port 8001 is in use.", "Порт 8001 занят другим сервером.")
+                    alert.runModal()
+                    return
+                }
+                let process = Process()
+                let worker = Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers/zun-qwen4")
+                process.environment = ProcessInfo.processInfo.environment.merging([
+                    "ZUN_WORKSPACE_OWNER": owner, "ZUN_Q4_WORKER": worker.path
+                ]) { _,new in new }
+                process.executableURL = install.python
+                process.currentDirectoryURL = install.root
+                process.arguments = ["-IB", "scripts/workspace/server.py", "--embedded"]
+                process.standardOutput = FileHandle.nullDevice
+                process.standardError = FileHandle.nullDevice
+                do {
+                    try process.run()
+                    child = process
+                    recoverChild = false
+                    for _ in 0..<50 {
+                        try await Task.sleep(for: .milliseconds(120))
+                        if await available() { break }
+                        if !process.isRunning { break }
+                    }
+                    guard await health() != nil, await available() else { throw URLError(.cannotConnectToHost) }
+                    recoverChild = process.isRunning
+                } catch {
+                    let alert = NSAlert()
+                    alert.messageText = text("Cannot open Qwen4", "Не удалось открыть Qwen4")
+                    alert.informativeText = text("Check the local integration and port 8001.", "Проверьте локальное подключение и порт 8001.")
+                    alert.runModal()
+                    return
+                }
+            }
+            if serverOnly { return }
+            if browser { presentBrowser?(); return }
+            if section == "statistics" { presentDashboard?(); return }
+            presentChat?()
+            if warmup {
+                Task {
+                    do {
+                        let state = try await snapshot()
+                        if state.canLoad { _ = try await control("warmup") }
+                    } catch {
+                        if let current = try? await snapshot(), current.busy || current.ready { return }
+                        presentDashboard?()
+                    }
+                }
+            }
+        }
+    }
+
+    func snapshot() async throws -> WorkspaceMenu.Snapshot {
+        let data = try await control("state")
+        return try JSONDecoder().decode(WorkspaceMenu.Snapshot.self, from: data)
+    }
+
+    func control(_ op: String, parameters: [String:Any] = [:]) async throws -> Data {
+        var request = URLRequest(url: endpoint.appendingPathComponent("ui/" + op), timeoutInterval: op == "warmup" ? 185 : op == "search" ? 25 : 12)
+        request.httpMethod = "POST"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.httpBody = try JSONSerialization.data(withJSONObject: parameters)
+        let (data, response) = try await http.data(for: request)
+        guard response.url == request.url, (response as? HTTPURLResponse)?.statusCode == 200 else {
+            throw URLError(.badServerResponse)
+        }
+        return data
+    }
+
+    func stop() {
+        recoverChild = false
+        if child?.isRunning == true { child?.terminate() }
+    }
+
+}
+
+@MainActor
+struct WorkspaceMenu: View {
+    struct Snapshot: Decodable {
+        struct Usage: Decodable {
+            let requests, prompt, completion, measured: Int
+        }
+        let session, totals: Usage?
+        let active, idle_minutes: Int?
+        let ready, busy: Bool
+        let mode: String
+        let gpu: Double?
+        let ram, speed: Double?
+        let waiting: Int?
+        let free: Double
+        let window: Int?
+        let `guard`: String?
+        var canLoad: Bool { !ready && !busy && (waiting ?? 0) == 0 && self.guard == nil }
+        var canUnload: Bool { ready && !busy && (waiting ?? 0) == 0 }
+        var limits: String {
+            let tokens = window ?? 131072
+            let context = tokens == 1048576 ? "1M" : "\(tokens / 1024)K"
+            return "Контекст \(context) · ответ до 4096 токенов"
+        }
+        var status: String {
+            if busy { return ready ? "Генерация" : "Загрузка модели…" }
+            if !ready && self.guard != nil { return "Запуск приостановлен" }
+            return ready ? "В памяти" : "Запуск по запросу"
+        }
+    }
+    let chat: WorkspaceChat
+    let action: (StudioPanel.Action) -> Void
+    @ViewState private var live: Snapshot?
+    @ViewState private var problem = ""
+    @ViewState private var changing = false
+    @ViewState private var checked = false
+    @ViewState private var switching = false
+    @ViewState private var online = false
+
+    private func refresh() async {
+        let connected = await chat.health() != nil
+        let snapshot = connected ? try? await chat.snapshot() : nil
+        guard !Task.isCancelled, !switching else { return }
+        online = connected
+        live = snapshot
+        checked = true
+    }
+
+    private func toggleServer() {
+        guard !switching && !changing else { return }
+        switching = true
+        problem = ""
+        Task {
+            if online {
+                do {
+                    try await chat.stopServer()
+                    for _ in 0..<40 {
+                        if !chat.ownsServer { break }
+                        try await Task.sleep(for: .milliseconds(150))
+                    }
+                    if chat.ownsServer { problem = "Сервер завершает работу…" }
+                } catch { problem = "Сервер занят или недоступен. Повторите позже." }
+            } else {
+                await withCheckedContinuation { done in
+                    chat.open(serverOnly: true) { done.resume() }
+                }
+            }
+            switching = false
+            await refresh()
+        }
+    }
+
+    private func run(_ op: String, _ parameters: [String:Any] = [:]) {
+        changing = true
+        problem = ""
+        Task {
+            defer { changing = false }
+            do {
+                _ = try await chat.control(op, parameters: parameters)
+                await refresh()
+            } catch {
+                await refresh()
+                if live?.guard == nil { problem = "Не удалось выполнить команду. Проверьте сервер и повторите." }
+            }
+        }
+    }
+
+    var body: some View {
+        VStack(spacing: 13) {
+            HStack(spacing: 12) {
+                ZunFox(size: 38, mood: live?.busy == true ? .working : live?.ready == true ? .ready : .idle)
+                    .foregroundStyle(.orange)
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("ZUN").font(.chat(16, weight: .semibold))
+                    HStack(spacing: 6) {
+                        Circle().fill(online ? Color.orange : .secondary)
+                            .frame(width: 7,height: 7)
+                        Text(!checked ? "Проверка…" : switching ? (online ? "Выключение…" : "Запуск…") :
+                             online ? "Сервер включён · :8001" : "Сервер выключен")
+                            .font(.chat(11)).foregroundStyle(.secondary)
+                    }
+                }
+                Spacer()
+                let power = online ? "Выключить сервер" : "Включить сервер"
+                Button(action: toggleServer) {
+                    ZStack {
+                        Circle().fill(online ? Color.orange : .primary.opacity(0.09))
+                        if switching || !checked { ProgressView().controlSize(.small) }
+                        else { Image(systemName: "power").font(.system(size: 16, weight: .semibold))
+                            .foregroundStyle(online ? Color.white : .primary) }
+                    }.frame(width: 34, height: 34).contentShape(Circle())
+                }.buttonStyle(.plain)
+                    .disabled(!checked || switching || changing || (online && (!chat.ownsServer || live == nil || live?.busy == true || (live?.waiting ?? 0) > 0)))
+                    .accessibilityLabel(power)
+                    .help(online && !chat.ownsServer ? "Сервер запущен вне ZUN" : live?.busy == true ? "Дождитесь окончания генерации" : power)
+                Button { action(.more) } label: {
+                    Image(systemName: "ellipsis").font(.system(size: 16, weight: .medium))
+                        .frame(width: 34, height: 34).contentShape(Circle())
+                }.buttonStyle(ComposerCircle()).help("Все команды ZUN").accessibilityLabel("Все команды ZUN")
+            }
+            if let live {
+                VStack(spacing: 10) {
+                    HStack {
+                        Text("Qwen4 35B · A3B").font(.chat(13, weight: .semibold))
+                        Spacer()
+                        Text(live.status).font(.caption).foregroundStyle(.secondary)
+                    }
+                    if let waiting = live.waiting, waiting > 0 { Text("В очереди: \(waiting)").font(.caption) }
+                    if let reason = live.guard {
+                        Text(reason).font(.caption).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true)
+                    }
+                    HStack {
+                        if let speed = live.speed {
+                            Text("\(speed, specifier: "%.1f") ток/с").help("Последний ответ в чате")
+                        }
+                        Spacer()
+                        if let ram = live.ram { Text("\(ram, specifier: "%.1f") ГиБ") }
+                        else { Text("Свободно \(live.free, specifier: "%.1f") ГиБ") }
+                        Spacer()
+                        Text("GPU \(live.gpu.map { String(Int($0.rounded())) } ?? "—") °C")
+                    }.font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+                    Picker("Профиль", selection: Binding(get: { live.mode }, set: { run("mode", ["mode": $0]) })) {
+                        Text("Авто").tag("auto")
+                        Text("Тихий").tag("quiet")
+                        Text("Баланс").tag("balanced")
+                        Text("Максимум").tag("max")
+                    }.labelsHidden().pickerStyle(.segmented).disabled(changing || live.busy)
+                    if let window = live.window {
+                        Picker("Контекст чата", selection: Binding(get: { window }, set: { run("window", ["window": $0]) })) {
+                            ForEach([32,64,128,256,512,1024], id: \.self) { k in
+                                Text(k == 1024 ? "1M · эксперимент" : "\(k)K").tag(k * 1024)
+                            }
+                        }.disabled(changing || live.busy)
+                    }
+                }.padding(12).background(.thinMaterial, in: RoundedRectangle(cornerRadius: 13)).disabled(switching)
+            }
+            Button { action(.workspace) } label: {
+                Label("Открыть чат", systemImage: "bubble.left").frame(maxWidth: .infinity)
+            }.buttonStyle(.borderedProminent).tint(.orange).controlSize(.large).keyboardShortcut("o")
+            Grid(alignment: .leading, horizontalSpacing: 8, verticalSpacing: 6) {
+                GridRow {
+                    Button { action(.browser) } label: { Label("Веб-чат",systemImage:"globe") }
+                    Button { action(.library) } label: { Label("Модели",systemImage:"cube") }
+                }
+                GridRow {
+                    Button { run("opencode") } label: { Label("OpenCode",systemImage:"terminal") }.disabled(!online || switching)
+                    Button { action(.settings) } label: { Label("Управление",systemImage:"slider.horizontal.3") }
+                }
+            }.buttonStyle(.plain).labelStyle(WorkspaceShortcut())
+            UpdateRow()
+            if !problem.isEmpty { Text(problem).font(.caption).foregroundStyle(.orange) }
+            Divider()
+            HStack {
+                Button(live?.ready == true ? "Выгрузить модель" : "Загрузить модель") {
+                    run(live?.ready == true ? "stop" : "warmup")
+                }.disabled(switching || changing || !(live?.canLoad == true || live?.canUnload == true))
+                Spacer()
+                Button("Выйти из ZUN") { action(.quit) }
+            }.buttonStyle(.borderless).font(.callout)
+        }.padding(17).frame(width: 316).fixedSize(horizontal:false, vertical:true)
+        .task {
+            while !Task.isCancelled {
+                if !changing && !switching { await refresh() }
+                do { try await Task.sleep(for:.seconds(2)) } catch { break }
+            }
+        }
+    }
+}
+
+private struct WorkspaceShortcut: LabelStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        HStack(spacing: 7) {
+            configuration.icon.font(.system(size: 15, weight: .regular))
+                .symbolRenderingMode(.monochrome).foregroundStyle(.secondary)
+                .frame(width: 24, height: 24)
+            configuration.title.font(.chat(12, weight: .medium)).lineLimit(1)
+        }.padding(.horizontal, 8).frame(width: 137, height: 38, alignment: .leading)
+            .background(.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 11))
+            .contentShape(Rectangle())
+    }
+}

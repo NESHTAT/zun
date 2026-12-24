@@ -1,20 +1,20 @@
 [
   {
-    "tag_name": "v0.1.0-alpha.15",
+    "tag_name": "v0.1.0-alpha.16",
     "draft": false,
     "prerelease": true,
-    "body": "### English\n\nFrom alpha.14 use **Update and restart** in the fox menu. For older versions, quit ZUN and replace the app in Finder. Apple Silicon · macOS 14+ · ad hoc signature, not notarized.\n\nZUN now uses macOS thermal status when direct sensor readings are unavailable for Qwen. Memory and overheating checks stay active.\n\nChoose **Find a verified model** or **Suggest for this Mac**. The library shows installed models. Search shows pinned builds with Hugging Face repository downloads and likes. A dash means no data.\n\n[Mac calculator](https://zun.neshtat.ru/?lang=en#memory) · M5 Ultra · Top 3 by parameters, context or RAM.\n\n### Русский\n\nС alpha.14 выберите **Обновить и перезапустить** в меню лисёнка. Для более ранних версий завершите ZUN и замените приложение в Finder. Apple Silicon · macOS 14+ · локальная подпись, без нотариального заверения Apple.\n\nПри недоступных датчиках температуры Qwen использует тепловое состояние macOS. Защита от перегрева и нехватки памяти остаётся активной.\n\nВыберите **Найти проверенную модель** или **Подобрать для этого Mac**. В библиотеке видны установленные модели, в поиске — закреплённые сборки со статистикой скачиваний и лайков репозитория Hugging Face. Прочерк означает отсутствие данных.\n\n[Калькулятор Mac](https://zun.neshtat.ru/?lang=ru#memory) · M5 Ultra · Топ-3 по параметрам, контексту или расходу памяти.\n",
+    "body": "### English\n\nOne Apple Silicon download includes compact Mac and browser chat, the menu bar fox, GGUF and Qwen4 Mirai-M. Models and optional service settings stay on your Mac.\n\n- Find Qwen4 in verified search. The built-in Metal runtime needs macOS 27+, 32 GiB RAM, 22 GiB available at launch and 34 GB of free storage.\n- Review dictated text before sending. Updates wait for drafts, attachments and active sessions.\n- macOS 14+ for GGUF. Ad-hoc signed, not notarized by Apple.\n\n### Русский\n\nЕдиная сборка для Apple Silicon включает компактный чат на Mac и в браузере, лисёнка в строке меню, GGUF и Qwen4 Mirai-M. Модели и настройки дополнительных сервисов остаются на вашем Mac.\n\n- Qwen4 доступна в проверенном поиске. Для встроенного движка Metal нужны macOS 27+, 32 ГиБ памяти, из них 22 ГиБ доступных при запуске, и 34 ГБ на диске.\n- Текст диктовки можно проверить перед отправкой. Обновление отложит перезапуск, если остались черновики, вложения или активные сессии.\n- Для GGUF нужна macOS 14+. Подпись локальная, нотариальной проверки Apple нет.\n",
     "assets": [
       {
-        "name": "ZUN-0.1.0-alpha.15-macos-arm64.zip",
-        "size": 50567499,
-        "digest": "sha256:6b0e5de2bed5fe5e0c920329acae6834b491da5e7cd7e45b4b67e7c3466ab548",
+        "name": "ZUN-0.1.0-alpha.16-macos-arm64.zip",
+        "size": 51851035,
+        "digest": "sha256:7285089c1269346fde659cfa78311e9687110b76bec5e89bc94d70b1fe9d6ce7",
         "state": "uploaded"
       },
       {
         "name": "SHA256SUMS.txt",
         "size": 209,
-        "digest": "sha256:dc09c346b7edec00ab0e30581f03af2936102159c0fd2a4682c528b3ef67b362",
+        "digest": "sha256:b4278d7d237f976285b084a33772c09aa6891792ba51ce6525873016bd1b523a",
         "state": "uploaded"
       }
     ]

@@ -1,6 +1,5 @@
 import SwiftUI
 
-@MainActor let fox = NSImage(size: NSSize(width: 20, height: 20))
 
 @main
 enum MiraiSmoke {

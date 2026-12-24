@@ -1,11 +1,11 @@
 # Qwen4 Mirai-M in ZUN
 
-The Qwen4 preview is a build of **ZUN.app**. The Swift chat, menu bar and browser share its existing `Runtime`. The Mac app starts a bundled Rust/Metal helper when the first question is sent. No external Python environment or second app is required for this path.
+Qwen4 is included in the same **ZUN.app** as GGUF. The Swift chat, menu bar and browser share its existing `Runtime`. The Mac app starts a bundled Rust/Metal helper when the first question is sent. No external Python environment or second app is required for this path.
 
 ## Try it
 
 1. Use an Apple Silicon Mac with macOS 27 or later, Metal and at least 32 GiB of unified memory. Allow 22 GiB available for launch. Budget extra memory for long prompts. The app checks available memory, pressure and thermal conditions again at launch.
-2. Choose **Suggest for this Mac** on first launch or **Models → Find online** later. Download **Qwen4 35B A3B · Mirai M**. Allow 34 GB of free disk space for the [standard checkpoint](https://huggingface.co/trymirai/Qwen4-35B-A3B-M/tree/4d3b9b022df37ee41034b8bf0f52a42b442197ec) (31.54 GB). ZUN verifies six SHA-256 digests, including the DFlash draft, before making the folder visible. If interrupted, reopen the same library and choose **Resume**. The archive contains no weights.
+2. Choose **Find a verified model** and search for **Qwen4**. Download **Qwen4 35B A3B · Mirai M**. Allow 34 GB of free disk space for the [standard checkpoint](https://huggingface.co/trymirai/Qwen4-35B-A3B-M/tree/4d3b9b022df37ee41034b8bf0f52a42b442197ec) (31.54 GB). ZUN verifies six SHA-256 digests, including the DFlash draft, before making the folder visible. If interrupted, reopen the same library and choose **Resume**. The archive contains no weights.
 3. Choose **Balanced** in the performance menu. Send a question. Profile changes take effect at the next model start. Choose **Stop** to release memory and clear the session cache.
 
 Existing compatible `Qwen4-35B-A3B-M`, `Qwen4-35B-A3B-Mirai-M` and `Qwen4-35B-A3B-Uncensored-Mirai-M` directories need their tokenizer, encoding, full weights and `speculator` folder. Local files are checked for layout and configuration at launch; the app does not rehash 31 GB on every question.

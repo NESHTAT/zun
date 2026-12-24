@@ -10,11 +10,13 @@
 
 Ask questions, summarize text and plan your day offline on your Mac.
 
-[Download for Mac](https://github.com/NESHTAT/zun/releases/tag/v0.1.0-alpha.15) · [Website](https://zun.neshtat.ru/?lang=en) · [Mac calculator: models, cache and tokens](https://zun.neshtat.ru/?lang=en#memory)
+[Download for Mac](https://github.com/NESHTAT/zun/releases/tag/v0.1.0-alpha.16) · [Website](https://zun.neshtat.ru/?lang=en) · [Mac calculator: models, cache and tokens](https://zun.neshtat.ru/?lang=en#memory)
 
 macOS 14+ · Apple Silicon · [Apache 2.0](LICENSE)
 
 </div>
+
+One Apple Silicon download includes compact Mac and browser chat, the menu bar fox, GGUF and Qwen4 Mirai-M. Models and optional service settings stay on your Mac.
 
 ## Get started
 
@@ -24,7 +26,7 @@ macOS 14+ · Apple Silicon · [Apache 2.0](LICENSE)
 ZUN now uses macOS thermal status when direct sensor readings are unavailable for Qwen. Memory and overheating checks stay active.
 3. Type your question and press **Enter**. Your first message starts the model.
 
-**[Qwen4 Mirai-M](MIRAI.md)** · Choose **Suggest for this Mac** for a 128K chat with the built-in Metal engine. Requires macOS 27+, 32 GiB unified memory, 22 GiB available at launch and 34 GB of free disk space.
+**[Qwen4 Mirai-M](MIRAI.md)** · Search for **Qwen4** in **Find a verified model** for a 128K chat with the built-in Metal engine. Requires macOS 27+, 32 GiB unified memory, 22 GiB available at launch and 34 GB of free disk space.
 
 To keep conversations after quitting, enable **Settings → Save chats on this Mac**. **⌘K** searches chats. **⌘N** starts a new one.
 

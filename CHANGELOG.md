@@ -2,6 +2,14 @@
 
 **English** · [Подробная история на русском](CHANGELOG.ru.md)
 
+## 0.1.0-alpha.16
+
+One Apple Silicon download includes compact Mac and browser chat, the menu bar fox, GGUF and Qwen4 Mirai-M. Models and optional service settings stay on your Mac.
+
+- Find Qwen4 in verified search. The built-in Metal runtime needs macOS 27+, 32 GiB RAM, 22 GiB available at launch and 34 GB of free storage.
+- Review dictated text before sending. Updates wait for drafts, attachments and active sessions.
+- macOS 14+ for GGUF. Ad-hoc signed, not notarized by Apple.
+
 ## [0.1.0-alpha.15](https://github.com/NESHTAT/zun/releases/tag/v0.1.0-alpha.15)
 
 - ZUN now uses macOS thermal status when direct sensor readings are unavailable for Qwen. Memory and overheating checks stay active.

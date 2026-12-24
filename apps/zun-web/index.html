@@ -1,15 +1,16 @@
 <!doctype html>
-<html lang="en">
+<html lang="ru">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
   <meta name="color-scheme" content="light dark">
-  <title data-ru="ZUN · Чат">ZUN · Chat</title>
+  <title>ZUN · Чат</title>
+  <link rel="preload" href="/Inter.ttf" as="font" type="font/ttf" crossorigin>
   <link rel="icon" href="/mark.svg">
   <link rel="stylesheet" href="/chat.css">
   <script defer src="/chat.js"></script>
 </head>
-<body>
+<body class="start">
   <svg class="symbols" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
     <symbol id="plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
     <symbol id="moon" viewBox="0 0 24 24"><path d="M21 13A9 9 0 0 1 11 3a9 9 0 1 0 10 10Z"/></symbol>
@@ -20,89 +21,127 @@
     <symbol id="copy" viewBox="0 0 24 24"><rect x="8" y="8" width="12" height="13" rx="2"/><path d="M15 5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2"/></symbol>
     <symbol id="tick" viewBox="0 0 24 24"><path d="m4 12 5 5L20 6"/></symbol>
     <symbol id="cube" viewBox="0 0 24 24"><path d="m12 2 9 5v10l-9 5-9-5V7Zm0 20V12l9-5M3 7l9 5"/></symbol>
+    <symbol id="panel" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M10 4v16"/></symbol>
+    <symbol id="search" viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="7"/><path d="m16 16 5 5"/></symbol>
+    <symbol id="compose" viewBox="0 0 24 24"><path d="M12 4H6a3 3 0 0 0-3 3v11a3 3 0 0 0 3 3h11a3 3 0 0 0 3-3v-6"/><path d="m10 11 8-8a2 2 0 0 1 3 3l-8 8-4 1Z"/></symbol>
+    <symbol id="speaker" viewBox="0 0 24 24"><path d="M3 9h4l5-5v16l-5-5H3zM16 8q4 4 0 8M19 5q7 7 0 14"/></symbol>
+    <symbol id="again" viewBox="0 0 24 24"><path d="M20 5v6h-6M20 11a8 8 0 1 0-1 6"/></symbol>
+    <symbol id="fork" viewBox="0 0 24 24"><circle cx="6" cy="5" r="2.5"/><circle cx="6" cy="19" r="2.5"/><circle cx="18" cy="5" r="2.5"/><path d="M6 8v8m12-8c0 7-12 2-12 8"/></symbol>
+    <symbol id="left" viewBox="0 0 24 24"><path d="m15 6-6 6 6 6"/></symbol>
+    <symbol id="bars" viewBox="0 0 24 24"><path d="M5 19v-7m7 7V5m7 14V9"/></symbol>
+    <symbol id="sliders" viewBox="0 0 24 24"><path d="M3 6h4m4 0h10M3 12h10m4 0h4M3 18h4m4 0h10"/><circle cx="9" cy="6" r="2"/><circle cx="15" cy="12" r="2"/><circle cx="9" cy="18" r="2"/></symbol>
+    <symbol id="gear" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="m10 2 4 0 1 3 3-1 3 3-1 3 2 1v3l-3 1 1 3-3 3-3-1-1 2h-3l-1-3-3 1-3-3 1-3-2-1v-3l3-1-1-3 3-3 3 1z"/></symbol>
   </svg>
-  <button id="shade" hidden tabindex="-1" aria-label="Close sidebar" data-ru-label="Закрыть панель"></button>
-  <nav id="rail" aria-label="Chats" data-ru-label="Чаты">
-    <div class="brand"><img src="/mark.svg" alt="">ZUN<button id="collapse" aria-label="Hide sidebar" data-ru-label="Скрыть панель"><svg viewBox="0 0 24 24"><path d="m15 6-6 6 6 6"/></svg></button></div>
-    <button id="new" disabled><svg><use href="#plus"/></svg><span data-ru="Новый чат">New chat</span></button>
-    <button id="models" disabled><svg><use href="#cube"/></svg><span data-ru="Модели">Models</span></button>
-    <button id="server" disabled><svg viewBox="0 0 24 24"><path d="M12 2v10M6 5a9 9 0 1 0 12 0"/></svg><span data-ru="Управление на Mac">Manage on Mac</span></button>
-    <section id="history" hidden>
-      <input type="search" id="search" placeholder="Search titles" aria-label="Search titles" data-ru-label="Поиск по названиям">
-      <div id="past"></div>
-      <p id="noChats"></p>
-    </section>
-    <button id="privacy" disabled></button>
-    <button id="preferences" disabled><svg viewBox="0 0 24 24"><path d="M3 7h3m5 0h10M3 17h10m5 0h3"/><circle cx="8.5" cy="7" r="2.5"/><circle cx="15.5" cy="17" r="2.5"/></svg><span data-ru="Настройки">Settings</span></button>
+  <button id="shade" hidden tabindex="-1" aria-label="Закрыть панель"></button>
+  <nav id="rail" aria-label="Чат">
+    <div class="brand">
+      <button id="fold" aria-controls="rail" aria-label="Свернуть панель"><img src="/mark.svg" alt=""><span>ZUN</span></button>
+      <button id="collapse" aria-label="Свернуть панель" title="Свернуть панель"><svg><use href="#panel"/></svg></button>
+    </div>
+    <button id="new" disabled title="Новый чат" aria-label="Новый чат"><svg><use href="#compose"/></svg><span>Новый чат</span></button>
+    <button id="find" title="Поиск по диалогу" aria-label="Поиск по диалогу"><svg><use href="#search"/></svg><span>Поиск</span><kbd>⌘K</kbd></button>
+    <button id="library" type="button" disabled title="Модели в ZUN" aria-label="Модели в ZUN"><svg><use href="#cube"/></svg><span>Модели</span></button>
+    <button id="control" hidden title="Открыть управление в ZUN" aria-label="Управление"><svg><use href="#sliders"/></svg><span>Управление</span></button>
+    <div id="outline">
+      <input id="query" type="search" placeholder="Поиск" aria-label="Поиск" hidden>
+      <h2 id="chatHeading" hidden>Чаты</h2>
+      <div id="chats"></div>
+      <h2 id="turnHeading">В этом чате</h2>
+      <div id="turns"></div>
+      <p id="noMatch" hidden>Ничего не найдено</p>
+    </div>
+    <button id="temporary" hidden>Чаты не сохраняются при выходе</button>
+    <div class="preferences">
+      <button id="preferences" disabled title="Открыть настройки в ZUN" aria-label="Настройки"><svg><use href="#gear"/></svg><span>Настройки</span></button>
+      <label id="theme" title="Тема ZUN"><svg><use href="#moon"/></svg><select aria-label="Тема ZUN"><option value="system">Системная</option><option value="light">Светлая</option><option value="dark">Тёмная</option></select></label>
+    </div>
   </nav>
   <header>
-    <button id="fold" aria-controls="rail" aria-label="Sidebar" data-ru-label="Боковая панель"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M10 4v16"/></svg></button>
-    <span id="status" role="status" data-ru="Подключение…">Connecting…</span>
-    <label id="theme"><svg><use href="#moon"/></svg><select disabled aria-label="ZUN theme" data-ru-label="Тема ZUN">
-      <option value="system" data-ru="Системная">System</option><option value="light" data-ru="Светлая">Light</option><option value="dark" data-ru="Тёмная">Dark</option>
-    </select></label>
-    <button id="quickNew" disabled aria-label="New chat" data-ru-label="Новый чат"><svg><use href="#plus"/></svg></button>
+    <button id="mobileMenu" aria-controls="rail" aria-label="Открыть панель"><svg><use href="#panel"/></svg></button>
+    <strong id="activeModel">ZUN</strong>
+    <span id="status" role="status">Подключение…</span>
+    <button id="quickNew" disabled title="Новый чат" aria-label="Новый чат"><svg><use href="#compose"/></svg></button>
   </header>
   <main>
     <section id="welcome">
-      <h1><img src="/mark.svg" alt=""><span data-ru="Чем могу помочь?">How can I help?</span></h1>
+      <div class="greeting"><img src="/mark.svg" alt=""><h1>Чем могу помочь?</h1></div>
       <div id="starters" hidden>
-        <button data-ru="Сократить текст" data-start="summary">Summarize</button>
-        <button data-ru="Найти идеи" data-start="ideas">Brainstorm</button>
-        <button data-ru="Составить план" data-start="plan">Make a plan</button>
+        <button data-start="summary">Сократить текст</button>
+        <button data-start="ideas">Найти идеи</button>
+        <button data-start="plan">Составить план</button>
       </div>
     </section>
-    <section id="feed" aria-label="Conversation" data-ru-label="Диалог" hidden></section>
+    <section id="feed" aria-label="Диалог" hidden></section>
   </main>
   <footer>
-    <button id="bottom" hidden aria-label="Jump to latest reply" data-ru-label="К последнему ответу"><svg><use href="#up"/></svg></button>
+    <button id="bottom" hidden aria-label="К последнему ответу"><svg><use href="#up"/></svg></button>
     <div id="notice" role="status"></div>
+    <div id="editing" hidden>Изменение вопроса · новая ветка <button id="cancelEdit">Отмена</button></div>
     <form>
-      <textarea maxlength="4095" rows="1" placeholder="Message ZUN…" aria-label="Message" data-ru-label="Сообщение" disabled></textarea>
+      <input type="file" id="photoFile" accept="image/png,image/jpeg,image/webp" hidden>
+      <div id="preview" hidden>
+        <canvas width="96" height="72" aria-label="Предпросмотр фото"></canvas>
+        <span>Фото для этого вопроса</span>
+        <button id="removePhoto" type="button" aria-label="Убрать фото">×</button>
+      </div>
+      <button id="attach" type="button" hidden aria-label="Прикрепить фото" title="Фото или скриншот · бета"><svg><use href="#plus"/></svg></button>
+      <textarea maxlength="4095" rows="1" placeholder="Сообщение…" aria-label="Сообщение" disabled></textarea>
       <div class="tools">
-        <button type="button" id="profile" popovertarget="settings" title="Chat settings" data-ru-label="Параметры чата">
-          <svg><use href="#cube"/></svg><span id="model">ZUN</span>
+        <label id="lookup" hidden title="NESHTAT Search · только текущий вопрос до 400 символов">
+          <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><ellipse cx="12" cy="12" rx="4" ry="9"/><path d="M3 12h18"/></svg>
+          <select aria-label="Поиск в интернете"><option value="off">Без поиска</option><option value="auto">Авто · по актуальным вопросам</option><option value="once">Искать один раз</option></select>
+        </label>
+        <button type="button" id="profile" popovertarget="settings" title="Параметры чата" aria-label="Параметры чата">
+          <svg viewBox="0 0 24 24"><path d="M3 7h4m4 0h10M3 17h10m4 0h4"/><circle cx="9" cy="7" r="2"/><circle cx="15" cy="17" r="2"/></svg><span id="model">Параметры</span>
           <svg viewBox="0 0 24 24"><path d="m7 10 5 5 5-5"/></svg>
         </button>
-        <button type="button" id="check" title="Check without GPU" aria-label="Check without GPU" data-ru-label="Проверить запрос без GPU" disabled><svg><use href="#shield"/></svg></button>
-        <button id="send" title="Send" aria-label="Send" data-ru-label="Отправить" disabled><svg><use href="#up"/></svg></button>
+        <button type="button" id="check" title="Проверить запрос без GPU" aria-label="Проверить запрос без GPU" disabled><svg><use href="#shield"/></svg></button>
+        <button id="send" title="Отправить" aria-label="Отправить" disabled><svg><use href="#up"/></svg></button>
       </div>
     </form>
     <aside id="settings" popover>
       <div id="performance" hidden>
-        <label><span data-ru="Режим">Mode</span><select id="mode">
-          <option value="auto" data-ru="Авто">Auto</option><option value="eco" data-ru="Тихий">Quiet</option>
-          <option value="balance" data-ru="Баланс">Balanced</option><option value="performance" data-ru="Макс.">Max</option>
+        <label>Режим<select id="mode">
+          <option value="auto">Авто</option><option value="quiet">Тихий</option>
+          <option value="balanced">Баланс</option><option value="max">Максимум</option>
         </select></label>
-        <p id="activeMode"></p>
+        <p>Режим общий для всех окон. После смены модель загрузится заново при следующем вопросе.</p>
+        <p id="modeNotice" role="status"></p>
       </div>
-      <strong data-ru="Лимит ответа">Reply limit</strong>
-      <label id="thinking"><input type="checkbox"> <span data-ru="Размышления · бета">Thinking · beta</span></label>
-      <div id="limits" aria-label="Tokens per reply" data-ru-label="Токены на ответ">
+      <strong>Лимит ответа</strong>
+      <label id="thinking"><input type="checkbox"> Размышления · бета</label>
+      <div id="limits" aria-label="Токены на ответ">
         <button>8</button><button>16</button><button>32</button><button>64</button>
       </div>
       <p id="explain"></p>
+      <p id="mediaInfo" hidden>Фото и скриншоты · бета. Одно изображение на вопрос. Для повторного анализа прикрепите его снова. Аудиофайлы и видео недоступны.</p>
       <dl>
-        <dt data-ru="Запросы">Requests</dt><dd id="requests"></dd>
-        <dt data-ru="Токены · вход / выход">Tokens · in / out</dt><dd id="usage"></dd>
+        <dt>Запросы</dt><dd id="requests"></dd>
+        <dt>Токены · вход / выход</dt><dd id="usage"></dd>
       </dl>
       <dl id="metrics" hidden></dl>
       <p id="timing"></p>
-      <button id="library" type="button" data-ru="Модели и профили в ZUN…">Models &amp; profiles in ZUN…</button>
     </aside>
-    <div id="hint" data-ru="Только на этом Mac">Only on this Mac</div>
+    <div id="hint">Только на этом Mac</div>
   </footer>
-  <dialog id="archive" aria-labelledby="archiveTitle">
-    <form method="dialog"><strong id="archiveTitle"></strong><button autofocus data-ru="Закрыть">Close</button></form>
-    <div id="transcript"></div>
-  </dialog>
   <template id="response">
     <article>
-      <div class="author"><img src="/mark.svg" alt="">ZUN <small></small>
-        <button title="Copy reply" aria-label="Copy reply" data-ru-label="Скопировать ответ"><svg><use href="#copy"/></svg></button>
-      </div>
-      <details hidden><summary data-ru="Размышления">Reasoning</summary><div></div></details>
+      <details hidden><summary>Размышления</summary><div></div></details>
       <div class="answer"></div>
+      <div class="sources" aria-label="Источники"></div>
+      <div class="author" role="group" aria-label="Действия с ответом"><small></small>
+        <div class="versions" hidden>
+          <button data-op="previous" title="Предыдущая ветка" aria-label="Предыдущая ветка"><svg><use href="#left"/></svg></button>
+          <span></span>
+          <button data-op="next" title="Следующая ветка" aria-label="Следующая ветка"><svg><use href="#left"/></svg></button>
+        </div>
+        <button class="copy" title="Скопировать ответ" aria-label="Скопировать ответ"><svg><use href="#copy"/></svg></button>
+        <button class="read" title="Озвучить ответ" aria-label="Озвучить ответ"><svg><use href="#speaker"/></svg></button>
+        <button data-op="regenerate" title="Повторить в новой ветке" aria-label="Повторить в новой ветке"><svg><use href="#again"/></svg></button>
+        <button data-op="branch" title="Продолжить в новой ветке" aria-label="Продолжить в новой ветке"><svg><use href="#fork"/></svg></button>
+        <button class="stats" hidden aria-expanded="false"><svg><use href="#bars"/></svg><span></span></button>
+      </div>
+      <div class="turnStats" hidden></div>
     </article>
   </template>
 </body>

@@ -21,9 +21,9 @@ struct SmartSelect {
         var title: String {
             switch self {
             case .auto: return text("Auto", "Авто")
-            case .eco: return text("Quiet", "Тихий")
+            case .eco: return text("Eco", "Экономия")
             case .balance: return text("Balanced", "Баланс")
-            case .performance: return text("Max", "Макс.")
+            case .performance: return text("Performance", "Производительность")
             }
         }
         var resolved: Mode {
@@ -47,7 +47,6 @@ struct SmartSelect {
         let variant: GGUFVariant
         let local: LocalMatch
         let reason: String?
-        let recovery: String?
         var fits: Bool { reason == nil }
         var id: String { variant.asset.hash }
     }
@@ -134,7 +133,7 @@ struct SmartSelect {
     static func rank(ram: Int64, available: Int64?, disk: Int64?, cores: Int?, root: URL? = nil,
                      installed: [GGUFModel] = [], keeping id: String? = nil,
                      goal: Goal = .chat, mode: Mode = .balance) -> [Option] {
-        let labels = [text("Simple prompts · check facts", "Простые вопросы · проверяйте факты"), text("Everyday chat", "Повседневный чат"),
+        let labels = [text("Light chat", "Короткие ответы"), text("Everyday chat", "Повседневный чат"),
                       text("Writing", "Работа с текстом"), text("General purpose", "Универсальная"),
                       text("Code and analysis", "Код и анализ"), text("Complex tasks", "Сложные задачи")]
         let all = candidates.enumerated().map { i, variant -> Option in
@@ -143,32 +142,18 @@ struct SmartSelect {
             let saved = root.flatMap { try? WeightTransfer.saved(WeightTransfer.path($0, asset), size: asset.size) } ?? 0
             let need = GGUFModel.budget(asset.size)
             let reason: String?
-            let recovery: String?
-            if available == nil {
-                reason = text("Couldn’t check free memory", "Не удалось проверить память")
-                recovery = text("Try checking again in a moment.", "Повторите проверку через несколько секунд.")
-            }
+            if available == nil { reason = text("RAM unknown", "Нет оценки памяти") }
             else if need > min(available ?? 0, ram) {
                 reason = text("Available RAM required: ", "Нужно свободной памяти: ") + memory(need)
-                recovery = need > ram
-                    ? text("This model needs more memory than this Mac has.", "Этой модели нужно больше памяти, чем есть на Mac.")
-                    : text("Available now: ", "Сейчас свободно: ") + memory(available ?? 0) +
-                      text(". Close unused apps and check again.", ". Закройте ненужные приложения и повторите проверку.")
             } else if local == .conflict {
                 reason = text("File conflict. Choose manually.", "Конфликт файлов. Выберите вручную.")
-                recovery = text("Open the library and check the existing file.", "Откройте библиотеку и проверьте файл модели.")
-            } else if local.fileID != nil { reason = nil; recovery = nil }
-            else if disk == nil {
-                reason = text("Couldn’t check disk space", "Не удалось проверить место на диске")
-                recovery = text("Check access to the models folder.", "Проверьте доступ к папке моделей.")
-            }
+            } else if local.fileID != nil { reason = nil }
+            else if disk == nil { reason = text("Disk space unknown", "Нет оценки места") }
             else if (disk ?? 0) <= asset.size - saved + 2 * gib {
-                reason = text("Not enough disk space", "Не хватает места на диске")
-                recovery = text("Free up disk space or choose another folder. Space needed: ",
-                                "Освободите место или выберите другую папку. Нужно свободного места: ") + memory(asset.size - saved + 2 * gib)
-            } else { reason = nil; recovery = nil }
+                reason = text("Not enough disk space", "Недостаточно места")
+            } else { reason = nil }
             return Option(title: String(variant.path.dropLast(5)), purpose: labels[i], variant: variant,
-                          local: local, reason: reason, recovery: recovery)
+                          local: local, reason: reason)
         }
         // Prefer breathing room over the largest model that barely fits.
         // Missing IORegistry data is not evidence of a high-end GPU.
@@ -183,16 +168,15 @@ struct SmartSelect {
         case .reasoning: target = min(5, base + 2)
         }
         let effective = mode.resolved
-        // Quiet paces the engine, but need not drop below 4B on a capable Mac.
-        let limit = effective == .eco ? 2 : max(2, target + (effective == .performance ? 1 : 0))
+        let limit = effective == .eco ? min(2, target - 1) : target + (effective == .performance ? 1 : 0)
+        let preferred = all.indices.last { i in
+            i <= limit && all[i].fits && GGUFModel.budget(all[i].variant.asset.size) + gib <= min(ram, available ?? 0)
+        } ?? all.firstIndex(where: \.fits) ?? 0
         let fitting = all.indices.filter { all[$0].fits }
-        let preferred = fitting.last { i in
-            i <= limit && GGUFModel.budget(all[i].variant.asset.size) + gib <= min(ram, available ?? 0)
-        } ?? fitting.last(where: { $0 <= limit }) ?? fitting.first ?? 0
         // Prefer a nearby local model, never a heavier model or a much smaller
         // model just to avoid a download. Keep the original suggestion available.
         let local = fitting.last { $0 <= preferred && all[$0].local.fileID != nil }
-        let best = local.flatMap { $0 >= 2 && preferred - $0 <= 1 ? $0 : nil } ?? preferred
+        let best = local.flatMap { preferred - $0 <= 1 ? $0 : nil } ?? preferred
         let lighter = fitting.last(where: { $0 < best }) ?? best
         let priority = [best, preferred, local ?? lighter, lighter, fitting.last ?? best]
         var seen = Set<Int>()

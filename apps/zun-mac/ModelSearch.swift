@@ -79,44 +79,30 @@ struct HubSelection {
 }
 
 enum ModelSearch {
-    final class NoRedirect: NSObject, URLSessionTaskDelegate {
-        func urlSession(_ session: URLSession, task: URLSessionTask,
-                        willPerformHTTPRedirection response: HTTPURLResponse, newRequest request: URLRequest,
-                        completionHandler: @escaping (URLRequest?) -> Void) { completionHandler(nil) }
-    }
-
-    // Only the pinned revision and asset in ZUN can be installed. Hub responses
-    // contribute counters, never repository names, paths or checksums.
+    // Install metadata always comes from the bundled catalog, never from counters.
     struct Verified: Identifiable {
-        enum Source { case gguf(GGUFVariant), mirai, inkling }
-        let id, revision, label: String
-        let source: Source
-        var stats: Stats?
+        let variant: GGUFVariant?
+        var mirai = false
+        var id: String { mirai ? "trymirai/\(Mirai.standard)" : variant?.repo ?? "trymirai/\(InklingSource.folder)" }
+        var revision: String { mirai ? Mirai.revision : variant?.revision ?? InklingSource.revision }
+        var label: String { mirai ? "Qwen4 35B A3B · Mirai-M · Metal" : variant?.asset.name ?? "Inkling Mini · Metal" }
         struct Stats: Decodable {
             let id: String
             let downloadsAllTime, downloads, likes: Int?
         }
-        func accepts(_ link: HubSelection) -> Bool {
-            guard link.model.id == id, link.revision == nil || link.revision == "main" || link.revision == revision else { return false }
-            guard let file = link.file else { return true }
-            guard case .gguf(let variant) = source else { return false }
-            return file == variant.path
-        }
+        var stats: Stats?
     }
 
-    static func verified(_ query: String, mirai: Bool) -> [Verified] {
-        var choices = SmartSelect.candidates.map {
-            Verified(id: $0.repo, revision: $0.revision, label: $0.asset.name, source: .gguf($0))
-        }
-        if mirai {
-            choices.append(Verified(id: "trymirai/\(Mirai.standard)", revision: Mirai.revision,
-                                    label: "Qwen4 35B A3B · Mirai-M", source: .mirai))
-        }
-        choices.append(Verified(id: "trymirai/\(InklingSource.folder)", revision: InklingSource.revision,
-                                label: "Inkling Mini · Metal", source: .inkling))
+    static func verified(_ query: String, ggufOnly: Bool) -> [Verified] {
+        var choices = SmartSelect.candidates.map { Verified(variant: $0) }
+        if !ggufOnly { choices += [Verified(variant: nil, mirai: true), Verified(variant: nil)] }
         if query.contains("://") {
             guard let link = HubSelection(link: query) else { return [] }
-            return choices.filter { $0.accepts(link) }
+            return choices.filter {
+                link.model.id == $0.id &&
+                (link.revision == nil || link.revision == "main" || link.revision == $0.revision) &&
+                (link.file == nil || link.file == $0.variant?.path)
+            }
         }
         let words = query.split(whereSeparator: \.isWhitespace)
         return choices.filter { item in
@@ -130,6 +116,28 @@ enum ModelSearch {
         let stats = try JSONDecoder().decode(Verified.Stats.self, from: await fetch(url.url!))
         guard stats.id == item.id else { throw URLError(.badServerResponse) }
         return stats
+    }
+
+    final class NoRedirect: NSObject, URLSessionTaskDelegate {
+        func urlSession(_ session: URLSession, task: URLSessionTask,
+                        willPerformHTTPRedirection response: HTTPURLResponse, newRequest request: URLRequest,
+                        completionHandler: @escaping (URLRequest?) -> Void) { completionHandler(nil) }
+    }
+
+    static func find(_ name: String, gguf: Bool = false, recent: Bool = false) async throws -> [HubModel] {
+        var url = URLComponents(string: "https://huggingface.co/api/models")!
+        url.queryItems = [
+            URLQueryItem(name: "search", value: name), URLQueryItem(name: "limit", value: "30"),
+            URLQueryItem(name: "sort", value: recent ? "createdAt" : "downloads"), URLQueryItem(name: "direction", value: "-1")
+        ] + ["downloads", "safetensors", "tags"].map { URLQueryItem(name: "expand", value: $0) }
+        if name.isEmpty { url.queryItems?.removeAll { $0.name == "search" } }
+        if gguf { url.queryItems?.append(URLQueryItem(name: "filter", value: "gguf")) }
+        guard let endpoint = url.url else { throw URLError(.badURL) }
+        let data = try await fetch(endpoint)
+        var seen = Set<String>()
+        let matches = try JSONDecoder().decode([HubModel].self, from: data)
+            .filter { $0.link != nil && seen.insert($0.id).inserted }
+        return matches.filter(\.supported) + matches.filter { !$0.supported }
     }
 
     static func fetch(_ endpoint: URL) async throws -> Data {

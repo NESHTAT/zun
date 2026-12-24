@@ -3,7 +3,7 @@ import Combine
 import Network
 
 // A browser is another view of the current Studio conversation. Only the
-// menu can create a listener. Past conversations require separate opt-in on Mac.
+// menu can create a listener. Listing and resuming history requires local opt-in.
 @MainActor
 final class WebChat: ObservableObject {
     let runtime: Runtime
@@ -17,15 +17,37 @@ final class WebChat: ObservableObject {
     private var pending = Set<UUID>()
     private var observation: AnyCancellable?
     private var preferences: AnyCancellable?
-    private var historyChanges: AnyCancellable?
-    private var historyVersion = UUID()
+    var navigate: ((Page) -> Void)?
+    private var profile = ""
+    private var profileLocked = true
+    private var modelStatus = ""
+    private var changingProfile = false
+    private var profileRevision = UUID()
+
+    func refreshProfile() async {
+        guard !streams.isEmpty, catalog.optimized, !changingProfile else { return }
+        let revision = profileRevision
+        let value = try? await WorkspaceChat.shared.snapshot()
+        guard revision == profileRevision, catalog.optimized, !streams.isEmpty else { return }
+        let next = value?.mode ?? ""
+        let locked = value?.busy != false || (value?.waiting ?? 0) > 0
+        let status = value?.status ?? "Нет связи"
+        if next != profile || locked != profileLocked || status != modelStatus {
+            modelStatus = status
+            profile = next
+            profileLocked = locked
+            for id in streams { publish(id) }
+        }
+    }
     private var sharesHistory: Bool { UserDefaults.standard.bool(forKey: "browserChatHistory") }
-    enum Destination { case chat, preferences, server }
-    var navigate: ((Destination) -> Void)?
+    private var appearance: String { UserDefaults.standard.string(forKey: "appearance") ?? "system" }
     private var submitted: String?
     private var submissionID = ""
     private var retry = false
     var running: Bool { listener != nil }
+    #if ZUN_WORKSPACE_TEST
+    var onLaunch: ((URL) -> Void)?
+    #endif
 
     init(runtime: Runtime, catalog: Catalog) {
         self.runtime = runtime
@@ -70,19 +92,16 @@ final class WebChat: ObservableObject {
                         if !self.busy, let prompt = self.submitted {
                             self.submitted = nil
                             self.retry = self.runtime.draft == prompt
-                            if self.retry { self.runtime.draft = "" }
+                            if self.retry {
+                                self.runtime.draft = ""
+                                self.runtime.photo = nil
+                            }
                         }
                         for id in self.streams { self.publish(id) }
                     }
                 }
-            historyChanges = runtime.$history.sink { [weak self] _ in
-                self?.historyVersion = UUID()
-            }
             preferences = NotificationCenter.default.publisher(for: UserDefaults.didChangeNotification)
-                .map { _ in
-                    let defaults = UserDefaults.standard
-                    return ["appearance", "studioMode", "browserChatHistory"].map { defaults.string(forKey: $0) }
-                }.removeDuplicates()
+                .receive(on: DispatchQueue.main)
                 .sink { [weak self] _ in
                     Task { @MainActor in
                         guard let self else { return }
@@ -95,7 +114,11 @@ final class WebChat: ObservableObject {
 
     private func launch() {
         guard !host.isEmpty, let url = URL(string: "http://\(host)/#\(key)") else { return }
+        #if ZUN_WORKSPACE_TEST
+        onLaunch?(url)
+        #else
         if !NSWorkspace.shared.open(url) { failed() }
+        #endif
     }
 
     private func failed() {
@@ -107,7 +130,6 @@ final class WebChat: ObservableObject {
 
     func stop() {
         observation = nil
-        historyChanges = nil
         preferences = nil
         submitted = nil
         submissionID = ""
@@ -121,6 +143,12 @@ final class WebChat: ObservableObject {
 
     private func close(_ id: UUID) {
         streams.remove(id)
+        if streams.isEmpty {
+            profileRevision = UUID()
+            profile = ""
+            profileLocked = true
+            modelStatus = ""
+        }
         sending.remove(id)
         pending.remove(id)
         clients.removeValue(forKey: id)?.cancel()
@@ -140,11 +168,15 @@ final class WebChat: ObservableObject {
         clients[id]?.receive(minimumIncompleteLength: 1, maximumLength: 32768) { [weak self] data, _, done, error in
             Task { @MainActor in
                 guard let self, self.clients[id] != nil else { return }
-                guard error == nil, let data, !data.isEmpty, prefix.count + data.count <= 32768
+                guard error == nil, let data, !data.isEmpty, prefix.count + data.count <= 3 * 1024 * 1024 + 8192
                 else { self.close(id); return }
                 let bytes = prefix + data
                 @MainActor func more() { if done { self.close(id) } else { self.receive(id, bytes) } }
-                guard let split = bytes.range(of: Data("\r\n\r\n".utf8)) else { more(); return }
+                guard let split = bytes.range(of: Data("\r\n\r\n".utf8)) else {
+                    if bytes.count > 8192 { self.close(id) } else { more() }
+                    return
+                }
+                guard split.upperBound <= 8192 else { self.close(id); return }
                 let lines = String(decoding: bytes[..<split.lowerBound], as: UTF8.self).components(separatedBy: "\r\n")
                 var fields = [String:String]()
                 for line in lines.dropFirst() {
@@ -153,8 +185,11 @@ final class WebChat: ObservableObject {
                     guard fields[name] == nil else { self.close(id); return }
                     fields[name] = line[line.index(after: colon)...].trimmingCharacters(in: .whitespaces)
                 }
+                let canUpload = self.catalog.optimized && lines[0] == "POST /chat HTTP/1.1" &&
+                    !self.key.isEmpty && fields["x-zun"] == self.key && fields["origin"] == "http://\(self.host)"
+                let limit = canUpload ? 3 * 1024 * 1024 : 24576
                 guard fields["host"] == self.host, fields["transfer-encoding"] == nil,
-                      let length = Int(fields["content-length"] ?? "0"), (0...24576).contains(length)
+                      let length = Int(fields["content-length"] ?? "0"), (0...limit).contains(length)
                 else { self.close(id); return }
                 let body = bytes[split.upperBound...]
                 if body.count < length { more(); return }
@@ -168,18 +203,12 @@ final class WebChat: ObservableObject {
         let assets = ["GET / HTTP/1.1": ("index.html", "text/html; charset=utf-8"),
                       "GET /chat.css HTTP/1.1": ("chat.css", "text/css"),
                       "GET /chat.js HTTP/1.1": ("chat.js", "text/javascript"),
+                      "GET /Inter.ttf HTTP/1.1": ("Inter.ttf", "font/ttf"),
                       "GET /mark.svg HTTP/1.1": ("mark.svg", "image/svg+xml")]
         if let (name, type) = assets[request],
            let url = Bundle.main.resourceURL?.appendingPathComponent("Web").appendingPathComponent(name),
            let data = try? Data(contentsOf: url) {
-            // Use the same language as the native app's errors and metrics.
-            if name == "index.html", text("en", "ru") == "ru" {
-                let page = String(decoding: data, as: UTF8.self)
-                    .replacingOccurrences(of: "<html lang=\"en\">", with: "<html lang=\"ru\">")
-                reply(id, "200 OK", type, Data(page.utf8))
-            } else {
-                reply(id, "200 OK", type, data)
-            }
+            reply(id, "200 OK", type, data)
             return
         }
         guard request == "POST /chat HTTP/1.1", fields["origin"] == "http://\(host)",
@@ -190,6 +219,7 @@ final class WebChat: ObservableObject {
         case "watch":
             guard streams.count < 4 else { reply(id, "429 Too Many Requests"); return }
             streams.insert(id)
+            Task { [weak self] in await self?.refreshProfile() }
             reply(id, "200 OK", "application/x-ndjson", stream: true)
             clients[id]?.receive(minimumIncompleteLength: 1, maximumLength: 1) { [weak self] _,_,_,_ in
                 Task { @MainActor in self?.close(id) }
@@ -201,49 +231,90 @@ final class WebChat: ObservableObject {
             guard let value = command["value"], ["system", "dark", "light"].contains(value)
             else { reply(id, "409 Conflict"); return }
             UserDefaults.standard.set(value, forKey: "appearance")
-        case "mode":
-            guard !busy, catalog.gguf != nil || catalog.mirai, command["selection"] == catalog.selectionID.uuidString,
-                  let value = command["value"], let mode = SmartSelect.Mode(rawValue: value)
-            else { reply(id, "409 Conflict"); return }
-            UserDefaults.standard.set(mode.rawValue, forKey: "studioMode")
-        case "history" where sharesHistory:
-            let rows = runtime.history.map { ["id": $0.id.uuidString, "title": $0.title, "pinned": $0.isPinned] as [String:Any] }
-            guard let data = try? JSONSerialization.data(withJSONObject: rows) else { reply(id, "500 Error"); return }
-            reply(id, "200 OK", "application/json", data)
-            return
-        case "archive" where sharesHistory:
-            guard let record = runtime.history.first(where: { $0.id.uuidString == command["value"] }),
-                  let data = try? JSONSerialization.data(withJSONObject: record.messages.map {
-                      ["role": $0.role, "content": $0.content]
-                  }) else { reply(id, "404 Not Found"); return }
-            reply(id, "200 OK", "application/json", data)
-            return
         case "settings": navigate?(.preferences)
-        case "server": navigate?(.server)
+        case "control" where catalog.optimized: navigate?(.workspace)
+        case "mode":
+            guard catalog.optimized, !busy, !changingProfile, !profileLocked,
+                  command["selection"] == catalog.selectionID.uuidString,
+                  let mode = command["value"], ["auto","quiet","balanced","max"].contains(mode),
+                  mode != profile
+            else { reply(id, "409 Conflict"); return }
+            changingProfile = true
+            profileRevision = UUID()
+            Task { [weak self] in
+                guard let self else { return }
+                defer { self.changingProfile = false }
+                guard self.clients[id] != nil, self.catalog.optimized, !self.busy else {
+                    self.reply(id, "409 Conflict"); return
+                }
+                do {
+                    _ = try await WorkspaceChat.shared.control("mode", parameters: ["mode": mode])
+                    self.profile = mode
+                    self.reply(id, "204 No Content")
+                } catch {
+                    self.reply(id, "409 Conflict")
+                }
+                for stream in self.streams { self.publish(stream) }
+            }
+            return
+        case "resume":
+            guard sharesHistory, catalog.optimized || runtime.ready, runtime.canBranch, available,
+                  runtime.interrupted.isEmpty, command["selection"] == catalog.selectionID.uuidString,
+                  let record = runtime.history.first(where: { $0.id.uuidString == command["target"] })
+            else { reply(id, "409 Conflict"); return }
+            runtime.lookupMode = .off
+            runtime.resumeChat(record)
         case "library":
             navigate?(.chat)
             catalog.libraryOpen = true
-        case "new" where !busy && runtime.draft.isEmpty: runtime.newChat()
+        case "new" where !busy && runtime.editing == nil && runtime.draft.isEmpty && runtime.photo == nil: runtime.newChat()
+        case "answer":
+            guard !busy, command["selection"] == catalog.selectionID.uuidString,
+                  let target = command["target"].flatMap(UUID.init(uuidString:)),
+                  let op = command["value"],
+                  runtime.answerAction(op, id: target, catalog: catalog)
+            else { reply(id, "409 Conflict"); return }
+        case "lookup":
+            guard !busy, catalog.optimized, command["selection"] == catalog.selectionID.uuidString,
+                  !runtime.importedText, runtime.photo == nil,
+                  let mode = WebLookup(rawValue: command["value"] ?? "")
+            else { reply(id, "409 Conflict"); return }
+            runtime.lookupMode = mode
         case "thinking":
-            guard !catalog.serverMode, runtime.child == nil, !runtime.asking,
+            guard !catalog.optimized, !catalog.serverMode, runtime.child == nil, !runtime.asking,
                   let value = command["value"], ["on", "off"].contains(value)
             else { reply(id, "409 Conflict"); return }
             runtime.localThinking = value == "on"
         case "limit":
-            guard !catalog.serverMode, runtime.child == nil, !runtime.asking, !runtime.localThinking,
+            guard !catalog.optimized, !catalog.serverMode, runtime.child == nil, !runtime.asking, !runtime.localThinking,
                   let n = Int(command["value"] ?? ""), [8, 16, 32, 64].contains(n)
             else { reply(id, "409 Conflict"); return }
             runtime.localLimit = n
         case "send", "check":
             let check = command["action"] == "check"
-            guard available, command["selection"] == catalog.selectionID.uuidString,
-                  !check || (!catalog.serverMode && runtime.child == nil && runtime.messages.isEmpty),
+            guard !changingProfile, available, command["selection"] == catalog.selectionID.uuidString,
+                  !catalog.optimized || (command["lookup"] ?? "off") == runtime.lookupMode.rawValue,
+                  !check || (!catalog.optimized && !catalog.serverMode && runtime.child == nil && runtime.messages.isEmpty),
                   let transaction = command["transaction"], UUID(uuidString: transaction) != nil,
                   transaction != submissionID,
                   let prompt = command["prompt"]?.trimmingCharacters(in: .whitespacesAndNewlines),
                   !prompt.isEmpty, prompt.utf8.count < 4096,
-                  runtime.ready || catalog.serverMode || (!prompt.contains(where: \.isNewline) && prompt != "/exit")
+                  catalog.optimized || runtime.ready || catalog.serverMode || (!prompt.contains(where: \.isNewline) && prompt != "/exit")
             else { reply(id, "409 Conflict"); return }
+            var picture: ChatPhoto?
+            if let jpeg = command["jpeg"] {
+                guard catalog.optimized, !check,
+                      let photo = try? ChatPhoto(browserJPEG: jpeg, selection: catalog.selectionID)
+                else { reply(id, "400 Bad Request"); return }
+                picture = photo
+            }
+            if let target = command["target"], !target.isEmpty {
+                guard !check, catalog.optimized || runtime.ready, runtime.canBranch,
+                      let question = runtime.messages.first(where: { $0.id.uuidString == target && $0.role == "user" })
+                else { reply(id, "409 Conflict"); return }
+                runtime.revise(question, again: false, catalog: catalog)
+            }
+            runtime.photo = picture
             submissionID = transaction
             retry = false
             submitted = prompt
@@ -260,7 +331,7 @@ final class WebChat: ObservableObject {
     private var busy: Bool { runtime.asking || runtime.pendingQuestion != nil }
 
     private var available: Bool {
-        submitted == nil && runtime.draft.isEmpty && runtime.canSubmit(catalog)
+        submitted == nil && runtime.editing == nil && runtime.photo == nil && runtime.draft.isEmpty && runtime.canSubmit(catalog)
     }
 
     private func reply(_ id: UUID, _ status: String, _ type: String = "text/plain", _ data: Data = Data(),
@@ -278,36 +349,63 @@ final class WebChat: ObservableObject {
         if stream { publish(id) }
     }
 
+    private func browserMessage(_ message: Message, at index: Int) -> [String:Any] {
+        var result: [String:Any] = ["role": message.role, "content": message.content,
+                                    "reasoning": message.reasoning, "id": message.id.uuidString]
+        if message.role == "assistant" {
+            let ids = runtime.versions(of: message, at: index)
+            result["count"] = ids.count
+            result["position"] = (ids.firstIndex(of: message.id) ?? 0) + 1
+            if let info = message.info {
+                result["sources"] = info.sources?.compactMap { source in
+                    source.url.map { ["url": $0.absoluteString, "title": source.headline] }
+                }
+                result["stats"] = info.summary
+                result["details"] = info.description
+                result["image"] = info.image
+            }
+        }
+        return result
+    }
+
     private func publish(_ id: UUID) {
         guard streams.contains(id), let connection = clients[id] else { return }
         guard sending.insert(id).inserted else { pending.insert(id); return }
         let checking = runtime.local?.checking == true
         let active = runtime.asking && !checking
-        let external = catalog.serverMode || (runtime.child != nil && runtime.local == nil)
+        let external = catalog.optimized || catalog.serverMode || (runtime.child != nil && runtime.local == nil)
         let starting = runtime.pendingQuestion != nil
-        let defaults = UserDefaults.standard
+        let historyEnabled = sharesHistory
+        let chats = historyEnabled ? runtime.history.map {
+            ["id": $0.id.uuidString, "title": String($0.title.prefix(100))]
+        } : []
         let state: [String:Any] = [
-            "appearance": defaults.string(forKey: "appearance") ?? "system",
-            "historyVersion": sharesHistory ? historyVersion.uuidString : "",
-            "saved": runtime.storesHistory,
-            "mode": catalog.gguf != nil || catalog.mirai ? (defaults.string(forKey: "studioMode") ?? "auto") : "",
-            "activeMode": runtime.activeMode?.rawValue ?? "",
-            "messages": runtime.messages.map { ["role": $0.role, "content": $0.content, "reasoning": $0.reasoning] },
+            "appearance": appearance, "saved": runtime.storesHistory,
+            "historyEnabled": historyEnabled, "chats": chats,
+            "canResume": historyEnabled && (catalog.optimized || runtime.ready) && runtime.canBranch && available && runtime.interrupted.isEmpty,
+            "messages": runtime.messages.enumerated().map { browserMessage($0.element, at: $0.offset) },
+            "branchable": catalog.optimized || runtime.ready,
             "selection": catalog.selectionID.uuidString, "transaction": submissionID, "retry": retry,
             "busy": busy, "checking": checking, "ready": available, "starting": starting,
-            "startable": catalog.serverMode && runtime.canStart(catalog),
-            "draft": !busy && !runtime.draft.isEmpty,
-            "prompt": active ? runtime.draft : "", "partial": runtime.interrupted,
+            "startable": !catalog.optimized && catalog.serverMode && runtime.canStart(catalog),
+            "vision": catalog.optimized,
+            "profile": catalog.optimized ? profile : "",
+            "modelStatus": catalog.optimized ? modelStatus : "",
+            "profileLocked": profileLocked,
+            "lookup": catalog.optimized ? runtime.lookupMode.rawValue : "",
+            "searching": active ? runtime.lookupQuery : "",
+            "draft": !busy && (runtime.editing != nil || !runtime.draft.isEmpty || runtime.photo != nil),
+            "prompt": active ? runtime.draft : runtime.interruptedPrompt, "partial": runtime.interrupted,
             "answer": active ? runtime.liveReply.visible : "", "reasoning": active ? runtime.liveReply.reasoning : "",
-            "model": external ? (runtime.status.model ?? catalog.serverTitle) :
+            "model": catalog.optimized ? "Qwen4 35B · A3B" : external ? (runtime.status.model ?? catalog.serverTitle) :
                 (catalog.localModel != nil ? runtime.persona?.name ?? catalog.localTitle : ""),
-            "limit": external ? runtime.limit : runtime.replyBudget, "external": external,
+            "limit": catalog.optimized ? 4096 : external ? (runtime.metalTarget(catalog)?.max_tokens ?? runtime.effectiveLimit) : runtime.replyBudget, "external": external,
             "thinking": !external && runtime.localThinking,
             "adjustable": !external && runtime.child == nil && !busy,
             "requests": runtime.session.requests, "input": runtime.session.prompt, "output": runtime.session.generated,
             "metrics": runtime.turnMetrics.map { ["label": $0.label, "value": $0.value] },
             "check": !external && available && runtime.child == nil && runtime.messages.isEmpty,
-            "ended": runtime.child == nil && !runtime.messages.isEmpty,
+            "ended": !catalog.optimized && runtime.child == nil && !runtime.messages.isEmpty,
             "note": starting ? runtime.label : (external ? "" : runtime.localNote), "error": runtime.problem
         ]
         guard var packet = try? JSONSerialization.data(withJSONObject: state) else { close(id); return }

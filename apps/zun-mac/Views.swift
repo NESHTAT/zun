@@ -1,13 +1,27 @@
 import SwiftUI
+import CoreText
 
-// Same 100-point outline as docs/mark.svg; the eye moves independently.
+extension Font {
+    private static let interAvailable: Bool = {
+        guard let url = Bundle.main.url(forResource: "Inter", withExtension: "ttf", subdirectory: "Web") else { return false }
+        CTFontManagerRegisterFontsForURL(url as CFURL, .process, nil)
+        return NSFont(name: "Inter", size: 16) != nil
+    }()
+
+    static func chat(_ size: CGFloat, weight: Font.Weight = .regular) -> Font {
+        interAvailable ? .custom("Inter", fixedSize: size).weight(weight) : .system(size: size, weight: weight)
+    }
+}
+
+// The native and browser chats share a single vector mascot.
 struct ZunFox: View {
     enum Mood { case idle, working, cooling, attention, ready }
     let size: CGFloat
     var mood: Mood = .idle
     @Environment(\.accessibilityReduceMotion) private var reduced
     @ViewState private var hovered = false
-    @ViewState private var blinking = false
+    private static let mascot = Bundle.main.url(forResource: "mark", withExtension: "svg", subdirectory: "Web")
+        .flatMap { NSImage(contentsOf: $0) }
 
     private var tilt: Double {
         if reduced { return 0 }
@@ -22,32 +36,16 @@ struct ZunFox: View {
 
     var body: some View {
         ZStack {
-            Path { p in
-                p.move(to: CGPoint(x: 30, y: 60))
-                p.addCurve(to: CGPoint(x: 43, y: 37), control1: CGPoint(x: 31, y: 51), control2: CGPoint(x: 35, y: 44))
-                p.addQuadCurve(to: CGPoint(x: 43, y: 12), control: CGPoint(x: 39, y: 25))
-                p.addQuadCurve(to: CGPoint(x: 60, y: 26), control: CGPoint(x: 54, y: 16))
-                p.addCurve(to: CGPoint(x: 87, y: 39), control1: CGPoint(x: 72, y: 26), control2: CGPoint(x: 74, y: 38))
-                p.addQuadCurve(to: CGPoint(x: 70, y: 53), control: CGPoint(x: 84, y: 50))
-                p.addCurve(to: CGPoint(x: 76, y: 85), control1: CGPoint(x: 65, y: 62), control2: CGPoint(x: 76, y: 72))
-                p.addLine(to: CGPoint(x: 58, y: 85))
-                p.addCurve(to: CGPoint(x: 13, y: 51), control1: CGPoint(x: 27, y: 89), control2: CGPoint(x: 8, y: 77))
-                p.addCurve(to: CGPoint(x: 58, y: 85), control1: CGPoint(x: 23, y: 68), control2: CGPoint(x: 53, y: 53))
-            }.stroke(style: StrokeStyle(lineWidth: size < 40 ? 6 : 5, lineCap: .round, lineJoin: .round))
-            Capsule().frame(width: 7, height: blinking || mood == .cooling ? 2 : 7)
-                .position(x: 68, y: 38)
-            if size >= 40 { Circle().fill(.orange).frame(width: 10, height: 10).position(x: 89, y: 81) }
+            if let mascot = Self.mascot {
+                Image(nsImage: mascot).renderingMode(.original).resizable().scaledToFit()
+            } else {
+                Image(systemName: "pawprint.fill").resizable().scaledToFit()
+            }
         }
-        .frame(width: 100, height: 100).scaleEffect(size / 100).frame(width: size, height: size)
+        .frame(width: size, height: size)
         .rotationEffect(.degrees(tilt))
         .animation(reduced ? nil : .easeInOut(duration: 0.18), value: tilt)
         .contentShape(Rectangle()).onHover { hovered = $0 }
-        .task(id: hovered && !reduced) {
-            guard hovered && !reduced else { blinking = false; return }
-            blinking = true
-            try? await Task.sleep(for: .milliseconds(110))
-            if !Task.isCancelled { blinking = false }
-        }
         .accessibilityHidden(true)
     }
 }
@@ -127,7 +125,7 @@ struct LibraryView: View {
                         Text(catalog.selection ?? text("Model library", "Библиотека моделей"))
                             .font(.system(size: 27, weight: .medium, design: .serif))
                             .textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
-                        Report(catalog: catalog, runtime: runtime, compact: false)
+                        Report(catalog: catalog, compact: false)
                     }.frame(maxWidth: .infinity, alignment: .leading).padding(28)
                 }
                 Divider()
@@ -148,7 +146,6 @@ struct LibraryView: View {
 
 private struct Report: View {
     @ObservedObject var catalog: Catalog
-    @ObservedObject var runtime: Runtime
     let compact: Bool
 
     var body: some View {
@@ -161,8 +158,7 @@ private struct Report: View {
             if file.museGlimmer { Text("Muse Glimmer · 52 " + text("layers", "слоя")) }
             TimelineView(.periodic(from: .now, by: 5)) { _ in
                 if let free = estimatedFreeRAM() {
-                    let plan = file.estimate(available: free, context: runtime.context(for: file, available: free),
-                                             cache: runtime.options(for: file).cache)
+                    let plan = file.estimate(available: free)
                     Text(plan.summary).foregroundStyle(plan.status == "BLOCKED" ? Color.orange : Color.secondary)
                 }
             }

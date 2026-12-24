@@ -57,10 +57,12 @@ actor ServerGuard {
     private let guardrail: InferenceGuard
     private let policy: AdaptiveMemory?
 
-    init(stable: Bool, adaptive: Bool) throws {
-        let policy = adaptive ? AdaptiveMemory() : nil
+    init(stable: Bool, daily: Bool = false, adaptive: Bool = false) throws {
+        let policy = adaptive && !daily ? AdaptiveMemory() : nil
         self.policy = policy
-        guardrail = try InferenceGuard(memory: policy?.gate() ?? .init(stableSwap: stable))
+        let memory = policy?.gate() ?? .init(stableSwap: stable)
+        guardrail = try InferenceGuard(memory: memory, gpuLimit: daily ? 68 : 80)
+        if daily, (memory.previous ?? .max) > 262144 { throw InferenceGuard.Failure.swapLimit }
     }
 
     func markResident() { policy?.resident = true }
@@ -102,17 +104,37 @@ struct ServerPlan: Decodable {
         return plan
     }
 
+    static func confirmed(_ data: Data, exit: Int32, target: MetalProfile) throws -> ServerPlan {
+        guard let plan = try? parse(data, model: target.model, profile: target.profile),
+              let estimate = plan.memory_estimate, let free = estimate.estimated_available_gib,
+              free.isFinite, free > 0 else { throw MetalProfile.Failure.budget(target.context) }
+        let rows = estimate.scenarios.filter { $0.context == target.context }
+        guard rows.count == 1, let row = rows.first, row.budget_gib.isFinite, row.budget_gib > 0,
+              let margin = row.margin_gib, margin.isFinite else { throw MetalProfile.Failure.budget(target.context) }
+        guard margin > 0, free > row.budget_gib else {
+            throw ModelCLI.Failure(error: plan.summary(context: target.context) +
+                text(" Free some memory and check again.", " Закройте ненужные приложения и нажмите «Проверить память»."))
+        }
+        guard exit == 0, plan.status == "PREFLIGHT_OK", plan.problems.isEmpty else {
+            throw MetalProfile.Failure.budget(target.context)
+        }
+        return plan
+    }
+
     var summary: String {
+        if let rows = memory_estimate?.scenarios, rows.count == 1 { return summary(context: rows[0].context) }
+        return summary(context: 4096)
+    }
+
+    func summary(context: Int) -> String {
         guard let estimate = memory_estimate, let free = estimate.estimated_available_gib,
-              let row = estimate.scenarios.first(where: { $0.context == 4096 }) ??
-                (estimate.scenarios.count == 1 ? estimate.scenarios.first : nil) else {
+              let row = estimate.scenarios.first(where: { $0.context == context }) else {
             return text("Unable to estimate memory.", "Не удалось оценить память.")
         }
         let available = free.formatted(.number.precision(.fractionLength(2)))
         let required = row.budget_gib.formatted(.number.precision(.fractionLength(2)))
-        let window = row.context % 1024 == 0 ? "\(row.context / 1024)K" : String(row.context)
-        var result = text("\(window): \(available) GiB available, \(required) GiB needed.",
-                          "\(window): доступно \(available) ГиБ, нужно \(required) ГиБ.")
+        var result = text("\(context / 1024)K: \(available) GiB available, \(required) GiB needed.",
+                          "\(context / 1024)K: доступно \(available) ГиБ, нужно \(required) ГиБ.")
         if let margin = row.margin_gib, margin < 0 {
             let amount = (-margin).formatted(.number.precision(.fractionLength(2)))
             result += text(" Short by \(amount) GiB.", " Не хватает \(amount) ГиБ.")

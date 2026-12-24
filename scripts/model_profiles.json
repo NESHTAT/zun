@@ -1,0 +1,23 @@
+{
+  "version": 1,
+  "models": {
+    "qwen4": {
+      "model": "Qwen4-35B-A3B-Uncensored-Mirai-M",
+      "profile": "auto",
+      "context": 262144,
+      "reasoning_effort": "high",
+      "max_tokens": 8192,
+      "draft": "DFlash",
+      "prefix_cache": true
+    },
+    "inkling": {
+      "model": "Inkling-2-Mini-Uncensored-ZUN_q4",
+      "profile": "balanced",
+      "context": 32768,
+      "reasoning_effort": "low",
+      "max_tokens": 4096,
+      "draft": "off",
+      "prefix_cache": false
+    }
+  }
+}

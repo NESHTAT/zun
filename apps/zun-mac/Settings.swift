@@ -1,10 +1,27 @@
 import SwiftUI
 
+struct QwenProfilePicker: View {
+    @ObservedObject var runtime: Runtime
+
+    var body: some View {
+        HStack {
+            Picker(text("Profile", "Профиль"), selection: $runtime.qwenMode) {
+                ForEach(Runtime.QwenMode.allCases, id: \.self) { mode in
+                    Text(mode.title).tag(mode).disabled(mode == .auto && runtime.helper == nil)
+                }
+            }.pickerStyle(.menu).fixedSize().disabled(runtime.child != nil)
+            if runtime.qwenMode == .performance {
+                Text(text("Best for short replies", "Для коротких ответов")).font(.caption).foregroundStyle(.secondary)
+            }
+        }
+    }
+}
+
 // Use the property wrapper on Command Line Tools without SwiftUIMacros.
 typealias ViewState<Value> = SwiftUI.State<Value>
 
 enum Page: String, CaseIterable {
-    case status, server, network, performance, system, logs, appearance, chat, preferences, models, about
+    case status, server, network, performance, system, logs, appearance, chat, preferences, models, about, workspace
     var title: String {
         switch self {
         case .status: text("Monitoring", "Мониторинг")
@@ -18,13 +35,14 @@ enum Page: String, CaseIterable {
         case .preferences: text("Chat settings", "Настройки чата")
         case .models: text("Models", "Модели")
         case .about: text("About & updates", "О ZUN и обновления")
+        case .workspace: text("Control Center", "Центр управления")
         }
     }
     var symbol: String {
         switch self {
         case .status: "gauge.with.dots.needle.50percent"
         case .server: "server.rack"
-        case .network: "point.3.connected.trianglepath.dotted"
+        case .network: "globe"
         case .performance: "bolt.fill"
         case .system: "waveform.path.ecg"
         case .logs: "scroll"
@@ -33,6 +51,7 @@ enum Page: String, CaseIterable {
         case .preferences: "slider.horizontal.3"
         case .models: "cube"
         case .about: "info.circle"
+        case .workspace: "gauge.with.dots.needle.67percent"
         }
     }
 }
@@ -82,19 +101,35 @@ struct SettingsWindow<Preferences: View>: View {
     let openChat: () -> Void
     let preferences: () -> Preferences
     @AppStorage("appearance") private var theme = "system"
-    @AppStorage("studioExpert") private var expert = false
     @ViewState private var lifetime = false
     @ViewState private var confirmReset = false
     @ViewState private var copied = ""
     @ObservedObject private var updates = UpdateTransfer.shared
-    private var query: String { route.search.trimmingCharacters(in: .whitespacesAndNewlines) }
+
+    private var sections: [(String, [Page])] {
+        let all: [(String, [Page])] = catalog.optimized ? [
+            ("ZUN", [.preferences, .models, .workspace, .system, .about])
+        ] : [
+            (text("Application", "Приложение"), [.preferences, .appearance, .models]),
+            (text("Activity", "Активность"), [.status, .system, .performance]),
+            (text("Advanced", "Дополнительно"), [.server, .network, .logs]),
+            ("ZUN", [.about])
+        ]
+        let query = route.search.trimmingCharacters(in: .whitespacesAndNewlines)
+        return all.compactMap { name, pages in
+            let matches = pages.filter { query.isEmpty || $0.title.localizedCaseInsensitiveContains(query) }
+            return matches.isEmpty ? nil : (name, matches)
+        }
+    }
 
     var body: some View {
         HStack(spacing: 0) {
             VStack(spacing: 12) {
-                Button(action: openChat) {
+                Button {
+                    openChat()
+                } label: {
                     Label(text("Back to chat", "Назад в чат"), systemImage: "chevron.left")
-                        .font(.headline).frame(maxWidth: .infinity, alignment: .leading).padding(7)
+                        .font(.chat(14, weight: .semibold)).frame(maxWidth: .infinity, alignment: .leading).padding(7)
                 }.buttonStyle(.borderless).keyboardShortcut(.cancelAction)
                 HStack {
                     Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
@@ -104,18 +139,15 @@ struct SettingsWindow<Preferences: View>: View {
                         Button { route.search = "" } label: { Image(systemName: "xmark.circle.fill") }.buttonStyle(.plain)
                             .accessibilityLabel(text("Clear search", "Очистить поиск"))
                     }
-                }.padding(.horizontal, 12).frame(height: 34).background(.primary.opacity(0.055), in: Capsule())
+                }.font(.chat(13)).padding(.horizontal, 12).frame(height: 34)
+                    .background(.primary.opacity(0.055), in: Capsule())
                 ScrollView {
                     VStack(alignment: .leading, spacing: 3) {
-                        group(text("Application", "Приложение"), [.preferences, .appearance, .models, .network])
-                        group(text("Activity", "Активность"), [.status, .system, .performance])
-                        if expert || !query.isEmpty || [.server, .logs].contains(route.page) {
-                            group(text("Advanced", "Дополнительно"), [.server, .logs])
+                        let visible = sections
+                        ForEach(visible, id: \.0) { section in
+                            group(section.0, section.1)
                         }
-                        group("ZUN", [.about])
-                        if !query.isEmpty && !Page.allCases.contains(where: {
-                            $0 != .chat && $0.title.localizedCaseInsensitiveContains(query)
-                        }) {
+                        if visible.isEmpty {
                             Text(text("No matching sections", "Разделы не найдены")).foregroundStyle(.secondary).padding(8)
                         }
                     }
@@ -123,7 +155,7 @@ struct SettingsWindow<Preferences: View>: View {
             }.padding(.horizontal, 12).padding(.top, 50).frame(width: 218).background(.bar)
             Divider()
             VStack(alignment: .leading, spacing: 0) {
-                Text(route.page.title).font(.title2.bold()).padding(.horizontal, 22).frame(height: 66)
+                Text(route.page.title).font(.chat(21, weight: .semibold)).padding(.horizontal, 22).frame(height: 66)
                     .accessibilityAddTraits(.isHeader)
                 if route.page == .preferences {
                     ScrollView { preferences().frame(maxWidth: .infinity, alignment: .leading) }
@@ -133,7 +165,7 @@ struct SettingsWindow<Preferences: View>: View {
                     ScrollView {
                         VStack(alignment: .leading, spacing: 18) {
                             if [.status, .server].contains(route.page) { banner }
-                            if !runtime.problem.isEmpty {
+                            if !runtime.problem.isEmpty && route.page != .workspace && route.page != .about {
                                 Label(runtime.problem, systemImage: "exclamationmark.triangle").foregroundStyle(.orange)
                             }
                             content
@@ -153,9 +185,8 @@ struct SettingsWindow<Preferences: View>: View {
         NSApp.appearance = theme == "system" ? nil : NSAppearance(named: theme == "dark" ? .darkAqua : .aqua)
     }
 
-    @ViewBuilder private func group(_ name: String, _ pages: [Page]) -> some View {
-        let matches = pages.filter { query.isEmpty || $0.title.localizedCaseInsensitiveContains(query) }
-        if !matches.isEmpty {
+    @ViewBuilder private func group(_ name: String, _ matches: [Page]) -> some View {
+        Group {
             Text(name).font(.caption.bold()).foregroundStyle(.secondary).padding(.leading, 7).padding(.top, 12)
             ForEach(matches, id: \.self) { page in
                 Button {
@@ -165,7 +196,8 @@ struct SettingsWindow<Preferences: View>: View {
                     HStack(spacing: 9) {
                         Image(systemName: page.symbol).frame(width: 18)
                             .foregroundStyle(route.page == page ? Color.orange : .secondary)
-                        Text(page.title).lineLimit(1).minimumScaleFactor(0.85)
+                        Text(page.title).font(.chat(13, weight: route.page == page ? .medium : .regular))
+                            .lineLimit(1).minimumScaleFactor(0.85)
                         if page == .about, updates.release != nil {
                             Spacer(minLength: 0)
                             Circle().fill(.orange).frame(width: 7, height: 7)
@@ -173,9 +205,9 @@ struct SettingsWindow<Preferences: View>: View {
                         }
                     }
                     .frame(maxWidth: .infinity, alignment: .leading).padding(8)
-                    .background(.primary.opacity(route.page == page ? 0.075 : 0), in: RoundedRectangle(cornerRadius: 8))
-                    .contentShape(Rectangle())
-                }.buttonStyle(ChatIconStyle(compact: true))
+                    .background(.primary.opacity(route.page == page ? 0.075 : 0), in: RoundedRectangle(cornerRadius: 11))
+                    .contentShape(RoundedRectangle(cornerRadius: 11))
+                }.buttonStyle(.plain)
                     .accessibilityAddTraits(route.page == page ? .isSelected : [])
             }
         }
@@ -200,8 +232,8 @@ struct SettingsWindow<Preferences: View>: View {
             } else if runtime.canStart(catalog) {
                 Button { runtime.start(catalog) } label: { Label(text("Start server", "Запустить сервер"), systemImage: "play.fill") }
             } else {
-                Button(runtime.helper == nil ? text("Connect runtime…", "Подключить движок…") : text("Choose model", "Выбрать модель")) {
-                    if runtime.helper == nil { runtime.chooseRuntime() } else { route.page = .server }
+                Button(runtime.metalHelper(catalog) == nil ? text("Connect runtime…", "Подключить движок…") : text("Choose model", "Выбрать модель")) {
+                    if runtime.metalHelper(catalog) == nil { runtime.chooseRuntime(catalog) } else { route.page = .server }
                 }
             }
         }.controlSize(.large).tile()
@@ -275,8 +307,7 @@ struct SettingsWindow<Preferences: View>: View {
     }
 
     private var modelPicker: some View {
-        let supported = catalog.models.filter { $0.missing.isEmpty && (Runtime.models.contains($0.name) || $0.mlx == true ||
-            (Mirai.names.contains($0.name) && Mirai.worker != nil)) }
+        let supported = catalog.models.filter { $0.missing.isEmpty && (Runtime.models.contains($0.name) || $0.mlx == true) }
         return VStack(alignment: .leading, spacing: 12) {
             Picker(text("Local model", "Локальная модель"), selection: Binding(
                 get: { catalog.gguf?.id ?? (supported.contains(where: { $0.name == catalog.selection }) ? catalog.selection ?? "" : "") },
@@ -292,7 +323,7 @@ struct SettingsWindow<Preferences: View>: View {
             Text(text("GGUF models are ready to use after download. MLX requires a local runtime.",
                       "После скачивания модели GGUF готовы к работе. Для MLX нужен локальный движок."))
                 .foregroundStyle(.secondary)
-            Button(text("Model library", "Библиотека моделей")) { catalog.libraryOpen = true }
+            Button(text("Model library", "Библиотека моделей")) { route.page = .models }
         }.tile()
     }
 
@@ -302,27 +333,27 @@ struct SettingsWindow<Preferences: View>: View {
         case .server:
             if catalog.gguf != nil {
                 Label(text("Runs on this Mac", "Работает на этом Mac"), systemImage: "cpu").tile()
-            } else if catalog.mirai {
-                Label("Qwen4 · Metal · DFlash · 128K", systemImage: "cpu").tile()
             } else {
                 heading(text("External runtime", "Внешний движок"))
                 HStack {
-                    Text(runtime.helper == nil ? text("Not connected", "Не подключён") : "ZUN 0.1 · Metal")
+                    Text(runtime.metalTarget(catalog)?.supervised == true ? "ZUN · \(runtime.qwenMode.title)" :
+                         runtime.helper == nil ? text("Not connected", "Не подключён") : "ZUN 0.1 · Metal")
                     Spacer()
-                    Button(text("Choose app…", "Выбрать приложение…")) { runtime.chooseRuntime() }.disabled(runtime.child != nil)
+                    Button(text("Choose app…", "Выбрать приложение…")) { runtime.chooseRuntime(catalog) }.disabled(runtime.child != nil)
                 }.tile()
             }
             modelPicker
             profile
             endpoints
         case .network:
-            apiPanel
+            if catalog.optimized {
+                LabeledContent("Base URL", value: "http://127.0.0.1:8001/v1").tile()
+            } else { apiPanel }
         case .performance:
             profile
             heading(text("Chat defaults", "Параметры чата"))
             VStack(spacing: 15) {
-                Stepper(text("Maximum output: ", "Лимит токенов ответа: ") + "\(runtime.limit)", value: $runtime.limit, in: 64...2048, step: 64)
-                    .disabled(runtime.asking || runtime.pendingQuestion != nil)
+                Stepper(text("Maximum output: ", "Лимит токенов ответа: ") + "\(runtime.limit)", value: $runtime.limit, in: 64...1024, step: 64)
                 reasoning
             }.tile()
             heading(text("Memory planning", "Планирование памяти"))
@@ -344,6 +375,8 @@ struct SettingsWindow<Preferences: View>: View {
                 Text(text("Dark", "Тёмная")).tag("dark")
             }.pickerStyle(.segmented).tile()
         case .about: AboutZUN()
+        case .workspace:
+            if route.visible { WorkspaceDashboard() }
         case .chat, .preferences, .models: EmptyView()
         }
     }
@@ -440,12 +473,12 @@ struct SettingsWindow<Preferences: View>: View {
     }
 
     @ViewBuilder private var profile: some View {
-        if catalog.mirai || catalog.gguf != nil {
-            PerformanceMenu(active: runtime.activeMode).tile()
+        if runtime.coolHelper(catalog) != nil {
+            QwenProfilePicker(runtime: runtime).tile()
         } else {
-            Picker(text("Profile", "Профиль"), selection: $runtime.profile) {
-                ForEach(Runtime.profiles, id: \.self) { Text($0.capitalized).tag($0) }
-            }.pickerStyle(.segmented).disabled(runtime.child != nil).tile()
+        Picker(text("Profile", "Профиль"), selection: $runtime.profile) {
+            ForEach(Runtime.profiles, id: \.self) { Text($0.capitalized).tag($0) }
+        }.pickerStyle(.segmented).disabled(runtime.child != nil).tile()
         }
     }
 

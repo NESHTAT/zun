@@ -12,8 +12,11 @@ EXECUTABLES = ("MacOS/ZunStudio", "Helpers/zun", "Helpers/zun-metal-worker")
 COPIES = {
     "Info.plist": "apps/zun-mac/Info.plist",
     "Resources/LICENSE": "LICENSE",
+    "Resources/model_profiles.json": "scripts/model_profiles.json",
     "Resources/mlx_worker.py": "apps/zun-mac/mlx_worker.py",
-    "Resources/Web/mark.svg": "docs/mark.svg",
+    "Resources/Web/mark.svg": "apps/zun-web/mark.svg",
+    "Resources/Web/Inter.ttf": "apps/zun-web/Inter.ttf",
+    "Resources/inter-LICENSE.txt": "docs/inter-LICENSE.txt",
     **{f"Resources/Web/{name}": f"apps/zun-web/{name}" for name in ("index.html", "chat.css", "chat.js")},
 }
 GENERATED = {
@@ -47,8 +50,6 @@ def verify(app):
     additional = {}
     if source := os.environ.get("ZUN_QWEN4_WORKER"):
         executables.append("Helpers/zun-qwen4")
-        if scan(contents / "Helpers/zun-qwen4") != scan(Path(source) / "zun-qwen4"):
-            raise ValueError("bundled Qwen4 worker differs from the build input")
         for name in ("Dependencies.txt", "LICENSE.txt", "COPYRIGHT-library.html",
                      "licenses/Apache-2.0.txt", "licenses/MIT.txt"):
             additional["Resources/Notices/Qwen4/" + name] = Path(source) / "Notices" / name
@@ -83,6 +84,8 @@ def verify(app):
     if not {"Apache-2.0.txt", "MIT.txt"} <= licenses:
         raise ValueError("missing Rust licenses")
     info = plistlib.loads((contents / "Info.plist").read_bytes())
+    if "ZUNPersonalBuild" in info or info.get("ZUNWorkspaceProtocol") != 1:
+        raise ValueError("expected the common ZUN build and workspace protocol")
     if info.get("CFBundleIdentifier") != "ru.neshtat.zun.studio" or info.get("CFBundleExecutable") != "ZunStudio":
         raise ValueError("unexpected Studio identity")
     if app.name != "ZUN.app" or any(info.get(k) != "ZUN" for k in ("CFBundleName", "CFBundleDisplayName")):

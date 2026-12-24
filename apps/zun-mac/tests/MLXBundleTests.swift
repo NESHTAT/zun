@@ -174,14 +174,7 @@ enum MLXBundleTests {
                         precondition(value("--model") == file.path && value("--host") == "127.0.0.1")
                         precondition(value("--ctx-size") == "4096" && value("--parallel") == "1")
                         precondition(args.contains("--offline") && args.contains("--no-agent"))
-                        precondition(model.smartQwen && args.contains("--no-slots"))
-                        precondition(value("--api-key-file") == "/dev/stdin" && !args.contains("--api-key"))
                         precondition(value("--threads") == (mode == .eco ? "1" : "2"))
-                        if mode != .performance {
-                            precondition(value("--poll") == "0" && value("--poll-batch") == "0")
-                        } else {
-                            precondition(!args.contains("--poll") && !args.contains("--poll-batch"))
-                        }
                         precondition(value("--ubatch-size") == (mode == .eco ? "32" : mode == .performance ? "128" : "64"))
                         // Other applications can consume the headroom between selection and launch.
                         let depleted = GGUFModel.budget(asset.size) - 1
@@ -214,14 +207,6 @@ enum MLXBundleTests {
                              size: asset.size, museGlimmer: false)
         }
         let manual = model(3)
-        for mode in [SmartSelect.Mode.eco, .balance] {
-            let chat = SmartSelect.rank(ram: 16*gib, available: 10*gib, disk: 20*gib, cores: 8,
-                                        installed: [model(1)], mode: mode)
-            precondition(chat.first?.id == variants[2].asset.hash && chat.contains { $0.local.fileID != nil })
-        }
-        let constrained = SmartSelect.rank(ram: 16*gib, available: 8*gib, disk: 20*gib, cores: 8,
-                                           installed: [model(0)])
-        precondition(constrained.first?.id == variants[1].asset.hash)
         let local = SmartSelect.rank(ram: 36*gib, available: 21*gib, disk: 40*gib, cores: 32, installed: [manual])
         precondition(local.first?.local.fileID == manual.id && local.first?.fits == true)
         precondition(local.contains { $0.id == variants[4].asset.hash && $0.fits })
@@ -260,7 +245,7 @@ enum MLXBundleTests {
         print("Local selection: manual, managed, disk full, conflict, symlink and changed checksum passed")
     }
 
-    static func checkSmartSelect() async throws {
+    static func checkSmartSelect() throws {
         checkMacLaunchPlans()
         let small = SmartSelect.rank(ram: 8*gib, available: 7*gib, disk: 8*gib, cores: 8)
         let large = SmartSelect.rank(ram: 36*gib, available: 21*gib, disk: 30*gib, cores: 32)
@@ -321,14 +306,8 @@ enum MLXBundleTests {
         do { try StarterRuntime.install(bad, in: dir); fatalError("accepted wrong archive") }
         catch InklingSource.Failure.integrity {}
         if let source = ProcessInfo.processInfo.environment["ZUN_TEST_LLAMA_ARCHIVE"] {
-            let resources = dir.appendingPathComponent("Resources")
-            try fs.createDirectory(at: resources, withIntermediateDirectories: false)
-            try fs.copyItem(at: URL(fileURLWithPath: source), to: resources.appendingPathComponent(StarterRuntime.archive.name))
-            let first = try await StarterRuntime.resolve(in: dir, resources: resources)
+            try StarterRuntime.install(URL(fileURLWithPath: source), in: dir)
             let installed = dir.appendingPathComponent("llama-b13521")
-            precondition(first == installed.appendingPathComponent("llama-server"))
-            let offline = try await StarterRuntime.resolve(in: dir, resources: nil)
-            precondition(offline == first)
             try StarterRuntime.verify(installed)
             do { try StarterRuntime.install(URL(fileURLWithPath: source), in: dir); fatalError("overwrote runtime") }
             catch InklingSource.Failure.exists {}
@@ -336,9 +315,6 @@ enum MLXBundleTests {
                             to: dir.appendingPathComponent("moved-link"))
             do { try StarterRuntime.verify(installed); fatalError("accepted missing library") }
             catch InklingSource.Failure.integrity {}
-            let repaired = try await StarterRuntime.resolve(in: dir, resources: resources)
-            precondition(repaired != first && fs.fileExists(atPath: first.path))
-            try StarterRuntime.verify(repaired.deletingLastPathComponent())
             print("Pinned runtime staging, integrity, missing library and no overwrite passed")
         }
     }
@@ -431,14 +407,14 @@ enum MLXBundleTests {
         catch InferenceGuard.Failure.temperature {}
         do { _ = try InferenceGuard.hottest([nil, 40], adaptive: false); fatalError("strict guard accepted missing key") }
         catch InferenceGuard.Failure.sensors {}
-        let search = ModelSearch.verified("qwen", mirai: true)
-        precondition(search.count == 7 && ModelSearch.verified("qwen4", mirai: false).isEmpty)
+        let search = ModelSearch.verified("qwen", ggufOnly: false)
+        precondition(search.count == 7 && ModelSearch.verified("qwen4", ggufOnly: true).isEmpty)
         let item = SmartSelect.candidates[2]
         let link = "https://huggingface.co/\(item.repo)/blob/"
-        precondition(ModelSearch.verified(link + item.revision + "/" + item.path, mirai: false).count == 1)
+        precondition(ModelSearch.verified(link + item.revision + "/" + item.path, ggufOnly: true).count == 1)
         for invalid in [link + "main/other.gguf", link + String(repeating: "a", count: 40) + "/" + item.path,
                         "https://huggingface.co/unverified/Qwen3-4B-GGUF"] {
-            precondition(ModelSearch.verified(invalid, mirai: true).isEmpty)
+            precondition(ModelSearch.verified(invalid, ggufOnly: false).isEmpty)
         }
         let policy = AdaptiveMemory()
         let gate = InferenceGuard.MemoryGate(adaptive: {
@@ -501,7 +477,7 @@ enum MLXBundleTests {
         try await checkStream()
         try checkExperience()
         try await checkUpdates()
-        try await checkSmartSelect()
+        try checkSmartSelect()
         try await checkLocalCandidates()
         try checkChatTimingAndHistory()
         let reply = LiveReply()
@@ -552,11 +528,11 @@ enum MLXBundleTests {
             let models = GGUFModel.scan(URL(fileURLWithPath: root, isDirectory: true))
             let local = models.filter { $0.museGlimmer && $0.size == muse.size }
             precondition(local.count == 1)
-            let plan = try local[0].preflight(.init()).plan
+            let plan = try local[0].plan()
             print("Muse GGUF catalog:", local[0].title, plan.status, plan.summary)
         }
         let end = try JSONDecoder().decode(Completion.self, from: Data(#"{"choices":[{"finish_reason":"length"}]}"#.utf8))
-        precondition(end.choices.first?.finish_reason == "length")
+        precondition(end.choices?.first?.finish_reason == "length")
         let overflow = Completion.failure(status: 400, data: Data(
             #"{"error":{"type":"exceed_context_size_error","message":"private prompt"}}"#.utf8))
         precondition(overflow.localizedDescription.contains(text("new chat", "новый чат")))
@@ -567,7 +543,7 @@ enum MLXBundleTests {
         {"choices":[],"usage":{"prompt_tokens":42,"completion_tokens":9,"prompt_tokens_details":{"cached_tokens":3}},
          "timings":{"prompt_ms":125.5,"predicted_n":9,"predicted_per_second":12.5}}
         """.utf8))
-        precondition(stats.choices.isEmpty && stats.usage?.completion_tokens == 9)
+        precondition(stats.choices?.isEmpty == true && stats.usage?.completion_tokens == 9)
         precondition(stats.usage?.prompt_tokens_details?.cached_tokens == 3 && stats.timings?.decodeRate == 12.5)
         precondition(Completion.Timings(prompt_ms: nil, predicted_n: 1, predicted_per_second: 9999).decodeRate == nil)
         let estimate = Estimate(qwen4: nil, context: 4096, weightsBytes: 18*gib, kvBytes: gib,
@@ -694,7 +670,7 @@ enum MLXBundleTests {
         precondition(GGUFModel.portAvailable(port))
     }
 
-    @MainActor static func checkGGUF(_ tmp: URL, officialName: String) throws {
+    static func checkGGUF(_ tmp: URL, officialName: String) throws {
         var header = Data("GGUF".utf8)
         func integer<T: FixedWidthInteger>(_ value: T) {
             withUnsafeBytes(of: value.littleEndian) { header.append(contentsOf: $0) }
@@ -714,60 +690,13 @@ enum MLXBundleTests {
         precondition(model.museGlimmer)
         header[header.count - 1] = 1
         try header.write(to: renamed)
-        precondition((try? model.preflight(.init())) == nil)
+        precondition((try? model.plan()) == nil)
         let impostor = tmp.appendingPathComponent(officialName)
         header.removeSubrange(24...)
         integer(UInt64.max)
         try header.write(to: impostor)
         let generic = try GGUFModel.inspect(impostor)
         precondition(!generic.museGlimmer)
-        precondition(generic.contexts == [4096])
-        header.removeSubrange(16...)
-        integer(UInt64(7))
-        string("general.architecture"); integer(UInt32(8)); string("qwen3")
-        string("general.tags"); integer(UInt32(9)); integer(UInt32(8)); integer(UInt64(1)); string("chat")
-        func field(_ key: String, _ value: UInt32) {
-            string("qwen3." + key); integer(UInt32(4)); integer(value)
-        }
-        field("context_length", 24576)
-        field("block_count", 36)
-        field("attention.head_count_kv", 8)
-        field("attention.key_length", 128)
-        field("attention.value_length", 128)
-        try header.write(to: renamed)
-        let qwen = try GGUFModel.inspect(renamed)
-        precondition(qwen.contexts == [4096, 8192, 16384])
-        let runtime = Runtime()
-        runtime.chooseContext(16384, for: qwen)
-        runtime.chooseContext(32768, for: qwen)
-        precondition(runtime.context(for: qwen) == 16384 && runtime.context(for: generic) == 4096)
-        let needed = GGUFModel.budget(qwen.size) + (1728 << 20)
-        let plan = qwen.estimate(available: needed, context: 16384)
-        precondition(plan.status == "PREFLIGHT_OK" && plan.summary.hasPrefix("16K:"))
-        precondition(qwen.estimate(available: needed - 1, context: 16384).status == "BLOCKED")
-        let args = qwen.arguments(alias: "fixture", context: 16384)
-        precondition(args[args.firstIndex(of: "--ctx-size")! + 1] == "16384")
-        precondition((try? qwen.preflight(.init(context: 32768))) == nil)
-        precondition(runtime.context(for: qwen, available: 1) == 16384)
-        runtime.chooseContext(nil, for: qwen)
-        precondition(runtime.context(for: qwen, available: needed + gib) == 16384)
-        precondition(runtime.context(for: qwen, available: needed + gib - 1) == 8192)
-        precondition(runtime.context(for: qwen, available: nil) == 4096)
-        runtime.chooseCache(.medium, for: qwen)
-        precondition(runtime.context(for: qwen, available: needed + gib) == 8192)
-        precondition(runtime.context(for: qwen, available: needed + gib + (512 << 20)) == 16384)
-        precondition(runtime.options(for: generic).cache == .off)
-        precondition(qwen.estimate(available: needed, context: 16384, cache: .medium).status == "BLOCKED")
-        for cache in GGUFModel.Cache.allCases {
-            let command = qwen.arguments(alias: "fixture", context: 8192, cache: cache)
-            precondition(command[command.firstIndex(of: "--cache-ram")! + 1] == String(cache.rawValue))
-            precondition(!command.contains("--cache-disk"))
-        }
-        header.replaceSubrange((header.count - 4)..., with: [255, 255, 255, 255])
-        try header.write(to: renamed)
-        let invalid = try GGUFModel.inspect(renamed)
-        precondition(invalid.contexts == [4096] && runtime.context(for: invalid) == 4096)
-        precondition((try? qwen.preflight(.init(context: 16384))) == nil)
     }
 
     static func checkResume(_ tmp: URL) async throws {

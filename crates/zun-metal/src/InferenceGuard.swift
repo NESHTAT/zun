@@ -52,7 +52,9 @@ final class InferenceGuard {
     private var requests: [[UInt8]] = []
     private(set) var pacing = Pacing()
 
-    init(memory: MemoryGate) throws {
+    private let gpuLimit: Float
+    init(memory: MemoryGate, gpuLimit: Float = 80) throws {
+        self.gpuLimit = gpuLimit
         self.memory = memory
         try memory.check()
         do { try connectSensors() }
@@ -95,9 +97,11 @@ final class InferenceGuard {
 
     private func sample() throws -> Float {
         try memory.check()
-        return try Self.hottest(requests.map { request in
+        let values: [Float?] = requests.map { request in
             try? read(request).withUnsafeBytes { $0.loadUnaligned(fromByteOffset: 48, as: Float.self) }
-        }, adaptive: memory.adaptiveSession)
+        }
+        if values.indices.contains(3), let gpu = values[3], gpu >= gpuLimit { throw Failure.temperature }
+        return try Self.hottest(values, adaptive: memory.adaptiveSession)
     }
 
     static func hottest(_ readings: [Float?], adaptive: Bool) throws -> Float {

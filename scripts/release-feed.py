@@ -4,12 +4,21 @@ import json
 import pathlib
 import plistlib
 import sys
+import zipfile
 
 root = pathlib.Path(__file__).resolve().parents[1]
 info = plistlib.loads((root / "apps/zun-mac/Info.plist").read_bytes())
 version = info["CFBundleGetInfoString"].removeprefix("ZUN ")
 folder, notes = map(pathlib.Path, sys.argv[1:])
 filename = f"ZUN-{version}-macos-arm64.zip"
+legacy = f"ZUN-Studio-{version}-macos-arm64.zip"
+if (folder / legacy).read_bytes() != (folder / filename).read_bytes():
+    raise SystemExit("Both updater names must point to byte-identical packages")
+with zipfile.ZipFile(folder / filename) as archive:
+    if (plistlib.loads(archive.read("ZUN.app/Contents/Info.plist")) != info
+            or "ZUNPersonalBuild" in info or info.get("ZUNWorkspaceProtocol") != 1
+            or not archive.getinfo("ZUN.app/Contents/Helpers/zun-qwen4").file_size):
+        raise SystemExit("Expected the common ZUN release with Qwen4")
 checksums = (folder / "SHA256SUMS.txt").read_text().splitlines()
 assets = []
 for name in (filename, "SHA256SUMS.txt"):
