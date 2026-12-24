@@ -1,5 +1,29 @@
 import SwiftUI
 
+struct AnswerMetrics: View {
+    let info: AnswerInfo
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 9) {
+            Label(text("Reply statistics", "Статистика ответа"), systemImage: "chart.bar")
+                .font(.callout.weight(.medium)).foregroundStyle(.primary)
+            Divider()
+            Grid(alignment: .leading, horizontalSpacing: 18, verticalSpacing: 8) {
+                ForEach(info.rows, id: \.label) { row in
+                    GridRow {
+                        Text(row.label).foregroundStyle(.secondary)
+                        Text(row.value).monospacedDigit().gridColumnAlignment(.trailing)
+                    }
+                }
+            }
+            if info.image { Text(info.photoNote).fixedSize(horizontal: false, vertical: true) }
+        }
+        .font(.callout)
+        .frame(maxWidth: 276).padding(14)
+        .background(.primary.opacity(0.045), in: RoundedRectangle(cornerRadius: 15))
+    }
+}
+
 struct PowerModeMenu: View {
     @ObservedObject var runtime: Runtime
     @ObservedObject var catalog: Catalog

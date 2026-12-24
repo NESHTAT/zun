@@ -68,6 +68,8 @@ actor ServerGuard {
     func markResident() { policy?.resident = true }
 
     func sample() throws -> Bool { try guardrail.idleSample() }
+    func beginTurn() { guardrail.beginTurn() }
+    var gpu: InferenceGuard.GPUReadings { guardrail.gpu }
 
     func awaitCold() async throws {
         for _ in 0..<300 {

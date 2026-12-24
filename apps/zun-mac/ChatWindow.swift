@@ -1269,6 +1269,9 @@ struct ChatWindow: View {
                 if runtime.session.cached > 0 {
                     LabeledContent(text("Reused tokens", "Токенов из кеша"), value: "\(runtime.session.cached)")
                 }
+                if let peak = runtime.sessionGPUPeak {
+                    LabeledContent(text("GPU peak", "Пик GPU"), value: peak.formatted(.number.precision(.fractionLength(1))) + " °C")
+                }
                 LabeledContent(text("Output tokens", "Выходные токены"), value: "\(runtime.session.generated)")
                 if !runtime.localNote.isEmpty { Text(runtime.localNote).textSelection(.enabled) }
                 if !runtime.turnMetrics.isEmpty {
@@ -1680,13 +1683,11 @@ private struct AnswerBar: View {
                             .padding(.horizontal, 10).frame(height: 26)
                             .background(.primary.opacity(details ? 0.09 : 0.045), in: Capsule())
                     }.buttonStyle(.plain).help(info.description)
-                        .accessibilityLabel("Статистика: " + info.summary)
+                        .accessibilityLabel(text("Statistics: ", "Статистика: ") + info.summary)
                 }
             }
             if details, let info {
-                Text(info.description).font(.chat(12)).monospacedDigit().lineSpacing(4)
-                    .foregroundStyle(.secondary).padding(12)
-                    .background(.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 12))
+                AnswerMetrics(info: info)
                     .transition(.opacity.combined(with: .offset(y: -3)))
             }
             if speech.unavailable == message.id {

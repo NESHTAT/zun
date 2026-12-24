@@ -76,25 +76,44 @@ struct ChatRecord: Codable, Identifiable {
 
 struct AnswerInfo: Codable {
     var input, output: Int?
+    var cached, verificationPasses: Int?
+    var gpuPeak: Float?
     var seconds, first, rate: Double?
+    var rateEstimated: Bool?
     var image = false
     var sources: [LookupSource]?
 
     var summary: String {
         var fields: [String] = []
-        if let output { fields.append("\(output) ток.") }
-        if let rate { fields.append(String(format: "%.1f ток/с", rate)) }
-        else if let seconds { fields.append(String(format: "%.2f с", seconds)) }
+        if let output { fields.append("\(output)" + text(" tok", " ток.")) }
+        if let rate { fields.append(rateText(rate)) }
+        else if let seconds { fields.append(duration(seconds)) }
         return fields.joined(separator: " · ")
     }
+    private func duration(_ value: Double) -> String {
+        value.formatted(.number.precision(.fractionLength(2))) + text(" s", " с")
+    }
+    private func rateText(_ value: Double) -> String {
+        (rateEstimated == true ? "≈ " : "") + value.formatted(.number.precision(.fractionLength(1))) + text(" tok/s", " ток/с")
+    }
+    var rows: [(label: String, value: String)] {
+        var result: [(String, String)] = []
+        if let input { result.append((text("Input tokens", "Входные токены"), "\(input)")) }
+        if let cached { result.append((text("Reused tokens", "Из кеша"), "\(cached)")) }
+        if let output { result.append((text("Output tokens", "Токенов в ответе"), "\(output)")) }
+        if let first { result.append((text("First text", "До первого текста"), duration(first))) }
+        if let seconds { result.append((text("Total time", "Всего"), duration(seconds))) }
+        if let rate { result.append((text("Generation", "Генерация"), rateText(rate))) }
+        if let verificationPasses { result.append((text("DFlash checks", "Проверок DFlash"), "\(verificationPasses)")) }
+        if let gpuPeak { result.append((text("GPU peak", "Пик GPU"), gpuPeak.formatted(.number.precision(.fractionLength(1))) + " °C")) }
+        return result
+    }
+    var photoNote: String {
+        text("Photo not saved. Attach it again to retry.", "Фото не сохранено. Для повтора прикрепите его заново.")
+    }
     var description: String {
-        var fields: [String] = []
-        if let input { fields.append("Вход: \(input) токенов") }
-        if let output { fields.append("Ответ: \(output) токенов") }
-        if let seconds { fields.append(String(format: "Всего: %.2f с", seconds)) }
-        if let first { fields.append(String(format: "До первого текста: %.2f с", first)) }
-        if let rate { fields.append(String(format: "Генерация: %.1f ток/с", rate)) }
-        if image { fields.append("Фото не сохранено. Для повтора прикрепите его заново.") }
+        var fields = rows.map { $0.label + ": " + $0.value }
+        if image { fields.append(photoNote) }
         return fields.joined(separator: "\n")
     }
 }
@@ -150,6 +169,7 @@ struct Completion: Decodable {
         let prompt_tokens: Int
         let completion_tokens: Int
         let prompt_tokens_details: Details?
+        var spec_verify_ct: UInt32?
 
         var valid: Bool {
             (0...Int(Int32.max)).contains(prompt_tokens) &&
@@ -507,6 +527,7 @@ final class Runtime: ObservableObject {
     private var mlxSession: MLXChat?
     private var miraiPipe: Pipe?
     @Published private(set) var activeMode: SmartSelect.Mode?
+    @Published private(set) var sessionGPUPeak: Float?
     private var metalSession: MetalProfile?
     var effectiveLimit: Int { metalSession?.max_tokens ?? limit }
     private var lastActivity = ContinuousClock.now
@@ -955,6 +976,7 @@ final class Runtime: ObservableObject {
                     self.reset()
                 }
                 session = Totals()
+                sessionGPUPeak = nil
                 var firstReady = true
                 @MainActor func didBecomeReady() {
                     guard firstReady, self.child === p, self.ready else { return }
@@ -1200,7 +1222,7 @@ final class Runtime: ObservableObject {
             local = chat
             child = chat.process
             status = RuntimeStatus(state: "checking", model: model)
-            if !check { session = Totals() }
+            if !check { session = Totals(); sessionGPUPeak = nil }
         }
         guard let chat = local else { return }
         liveReply.reset()
@@ -1506,6 +1528,8 @@ final class Runtime: ObservableObject {
                 }
                 cooling = false
                 }
+                if workspace == nil { await safety?.beginTurn() }
+                guard token == id, !Task.isCancelled else { return }
                 let start = ContinuousClock.now
                 let outputLimit = workspace == nil ? effectiveLimit : 4096
                 var usage: Completion.Usage?
@@ -1574,14 +1598,31 @@ final class Runtime: ObservableObject {
                 if rate == nil, let first, let n = usage?.completion_tokens, n > 1, elapsed - first > 0.01 {
                     rate = Double(n - 1) / (elapsed - first)
                 }
+                let gpu = workspace == nil ? await safety?.gpu : nil
+                guard token == id, !Task.isCancelled else { return }
+                let passes = miraiPipe == nil ? nil : usage?.spec_verify_ct.map(Int.init)
                 let info = AnswerInfo(input: usage?.prompt_tokens, output: usage?.completion_tokens,
-                                      seconds: elapsed, first: first, rate: rate, image: picture != nil, sources: sources)
+                                      cached: usage?.prompt_tokens_details?.cached_tokens,
+                                      verificationPasses: passes, gpuPeak: gpu?.turnPeak,
+                                      seconds: elapsed, first: first, rate: rate,
+                                      rateEstimated: rate != nil && serverTimings?.decodeRate == nil,
+                                      image: picture != nil, sources: sources)
                 await liveReply.finish()
                 guard id == token, !Task.isCancelled else { return }
                 messages = turns + [Message(role: "assistant", content: liveReply.received,
                                             reasoning: liveReply.reasoning, info: info, family: family)]
                 photo = nil
                 updateMetrics(server: serverTimings, usage: usage, coldStart: coldStart)
+                sessionGPUPeak = gpu?.sessionPeak
+                if let cached = info.cached {
+                    turnMetrics.append(Metric(label: text("Reused tokens", "Из кеша"), value: "\(cached)"))
+                }
+                if let passes {
+                    turnMetrics.append(Metric(label: text("DFlash checks", "Проверок DFlash"), value: "\(passes)"))
+                }
+                if let peak = info.gpuPeak {
+                    turnMetrics.append(Metric(label: text("GPU peak", "Пик GPU"), value: peak.formatted(.number.precision(.fractionLength(1))) + " °C"))
+                }
                 if input.count != turns.count {
                     turnMetrics.append(Metric(label: "Пропущено старых пар", value: "\((turns.count - input.count)/2)"))
                 }

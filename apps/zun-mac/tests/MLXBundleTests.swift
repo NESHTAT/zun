@@ -8,11 +8,21 @@ enum MLXBundleTests {
         let fs = FileManager.default
         let folder = fs.temporaryDirectory.appendingPathComponent(UUID().uuidString).resolvingSymlinksInPath()
         defer { try? fs.removeItem(at: folder) }
+        let metrics = AnswerInfo(input: 42, output: 9, cached: 18, verificationPasses: 3, gpuPeak: 49.5)
         let record = ChatRecord(messages: [Message(role: "user", content: "пример"),
-                                            Message(role: "assistant", content: "ok", reasoning: "not stored")])
+                                            Message(role: "assistant", content: "ok", reasoning: "not stored", info: metrics)])
         try ChatStorage.save([record], in: folder)
         let restored = try ChatStorage.load(in: folder)
         precondition(restored.first?.messages.last?.content == "ok" && restored.first?.messages.last?.reasoning == "")
+        let measured = restored.first?.messages.last?.info
+        precondition(measured?.cached == 18 && measured?.verificationPasses == 3 && measured?.gpuPeak == 49.5)
+        let request = String(decoding: try JSONEncoder().encode(record.messages), as: UTF8.self)
+        precondition(!request.contains("verificationPasses") && !request.contains("gpuPeak") && !request.contains("cached"))
+        let oldInfo = try JSONDecoder().decode(AnswerInfo.self, from: Data(#"{"input":5,"image":false}"#.utf8))
+        precondition(oldInfo.cached == nil && oldInfo.verificationPasses == nil && oldInfo.gpuPeak == nil)
+        precondition(oldInfo.rows.count == 1)
+        precondition(AnswerInfo(rate: 24, rateEstimated: true).summary.contains("≈"))
+        precondition(!AnswerInfo(rate: 24, rateEstimated: false).summary.contains("≈"))
         let data = try Data(contentsOf: folder.appendingPathComponent("history.json"))
         precondition(!String(decoding: data, as: UTF8.self).contains("not stored"))
         let legacy = Data(#"[{"messages":[{"role":"user","content":"Original question"}]}]"#.utf8)
@@ -351,7 +361,7 @@ enum MLXBundleTests {
             #"data: {"choices":[{"delta":{"reasoning_content":"private"}}]}"#,
             #"data: {"choices":[{"delta":{"content":"Привет!\n```swift\nprint(\"👩"}}]}"#,
             #"data: {"choices":[{"delta":{"content":"\u200d💻\")\n```"},"finish_reason":"stop"}]}"#,
-            #"data: {"choices":[],"usage":{"prompt_tokens":12,"completion_tokens":8}}"#
+            #"data: {"choices":[],"usage":{"prompt_tokens":12,"completion_tokens":8,"prompt_tokens_details":{"cached_tokens":7},"spec_verify_ct":3}}"#
         ]
         for line in frames {
             if let delta = try stream.consume(line) {
@@ -361,6 +371,7 @@ enum MLXBundleTests {
         }
         precondition(reply.interruptedText == expected && reply.reasoning == "private")
         precondition(stream.usage?.completion_tokens == 8)
+        precondition(stream.usage?.spec_verify_ct == 3 && stream.usage?.prompt_tokens_details?.cached_tokens == 7)
         func mustFail(_ action: () throws -> Void) {
             do { try action(); preconditionFailure("Accepted an invalid stream") } catch {}
         }
@@ -402,6 +413,16 @@ enum MLXBundleTests {
     }
 
     private static func checkLoadedSessions() throws {
+        var readings = InferenceGuard.GPUReadings()
+        for value: Float? in [nil, .nan, .infinity, -1, 0, 125] { readings.record(value) }
+        precondition(readings.sessionPeak == nil && readings.turnPeak == nil)
+        readings.record(58)
+        readings.beginTurn()
+        precondition(readings.sessionPeak == 58 && readings.turnPeak == nil)
+        readings.record(46)
+        readings.record(51)
+        readings.record(44)
+        precondition(readings.sessionPeak == 58 && readings.turnPeak == 51)
         for delta: Int64 in [-1, 0, 1] {
             let plan = Mirai.launchPlan(model: Mirai.standard, free: 22 * gib + delta)
             precondition(plan.status == (delta < 0 ? "BLOCKED" : "PREFLIGHT_OK"))

@@ -30,6 +30,8 @@ Choose Auto, Quiet, Balanced or Max in chat, the menu bar or a browser tab befor
 
 In Chat parameters → Profile, choose Auto or 4K–32K for compatible Qwen3 GGUF files. The RAM estimate includes the optional prompt cache (up to 1 GiB).
 
+Click the chart below a reply for token reuse, time to first text and sampled GPU peak when available. Qwen4 reports DFlash verification passes when used. Approximate generation rates are marked ≈.
+
 **[Qwen4 Mirai-M](MIRAI.md)** · Search for **Qwen4** in **Find a verified model** for a 128K chat with the built-in Metal engine. Requires macOS 27+, 32 GiB unified memory, 22 GiB available at launch and 34 GB of free disk space.
 
 To keep conversations after quitting, enable **Settings → Save chats on this Mac**. **⌘K** searches chats. **⌘N** starts a new one.

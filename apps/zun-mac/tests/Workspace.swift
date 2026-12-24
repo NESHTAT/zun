@@ -226,6 +226,19 @@ enum WorkspaceSmoke {
         if ProcessInfo.processInfo.environment["ZUN_WORKSPACE_SNAPSHOTS"] == "1" {
             let folder = URL(fileURLWithPath: "target/workspace-images", isDirectory: true)
             try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            let sample = AnswerInfo(input: 128, output: 96, cached: 72, verificationPasses: 32,
+                                    gpuPeak: 51.2, seconds: 3.8, first: 0.6, rate: 29.7, rateEstimated: true)
+            for dark in [false, true] {
+                let preview = AnswerMetrics(info: sample).padding()
+                    .background(dark ? Color.black : Color.white)
+                    .environment(\.colorScheme, dark ? .dark : .light)
+                let renderer = ImageRenderer(content: preview)
+                renderer.scale = 2
+                guard let image = renderer.cgImage else { throw CocoaError(.fileWriteUnknown) }
+                let bitmap = NSBitmapImageRep(cgImage: image)
+                let data = bitmap.representation(using: .png, properties: [:])!
+                try data.write(to: folder.appendingPathComponent(dark ? "stats-dark.png" : "stats-light.png"))
+            }
             func capture(_ name: String, expectedRoot: URL? = nil) throws {
                 RunLoop.main.run(until: Date().addingTimeInterval(0.5))
                 precondition(runtime.child == nil && !runtime.asking && !runtime.storesHistory && catalog.root == expectedRoot)

@@ -50,6 +50,20 @@ final class InferenceGuard {
     private let memory: MemoryGate
     private var connection: io_connect_t = 0
     private var requests: [[UInt8]] = []
+    private var gpuIndex: Int?
+    struct GPUReadings {
+        private(set) var sessionPeak: Float?
+        private(set) var turnPeak: Float?
+
+        mutating func beginTurn() { turnPeak = nil }
+        mutating func record(_ temperature: Float?) {
+            guard let temperature, temperature > 0, temperature < 125 else { return }
+            sessionPeak = max(sessionPeak ?? temperature, temperature)
+            turnPeak = max(turnPeak ?? temperature, temperature)
+        }
+    }
+    private(set) var gpu = GPUReadings()
+    func beginTurn() { gpu.beginTurn() }
     private(set) var pacing = Pacing()
 
     private let gpuLimit: Float
@@ -77,6 +91,8 @@ final class InferenceGuard {
             }
             input[28..<40] = info[28..<40]
             input[42] = 5
+            // Adaptive sessions may have skipped one or more CPU keys.
+            if key == "Tg0a" { gpuIndex = requests.count }
             requests.append(input)
         }
     }
@@ -100,7 +116,10 @@ final class InferenceGuard {
         let values: [Float?] = requests.map { request in
             try? read(request).withUnsafeBytes { $0.loadUnaligned(fromByteOffset: 48, as: Float.self) }
         }
-        if values.indices.contains(3), let gpu = values[3], gpu >= gpuLimit { throw Failure.temperature }
+        if let gpuIndex, let value = values[gpuIndex] {
+            if value >= gpuLimit { throw Failure.temperature }
+            gpu.record(value)
+        }
         return try Self.hottest(values, adaptive: memory.adaptiveSession)
     }
 
