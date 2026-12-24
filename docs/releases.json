@@ -1,20 +1,20 @@
 [
   {
-    "tag_name": "v0.1.0-alpha.13",
+    "tag_name": "v0.1.0-alpha.14",
     "draft": false,
     "prerelease": true,
-    "body": "**Apple Silicon · macOS 14+** · [Download / Скачать ZIP](https://github.com/NESHTAT/zun/releases/download/v0.1.0-alpha.13/ZUN-0.1.0-alpha.13-macos-arm64.zip)\n\n**Qwen3 and other compatible GGUF models:** download a model and start typing. Everything needed to run it is included, even if you bring your own file. No separate server installation.\n\n### Qwen4 Mirai-M preview\n\nChoose **Other options → Qwen4** or **Models → All**. Download once, resume if interrupted and send your first message after verification. No separate app, Python or Terminal required. The Mac app, browser and local API share a Metal session with 128K context, DFlash and prefix reuse. Balanced adjusts speed as the GPU warms.\n\nQwen4 requires macOS 27+, 32 GiB unified memory, 22 GiB available to start and 34 GB free disk space. The 31.54 GB model is downloaded separately from Hugging Face. Other Macs can use the recommended GGUF if it fits.\n\n### На русском\n\n**Qwen3 и другие совместимые GGUF:** скачайте модель и напишите вопрос. Всё для запуска уже в ZUN, даже если у вас свой файл. Отдельно устанавливать сервер не нужно.\n\nОткройте **Другие варианты → Qwen4** или **Модели → Все**. Скачивание можно продолжить после перезапуска. После проверки откроется чат. Первое сообщение запустит модель. Чат на Mac, браузер и локальный API используют общий движок Metal с контекстом 128K. «Баланс» регулирует скорость по нагреву GPU.\n\nДля Qwen4 нужны macOS 27+, от 32 ГиБ объединённой памяти, 22 ГиБ доступной памяти при запуске и 34 ГБ на диске. Модель (31,54 ГБ) скачивается отдельно с Hugging Face. На других Mac используйте подходящую рекомендацию GGUF.\n\nSave chats, quit ZUN (⌘Q), unzip and replace the app in Finder. Models stay in place. Both archives are identical. Ad-hoc signed, not notarized by Apple.\n",
+    "body": "### English\n\nInstall alpha.14 in Finder: save chats, quit ZUN, unzip and replace ZUN.app. Your models stay in place. Both archives are identical. Apple Silicon · macOS 14+ · ad-hoc signed, not notarized by Apple.\n\n- Future updates: choose **Update and restart**. ZUN checks for unsaved work and rolls back if launch fails.\n- Smart Select keeps 4B over smaller local models when there's room. Balanced disables active CPU polling for GGUF.\n\n### Русский\n\nУстановите alpha.14 через Finder: сохраните чаты, завершите ZUN, распакуйте ZIP и замените ZUN.app. Модели останутся на месте. Оба архива одинаковы. Apple Silicon · macOS 14+ · подпись локальная, без нотариального заверения Apple.\n\n- Для следующих версий выберите **Обновить и перезапустить**. ZUN проверит несохранённые чаты и вернёт прежнюю версию при ошибке запуска.\n- Если хватает памяти, Smart Select предпочитает 4B более мелким локальным моделям. В «Балансе» для GGUF отключено активное ожидание потоков CPU.\n",
     "assets": [
       {
-        "name": "ZUN-0.1.0-alpha.13-macos-arm64.zip",
-        "size": 50603220,
-        "digest": "sha256:c67c2a5a70b8e93c627264b9743d0f8e1b22b7f747749371e7f1c46e4e82e9df",
+        "name": "ZUN-0.1.0-alpha.14-macos-arm64.zip",
+        "size": 50627278,
+        "digest": "sha256:42e50f2ec180596a3a3ad0ba2fc3bd1cb56460cd212c47952e290b5cb1bc43e8",
         "state": "uploaded"
       },
       {
         "name": "SHA256SUMS.txt",
         "size": 209,
-        "digest": "sha256:c173885a856646adc424703d52979fcdf5229e3207a14fef5a15a0282e4dffe6",
+        "digest": "sha256:cd522ef6521c97806be5942048c54aa51a36f356a373f0af9ccf3a3c3a7eb999",
         "state": "uploaded"
       }
     ]

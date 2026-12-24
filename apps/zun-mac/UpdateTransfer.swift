@@ -49,6 +49,10 @@ final class UpdateTransfer: ObservableObject {
     @Published private(set) var archive: URL?
     @Published private(set) var message = ""
     @Published private(set) var checking = false
+    @Published private(set) var installing = false
+    var beforeRestart: (() -> String?)?
+    private var restartAfterDownload = false
+    func postponeRestart() { restartAfterDownload = false }
     @Published private(set) var lastCheck = UserDefaults.standard.object(forKey: "lastReleaseCheck") as? Date
     @Published private(set) var source = StudioUpdate.Source(rawValue: UserDefaults.standard.string(forKey: "releaseSource") ?? "")
     func checked(_ source: StudioUpdate.Source) {
@@ -78,7 +82,7 @@ final class UpdateTransfer: ObservableObject {
     }
 
     func remember(_ item: StudioUpdate) {
-        guard percent == nil, item.download != nil else { return }
+        guard !installing, percent == nil, item.download != nil else { return }
         if release?.tag_name != item.tag_name || release?.package?.digest != item.package?.digest {
             archive = nil
             restore(item)
@@ -91,7 +95,7 @@ final class UpdateTransfer: ObservableObject {
     }
 
     func forget() {
-        guard percent == nil else { return }
+        guard !installing, percent == nil else { return }
         release = nil
         archive = nil
         message = ""
@@ -117,7 +121,7 @@ final class UpdateTransfer: ObservableObject {
     }
 
     func check() {
-        guard !checking, percent == nil,
+        guard !installing, !checking, percent == nil,
               let info = Bundle.main.infoDictionary?["CFBundleGetInfoString"] as? String,
               let tag = StudioUpdate.currentTag(info) else { return }
         checking = true
@@ -149,8 +153,56 @@ final class UpdateTransfer: ObservableObject {
         percent = nil
     }
 
-    func start(_ item: StudioUpdate) {
-        guard percent == nil, !checking, let url = item.download else { return }
+    func install(_ item: StudioUpdate) {
+        guard !installing, !checking, percent == nil, let archive, let beforeRestart,
+              release?.tag_name == item.tag_name, release?.package?.digest == item.package?.digest,
+              let info = Bundle.main.infoDictionary?["CFBundleGetInfoString"] as? String,
+              let current = StudioUpdate.currentTag(info) else { return }
+        if let reason = beforeRestart() { message = reason; return }
+        installing = true
+        message = text("Preparing to restart…", "Подготовка к перезапуску…")
+        let app = Bundle.main.bundleURL
+        Task {
+            defer { installing = false }
+            do {
+                try await item.confirmForInstall(current: current)
+                let update = try await Task.detached(priority: .utility) {
+                    try AppUpdate.prepare(app: app, current: current, release: item, zip: archive)
+                }.value
+                defer { update.discard() }
+                if let reason = beforeRestart() { message = reason; return }
+                try update.exchange()
+                let config = NSWorkspace.OpenConfiguration()
+                config.promptsUserIfNeeded = true
+                do {
+                    _ = try await update.launch(config)
+                } catch {
+                    do { try update.exchange(rollback: true) }
+                    catch {
+                        NSWorkspace.shared.activateFileViewerSelecting([update.candidate])
+                        message = text("Restore the previous ZUN from Finder.", "Верните прежнюю версию ZUN из Finder.")
+                        return
+                    }
+                    message = text("Couldn’t start the update. Previous version restored.",
+                                   "Обновление не запустилось. Прежняя версия восстановлена.")
+                    return
+                }
+                update.discard(afterSuccess: true)
+                installing = false
+                forget()
+                if beforeRestart() == nil { NSApp.terminate(nil) }
+                else { message = text("Update installed. Save your work and quit this window.",
+                                      "Обновление установлено. Сохраните работу и закройте прежнюю версию.") }
+            } catch {
+                message = text("Couldn’t install automatically. Retry or use the ZIP in Finder.",
+                               "Не удалось обновить автоматически. Повторите попытку или откройте ZIP в Finder.")
+            }
+        }
+    }
+
+    func start(_ item: StudioUpdate, restart: Bool = false) {
+        guard !installing, percent == nil, !checking, let url = item.download else { return }
+        restartAfterDownload = restart
         release = item
         archive = nil
         message = ""
@@ -189,6 +241,7 @@ final class UpdateTransfer: ObservableObject {
                     UserDefaults.standard.set(folder.lastPathComponent, forKey: "verifiedZUNFolder")
                     self.percent = nil
                     self.download = nil
+                    if self.restartAfterDownload { self.install(item) }
                 }
             } catch {
                 Task { @MainActor in
@@ -276,8 +329,8 @@ struct AboutZUN: View {
                 }
                 UpdateRow(alwaysVisible: true)
             }.padding(14).background(.primary.opacity(0.045), in: RoundedRectangle(cornerRadius: 14))
-            Text(text("Updates appear in the fox menu. ZUN verifies the ZIP before you replace the app in Finder. Models stay in place.",
-                      "Обновления появятся в меню лисёнка. ZUN проверит ZIP и подскажет, как заменить приложение в Finder. Модели останутся на месте."))
+            Text(text("Choose an update in the fox menu. ZUN verifies it and restarts. Models stay in place.",
+                      "Выберите обновление в меню лисёнка. ZUN проверит его и перезапустится. Модели останутся на месте."))
                 .font(.callout).foregroundStyle(.secondary)
             Divider()
             Link(text("Website", "Сайт"), destination: URL(string:"https://zun.neshtat.ru/")!)

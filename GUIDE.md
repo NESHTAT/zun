@@ -1,10 +1,10 @@
 # ZUN for Mac
 
-**English** · [Русский](GUIDE.ru.md) · [Download](https://github.com/NESHTAT/zun/releases/tag/v0.1.0-alpha.13)
+**English** · [Русский](GUIDE.ru.md) · [Download](https://github.com/NESHTAT/zun/releases/tag/v0.1.0-alpha.14)
 
 ## First chat
 
-1. On Apple Silicon with macOS 14+, download `ZUN-0.1.0-alpha.13-macos-arm64.zip`. The Studio archive is identical and supports older updaters. The app is ad-hoc signed, not notarized by Apple.
+1. On Apple Silicon with macOS 14+, download `ZUN-0.1.0-alpha.14-macos-arm64.zip`. The Studio archive is identical and supports older updaters. The app is ad-hoc signed, not notarized by Apple.
 2. Unzip, move **ZUN.app** to Applications and open it. Use the fox in the menu bar to return to chat.
 3. Click **Download** to use the model suggested for this Mac. ZUN installs what it needs and opens chat after verification. **Other options** lets you change the task and compare models. No Terminal or Python setup is needed for the recommendation.
 4. Type a question and press **Enter**. **Shift+Enter** inserts a line break. Use **⌘K** to search and **⌘N** for a new conversation.
@@ -50,7 +50,7 @@ The app and API share one generation slot. Clients supply their own message hist
 
 ## Privacy and updates
 
-Already downloaded an update in alpha.9 or later? Leave the ZIP in its original Downloads subfolder. After restarting, ZUN checks its size and SHA-256 again. Open the fox menu and choose **Install update…** to continue in Finder. If the file was moved or changed, download it again. Installation is manual.
+**From alpha.14 onward**, use **Update and restart** in the fox menu. Moving from alpha.13 or earlier to alpha.14 still requires Finder. Keep a downloaded ZIP in its original Downloads subfolder so ZUN can verify it again.
 
 **Chat in browser** shares the current conversation on this Mac. The theme changes across windows. Click the model name to select a performance mode for the next launch. Models, server controls and settings open in the Mac app.
 
@@ -60,8 +60,8 @@ ZUN checks [the ZUN website](https://zun.neshtat.ru/releases.json) daily. If the
 
 Open the fox menu to see an available update without interrupting chat. In **Settings → About & updates** you can see the last successful check and its source, disable daily checks or check manually, including a skipped version.
 
-1. Select the update, review the changes and click **Download**. You can cancel or close the window and return from the fox menu.
-2. After the size and SHA-256 checks, click **Show ZIP in Finder** and double-click the archive. **Current app** shows the copy you are using.
+1. Save your chats, clear any draft, stop the model and disable browser access. Choose **Update and restart**. Closing the panel while downloading leaves installation for later.
+2. ZUN matches the package with GitHub Releases, verifies its size, SHA-256, version, app identity and signature, then replaces the app. A failed launch triggers a rollback. If installation is blocked, use **Show ZIP** and unzip it in Finder.
 3. Save any chats you need, stop the server and quit ZUN with **⌘Q**. Drag the new `ZUN.app` into the folder containing the old one and choose **Replace**. Open it and confirm the version in **About & updates**. Models stay in place.
 
 Coming from an earlier version? Download the ZIP from [Releases](https://github.com/NESHTAT/zun/releases) if the updater is unavailable and follow step 3 after unzipping. Never run two copies at once.
