@@ -556,6 +556,13 @@ final class Catalog: ObservableObject {
                 indexed = bundles
                 busy = false
                 let sameRoot = previousRoot == path.standardizedFileURL.path
+                if transfer == nil, suspended == nil, pendingSource == nil, Mirai.worker != nil,
+                   !entries.contains(where: { $0.name == Mirai.standard }), savedBytes(Mirai.assets) > 0 {
+                    downloadName = Mirai.standard
+                    downloadSize = Mirai.total
+                    suspended = SuspendedDownload(root: path, variant: nil, bundle: nil,
+                                                  selection: selectionID, recommended: false, mirai: true)
+                }
                 if transfer == nil, suspended == nil, pendingSource == nil, let variant = SmartSelect.candidates.first(where: {
                     $0.installed(in: files) == nil && savedBytes([$0.asset]) > 0
                 }) {

@@ -4,7 +4,15 @@ import SwiftUI
 
 @main
 enum MiraiSmoke {
-    @MainActor static func main() async throws {
+    @MainActor static func main() async {
+        do { try await run() }
+        catch {
+            FileHandle.standardError.write(Data("Mirai: \(error)\n".utf8))
+            exit(1)
+        }
+    }
+
+    @MainActor static func run() async throws {
         let name = CommandLine.arguments[1]
         guard Mirai.names.contains(name), Mirai.worker != nil else { throw URLError(.unsupportedURL) }
         UserDefaults.standard.register(defaults: ["studioMode": "balance"])
@@ -20,10 +28,36 @@ enum MiraiSmoke {
             }
             if !runtime.problem.isEmpty { throw ModelCLI.Failure(error: runtime.problem) }
         }
-        catalog.refresh()
+        let install = ProcessInfo.processInfo.environment["ZUN_TEST_MIRAI_INSTALL"] == "1"
+        let models = ProcessInfo.processInfo.environment["ZUN_MODELS"].map { URL(fileURLWithPath: $0, isDirectory: true) }
+        catalog.refresh(directory: models)
         try await wait { !catalog.busy }
-        catalog.select(name, remember: false)
-        try await wait { !catalog.busy }
+        if install {
+            guard let models, name == Mirai.standard, catalog.root?.standardizedFileURL == models.standardizedFileURL,
+                  catalog.models.isEmpty, catalog.ggufs.isEmpty, !catalog.busy,
+                  Mirai.assets.filter(\.resumable).allSatisfy({ asset in
+                      (try? WeightTransfer.saved(WeightTransfer.path(models, asset), size: asset.size)) == asset.size
+                  }) else { throw URLError(.fileDoesNotExist) }
+            runtime.draft = "Unsent"
+            catalog.libraryOpen = true
+            guard catalog.hasPausedTransfer, catalog.downloadName == Mirai.standard else {
+                throw ModelCLI.Failure(error: "The library did not recover the Qwen4 transfer")
+            }
+            catalog.resumeDownload()
+            try await wait { catalog.progress == nil && !catalog.busy }
+            guard catalog.downloadError.isEmpty, !catalog.libraryOpen, catalog.selection == name,
+                  runtime.draft == "Unsent", runtime.child == nil, runtime.canSubmit(catalog) else {
+                throw ModelCLI.Failure(error: catalog.downloadError + (catalog.message ?? "Installation failed"))
+            }
+            print("Installation verified, chat selected, unsent draft preserved")
+            catalog.refresh(directory: models)
+            try await wait { !catalog.busy }
+            guard catalog.selection == name else { throw URLError(.fileDoesNotExist) }
+            if ProcessInfo.processInfo.environment["ZUN_TEST_INSTALL_ONLY"] == "1" { return }
+        } else {
+            catalog.select(name, remember: false)
+            try await wait { !catalog.busy }
+        }
         guard catalog.mirai, runtime.canSubmit(catalog) else { throw URLError(.cannotLoadFromNetwork) }
         runtime.limit = 64
         runtime.effort = "disabled"

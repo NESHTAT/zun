@@ -1,5 +1,6 @@
 import Foundation
 import CryptoKit
+import Darwin
 
 // Only data files from a fixed revision. No repository scripts or remote templates.
 enum InklingSource {
@@ -27,6 +28,8 @@ enum InklingSource {
             defer { try? file.close() }
             guard try file.seekToEnd() == UInt64(size) else { throw Failure.integrity }
             try file.seek(toOffset: 0)
+            // A one-pass checksum should not fill the file cache just before launch.
+            if size >= 1 << 30 { _ = fcntl(file.fileDescriptor, F_NOCACHE, 1) }
             // Hub uses Git blob IDs for small non-LFS metadata, never for weights.
             if hash.count == 40 {
                 guard size <= 64 << 20, !name.hasSuffix(".safetensors"), !name.hasSuffix(".gguf")
@@ -190,7 +193,7 @@ enum InklingSource {
                 done += asset.size - previous
                 continue
             }
-            let retries = bundle != nil && !asset.name.hasSuffix(".safetensors") ? 2 : 0
+            let retries = (bundle != nil || mirai) && !asset.name.hasSuffix(".safetensors") ? 2 : 0
             for attempt in 0...retries {
                 let task = session.downloadTask(with: url)
                 do {

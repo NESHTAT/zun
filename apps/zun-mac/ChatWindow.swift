@@ -466,8 +466,8 @@ struct ChatWindow: View {
                         VStack(spacing: 6) { smartChoices(info) }
                         if !firstRun || estimateOpen || alternativesOpen {
                             Text(GGUFModel.executable == nil
-                             ? text("Model from Hugging Face · llama.cpp from GitHub (~18 MB extra)",
-                                    "Модель с Hugging Face · llama.cpp с GitHub (ещё около 18 МБ)")
+                             ? text("Models from Hugging Face · GGUF also needs llama.cpp from GitHub (~18 MB)",
+                                    "Модели с Hugging Face · для GGUF нужен llama.cpp с GitHub (ещё около 18 МБ)")
                              : text("Model source: Hugging Face", "Источник модели: Hugging Face"))
                             .font(.caption).foregroundStyle(.secondary)
                         }
@@ -536,6 +536,31 @@ struct ChatWindow: View {
                 Spacer()
                 Button(text("Refresh estimate", "Обновить оценку")) { refreshSmartSelect() }
             }.padding(.bottom, 6)
+        }
+        if (!firstRun || alternativesOpen), Mirai.worker != nil,
+           !catalog.models.contains(where: { Mirai.names.contains($0.name) }) {
+            let size = ByteCountFormatter.string(fromByteCount: Mirai.total, countStyle: .file)
+            let room = (info.disk ?? 0) > Mirai.total + 2 * gib
+            let available = (info.available ?? 0) >= 22 * gib
+            HStack(spacing: 14) {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("Qwen4 35B A3B · Mirai M").font(.headline)
+                    Text(text("Long conversations", "Длинные диалоги") + " · 128K · " + size)
+                        .font(.callout).foregroundStyle(.secondary)
+                    if !room {
+                        Text(text("Free up 34 GB of disk space.", "Освободите 34 ГБ на диске."))
+                            .font(.caption).foregroundStyle(.secondary)
+                    } else if !available {
+                        Text(text("Launch needs 22 GiB of available memory.", "Для запуска нужно 22 ГиБ свободной памяти."))
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
+                }
+                Spacer()
+                Button(text("Download", "Скачать")) { catalog.download(mirai: true) }
+                    .disabled(!room || !available || catalog.busy || catalog.root == nil ||
+                              catalog.progress != nil || catalog.hasPausedTransfer)
+            }.padding(.horizontal, 14).padding(.vertical, 11)
+                .overlay(alignment: .bottom) { Divider().padding(.horizontal, 14) }
         }
         ForEach(info.options) { option in
             if !firstRun || alternativesOpen {

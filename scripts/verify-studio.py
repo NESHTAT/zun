@@ -46,6 +46,8 @@ def verify(app):
     additional = {}
     if source := os.environ.get("ZUN_QWEN4_WORKER"):
         executables.append("Helpers/zun-qwen4")
+        if scan(contents / "Helpers/zun-qwen4") != scan(Path(source) / "zun-qwen4"):
+            raise ValueError("bundled Qwen4 worker differs from the build input")
         for name in ("Dependencies.txt", "LICENSE.txt", "COPYRIGHT-library.html",
                      "licenses/Apache-2.0.txt", "licenses/MIT.txt"):
             additional["Resources/Notices/Qwen4/" + name] = Path(source) / "Notices" / name
