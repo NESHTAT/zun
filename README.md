@@ -10,13 +10,13 @@
 
 Choose a model, download it and chat offline on your Mac.
 
-[Download for Mac](https://github.com/NESHTAT/zun/releases/tag/v0.1.0-alpha.8) · [Website](https://zun.neshtat.ru/?lang=en) · [Memory calculator](https://zun.neshtat.ru/?lang=en#memory)
+[Download for Mac](https://github.com/NESHTAT/zun/releases/tag/v0.1.0-alpha.9) · [Website](https://zun.neshtat.ru/?lang=en) · [Memory calculator](https://zun.neshtat.ru/?lang=en#memory)
 
 macOS 14+ · Apple Silicon · [Apache 2.0](LICENSE)
 
 </div>
 
-**Updating** · Open the fox menu or **Settings → About & updates**. ZUN checks its website first, then GitHub if needed. [How to upgrade](GUIDE.md#privacy-and-updates) without downloading your models again.
+**Updating** · Open the fox menu or **Settings → About & updates**. From alpha.9, ZUN can find and verify a downloaded update again after restart. [How to upgrade](GUIDE.md#privacy-and-updates) without downloading your models again.
 
 **GGUF profiles** · Choose a performance mode in chat or the fox menu. Compatible Qwen3 models support automatic context sizing up to 32K and an optional RAM prompt cache.
 

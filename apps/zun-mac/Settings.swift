@@ -86,6 +86,8 @@ struct SettingsWindow<Preferences: View>: View {
     @ViewState private var lifetime = false
     @ViewState private var confirmReset = false
     @ViewState private var copied = ""
+    @ObservedObject private var updates = UpdateTransfer.shared
+    private var query: String { route.search.trimmingCharacters(in: .whitespacesAndNewlines) }
 
     var body: some View {
         HStack(spacing: 0) {
@@ -102,17 +104,17 @@ struct SettingsWindow<Preferences: View>: View {
                         Button { route.search = "" } label: { Image(systemName: "xmark.circle.fill") }.buttonStyle(.plain)
                             .accessibilityLabel(text("Clear search", "Очистить поиск"))
                     }
-                }.padding(8).background(.primary.opacity(0.055), in: RoundedRectangle(cornerRadius: 9))
+                }.padding(.horizontal, 12).frame(height: 34).background(.primary.opacity(0.055), in: Capsule())
                 ScrollView {
                     VStack(alignment: .leading, spacing: 3) {
                         group(text("Application", "Приложение"), [.preferences, .appearance, .models, .network])
                         group(text("Activity", "Активность"), [.status, .system, .performance])
-                        if expert || !route.search.isEmpty || [.server, .logs].contains(route.page) {
+                        if expert || !query.isEmpty || [.server, .logs].contains(route.page) {
                             group(text("Advanced", "Дополнительно"), [.server, .logs])
                         }
                         group("ZUN", [.about])
-                        if !route.search.isEmpty && !Page.allCases.contains(where: {
-                            $0 != .chat && $0.title.localizedCaseInsensitiveContains(route.search)
+                        if !query.isEmpty && !Page.allCases.contains(where: {
+                            $0 != .chat && $0.title.localizedCaseInsensitiveContains(query)
                         }) {
                             Text(text("No matching sections", "Разделы не найдены")).foregroundStyle(.secondary).padding(8)
                         }
@@ -152,20 +154,28 @@ struct SettingsWindow<Preferences: View>: View {
     }
 
     @ViewBuilder private func group(_ name: String, _ pages: [Page]) -> some View {
-        let matches = pages.filter { route.search.isEmpty || $0.title.localizedCaseInsensitiveContains(route.search) }
+        let matches = pages.filter { query.isEmpty || $0.title.localizedCaseInsensitiveContains(query) }
         if !matches.isEmpty {
             Text(name).font(.caption.bold()).foregroundStyle(.secondary).padding(.leading, 7).padding(.top, 12)
             ForEach(matches, id: \.self) { page in
-                Button { route.page = page } label: {
+                Button {
+                    if page == .models { catalog.libraryOpen = true }
+                    else { route.page = page }
+                } label: {
                     HStack(spacing: 9) {
                         Image(systemName: page.symbol).frame(width: 18)
                             .foregroundStyle(route.page == page ? Color.orange : .secondary)
                         Text(page.title).lineLimit(1).minimumScaleFactor(0.85)
+                        if page == .about, updates.release != nil {
+                            Spacer(minLength: 0)
+                            Circle().fill(.orange).frame(width: 7, height: 7)
+                                .accessibilityLabel(text("Update available", "Доступно обновление"))
+                        }
                     }
                     .frame(maxWidth: .infinity, alignment: .leading).padding(8)
                     .background(.primary.opacity(route.page == page ? 0.075 : 0), in: RoundedRectangle(cornerRadius: 8))
                     .contentShape(Rectangle())
-                }.buttonStyle(.plain)
+                }.buttonStyle(ChatIconStyle(compact: true))
                     .accessibilityAddTraits(route.page == page ? .isSelected : [])
             }
         }
@@ -281,7 +291,7 @@ struct SettingsWindow<Preferences: View>: View {
             Text(text("GGUF uses llama.cpp, MLX uses the local MLX runtime. ZUN 0.1 supports Inkling Mini ZUN Q4 and Qwen4 Mirai-M.",
                       "GGUF использует llama.cpp, MLX — локальный движок MLX. ZUN 0.1 поддерживает Inkling Mini ZUN Q4 и Qwen4 Mirai-M."))
                 .foregroundStyle(.secondary)
-            Button(text("Model library", "Библиотека моделей")) { route.page = .models }
+            Button(text("Model library", "Библиотека моделей")) { catalog.libraryOpen = true }
         }.tile()
     }
 
@@ -376,7 +386,7 @@ struct SettingsWindow<Preferences: View>: View {
         } else {
             Text(text("Select a GGUF model and start it here or send a chat message.",
                       "Выберите модель GGUF и запустите её здесь или отправьте сообщение в чате."))
-            Button(Page.models.title) { route.page = .models }
+            Button(Page.models.title) { catalog.libraryOpen = true }
         }
     }
 

@@ -1,20 +1,20 @@
 [
   {
-    "tag_name": "v0.1.0-alpha.8",
+    "tag_name": "v0.1.0-alpha.9",
     "draft": false,
     "prerelease": true,
-    "body": "**Apple Silicon · macOS 14+** · [Download / Скачать ZIP](https://github.com/NESHTAT/zun/releases/download/v0.1.0-alpha.8/ZUN-0.1.0-alpha.8-macos-arm64.zip)\n\n### English\n- ZUN checks its website first and uses GitHub Releases as a fallback. About & updates now shows the source and time of the last successful check.\n- If an older version cannot check for updates, download the ZIP here. Unzip, save chats, quit ZUN (⌘Q) and replace the app in the same folder. Models stay in place.\n\nThe Studio ZIP is identical. Ad-hoc signed, not notarized by Apple.\n\n### Русский\n- Сначала ZUN проверяет свой сайт, при сбое — GitHub Releases. В разделе «О ZUN и обновления» видны время и источник последней успешной проверки.\n- Если старая версия не видит обновление, скачайте ZIP здесь. Распакуйте архив, сохраните чаты, завершите ZUN (⌘Q) и замените приложение в той же папке. Модели останутся на месте.\n\nАрхив Studio идентичен. Подпись локальная, без нотариального заверения Apple.\n",
+    "body": "**Apple Silicon · macOS 14+** · [Download / Скачать ZIP](https://github.com/NESHTAT/zun/releases/download/v0.1.0-alpha.9/ZUN-0.1.0-alpha.9-macos-arm64.zip)\n\n### English\n- Open the same model library from chat and Settings. Switch tabs with a sliding highlight, and see an update indicator in Settings.\n- Chat buttons stay in place on hover and press. The browser now has an orange send button and a distinct stop button.\n- Starting with alpha.9, ZUN can recheck an update ZIP in Downloads after restart. Continue from the fox menu.\n\nUnzip, save chats, quit ZUN (⌘Q) and replace the app in Finder. Models stay in place. Both ZIPs are identical. Ad-hoc signed, not notarized by Apple.\n\n### Русский\n- Из чата и настроек открывается одна библиотека моделей. Вкладки переключаются плавно, в настройках видна отметка обновления.\n- Кнопки чата не смещаются при наведении и нажатии. В браузере кнопка отправки стала оранжевой, остановка выделена контрастным цветом.\n- Начиная с alpha.9 ZUN повторно проверяет скачанный ZIP после перезапуска. Продолжить можно из меню лисёнка.\n\nРаспакуйте ZIP, сохраните чаты, завершите ZUN (⌘Q) и замените приложение в Finder. Модели останутся на месте. Оба ZIP идентичны. Подпись локальная, без нотариального заверения Apple.\n",
     "assets": [
       {
-        "name": "ZUN-0.1.0-alpha.8-macos-arm64.zip",
-        "size": 4679793,
-        "digest": "sha256:1e401ef122f8b98fe6421a7f331c2f9d559665524d51e1d26db34515da45a777",
+        "name": "ZUN-0.1.0-alpha.9-macos-arm64.zip",
+        "size": 4698270,
+        "digest": "sha256:352eab5235da428f9b03910d736b6631eb783e17370af455cf56dd9ca7048b54",
         "state": "uploaded"
       },
       {
         "name": "SHA256SUMS.txt",
         "size": 207,
-        "digest": "sha256:2ba82db8e408d285b2f96731bd1ed1cd33c8171fd664090be5925cedc73884e4",
+        "digest": "sha256:dca261d480201454055c8e421d0fd6c15d0292de8cac2f780d791681f94b896d",
         "state": "uploaded"
       }
     ]

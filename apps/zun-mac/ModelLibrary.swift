@@ -83,6 +83,31 @@ struct ModelTransfer: View {
     }
 }
 
+private struct LibraryTabs: View {
+    let titles: [String]
+    @Binding var selection: Int
+    @Namespace private var indicator
+    @Environment(\.accessibilityReduceMotion) private var reduced
+
+    var body: some View {
+        HStack(spacing: 2) {
+            ForEach(titles.indices, id: \.self) { i in
+                Button { selection = i } label: {
+                    Text(titles[i]).font(.system(size: 13, weight: .medium)).fixedSize()
+                        .foregroundStyle(selection == i ? Color.primary : .secondary)
+                        .padding(.horizontal, 13).frame(height: 30)
+                        .background {
+                            if selection == i {
+                                Capsule().fill(.primary.opacity(0.09)).matchedGeometryEffect(id: "tab", in: indicator)
+                            }
+                        }.contentShape(Capsule())
+                }.buttonStyle(.plain).accessibilityAddTraits(selection == i ? .isSelected : [])
+            }
+        }.padding(3).background(.primary.opacity(0.035), in: Capsule())
+            .animation(reduced ? nil : .smooth(duration: 0.22), value: selection)
+    }
+}
+
 struct ModelLibrary: View {
     @ObservedObject var catalog: Catalog
     @ObservedObject var runtime: Runtime
@@ -123,11 +148,8 @@ struct ModelLibrary: View {
                 Label(text("Back to chat", "Назад в чат"), systemImage: "chevron.left").font(.headline)
                 }.buttonStyle(.plain).keyboardShortcut(.cancelAction)
                 Spacer()
-                Picker(text("Library", "Библиотека"), selection: $tab) {
-                    Text(text("Models", "Модели")).tag(0)
-                    Text(text("Find online", "Скачать")).tag(1)
-                    Text(text("Workshop", "Мастерская")).tag(2)
-                }.labelsHidden().pickerStyle(.segmented).frame(width: 298)
+                LibraryTabs(titles: [text("Models", "Модели"), text("Find online", "Скачать"),
+                                     text("Workshop", "Мастерская")], selection: $tab)
             }
             Divider()
             if let source = catalog.pendingSource {
@@ -497,10 +519,8 @@ struct ModelLibrary: View {
         let count = files.count + bundles.count + folders.count
         return VStack(alignment: .leading, spacing: 14) {
             HStack(spacing: 16) {
-                Picker(text("Show", "Показать"), selection: $installedOnly) {
-                    Text(text("All", "Все")).tag(false)
-                    Text(text("On this Mac", "На Mac")).tag(true)
-                }.labelsHidden().pickerStyle(.segmented).frame(width: 176)
+                LibraryTabs(titles: [text("All", "Все"), text("On this Mac", "На Mac")],
+                            selection: Binding(get: { installedOnly ? 1 : 0 }, set: { installedOnly = $0 == 1 }))
                 HStack {
                     Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
                     TextField(text("Filter by name or format", "Название или формат"), text: $localQuery)
@@ -509,11 +529,11 @@ struct ModelLibrary: View {
                         Button { localQuery = "" } label: { Image(systemName: "xmark.circle.fill") }
                             .buttonStyle(.plain).accessibilityLabel(text("Clear filter", "Очистить фильтр"))
                     }
-                }.padding(9).background(.primary.opacity(0.055), in: RoundedRectangle(cornerRadius: 9))
+                }.padding(.horizontal, 12).frame(height: 36).background(.primary.opacity(0.055), in: Capsule())
                 Button { catalog.refresh() } label: {
                     Label(text("Refresh models", "Обновить список моделей"), systemImage: "arrow.clockwise")
-                        .labelStyle(.iconOnly).frame(width: 28, height: 28)
-                }.buttonStyle(.plain).help(text("Refresh models", "Обновить список моделей"))
+                        .labelStyle(.iconOnly).frame(width: 34, height: 34).contentShape(Circle())
+                }.buttonStyle(ChatIconStyle()).help(text("Refresh models", "Обновить список моделей"))
                     .disabled(locked || catalog.busy || catalog.progress != nil)
             }
             ScrollView {
@@ -597,8 +617,7 @@ struct ModelLibrary: View {
                 actions()
             }
         }.padding(12)
-            .background(Color.orange.opacity(selected ? 0.085 : 0), in: RoundedRectangle(cornerRadius: 10))
-            .overlay(alignment: .bottom) { if !selected { Divider().padding(.leading, 50) } }
+            .background(.primary.opacity(selected ? 0.055 : 0), in: RoundedRectangle(cornerRadius: 14))
             .accessibilityAddTraits(selected ? .isSelected : [])
     }
 

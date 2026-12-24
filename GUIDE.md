@@ -1,10 +1,10 @@
 # ZUN for Mac
 
-**English** · [Русский](GUIDE.ru.md) · [Download](https://github.com/NESHTAT/zun/releases/tag/v0.1.0-alpha.8)
+**English** · [Русский](GUIDE.ru.md) · [Download](https://github.com/NESHTAT/zun/releases/tag/v0.1.0-alpha.9)
 
 ## First chat
 
-1. On Apple Silicon with macOS 14+, download `ZUN-0.1.0-alpha.8-macos-arm64.zip`. The Studio archive is identical and supports older updaters. The app is ad-hoc signed, not notarized by Apple.
+1. On Apple Silicon with macOS 14+, download `ZUN-0.1.0-alpha.9-macos-arm64.zip`. The Studio archive is identical and supports older updaters. The app is ad-hoc signed, not notarized by Apple.
 2. Unzip, move **ZUN.app** to Applications and open it. Use the fox in the menu bar to return to chat.
 3. Pick your task in **Smart Select**. Download a recommended Qwen3 GGUF or verify an existing copy. ZUN installs the recommended runtime separately. No Terminal or Python setup is needed for this path.
 4. Type a question and press **Enter**. **Shift+Enter** inserts a line break. Use **⌘K** to search and **⌘N** for a new conversation.
@@ -45,6 +45,8 @@ Choose a GGUF model, open **Local API**, start the server and click **Connect ot
 The app and API share one generation slot. Clients supply their own message history. Closing chat leaves the server running; connecting clients pauses idle unloading. Stop the server to revoke access. Copy the new ID and key on each launch. A `401` usually means the key is missing or stale.
 
 ## Privacy and updates
+
+Already downloaded an update in alpha.9 or later? Leave the ZIP in its original Downloads subfolder. After restarting, ZUN checks its size and SHA-256 again. Open the fox menu and choose **Install update…** to continue in Finder. If the file was moved or changed, download it again. Installation is manual.
 
 **Chat in browser** shares the current conversation on this Mac. Disable web access from the menu to disconnect tabs. Local history is optional and stored as plaintext. See [Security](SECURITY.md).
 
