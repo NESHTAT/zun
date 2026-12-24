@@ -3,18 +3,18 @@
     "tag_name": "v0.1.0-alpha.16",
     "draft": false,
     "prerelease": true,
-    "body": "### English\n\nOne Apple Silicon download includes compact Mac and browser chat, the menu bar fox, GGUF and Qwen4 Mirai-M. Models and optional service settings stay on your Mac.\n\n- Find Qwen4 in verified search. The built-in Metal runtime needs macOS 27+, 32 GiB RAM, 22 GiB available at launch and 34 GB of free storage.\n- Review dictated text before sending. Updates wait for drafts, attachments and active sessions.\n- macOS 14+ for GGUF. Ad-hoc signed, not notarized by Apple.\n\n### Русский\n\nЕдиная сборка для Apple Silicon включает компактный чат на Mac и в браузере, лисёнка в строке меню, GGUF и Qwen4 Mirai-M. Модели и настройки дополнительных сервисов остаются на вашем Mac.\n\n- Qwen4 доступна в проверенном поиске. Для встроенного движка Metal нужны macOS 27+, 32 ГиБ памяти, из них 22 ГиБ доступных при запуске, и 34 ГБ на диске.\n- Текст диктовки можно проверить перед отправкой. Обновление отложит перезапуск, если остались черновики, вложения или активные сессии.\n- Для GGUF нужна macOS 14+. Подпись локальная, нотариальной проверки Apple нет.\n",
+    "body": "### English\n\nOne Apple Silicon download includes compact Mac and browser chat, the menu bar fox, GGUF and Qwen4 Mirai-M. Models and optional service settings stay on your Mac.\n\n- Choose Auto, Quiet, Balanced or Max in chat, the menu bar or a browser tab before starting GGUF or Qwen4. The Qwen4 memory bar compares available memory with the launch threshold, not peak use.\n- Find Qwen4 in verified search. The built-in Metal runtime needs macOS 27+, 32 GiB RAM, 22 GiB available at launch and 34 GB of free storage.\n- Review dictated text before sending. Updates wait for drafts, attachments and active sessions.\n- macOS 14+ for GGUF. Ad-hoc signed, not notarized by Apple.\n\n### Русский\n\nЕдиная сборка для Apple Silicon включает компактный чат на Mac и в браузере, лисёнка в строке меню, GGUF и Qwen4 Mirai-M. Модели и настройки дополнительных сервисов остаются на вашем Mac.\n\n- Перед запуском GGUF или Qwen4 выберите режим в чате, меню лисёнка или браузере: Авто, Тихий, Баланс или Макс. Шкала Qwen4 показывает доступную память и порог запуска, а не пиковый расход.\n- Qwen4 доступна в проверенном поиске. Для встроенного движка Metal нужны macOS 27+, 32 ГиБ памяти, из них 22 ГиБ доступных при запуске, и 34 ГБ на диске.\n- Текст диктовки можно проверить перед отправкой. Обновление отложит перезапуск, если остались черновики, вложения или активные сессии.\n- Для GGUF нужна macOS 14+. Подпись локальная, нотариальной проверки Apple нет.\n",
     "assets": [
       {
         "name": "ZUN-0.1.0-alpha.16-macos-arm64.zip",
-        "size": 51851035,
-        "digest": "sha256:7285089c1269346fde659cfa78311e9687110b76bec5e89bc94d70b1fe9d6ce7",
+        "size": 51914440,
+        "digest": "sha256:daa75db238e640abecdef9ccb2cd935ad0f30bfe1a711ffa940e424ce3fe72c1",
         "state": "uploaded"
       },
       {
         "name": "SHA256SUMS.txt",
         "size": 209,
-        "digest": "sha256:b4278d7d237f976285b084a33772c09aa6891792ba51ce6525873016bd1b523a",
+        "digest": "sha256:51ccd7d8fc2f503ce87e3feb8b25d99fdc0915f09f3b74613b4ee4c3f906c8f9",
         "state": "uploaded"
       }
     ]

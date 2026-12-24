@@ -18,6 +18,25 @@ struct SmartSelect {
 
     enum Mode: String, CaseIterable {
         case auto, eco, balance, performance
+        static var selected: Self {
+            get { Self(rawValue: UserDefaults.standard.string(forKey: "studioMode") ?? "") ?? .auto }
+            set { UserDefaults.standard.set(newValue.rawValue, forKey: "studioMode") }
+        }
+        var wireName: String {
+            switch self {
+            case .auto: "auto"
+            case .eco: "quiet"
+            case .balance: "balanced"
+            case .performance: "max"
+            }
+        }
+        var compactTitle: String {
+            switch self {
+            case .eco: text("Quiet", "Тихий")
+            case .performance: text("Max", "Макс.")
+            default: title
+            }
+        }
         var title: String {
             switch self {
             case .auto: return text("Auto", "Авто")

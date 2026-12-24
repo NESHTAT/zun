@@ -1,0 +1,74 @@
+import SwiftUI
+
+struct PowerModeMenu: View {
+    @ObservedObject var runtime: Runtime
+    @ObservedObject var catalog: Catalog
+    @AppStorage("studioMode") private var selected: SmartSelect.Mode = .auto
+
+    var body: some View {
+        let current = runtime.activeMode ?? selected
+        let running = runtime.child != nil
+        let title = text("Power profile", "Профиль нагрузки")
+        Menu {
+            Picker(title, selection: $selected) {
+                ForEach(SmartSelect.Mode.allCases, id: \.self) { mode in
+                    Text(mode.compactTitle).tag(mode)
+                }
+            }.pickerStyle(.inline)
+        } label: {
+            HStack(spacing: 4) {
+                ChatGlyph(.gauge)
+                Text(current.compactTitle).font(.system(size: 12, weight: .medium))
+            }
+            .foregroundStyle(.secondary)
+            .frame(width: 94, height: 38)
+            .background(.primary.opacity(0.045), in: Capsule())
+            .contentShape(Capsule())
+        }
+        .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden)
+        .accessibilityLabel(title).accessibilityValue(current.compactTitle)
+        .help(running ? text("Stop the model to change mode", "Для смены режима выгрузите модель") :
+                text("Shared by chat, browser and menu bar", "Общий режим для чата, браузера и меню"))
+        .disabled(running || runtime.asking || runtime.pendingQuestion != nil || catalog.progress != nil)
+    }
+}
+
+struct MiraiMemoryCard: View {
+    let available: Int64?
+    private let threshold = Mirai.minimumAvailable
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Label("Metal · 128K", systemImage: "cpu").fontWeight(.medium)
+                Spacer()
+                if let available {
+                    Text(memory(available) + " / " + memory(threshold)).monospacedDigit()
+                }
+            }
+            if let available {
+                let short = available < threshold
+                GeometryReader { geo in
+                    Capsule().fill(.primary.opacity(0.09)).overlay(alignment: .leading) {
+                        Capsule().fill(short ? Color.orange : .green)
+                            .frame(width: geo.size.width * CGFloat(min(max(0, available), threshold)) / CGFloat(threshold))
+                    }
+                }.frame(height: 5)
+                    .accessibilityLabel(text("Available memory for launch", "Доступно памяти для запуска"))
+                HStack {
+                    Label(short ? text("Free up ", "Освободите ") + memory(max(threshold - available, gib / 100)) :
+                            text("Memory available", "Памяти достаточно"),
+                          systemImage: short ? "memorychip" : "checkmark.circle")
+                        .foregroundStyle(short ? Color.orange : .secondary)
+                    Spacer()
+                    Text(text("Launch threshold", "Порог запуска")).foregroundStyle(.secondary)
+                }
+            } else {
+                Text(text("Memory estimate unavailable", "Оценка памяти недоступна")).foregroundStyle(.secondary)
+            }
+        }
+        .font(.caption).padding(14).frame(maxWidth: 350)
+        .background(.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 16))
+        .accessibilityElement(children: .combine)
+    }
+}

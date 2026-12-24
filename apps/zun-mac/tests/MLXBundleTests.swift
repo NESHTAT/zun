@@ -401,6 +401,15 @@ enum MLXBundleTests {
     }
 
     private static func checkLoadedSessions() throws {
+        for delta: Int64 in [-1, 0, 1] {
+            let plan = Mirai.launchPlan(model: Mirai.standard, free: 22 * gib + delta)
+            precondition(plan.status == (delta < 0 ? "BLOCKED" : "PREFLIGHT_OK"))
+            precondition(plan.memory_estimate?.scenarios.first?.context == 131072)
+        }
+        for (mode, expected) in [(SmartSelect.Mode.auto, "auto"), (.eco, "quiet"), (.balance, "balanced"), (.performance, "max")] {
+            let args = Mirai.arguments(folder: URL(fileURLWithPath: "/fixture"), mode: mode)
+            precondition(args[args.firstIndex(of: "--q4-lab")! + 1] == expected)
+        }
         let hot = try InferenceGuard.hottest([nil, 47, .nan, 82], adaptive: true)
         var window = InferenceGuard.IdleWindow()
         do { _ = try window.record(hot, used: 0); fatalError("ignored partial hot reading") }

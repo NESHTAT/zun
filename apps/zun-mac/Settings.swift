@@ -307,7 +307,7 @@ struct SettingsWindow<Preferences: View>: View {
     }
 
     private var modelPicker: some View {
-        let supported = catalog.models.filter { $0.missing.isEmpty && (Runtime.models.contains($0.name) || $0.mlx == true) }
+        let supported = catalog.models.filter { $0.missing.isEmpty && (Runtime.models.contains($0.name) || Mirai.names.contains($0.name) || $0.mlx == true) }
         return VStack(alignment: .leading, spacing: 12) {
             Picker(text("Local model", "Локальная модель"), selection: Binding(
                 get: { catalog.gguf?.id ?? (supported.contains(where: { $0.name == catalog.selection }) ? catalog.selection ?? "" : "") },
@@ -331,7 +331,7 @@ struct SettingsWindow<Preferences: View>: View {
         switch route.page {
         case .status: overview
         case .server:
-            if catalog.gguf != nil {
+            if catalog.hasPowerMode {
                 Label(text("Runs on this Mac", "Работает на этом Mac"), systemImage: "cpu").tile()
             } else {
                 heading(text("External runtime", "Внешний движок"))
@@ -473,7 +473,11 @@ struct SettingsWindow<Preferences: View>: View {
     }
 
     @ViewBuilder private var profile: some View {
-        if runtime.coolHelper(catalog) != nil {
+        if catalog.hasPowerMode {
+            LabeledContent(text("Profile", "Профиль")) {
+                PowerModeMenu(runtime: runtime, catalog: catalog)
+            }.tile()
+        } else if runtime.coolHelper(catalog) != nil {
             QwenProfilePicker(runtime: runtime).tile()
         } else {
         Picker(text("Profile", "Профиль"), selection: $runtime.profile) {

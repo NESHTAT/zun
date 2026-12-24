@@ -346,6 +346,19 @@ struct ChatWindow: View {
                     }.buttonStyle(ChatIconStyle(compact: true))
                         .disabled(runtime.asking || (loaded ? metal?.canUnload != true : metal?.canLoad == false))
                 }
+            } else if catalog.hasPowerMode && !runtime.asking {
+                let running = runtime.child != nil
+                Button {
+                    if running { runtime.stop() } else { runtime.start(catalog) }
+                } label: {
+                    Label(running ? runtime.stopTitle : text("Start", "Запустить"),
+                          systemImage: running ? "stop.fill" : "play.fill")
+                        .font(.chat(13, weight: .medium))
+                        .padding(.horizontal, 13).frame(height: 32)
+                        .background(elevated, in: Capsule())
+                }.buttonStyle(ChatIconStyle(compact: true))
+                    .disabled(running ? runtime.status.state == "stopping" : !runtime.canStart(catalog))
+                    .help(running ? runtime.stopTitle : text("Start without sending", "Запустить без отправки"))
             } else if runtime.child != nil && !runtime.asking {
                 Button(runtime.stopTitle) { runtime.stop() }.buttonStyle(.plain).foregroundStyle(.secondary)
                     .disabled(runtime.status.state == "stopping")
@@ -658,6 +671,10 @@ struct ChatWindow: View {
             }
             if catalog.optimized {
                 if let reason = metal?.guard { Text(reason).foregroundStyle(.orange).font(.callout) }
+            } else if !external && catalog.mirai {
+                TimelineView(.periodic(from: .now, by: 5)) { _ in
+                    MiraiMemoryCard(available: launchMemory)
+                }
             } else if !external && catalog.mlx {
                 if let info = catalog.inspection, let parts = info.weights.shards {
                     if expert {
@@ -879,8 +896,9 @@ struct ChatWindow: View {
                     }.font(.callout).padding(.horizontal, 8).transition(lift)
                 }
                 if !catalog.optimized && (catalog.serverMode || external) {
-                    if expert || external || runtime.coolHelper(catalog) != nil || runtime.pendingQuestion != nil || runtime.stableSwap ||
-                       !runtime.serverNote.isEmpty || catalog.message != nil || !runtime.canStart(catalog) {
+                    if catalog.hasPowerMode ? (external || catalog.message != nil || !runtime.serverNote.isEmpty) :
+                       (expert || external || runtime.coolHelper(catalog) != nil || runtime.pendingQuestion != nil || runtime.stableSwap ||
+                       !runtime.serverNote.isEmpty || catalog.message != nil || !runtime.canStart(catalog)) {
                         serverControls
                     }
                 }
@@ -918,12 +936,19 @@ struct ChatWindow: View {
         }.font(.caption).foregroundStyle(.secondary).padding(.horizontal, 8)
     }
 
+    private var launchMemory: Int64? {
+        #if ZUN_WORKSPACE_TEST
+        if let preview = catalog.previewFree { return preview }
+        #endif
+        return estimatedFreeRAM()
+    }
+
     private var serverControls: some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 10) {
                 if external && !runtime.ready { ProgressView().controlSize(.small) }
                 else { Circle().fill(runtime.ready ? Color.green : .secondary).frame(width: 7, height: 7) }
-                Text(catalog.gguf?.daily == true ? "Qwen3.5 · 8K · Vision" : runtime.metalTarget(catalog)?.supervised == true ? "ZUN · \(runtime.qwenMode.title)" :
+                Text(catalog.mirai ? "Metal · 128K" : catalog.gguf?.daily == true ? "Qwen3.5 · 8K · Vision" : runtime.metalTarget(catalog)?.supervised == true ? "ZUN · \(runtime.qwenMode.title)" :
                      catalog.mlx ? "MLX · β" : catalog.gguf == nil ? "ZUN 0.1 · \(runtime.metalTarget(catalog)?.profile.capitalized ?? runtime.profile.capitalized)" : "GGUF")
                     .fontWeight(.medium).lineLimit(1)
                 Spacer()
@@ -934,7 +959,10 @@ struct ChatWindow: View {
                     Text(runtime.label).foregroundStyle(.secondary)
                 } else if catalog.mlx && MLXChat.executable == nil {
                     Text(text("Compatible MLX runtime missing.", "Нет совместимого движка MLX."))
-                } else if !catalog.mlx && catalog.gguf == nil && runtime.metalHelper(catalog) == nil {
+                } else if catalog.hasPowerMode {
+                    Button(text("Check memory", "Проверить память")) { runtime.start(catalog, checkOnly: true) }
+                        .disabled(!runtime.canStart(catalog))
+                } else if !catalog.mlx && runtime.metalHelper(catalog) == nil {
                     Button(text("Connect ZUN 0.1…", "Подключить ZUN 0.1…")) { runtime.chooseRuntime(catalog) }
                 } else {
                     Button(catalog.mlx ? text("Check MLX", "Проверить MLX") : text("Check memory", "Проверить память")) {
@@ -952,7 +980,7 @@ struct ChatWindow: View {
             if !runtime.serverNote.isEmpty && !external {
                 Text(runtime.serverNote).font(.caption).foregroundStyle(.secondary)
             }
-            if !external && (expert || runtime.stableSwap) && (runtime.helper != nil || catalog.gguf != nil || catalog.mlx) {
+            if !external && !catalog.hasPowerMode && !catalog.mlx && (expert || runtime.stableSwap) && runtime.helper != nil {
                 Toggle(text("Stable swap · up to 512 MiB", "Swap без роста · до 512 МиБ"), isOn: $runtime.stableSwap)
                     .toggleStyle(.checkbox).font(.caption).foregroundStyle(.secondary)
             }
@@ -1065,13 +1093,19 @@ struct ChatWindow: View {
                 ForEach(choices, id: \.id) { level in Text(level.name).tag(level.id) }
             }.pickerStyle(.inline).labelsHidden()
         } label: {
-            HStack(spacing: 5) {
-                Image(systemName: "brain")
-                Text(current).lineLimit(1)
-                Image(systemName: "chevron.down").font(.caption2.bold())
-            }.frame(minHeight: 28)
+            if catalog.hasPowerMode {
+                Image(systemName: "brain").frame(width: 38, height: 38)
+            } else {
+                HStack(spacing: 5) {
+                    Image(systemName: "brain")
+                    Text(current).lineLimit(1)
+                    Image(systemName: "chevron.down").font(.caption2.bold())
+                }.frame(minHeight: 28)
+            }
         }
         .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
+        .frame(width: catalog.hasPowerMode ? 38 : nil, height: catalog.hasPowerMode ? 38 : nil)
+        .background(.primary.opacity(catalog.hasPowerMode ? 0.045 : 0), in: Circle())
         .accessibilityLabel(title).accessibilityValue(current).help("\(title): \(current)")
         .disabled(runtime.asking || runtime.pendingQuestion != nil)
     }
@@ -1189,18 +1223,10 @@ struct ChatWindow: View {
                         }.menuStyle(.borderlessButton).menuIndicator(.hidden).tint(.secondary).fixedSize().disabled(metal.busy || changingMetal || runtime.asking)
                             .help("Смена профиля выгружает модель")
                     }
-                } else if catalog.gguf?.museGlimmer == true {
-                    Menu {
-                        Picker(text("Power profile", "Профиль нагрузки"), selection: $mode) {
-                            ForEach(SmartSelect.Mode.allCases, id: \.self) { Text($0.title).tag($0) }
-                        }.pickerStyle(.inline)
-                    } label: {
-                        Image(systemName: mode == .eco ? "leaf" : "speedometer")
-                    }.menuStyle(.borderlessButton).menuIndicator(.hidden).tint(.secondary).fixedSize()
-                        .accessibilityLabel(mode.title)
-                        .help(mode.title + text(" · GGUF profile for next launch", " · Профиль GGUF при следующем запуске"))
-                        .disabled(runtime.child != nil || runtime.pendingQuestion != nil || catalog.progress != nil)
-                    reasoningMenu(muse: true)
+                } else if catalog.hasPowerMode {
+                    PowerModeMenu(runtime: runtime, catalog: catalog)
+                    if catalog.gguf?.museGlimmer == true { reasoningMenu(muse: true) }
+                    if catalog.mirai { reasoningMenu(muse: false) }
                 } else if (external || catalog.serverMode) && catalog.gguf == nil && !catalog.mlx {
                     reasoningMenu(muse: false)
                 }
@@ -1276,7 +1302,10 @@ struct ChatWindow: View {
                         Button(text("Check memory", "Проверить память")) { runtime.start(catalog, checkOnly: true) }
                         Button(text("Start without sending", "Запустить без отправки")) { runtime.start(catalog) }
                     }
-                    if catalog.mlx {
+                    if catalog.mirai {
+                        Label("Metal · 128K · DFlash", systemImage: "cpu")
+                        LabeledContent(text("Cached tokens", "Токенов из кеша"), value: "\(runtime.session.cached)")
+                    } else if catalog.mlx {
                         Text(text("MLX · 4K · local process", "MLX · 4K · локальный процесс"))
                     } else if catalog.gguf?.daily == true {
                         Text("Qwen3.5 · 8K · Vision").font(.caption).foregroundStyle(.secondary)
@@ -1289,11 +1318,13 @@ struct ChatWindow: View {
                             ForEach(Runtime.profiles, id: \.self) { Text($0.capitalized).tag($0) }
                         }.disabled(runtime.child != nil)
                     }
+                    if !catalog.hasPowerMode && !catalog.mlx {
                     Toggle(text("Stable swap", "Swap без роста"), isOn: $runtime.stableSwap)
                         .toggleStyle(.switch).disabled(runtime.child != nil)
                     Text(text("Until ZUN quits. Up to 512 MiB, stop on any increase.",
                               "До выхода из ZUN. До 512 МиБ, остановка при любом росте."))
                         .font(.caption).foregroundStyle(.secondary)
+                    }
                     Stepper(text("Tokens: ", "Токены: ") + "\(runtime.limit)", value: $runtime.limit,
                             in: 64...1024, step: 64).disabled(runtime.asking)
                     Button(text("Server settings…", "Настройки сервера…")) { show(.server) }
@@ -1373,8 +1404,9 @@ struct ChatWindow: View {
             if !transferError.isEmpty { Text(transferError).foregroundStyle(.orange) }
             Divider()
             if !catalog.optimized {
-            modePicker.help(text("Applied on selection and next GGUF or Qwen4 launch. Auto prefers Eco on battery or when warm.",
-                                 "При подборе и следующем запуске GGUF или Qwen4. Авто экономит заряд при работе от батареи и при нагреве."))
+            if catalog.hasPowerMode {
+                LabeledContent(text("Mode", "Режим")) { PowerModeMenu(runtime: runtime, catalog: catalog) }
+            }
             Picker(text("Unload idle model", "Выгрузка при простое"), selection: $idle) {
                 Text(text("Never", "Никогда")).tag(0)
                 ForEach([5, 15, 30, 60], id: \.self) { n in Text("\(n) " + text("min", "мин")).tag(n) }

@@ -157,10 +157,12 @@ final class Catalog: ObservableObject {
     }
 
     // Populate the view without scanning a folder, inspecting weights or starting a server.
-    func useWorkspaceFixture(server: Bool = false) {
+    @Published var previewFree: Int64?
+    func useWorkspaceFixture(server: Bool = false, miraiFree: Int64? = nil) {
+        previewFree = miraiFree
         workspaceEstimate = nil
         root = nil
-        let name = Runtime.models[0]
+        let name = miraiFree == nil ? Runtime.models[0] : Mirai.standard
         models = [ModelFolder(name: name, missing: [], mlx: false)]
         selection = name
         serverMode = server
@@ -175,7 +177,13 @@ final class Catalog: ObservableObject {
     @Published private(set) var indexed: [String] = []
     var mlx: Bool { gguf == nil && !mirai && indexed.contains(selection ?? "") }
     @Published private(set) var gguf: GGUFModel?
-    var mirai: Bool { gguf == nil && Mirai.names.contains(selection ?? "") && Mirai.worker != nil }
+    var mirai: Bool {
+        #if ZUN_WORKSPACE_TEST
+        if previewFree != nil && selection == Mirai.standard { return true }
+        #endif
+        return gguf == nil && Mirai.names.contains(selection ?? "") && Mirai.worker != nil
+    }
+    var hasPowerMode: Bool { !optimized && (gguf != nil || mirai) }
     func selectGGUF(_ requested: GGUFModel, remember: Bool = true) {
         guard !busy, let model = ggufs.first(where: { $0.id == requested.id }) else { return }
         if remember { optimized = false; lastModel.remember(model.file, mode: "gguf") }

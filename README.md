@@ -22,9 +22,11 @@ One Apple Silicon download includes compact Mac and browser chat, the menu bar f
 
 1. Unzip the download, move **ZUN.app** to Applications and open it.
 2. Choose **Find a verified model** or **Suggest for this Mac**. The library shows installed models. Search shows pinned builds with Hugging Face repository downloads and likes. A dash means no data.
+3. Type your question and press **Enter**. Your first message starts the model.
 
 ZUN now uses macOS thermal status when direct sensor readings are unavailable for Qwen. Memory and overheating checks stay active.
-3. Type your question and press **Enter**. Your first message starts the model.
+
+Choose Auto, Quiet, Balanced or Max in chat, the menu bar or a browser tab before starting GGUF or Qwen4. The Qwen4 memory bar compares available memory with the launch threshold, not peak use.
 
 **[Qwen4 Mirai-M](MIRAI.md)** · Search for **Qwen4** in **Find a verified model** for a 128K chat with the built-in Metal engine. Requires macOS 27+, 32 GiB unified memory, 22 GiB available at launch and 34 GB of free disk space.
 

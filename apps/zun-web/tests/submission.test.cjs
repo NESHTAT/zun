@@ -51,6 +51,18 @@ test('new chat cannot discard a local draft', async () => {
   assert.equal(f.commands.length, 0);
 });
 
+test('a running model shows the actual mode and locks browser changes', () => {
+  const f = fixture();
+  f.watch({launchProfile:true, profile:'auto', profileLocked:false});
+  assert.equal(f.element('#mode').value, 'auto');
+  assert.equal(f.element('#mode').disabled, false);
+  f.watch({launchProfile:true, profile:'balanced', profileLocked:true});
+  assert.equal(f.element('#mode').value, 'balanced');
+  assert.equal(f.element('#mode').disabled, true);
+  f.watch({});
+  assert.equal(f.element('#performance').hidden, true);
+});
+
 test('revoking history removes titles even when an update contains cached entries', () => {
   const f = fixture();
   const chats = [{id:'old', title:'private'}];

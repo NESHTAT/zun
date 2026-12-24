@@ -480,7 +480,7 @@ final class Runtime: ObservableObject {
     }
     private var mlxSession: MLXChat?
     private var miraiPipe: Pipe?
-    private(set) var activeMode: SmartSelect.Mode?
+    @Published private(set) var activeMode: SmartSelect.Mode?
     private var metalSession: MetalProfile?
     var effectiveLimit: Int { metalSession?.max_tokens ?? limit }
     private var lastActivity = ContinuousClock.now
@@ -564,7 +564,7 @@ final class Runtime: ObservableObject {
     }
     func coolHelper(_ catalog: Catalog) -> URL? {
         let home = FileManager.default.homeDirectoryForCurrentUser
-        guard catalog.serverMode, catalog.selection == Self.models[1], !catalog.mlx, catalog.gguf == nil,
+        guard catalog.serverMode, !catalog.mirai, catalog.selection == Self.models[1], !catalog.mlx, catalog.gguf == nil,
               let root = catalog.root,
               root.resolvingSymlinksInPath().path == home.appendingPathComponent("Models").resolvingSymlinksInPath().path
         else { return nil }
@@ -577,7 +577,7 @@ final class Runtime: ObservableObject {
     }
 
     func metalTarget(_ catalog: Catalog) -> MetalProfile? {
-        guard catalog.serverMode, catalog.gguf == nil, !catalog.mlx else { return nil }
+        guard catalog.serverMode, catalog.gguf == nil, !catalog.mirai, !catalog.mlx else { return nil }
         if let target = qwenMode.target, coolHelper(catalog) != nil { return target }
         return MetalProfile.lookup(catalog.selection)
     }
@@ -739,13 +739,12 @@ final class Runtime: ObservableObject {
             problem = MetalProfile.Failure.cli.localizedDescription
             return
         }
-        let mode = target?.profile ?? profile
+        let mode = mirai ? "Metal" : gguf != nil ? "GGUF" : mlx != nil ? "MLX" : target?.profile ?? profile
         let selectionID = catalog.selectionID
         let daily = gguf?.daily == true
         let stable = stableSwap || daily
         let folder = root.appendingPathComponent(model)
         let alias = mirai ? model : "zun-" + UUID().uuidString
-        let power = SmartSelect.Mode(rawValue: UserDefaults.standard.string(forKey: "studioMode") ?? "") ?? .auto
         let p = Self.process(url, gguf == nil ? (target?.arguments(dryRun: false) ?? []) : [])
         metalSession = target
         if mirai {
@@ -771,11 +770,13 @@ final class Runtime: ObservableObject {
             guard child === p, !Task.isCancelled else { return }
             do {
                 let plan: ServerPlan
+                // A failed file check must not take down a working local API.
+                if mirai { try Mirai.validate(folder) }
                 if !checkOnly, !catalog.optimized, WorkspaceChat.shared.ownsServer {
                     try await WorkspaceChat.shared.yieldToLocalModel()
                     guard child === p, !Task.isCancelled else { return }
                 }
-                if mirai { plan = try Mirai.plan(folder) }
+                if mirai { plan = try Mirai.currentPlan(model: model) }
                 else if mlx != nil { plan = try await MLXChat.plan(root: root, name: model) }
                 else if let gguf { plan = try gguf.plan() }
                 else if let target { plan = try await Self.preflight(url, root: root, target: target) }
@@ -862,6 +863,7 @@ final class Runtime: ObservableObject {
                     }
                 }
                 // Power source and thermal state may change during the cold-start wait.
+                let power = SmartSelect.Mode.selected
                 if mirai, let session = apiSession {
                     p.arguments = Mirai.arguments(folder: folder, mode: power)
                     activeMode = power
@@ -869,7 +871,11 @@ final class Runtime: ObservableObject {
                     try input.fileHandleForWriting.write(contentsOf: Data((session.key + "\n").utf8))
                     miraiPipe = input
                     p.standardInput = input.fileHandleForReading
-                } else if let gguf { p.arguments = gguf.arguments(alias: alias, mode: power) }
+                } else if let gguf {
+                    let resolved = power.resolved
+                    activeMode = resolved
+                    p.arguments = gguf.arguments(alias: alias, mode: resolved)
+                }
                 let runAt = ContinuousClock.now
                 try p.run()
                 status.state = "loading"

@@ -21,7 +21,7 @@ Names and pins are included in JSON exports and saved across launches when local
 
 ## Models and memory
 
-**[Qwen4 Mirai-M](MIRAI.md)** · Open **Suggest for this Mac** or **Models → Find online**. The download is 31.54 GB; allow 34 GB on disk. A paused download can resume after restarting ZUN. The built-in Metal engine needs macOS 27+, at least 32 GiB of unified memory and 22 GiB available to start. Balanced adjusts speed as the GPU warms. The 128K context includes both input and output.
+**[Qwen4 Mirai-M](MIRAI.md)** · Search for Qwen4 in **Find a verified model**. The meter shows the current estimate against the 22 GiB launch threshold. The download is 31.54 GB; allow 34 GB on disk. A paused download can resume after restarting ZUN. The built-in Metal engine needs macOS 27+, at least 32 GiB of unified memory and 22 GiB available to start. Balanced adjusts speed as the GPU warms. The 128K context includes both input and output.
 
 **On this Mac** lists local files. **Download** searches Hugging Face. Choose a compatible single-file GGUF. ZUN checks the model and opens chat. The GGUF runtime is included, so existing compatible files also work offline. Press Enter to send your first question and start the model. If you select another model during the download, ZUN keeps that selection. MLX and external engines have separate runtime requirements. The built-in Rust/Metal engine supports experimental Inkling generation.
 
@@ -29,7 +29,7 @@ Recommendations are estimates. GGUF uses a 4,096-token context and a planning bu
 
 **Source builds · GGUF and MLX:** Existing swap does not block launch. ZUN checks the model budget, memory pressure and temperature. Once loaded, a model can stay active during a memory warning. Critical pressure, less than 1 GiB available or serious thermal stress stops the session.
 
-**GGUF performance:** Use the speedometer in chat or the fox menu. **Auto** selects **Quiet** on battery, in Low Power Mode or when warm; otherwise it selects **Balanced**. **Max** uses a larger processing batch. While running, the label shows the active profile. Changes apply at the next model start, independently of **Think**.
+**GGUF performance:** Before launch, use the gauge in chat, the fox menu or browser settings. Stop the model to change mode. **Auto** selects **Quiet** on battery, in Low Power Mode or when warm; otherwise it selects **Balanced**. **Max** uses a larger processing batch. While running, the label shows the active profile. Changes apply at the next model start, independently of **Think**.
 
 **Qwen3 context:** Before starting the model, open **Chat parameters → Profile → Context**. Compatible GGUF headers unlock 8K, 16K and 32K up to the file’s declared limit. The default is 4K. The estimate includes extra KV cache for longer windows. The choice applies to chat and API for that model until you quit ZUN.
 

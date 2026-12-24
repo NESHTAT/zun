@@ -566,6 +566,14 @@ struct StudioPanel: View {
                     }.contentShape(Rectangle())
                 }.buttonStyle(.plain).help(model)
                     .accessibilityLabel(text("Models", "Модели")).accessibilityValue(model)
+                if catalog.hasPowerMode {
+                    HStack {
+                        Text(catalog.mirai ? "Metal · 128K" : "GGUF · \((catalog.gguf?.context ?? 4096) / 1024)K")
+                            .font(.caption).foregroundStyle(.secondary)
+                        Spacer()
+                        PowerModeMenu(runtime: runtime, catalog: catalog)
+                    }
+                }
                 if let issue {
                     Text(verbatim: issue).font(.caption).foregroundStyle(.secondary)
                         .lineLimit(2).help(issue)

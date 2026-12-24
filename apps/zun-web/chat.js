@@ -559,6 +559,9 @@ $('#mode').onchange = async event => {
 function controls() {
   const idle = state?.ready && !sending && !submitted && !requestingMode;
   $('#performance').hidden = !state?.profile;
+  put($('#modeHint'), state?.launchProfile
+    ? (state.profileLocked ? 'Для смены режима остановите модель на Mac.' : 'Общий режим для всех окон. Применяется при запуске модели.')
+    : 'Режим общий для всех окон. После смены модель загрузится заново при следующем вопросе.');
   $('#mode').disabled = !state?.profile || state.profileLocked || state.busy || requestingMode || sending || !!jpeg || readingPhoto;
   if (!requestingMode) $('#mode').value = state?.profile || '';
   const prompt = input.value.trim();

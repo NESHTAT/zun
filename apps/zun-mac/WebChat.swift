@@ -233,6 +233,12 @@ final class WebChat: ObservableObject {
             UserDefaults.standard.set(value, forKey: "appearance")
         case "settings": navigate?(.preferences)
         case "control" where catalog.optimized: navigate?(.workspace)
+        case "mode" where catalog.hasPowerMode:
+            guard !busy, runtime.child == nil, !catalog.busy, catalog.progress == nil,
+                  command["selection"] == catalog.selectionID.uuidString,
+                  let mode = SmartSelect.Mode.allCases.first(where: { $0.wireName == command["value"] })
+            else { reply(id, "409 Conflict"); return }
+            SmartSelect.Mode.selected = mode
         case "mode":
             guard catalog.optimized, !busy, !changingProfile, !profileLocked,
                   command["selection"] == catalog.selectionID.uuidString,
@@ -389,9 +395,10 @@ final class WebChat: ObservableObject {
             "busy": busy, "checking": checking, "ready": available, "starting": starting,
             "startable": !catalog.optimized && catalog.serverMode && runtime.canStart(catalog),
             "vision": catalog.optimized,
-            "profile": catalog.optimized ? profile : "",
+            "profile": catalog.hasPowerMode ? (runtime.activeMode ?? SmartSelect.Mode.selected).wireName : catalog.optimized ? profile : "",
+            "launchProfile": catalog.hasPowerMode,
             "modelStatus": catalog.optimized ? modelStatus : "",
-            "profileLocked": profileLocked,
+            "profileLocked": catalog.hasPowerMode ? runtime.child != nil || catalog.busy || catalog.progress != nil : profileLocked,
             "lookup": catalog.optimized ? runtime.lookupMode.rawValue : "",
             "searching": active ? runtime.lookupQuery : "",
             "draft": !busy && (runtime.editing != nil || !runtime.draft.isEmpty || runtime.photo != nil),
