@@ -302,10 +302,7 @@ struct ModelLibrary: View {
                     Text(text("RAM estimate unavailable", "Нет данных о доступной памяти"))
                 }
             }.font(.callout)
-            Text(GGUFModel.executable == nil
-                 ? text("ZUN also downloads llama.cpp from GitHub (18 MB), then opens chat.",
-                        "ZUN также скачает llama.cpp с GitHub (18 МБ) и откроет чат.")
-                 : text("Chat opens after verification. Your first message starts the model.",
+            Text(text("Chat opens after verification. Your first message starts the model.",
                         "После проверки откроется чат. Первое сообщение запустит модель."))
                 .font(.caption).foregroundStyle(.secondary)
             if visible.isEmpty {

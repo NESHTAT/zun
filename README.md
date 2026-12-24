@@ -19,7 +19,7 @@ macOS 14+ · Apple Silicon · [Apache 2.0](LICENSE)
 ## Get started
 
 1. Unzip the download, move **ZUN.app** to Applications and open it.
-2. Click **Download** on the recommendation or choose a compatible single-file GGUF in the library. ZUN prepares the engine, checks the file and opens chat.
+2. Click **Download** on the recommendation or choose a compatible GGUF such as Qwen3. ZUN checks the file and opens chat. Everything needed to run it is included.
 3. Type your question and press **Enter**. Your first message starts the model.
 
 **[Qwen4 Mirai-M](MIRAI.md)** · Choose **Other options** for a 128K chat with the built-in Metal engine. Requires macOS 27+, 32 GiB unified memory, 22 GiB available at launch and 34 GB of free disk space.

@@ -50,12 +50,40 @@ enum StarterRuntime {
         else { throw InklingSource.Failure.integrity }
     }
 
-    static func prepare() async throws {
-        try Task.checkCancellation()
-        if let executable = GGUFModel.executable {
-            try verify(executable.deletingLastPathComponent())
-            return
+    static var location: URL {
+        parent.appendingPathComponent("llama-b13521").appendingPathComponent(server.name)
+    }
+
+    @discardableResult
+    static func prepare() async throws -> URL {
+        do { return try await resolve(in: parent, resources: Bundle.main.resourceURL) }
+        catch is CancellationError { throw CancellationError() }
+        catch {
+            throw ModelCLI.Failure(error: text(
+                "Couldn’t prepare the model. Check free disk space and try again.",
+                "Не удалось подготовить модель. Проверьте свободное место на диске и повторите попытку."))
         }
+    }
+
+    static func resolve(in root: URL, resources: URL?) async throws -> URL {
+        try Task.checkCancellation()
+        // Keep an incomplete or modified installation intact. Use a separate,
+        // verified copy instead of asking the user to repair it.
+        var directory = root
+        for candidate in [root, root.appendingPathComponent("Managed-\(archive.hash.prefix(12))")] {
+            let folder = candidate.appendingPathComponent("llama-b13521")
+            directory = candidate
+            if !FileManager.default.fileExists(atPath: folder.path) { break }
+            if (try? verify(folder)) != nil { return folder.appendingPathComponent(server.name) }
+            try Task.checkCancellation()
+        }
+        let binary = directory.appendingPathComponent("llama-b13521").appendingPathComponent(server.name)
+        if let file = resources?.appendingPathComponent(archive.name),
+           FileManager.default.fileExists(atPath: file.path) {
+            try install(file, in: directory)
+            return binary
+        }
+        // Unpackaged developer builds can still fetch the pinned archive.
         let config = URLSessionConfiguration.ephemeral
         config.httpCookieStorage = nil
         config.urlCredentialStorage = nil
@@ -75,7 +103,8 @@ enum StarterRuntime {
                 task.resume()
             }
         } onCancel: { task.cancel() }
-        try install(file, in: parent)
+        try install(file, in: directory)
+        return binary
     }
 
     static func install(_ file: URL, in directory: URL) throws {

@@ -289,8 +289,8 @@ struct SettingsWindow<Preferences: View>: View {
                 ForEach(supported) { Text($0.name).tag($0.name) }
             }.disabled(runtime.child != nil || catalog.busy || catalog.progress != nil)
             if let error = catalog.message { Text(error).foregroundStyle(.orange) }
-            Text(text("GGUF uses llama.cpp, MLX uses the local MLX runtime. ZUN 0.1 supports Inkling Mini ZUN Q4 and Qwen4 Mirai-M.",
-                      "GGUF использует llama.cpp, MLX — локальный движок MLX. ZUN 0.1 поддерживает Inkling Mini ZUN Q4 и Qwen4 Mirai-M."))
+            Text(text("GGUF models are ready to use after download. MLX requires a local runtime.",
+                      "После скачивания модели GGUF готовы к работе. Для MLX нужен локальный движок."))
                 .foregroundStyle(.secondary)
             Button(text("Model library", "Библиотека моделей")) { catalog.libraryOpen = true }
         }.tile()
@@ -300,7 +300,9 @@ struct SettingsWindow<Preferences: View>: View {
         switch route.page {
         case .status: overview
         case .server:
-            if catalog.mirai {
+            if catalog.gguf != nil {
+                Label(text("Runs on this Mac", "Работает на этом Mac"), systemImage: "cpu").tile()
+            } else if catalog.mirai {
                 Label("Qwen4 · Metal · DFlash · 128K", systemImage: "cpu").tile()
             } else {
                 heading(text("External runtime", "Внешний движок"))

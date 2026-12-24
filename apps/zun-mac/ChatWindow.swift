@@ -465,10 +465,7 @@ struct ChatWindow: View {
                     } else {
                         VStack(spacing: 6) { smartChoices(info) }
                         if !firstRun || estimateOpen || alternativesOpen {
-                            Text(GGUFModel.executable == nil
-                             ? text("Models from Hugging Face · GGUF also needs llama.cpp from GitHub (~18 MB)",
-                                    "Модели с Hugging Face · для GGUF нужен llama.cpp с GitHub (ещё около 18 МБ)")
-                             : text("Model source: Hugging Face", "Источник модели: Hugging Face"))
+                            Text(text("Model source: Hugging Face", "Источник модели: Hugging Face"))
                             .font(.caption).foregroundStyle(.secondary)
                         }
                         smartResources(info)
@@ -624,10 +621,7 @@ struct ChatWindow: View {
                         .foregroundStyle(.white).background(Color(red: 0.84, green: 0.29, blue: 0), in: Capsule())
                         .contentShape(Capsule())
                 }.buttonStyle(.plain).disabled(catalog.busy || catalog.root == nil || catalog.preparingRuntime)
-                Text(GGUFModel.executable == nil && !local
-                     ? text("Setup needs about 18 MB more. Messages stay on this Mac.",
-                            "Для настройки нужно ещё около 18 МБ. Сообщения остаются на Mac.")
-                     : text("Your messages stay on this Mac.", "Ваши сообщения остаются на этом Mac."))
+                Text(text("Your messages stay on this Mac.", "Ваши сообщения остаются на этом Mac."))
                     .font(.caption).foregroundStyle(.secondary).frame(maxWidth: .infinity)
             }
         }.padding(20).frame(maxWidth: .infinity, alignment: .leading)
@@ -727,7 +721,7 @@ struct ChatWindow: View {
             } else if !external, let file = catalog.gguf {
                 VStack(spacing: 5) {
                     if expert {
-                        Text("GGUF · llama.cpp · \(memory(file.size))").font(.callout).foregroundStyle(.secondary)
+                        Text("GGUF · \(memory(file.size))").font(.callout).foregroundStyle(.secondary)
                     }
                     TimelineView(.periodic(from: .now, by: 5)) { _ in
                         if let available = estimatedFreeRAM() {
@@ -923,7 +917,7 @@ struct ChatWindow: View {
                 else { Circle().fill(runtime.ready ? Color.green : .secondary).frame(width: 7, height: 7) }
                 Text(!expert ? (runtime.ready ? text("Ready", "Можно писать") :
                     runtime.pendingQuestion != nil ? text("Loading model…", "Загружаем модель…") : text("Model", "Модель")) :
-                    catalog.mirai ? "Metal · DFlash · 128K" : catalog.mlx ? "MLX · β" : catalog.gguf == nil ? "ZUN 0.1 · \(runtime.profile.capitalized)" : "llama.cpp · GGUF")
+                    catalog.mirai ? "Metal · DFlash · 128K" : catalog.mlx ? "MLX · β" : catalog.gguf == nil ? "ZUN 0.1 · \(runtime.profile.capitalized)" : "GGUF")
                     .fontWeight(.medium).lineLimit(1)
                 Spacer()
                 if runtime.pendingQuestion != nil {
@@ -931,8 +925,6 @@ struct ChatWindow: View {
                     Button(text("Cancel launch", "Отменить запуск")) { runtime.stop() }
                 } else if external {
                     Text(runtime.label).foregroundStyle(.secondary)
-                } else if catalog.gguf != nil && GGUFModel.executable == nil {
-                    Text(text("Install llama-server b13521", "Установите llama-server b13521"))
                 } else if catalog.mlx && MLXChat.executable == nil {
                     Text(text("Compatible MLX runtime missing.", "Нет совместимого движка MLX."))
                 } else if !catalog.mirai && !catalog.mlx && catalog.gguf == nil && runtime.helper == nil {
@@ -967,7 +959,7 @@ struct ChatWindow: View {
             }
         }
         if !catalog.ggufs.isEmpty {
-            Section("GGUF · llama.cpp") {
+            Section("GGUF") {
                 ForEach(catalog.ggufs) { file in
                     Button(file.title) { catalog.selectGGUF(file) }.disabled(runtime.child != nil || catalog.busy)
                 }
@@ -1292,7 +1284,7 @@ struct ChatWindow: View {
                     ForEach(model.contexts, id: \.self) { size in Text("\(size / 1024)K").tag(Optional(size)) }
                 }.disabled(locked)
             } else {
-                Text("llama.cpp · 4K")
+                Text("GGUF · 4K")
             }
             Picker(text("Extra RAM cache", "Доп. кеш в ОЗУ"), selection: Binding(
                 get: { runtime.options(for: model).cache },

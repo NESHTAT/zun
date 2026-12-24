@@ -445,10 +445,7 @@ final class Catalog: ObservableObject {
                                                   selection: selectionAtStart, recommended: recommended, mirai: mirai)
                 }
                 if !Task.isCancelled {
-                    downloadError = preparingRuntime
-                        ? text("Could not prepare llama.cpp. Check the connection and runtime folder.",
-                               "Не удалось подготовить llama.cpp. Проверьте соединение и папку движка.")
-                        : error.localizedDescription
+                    downloadError = error.localizedDescription
                 }
             }
         }

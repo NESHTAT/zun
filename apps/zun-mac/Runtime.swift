@@ -437,7 +437,7 @@ final class Runtime: ObservableObject {
 
     func canStart(_ catalog: Catalog) -> Bool {
         guard child == nil, !asking, !catalog.busy, catalog.root != nil, catalog.progress == nil else { return false }
-        if catalog.gguf != nil { return GGUFModel.executable != nil }
+        if catalog.gguf != nil { return true }
         if catalog.mirai { return true }
         if catalog.mlx { return MLXChat.executable != nil && catalog.inspection?.weights.shards != nil }
         return helper != nil && catalog.inspection != nil && Self.models.contains(catalog.selection ?? "")
@@ -540,7 +540,7 @@ final class Runtime: ObservableObject {
         let options = gguf.map { self.options(for: $0) } ?? .init()
         let mlx = catalog.mlx ? MLXChat() : nil
         guard canStart(catalog), let model = catalog.selection, let root = catalog.root,
-              let url = mirai ? Mirai.worker : (mlx != nil ? MLXChat.executable : (gguf == nil ? helper : GGUFModel.executable)),
+              let url = mirai ? Mirai.worker : (mlx != nil ? MLXChat.executable : (gguf == nil ? helper : StarterRuntime.location)),
               Self.profiles.contains(profile) else { return }
         if sendDraft {
             guard !checkOnly, catalog.serverMode,
@@ -610,7 +610,12 @@ final class Runtime: ObservableObject {
                     reset()
                     return
                 }
-                if !mirai, let helper {
+                if gguf != nil {
+                    let executable = try await StarterRuntime.prepare()
+                    guard child === p, !Task.isCancelled else { return }
+                    p.executableURL = executable
+                }
+                if !mirai, gguf == nil, let helper {
                     let existing = try await Self.readStatus(helper)
                     guard self.child === p, !Task.isCancelled else { return }
                     guard existing.state == "stopped" else {

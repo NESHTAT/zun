@@ -26,6 +26,10 @@ jobs:
         run: python3 -I scripts/check-site.py
       - name: Swift fixtures and workspace
         run: |
+          mkdir -p target/gguf-fixture/Notices
+          sh apps/zun-mac/bundle-gguf.sh target/gguf-fixture
+          export ZUN_TEST_LLAMA_ARCHIVE="$PWD/target/gguf-fixture/llama-b13521-bin-macos-arm64.tar.gz"
+          echo "ZUN_LLAMA_ARCHIVE=$ZUN_TEST_LLAMA_ARCHIVE" >> "$GITHUB_ENV"
           sh scripts/check-studio.sh
           ZUN_WORKSPACE_SNAPSHOTS=1 sh scripts/check-workspace.sh
       - name: SwiftUI previews with synthetic data

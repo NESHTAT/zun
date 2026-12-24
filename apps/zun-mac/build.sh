@@ -56,6 +56,7 @@ done
 build /usr/bin/iconutil -c icns "$icons" -o "$contents/Resources/Studio.icns"
 if [ "${ZUN_PACKAGE:-0}" = 1 ]; then
     python3 -I apps/zun-mac/notices.py "$contents/Resources/Notices"
+    sh apps/zun-mac/bundle-gguf.sh "$contents/Resources"
 fi
 codesign --force --sign - "$contents/Helpers/zun"
 if [ -n "${ZUN_QWEN4_WORKER:-}" ]; then
