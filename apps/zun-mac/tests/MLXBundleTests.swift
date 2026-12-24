@@ -115,6 +115,20 @@ enum MLXBundleTests {
         defer { try? FileManager.default.removeItem(at: temp) }
         try Data("abc".utf8).write(to: temp)
         try archive.verifyArchive(temp)
+        let downloads = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: downloads) }
+        let folder = "ZUN-1.0.0-ABC12345"
+        let directory = downloads.appendingPathComponent(folder)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let zip = directory.appendingPathComponent(archive.filename)
+        try FileManager.default.copyItem(at: temp, to: zip)
+        precondition(archive.savedArchive(in: downloads, folder: folder) == zip)
+        precondition(archive.savedArchive(in: downloads, folder: "../" + folder) == nil)
+        try Data("abd".utf8).write(to: zip)
+        precondition(archive.savedArchive(in: downloads, folder: folder) == nil)
+        try FileManager.default.removeItem(at: zip)
+        try FileManager.default.createSymbolicLink(at: zip, withDestinationURL: temp)
+        precondition(archive.savedArchive(in: downloads, folder: folder) == nil)
         for invalid in ["abd", "ab"] {
             try Data(invalid.utf8).write(to: temp)
             do { try archive.verifyArchive(temp); preconditionFailure("Accepted a corrupt archive") }

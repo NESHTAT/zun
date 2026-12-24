@@ -84,7 +84,7 @@ final class Studio: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDel
     private func scheduleUpdates() {
         updates?.cancel()
         let transfer = UpdateTransfer.shared
-        guard checksEnabled else {
+        guard checksEnabled || UserDefaults.standard.string(forKey: "verifiedZUNFolder") != nil else {
             if transfer.percent == nil && transfer.archive == nil {
                 transfer.forget()
                 updateWindow?.close()
@@ -98,6 +98,7 @@ final class Studio: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDel
                                                  skipped: UserDefaults.standard.string(forKey: "skippedRelease")) {
             transfer.remember(release)
         }
+        guard checksEnabled else { return }
         updates = Task { [weak self] in
             let defaults = UserDefaults.standard
             while !Task.isCancelled {
@@ -113,8 +114,9 @@ final class Studio: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDel
                     let release = try StudioUpdate.newest(data, current: current,
                                                          skipped: defaults.string(forKey: "skippedRelease"))
                     transfer.checked(source)
-                    guard transfer.percent == nil, transfer.archive == nil,
+                    guard transfer.percent == nil, !transfer.checking,
                           self?.updateWindow?.isVisible != true else { continue }
+                    if transfer.archive != nil && release == nil { continue }
                     if let release { transfer.remember(release) } else { transfer.forget() }
                 } catch {
                     if Task.isCancelled { return }
@@ -148,6 +150,7 @@ final class Studio: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDel
         panel.titleVisibility = .hidden
         panel.titlebarAppearsTransparent = true
         panel.hidesOnDeactivate = false
+        panel.setContentSize(host.view.fittingSize)
         panel.center()
         updateWindow = panel
         NSApp.activate(ignoringOtherApps: true)

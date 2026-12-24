@@ -121,6 +121,8 @@ enum WorkspaceSmoke {
             RunLoop.main.run(until: Date().addingTimeInterval(0.35))
             route.page = .preferences
             try capture("settings-light")
+            route.page = .about
+            try capture("updates-light")
             route.page = .chat
             try capture("chat-light")
             runtime.messages = [

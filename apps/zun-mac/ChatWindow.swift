@@ -214,7 +214,7 @@ struct ChatWindow: View {
     private func icon(_ symbol: String, _ title: String, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Image(systemName: symbol).font(.system(size: 15, weight: .medium))
-                .frame(width: 30, height: 30).contentShape(Rectangle())
+                .frame(width: 30, height: 30).contentShape(Circle())
         }.buttonStyle(ChatIconStyle()).foregroundStyle(.secondary).help(title).accessibilityLabel(title)
     }
 
@@ -1333,15 +1333,15 @@ private struct ArchivedChatRow: View {
     }
 }
 
-private struct ChatIconStyle: ButtonStyle {
+struct ChatIconStyle: ButtonStyle {
     var compact = false
     @Environment(\.accessibilityReduceMotion) private var reduced
     @ViewState private var hovered = false
 
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .background(.primary.opacity(hovered ? 0.075 : 0), in: RoundedRectangle(cornerRadius: 9))
-            .scaleEffect(reduced ? 1 : (configuration.isPressed ? (compact ? 0.98 : 0.90) : (hovered && !compact ? 1.06 : 1)))
+            .background(.primary.opacity(configuration.isPressed ? 0.12 : hovered ? 0.075 : 0),
+                        in: RoundedRectangle(cornerRadius: compact ? 10 : 18))
             .animation(reduced ? nil : .smooth(duration: 0.16), value: hovered)
             .animation(reduced ? nil : .smooth(duration: 0.12), value: configuration.isPressed)
             .onHover { hovered = $0 }

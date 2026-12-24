@@ -14,6 +14,17 @@ private final class ReleaseRedirect: NSObject, URLSessionTaskDelegate {
 }
 
 extension StudioUpdate {
+    func savedArchive(in downloads: URL, folder: String) -> URL? {
+        let prefix = "ZUN-\(version)-"
+        guard download != nil, folder.hasPrefix(prefix), folder.count == prefix.count + 8,
+              folder.suffix(8).allSatisfy({ "0123456789ABCDEF".contains($0) }) else { return nil }
+        let directory = downloads.appendingPathComponent(folder, isDirectory: true)
+        let file = directory.appendingPathComponent(filename)
+        guard (try? directory.resourceValues(forKeys: [.isSymbolicLinkKey]).isSymbolicLink) == false,
+              (try? verifyArchive(file)) != nil else { return nil }
+        return file
+    }
+
     func verifyArchive(_ file: URL) throws {
         guard let asset = package, let size = asset.size,
               try file.resourceValues(forKeys: [.isSymbolicLinkKey]).isSymbolicLink == false,
@@ -51,10 +62,26 @@ final class UpdateTransfer: ObservableObject {
     var offer: ((StudioUpdate) -> Void)?
     var preferencesChanged: (() -> Void)?
 
+    private func restore(_ item: StudioUpdate) {
+        guard let folder = UserDefaults.standard.string(forKey: "verifiedZUNFolder"),
+              let downloads = FileManager.default.urls(for: .downloadsDirectory, in: .userDomainMask).first else { return }
+        let token = generation
+        Task {
+            let file = await Task.detached(priority: .utility) {
+                item.savedArchive(in: downloads, folder: folder)
+            }.value
+            guard generation == token, release?.tag_name == item.tag_name,
+                  release?.package?.digest == item.package?.digest else { return }
+            archive = file
+            if file == nil { UserDefaults.standard.removeObject(forKey: "verifiedZUNFolder") }
+        }
+    }
+
     func remember(_ item: StudioUpdate) {
         guard percent == nil, item.download != nil else { return }
         if release?.tag_name != item.tag_name || release?.package?.digest != item.package?.digest {
             archive = nil
+            restore(item)
         }
         release = item
         message = ""
@@ -69,6 +96,7 @@ final class UpdateTransfer: ObservableObject {
         archive = nil
         message = ""
         UserDefaults.standard.removeObject(forKey: "pendingZUNRelease")
+        UserDefaults.standard.removeObject(forKey: "verifiedZUNFolder")
     }
 
     func reveal() {
@@ -82,6 +110,7 @@ final class UpdateTransfer: ObservableObject {
                 NSWorkspace.shared.activateFileViewerSelecting([file])
             } else {
                 archive = nil
+                UserDefaults.standard.removeObject(forKey: "verifiedZUNFolder")
                 message = text("ZIP missing or changed. Download again.", "ZIP удалён или изменён. Скачайте заново.")
             }
         }
@@ -157,6 +186,7 @@ final class UpdateTransfer: ObservableObject {
                         return
                     }
                     self.archive = zip
+                    UserDefaults.standard.set(folder.lastPathComponent, forKey: "verifiedZUNFolder")
                     self.percent = nil
                     self.download = nil
                 }
@@ -204,7 +234,7 @@ struct UpdateRow: View {
                           systemImage: transfer.archive == nil ? "arrow.down.circle" : "checkmark.seal")
                 }.tint(.orange)
             }
-            if alwaysVisible && transfer.percent == nil && transfer.archive == nil {
+            if alwaysVisible && transfer.percent == nil {
                 Button(transfer.checking ? text("Checking…", "Проверка…") :
                        text("Check for updates", "Проверить обновления")) { transfer.check() }
                     .disabled(transfer.checking)

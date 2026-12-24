@@ -2,6 +2,11 @@
 
 **English** · [Подробная история на русском](CHANGELOG.ru.md)
 
+## [0.1.0-alpha.9](https://github.com/NESHTAT/zun/releases/tag/v0.1.0-alpha.9)
+
+- Settings opens the same model library as chat. New rounded tabs, steadier chat controls and an update indicator in Settings.
+- Recheck and reuse a verified ZIP after restarting ZUN. The app still lets you replace it manually in Finder.
+
 ## [0.1.0-alpha.8](https://github.com/NESHTAT/zun/releases/tag/v0.1.0-alpha.8)
 
 - Check the ZUN website first, with GitHub Releases as a fallback. About & updates shows the source and time of the last successful check.
