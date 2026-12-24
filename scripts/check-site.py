@@ -24,12 +24,7 @@ script = """
 window.addEventListener("load", () => {
   const lang = new URLSearchParams(location.search).get("lang");
   const zip = [...document.querySelectorAll("a.studio-zip")];
-  const ram = document.getElementById("ram");
-  function valid(value) {
-    ram.value = value;
-    ram.dispatchEvent(new Event("input", {bubbles:true}));
-    return document.getElementById("ram-error").hidden;
-  }
+  const capacity = () => document.querySelector('#capacities [aria-pressed="true"]').value;
   const ok = document.documentElement.lang === lang &&
     document.documentElement.scrollWidth <= innerWidth + 1 &&
     zip.length === 2 && zip.every(a => a.offsetWidth > 0 && a.href ===
@@ -39,7 +34,7 @@ window.addEventListener("load", () => {
     document.body.innerText.includes(lang === "ru" ? "На Mac" : "On this Mac") &&
     !document.body.innerText.includes("ZUN Studio") &&
     document.body.innerText.includes("Smart Select") &&
-    !valid(7) && valid(8) && valid(512) && !valid(513) && valid(36);
+    !document.getElementById("ram") && capacity() === "36";
   const rows = document.querySelectorAll("#fit-list button");
   const choose = (id, value) => {
     const node = document.getElementById(id);
@@ -48,7 +43,7 @@ window.addEventListener("load", () => {
   };
   choose("device", "MacBook Air");
   choose("chip", "M1");
-  const small = ram.value === "8" && !document.querySelector("#fit-list .fits");
+  const small = capacity() === "8" && !document.querySelector("#fit-list .fits");
   choose("available", 8);
   const limited = rows[2].classList.contains("fits") && !rows[3].classList.contains("fits");
   choose("device", "MacBook Pro");
@@ -83,12 +78,13 @@ window.addEventListener("load", () => {
   const cancelled = chip.innerText.includes("M5 Ultra") && document.getElementById("chip-list").hidden;
   chip.click();
   document.querySelector("#chip-list [role=option]").click();
-  const firstChip = ram.value === "32";
+  const firstChip = capacity() === "32";
   chip.click();
   document.querySelector("#chip-list [role=option]:last-child").click();
-  const sizes = [...document.querySelectorAll("#capacities button")].map(b => b.innerText).join();
+  const sizes = [...document.querySelectorAll("#capacities button")].map(b => b.value).join();
   document.querySelector("#capacities button:last-child").click();
-  const verified = document.querySelectorAll("#top-models button").length === 3 && !rows[12].offsetWidth;
+  const verified = capacity() === "512" && document.getElementById("available").max === "512" &&
+    document.querySelectorAll("#top-models button").length === 3 && !rows[12].offsetWidth;
   document.getElementById("include-external").click();
   const largest = document.querySelector("#top-models strong").innerText.includes("480B");
   document.querySelector('#ranking [value="context"]').click();

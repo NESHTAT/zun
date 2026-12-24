@@ -1,9 +1,11 @@
 function initPlanner(series, showResults) {
   const get = id => document.getElementById(id);
   const form = get("mac");
-  const ram = get("ram");
+  const capacities = get("capacities");
+  let total;
   const available = get("available");
   const t = (en, russian) => ru ? russian : en;
+  capacities.setAttribute("aria-label", t("Installed memory", "Объём памяти"));
   const decimal = (n, digits) => n.toFixed(digits).replace(".", ru ? "," : ".");
   const size = n => `${decimal(n, 2)} ${unit}`;
   const gib = 2 ** 30;
@@ -42,13 +44,18 @@ function initPlanner(series, showResults) {
       chip.value = device.value === "MacBook Pro" ? "M5 Max" : chips.at(-1);
     }
     const sizes = memoryOptions(chip.value);
-    get("capacities").replaceChildren(...sizes.map(n => {
-      const button = element("button", n);
+    capacities.replaceChildren(...sizes.map(n => {
+      const button = element("button", `${n} ${unit}`);
       button.type = "button";
-      button.onclick = () => { ram.value = n; ram.dispatchEvent(new Event("input", {bubbles:true})); };
+      button.value = n;
+      button.onclick = () => {
+        if (total === n) return;
+        total = n;
+        capacities.dispatchEvent(new Event("input", {bubbles:true}));
+      };
       return button;
     }));
-    ram.value = sizes[0];
+    total = sizes[0];
     pickers.forEach(sync => sync());
   }
   const pickers = [device, chip].map(select => hardwarePicker(select, name => {
@@ -117,7 +124,7 @@ function initPlanner(series, showResults) {
     });
     const peak = size(series.qwen4.find(r => r[0] === "DFlash" && r[1] === 4096)[6]);
     rows.push({name: mirai, scale: 35, type: "Mirai-M · Preview", k: 128, required: 22,
-      blocked: ram.valueAsNumber < 32, note: t(`macOS 27+ · 32 GiB RAM · 34 GB disk. Dynamic prefix cache. Earlier Qwen4 test (M5 Max, DFlash, 4K input): ${peak} peak, not a 128K estimate.`,
+      blocked: total < 32, note: t(`macOS 27+ · 32 GiB RAM · 34 GB disk. Dynamic prefix cache. Earlier Qwen4 test (M5 Max, DFlash, 4K input): ${peak} peak, not a 128K estimate.`,
         `macOS 27+ · от 32 ГиБ памяти · 34 ГБ на диске. Кеш префиксов динамический. Архивный тест Qwen4 (M5 Max, DFlash, вход 4K): пик ${peak}. Это не оценка для 128K.`)});
     const weights = 14966223860 / gib, kv = 562298880 / gib, reserve = 3 + 3833856 / gib;
     rows.push({name: inkling, type: "ZUN Q4 · CLI", weights, k: 4, kv, reserve,
@@ -170,18 +177,12 @@ function initPlanner(series, showResults) {
     const input = event?.target;
     if (input) comparison = null;
     if (input === device || input === chip) configure(input === device);
-    const valid = ram.validity.valid;
-    document.querySelector(".result").hidden = get("models-fit").hidden = !valid;
-    get("ram-error").hidden = valid;
-    get("optimize").disabled = !valid;
-    if (!valid) return;
-    const total = ram.valueAsNumber;
     available.max = total;
-    if ([ram, device, chip].includes(input)) {
+    if ([capacities, device, chip].includes(input)) {
       available.value = Math.round(total * 2 / 3);
       selected = null;
     }
-    for (const b of get("capacities").children) b.setAttribute("aria-pressed", Number(b.textContent) === total);
+    for (const b of capacities.children) b.setAttribute("aria-pressed", Number(b.value) === total);
     const budget = available.valueAsNumber;
     get("amount").value = `${budget} ${unit}`;
     get("bytes").textContent = budget * gib;

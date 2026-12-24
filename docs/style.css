@@ -300,8 +300,8 @@ input[type=range] { accent-color: var(--accent); flex: 1; cursor: pointer; min-w
   .picker-list:not([hidden]) { animation: picker-in .14s var(--ease) }
   @keyframes picker-in { from { opacity: 0; transform: scale(.985) } }
 }
-#capacities { display: flex; gap: .35rem; margin-top: -.65rem }
-#capacities button { flex: 1; padding: .5rem .15rem; font-variant-numeric: tabular-nums }
+#capacities { display: flex; flex-wrap: wrap; gap: .35rem }
+#capacities button { flex: 1 0 64px; min-height: 44px; padding: .5rem .15rem; border-radius: 10px; font-size: .8rem; font-variant-numeric: tabular-nums }
 #capacities button[aria-pressed=true], #optimize { background: var(--ink); color: white }
 #optimize { min-height: 44px; border-radius: 12px }
 #optimize:hover:not(:disabled) { background: #ad4014 }
@@ -340,9 +340,6 @@ input[type=range] { accent-color: var(--accent); flex: 1; cursor: pointer; min-w
   #fit-list > div { display: none }
   #fit-list button span:nth-child(2)::before, #fit-list button span:nth-child(3)::before, #fit-list button span:nth-child(4)::before { content: attr(data-caption); display: block; color: var(--gray); font-size: .7rem; margin-top: .4rem }
 }
-.allocation { display: flex; align-items: center; gap: .55rem }
-#ram { margin-left: auto; width: 5rem; border: 1px solid var(--line); border-radius: 10px; background: white; color: inherit; padding: .5rem; font: inherit }
-#ram-error { color: #a4350c }
 #amount { float: right; font-weight: 550 }
 #available { width: 100%; margin: .85rem 0 0; display: block }
 .result { background: #f7f8f4; border-left: 1px solid var(--line); font-variant-numeric: tabular-nums }
