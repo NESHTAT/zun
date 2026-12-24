@@ -42,6 +42,8 @@ When text arrives in a burst, chat catches up immediately and animates the last 
 
 To keep conversations after quitting, enable **Settings → Save chats on this Mac**. **⌘K** searches chats. **⌘N** starts a new one.
 
+**Menu bar** · The fox turns orange when the local server is online, even before a model loads. Hover to see the port and status. Open the menu for session counts and the sampled GPU peak when available.
+
 **Browser chat** · Open the fox menu → **Chat in browser** to continue the same conversation. Theme and performance mode are shared. Past chats stay private to the app unless you enable browser history access.
 
 From alpha.14 use **Update and restart** in the fox menu. For older versions, quit ZUN and replace the app in Finder.

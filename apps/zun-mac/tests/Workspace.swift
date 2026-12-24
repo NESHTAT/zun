@@ -57,6 +57,9 @@ enum WorkspaceSmoke {
         let blocked = try snapshot("\"ready\":false,\"guard\":\"Защита памяти\"")
         let waiting = try snapshot("\"ready\":true,\"waiting\":1")
         let ready = try snapshot("\"ready\":true,\"window\":262144")
+        let measured = try snapshot(#""ready":true,"session":{"requests":2,"prompt":20,"completion":52,"measured":2}"#)
+        let partial = try snapshot(#""ready":true,"session":{"requests":2,"prompt":20,"completion":10,"measured":1}"#)
+        precondition(measured.session?.menuTotals?.generated == 52 && partial.session?.menuTotals == nil)
         precondition(idle.canLoad && !idle.canUnload && idle.limits.contains("128K"))
         precondition(!blocked.canLoad && blocked.guard == "Защита памяти")
         precondition(!waiting.canUnload && ready.canUnload && ready.limits.contains("256K"))
@@ -119,6 +122,19 @@ enum WorkspaceSmoke {
         precondition(ModelSearch.verified(base + String(repeating: "a", count: 40) + "/" + item.label, ggufOnly: true).isEmpty)
         precondition(ModelSearch.verified("Inkling", ggufOnly: true).isEmpty)
         precondition(!MenuFox.online.isTemplate && !MenuFox.offline.isTemplate)
+        let onDemand = WorkspaceChat.Health(service: "zun-workspace", online: true, busy: false, ready: false, openBrowser: nil)
+        let stopped = RuntimeStatus(state: "stopped")
+        let local = RuntimeStatus(state: "ready", port: 8003)
+        func foxState(_ health: WorkspaceChat.Health?, _ state: RuntimeStatus, running: Bool, asking: Bool = false) -> MenuFox.Indicator {
+            MenuFox.indicator(health: health, local: state, ready: running, asking: asking, fallback: "idle")
+        }
+        precondition(foxState(nil, stopped, running: false).port == nil)
+        precondition(foxState(onDemand, stopped, running: false).port == 8001)
+        precondition(foxState(onDemand, local, running: true).port == 8003)
+        precondition(foxState(nil, local, running: true, asking: true).label.contains(":8003"))
+        precondition(foxState(nil, local, running: true, asking: true) != foxState(nil, local, running: true))
+        precondition(foxState(nil, local, running: false).port == nil)
+        precondition(foxState(nil, RuntimeStatus(state: "ready", profile: "MLX"), running: true).port == nil)
         let query = "Какая погода сегодня?"
         precondition(WebLookup.auto.query(query, attached: false) == query)
         precondition(WebLookup.off.query(query, attached: false) == nil)
@@ -268,6 +284,18 @@ enum WorkspaceSmoke {
                 let bitmap = NSBitmapImageRep(cgImage: image)
                 let data = bitmap.representation(using: .png, properties: [:])!
                 try data.write(to: folder.appendingPathComponent(dark ? "stats-dark.png" : "stats-light.png"))
+                let totals = Totals(requests: 18, generated: 12845)
+                let strip = VStack(spacing: 12) {
+                    SessionStrip(totals: totals, peak: 51.2)
+                    SessionStrip(totals: totals, peak: nil)
+                }.frame(width: 278).padding().background(dark ? Color.black : Color.white)
+                    .environment(\.colorScheme, dark ? .dark : .light)
+                let menu = ImageRenderer(content: strip)
+                menu.scale = 2
+                guard let image = menu.cgImage,
+                      let png = NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:])
+                else { throw CocoaError(.fileWriteUnknown) }
+                try png.write(to: folder.appendingPathComponent(dark ? "menu-dark.png" : "menu-light.png"))
             }
             func capture(_ name: String, expectedRoot: URL? = nil) throws {
                 RunLoop.main.run(until: Date().addingTimeInterval(0.5))

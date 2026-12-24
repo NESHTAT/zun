@@ -15,6 +15,31 @@ enum MenuFox {
     static let offline = colored(.white)
     static let online = colored(NSColor(srgbRed: 1, green: 90.0 / 255, blue: 0, alpha: 1))
 
+    struct Indicator: Equatable {
+        let port: Int?
+        let detail: String
+        var label: String {
+            (port.map { "ZUN · API :\($0) · " } ?? "ZUN · ") + detail
+        }
+    }
+
+    static func indicator(health: WorkspaceChat.Health?, local: RuntimeStatus,
+                          ready: Bool, asking: Bool, fallback: String) -> Indicator {
+        let generating = text("Generating", "Генерация")
+        let loaded = text("Model in memory", "Модель в памяти")
+        if ready && local.port == 8003 {
+            return Indicator(port: 8003, detail: asking ? generating : loaded)
+        }
+        if let health, health.online, health.service == "zun-workspace" {
+            let detail = health.busy
+                ? (health.ready ? generating : text("Loading model", "Загрузка модели"))
+                : (health.ready ? loaded : text("Model on demand", "Модель по запросу"))
+            return Indicator(port: 8001, detail: detail)
+        }
+        // A ready in-process MLX session does not expose a server.
+        return Indicator(port: nil, detail: ready ? "MLX · " + (asking ? generating : loaded) : fallback)
+    }
+
     // Draw the silhouette into a non-template image; NSStatusBarButton can
     // override contentTintColor when the menu bar changes appearance.
     private static func colored(_ color: NSColor) -> NSImage {
@@ -45,6 +70,19 @@ final class Studio: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDel
     private let service = NSMenu()
     private var item: NSStatusItem!
     private var indicator: AnyCancellable?
+    private var workspaceHealth: WorkspaceChat.Health?
+    private var displayedIndicator: MenuFox.Indicator?
+
+    private func refreshIndicator() {
+        let state = MenuFox.indicator(health: workspaceHealth, local: runtime.status,
+                                     ready: runtime.ready, asking: runtime.asking, fallback: runtime.label)
+        guard state != displayedIndicator, let button = item.button else { return }
+        displayedIndicator = state
+        let icon = state.port == nil ? MenuFox.offline : MenuFox.online
+        if button.image !== icon { button.image = icon }
+        button.toolTip = state.label + "\n" + text("Right-click for all commands", "Все команды по правому клику")
+        button.setAccessibilityLabel(state.label)
+    }
     private var window: NSWindow!
     private var updateWindow: NSPanel?
     private var updates: Task<Void, Never>?
@@ -90,6 +128,8 @@ final class Studio: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDel
             }
         }
         catalog.refresh()
+        indicator = runtime.$status.combineLatest(runtime.$asking)
+            .receive(on: RunLoop.main).sink { [weak self] _ in self?.refreshIndicator() }
         if hasWorkspace {
             workspaceChat.presentChat = { [weak self] in
                 guard let self, self.runtime.child == nil else { return }
@@ -110,26 +150,14 @@ final class Studio: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDel
                         lastBrowserRequest = request
                         self.web.open()
                     }
-                    let button = self.item.button
-                    let icon = health != nil || self.runtime.ready ? MenuFox.online : MenuFox.offline
-                    if button?.image !== icon { button?.image = icon }
-                    let status = health.map {
-                        $0.busy ? ($0.ready ? "Генерация" : "Загрузка модели") :
-                            ($0.ready ? "Модель в памяти" : "Модель по запросу")
-                    }
-                    let label = status.map { "ZUN · API :8001 · \($0)" } ?? "ZUN · Сервер недоступен"
-                    button?.toolTip = label
-                    button?.setAccessibilityLabel(label)
+                    self.workspaceHealth = health
+                    self.refreshIndicator()
                     if health != nil { await self.web.refreshProfile() }
                     try? await Task.sleep(for:.seconds(2))
                 }
             }
         } else {
             chat()
-            indicator = runtime.$status.map(\.state).removeDuplicates().receive(on: RunLoop.main).sink { [weak self] _ in
-                guard let self else { return }
-                self.item.button?.image = self.runtime.ready ? MenuFox.online : MenuFox.offline
-            }
         }
         UpdateTransfer.shared.offer = { [weak self] in self?.showUpdate($0) }
         UpdateTransfer.shared.beforeRestart = { [weak self] in
@@ -579,6 +607,9 @@ struct StudioPanel: View {
                     Text(verbatim: issue).font(.caption).foregroundStyle(.secondary)
                         .lineLimit(2).help(issue)
                 }
+                if runtime.ready && runtime.session.requests > 0 {
+                    SessionStrip(totals: runtime.session, peak: runtime.sessionGPUPeak)
+                }
                 if running {
                     command(runtime.stopTitle, "stop.fill", .stop).disabled(runtime.status.state == "stopping")
                 } else if needsRuntime {
@@ -635,7 +666,7 @@ struct MenuIdentity: View {
             VStack(alignment: .leading, spacing: 3) {
                 Text("ZUN").font(.system(size: 14, weight: .semibold))
                 HStack(spacing: 6) {
-                    Circle().fill(runtime.asking ? Color.orange : runtime.child != nil ? .green : .secondary)
+                    Circle().fill(runtime.asking ? Color.orange : runtime.ready ? .green : .secondary)
                         .frame(width: 6, height: 6)
                     Text(runtime.asking ? text("Working", "В работе") :
                          runtime.child == nil ? text("Idle", "В покое") : runtime.label)
