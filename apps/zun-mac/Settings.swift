@@ -275,7 +275,8 @@ struct SettingsWindow<Preferences: View>: View {
     }
 
     private var modelPicker: some View {
-        let supported = catalog.models.filter { $0.missing.isEmpty && (Runtime.models.contains($0.name) || $0.mlx == true) }
+        let supported = catalog.models.filter { $0.missing.isEmpty && (Runtime.models.contains($0.name) || $0.mlx == true ||
+            (Mirai.names.contains($0.name) && Mirai.worker != nil)) }
         return VStack(alignment: .leading, spacing: 12) {
             Picker(text("Local model", "Локальная модель"), selection: Binding(
                 get: { catalog.gguf?.id ?? (supported.contains(where: { $0.name == catalog.selection }) ? catalog.selection ?? "" : "") },
@@ -288,8 +289,8 @@ struct SettingsWindow<Preferences: View>: View {
                 ForEach(supported) { Text($0.name).tag($0.name) }
             }.disabled(runtime.child != nil || catalog.busy || catalog.progress != nil)
             if let error = catalog.message { Text(error).foregroundStyle(.orange) }
-            Text(text("GGUF uses llama.cpp, MLX uses the local MLX runtime. ZUN 0.1 supports Inkling Mini ZUN Q4 and Qwen4 Mirai-M.",
-                      "GGUF использует llama.cpp, MLX — локальный движок MLX. ZUN 0.1 поддерживает Inkling Mini ZUN Q4 и Qwen4 Mirai-M."))
+            Text(text("GGUF models are ready to use after download. MLX requires a local runtime.",
+                      "После скачивания модели GGUF готовы к работе. Для MLX нужен локальный движок."))
                 .foregroundStyle(.secondary)
             Button(text("Model library", "Библиотека моделей")) { catalog.libraryOpen = true }
         }.tile()
@@ -299,12 +300,18 @@ struct SettingsWindow<Preferences: View>: View {
         switch route.page {
         case .status: overview
         case .server:
-            heading(text("External runtime", "Внешний движок"))
-            HStack {
-                Text(runtime.helper == nil ? text("Not connected", "Не подключён") : "ZUN 0.1 · Metal")
-                Spacer()
-                Button(text("Choose app…", "Выбрать приложение…")) { runtime.chooseRuntime() }.disabled(runtime.child != nil)
-            }.tile()
+            if catalog.gguf != nil {
+                Label(text("Runs on this Mac", "Работает на этом Mac"), systemImage: "cpu").tile()
+            } else if catalog.mirai {
+                Label("Qwen4 · Metal · DFlash · 128K", systemImage: "cpu").tile()
+            } else {
+                heading(text("External runtime", "Внешний движок"))
+                HStack {
+                    Text(runtime.helper == nil ? text("Not connected", "Не подключён") : "ZUN 0.1 · Metal")
+                    Spacer()
+                    Button(text("Choose app…", "Выбрать приложение…")) { runtime.chooseRuntime() }.disabled(runtime.child != nil)
+                }.tile()
+            }
             modelPicker
             profile
             endpoints
@@ -347,12 +354,12 @@ struct SettingsWindow<Preferences: View>: View {
                 .frame(width: 46, height: 46).background(.orange.opacity(0.13), in: RoundedRectangle(cornerRadius: 12))
             VStack(alignment: .leading, spacing: 5) {
                 Text("OpenAI · Chat Completions").font(.headline)
-                Text(text("Chat and apps share one GGUF model on this Mac.",
-                          "Чат и приложения используют одну GGUF-модель на этом Mac."))
+                Text(text("Chat and apps share one model on this Mac.",
+                          "Чат и приложения используют одну модель на этом Mac."))
                     .foregroundStyle(.secondary)
             }
         }.tile()
-        if catalog.gguf != nil || runtime.apiModel != nil {
+        if catalog.gguf != nil || catalog.mirai || runtime.apiModel != nil {
             banner
             if let alias = runtime.apiModel {
                 if let command = runtime.terminalExample {
@@ -371,8 +378,8 @@ struct SettingsWindow<Preferences: View>: View {
                                   "Выполните команду, затем скопируйте и вставьте ключ API по запросу. Ввод скрыт."))
                         apiField("curl", command, compact: true)
                     }.tile()
-                    Text(text("Idle unloading is paused. Stop the server to revoke access. Each launch creates a new key and model ID.",
-                              "Автовыгрузка приостановлена. Остановите сервер, чтобы отозвать доступ. При запуске ключ и ID модели меняются."))
+                    Text(text("Idle unloading is paused. Stop the server to revoke access. Each launch creates a new key.",
+                              "Автовыгрузка приостановлена. Остановите сервер, чтобы отозвать доступ. При запуске ключ меняется."))
                         .foregroundStyle(.secondary)
                 } else {
                     Button(text("Connect other apps", "Подключить другие приложения")) {
@@ -432,10 +439,14 @@ struct SettingsWindow<Preferences: View>: View {
         }.tile()
     }
 
-    private var profile: some View {
-        Picker(text("Profile", "Профиль"), selection: $runtime.profile) {
-            ForEach(Runtime.profiles, id: \.self) { Text($0.capitalized).tag($0) }
-        }.pickerStyle(.segmented).disabled(runtime.child != nil).tile()
+    @ViewBuilder private var profile: some View {
+        if catalog.mirai || catalog.gguf != nil {
+            PerformanceMenu(active: runtime.activeMode).tile()
+        } else {
+            Picker(text("Profile", "Профиль"), selection: $runtime.profile) {
+                ForEach(Runtime.profiles, id: \.self) { Text($0.capitalized).tag($0) }
+            }.pickerStyle(.segmented).disabled(runtime.child != nil).tile()
+        }
     }
 
     private var reasoning: some View {

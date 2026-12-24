@@ -596,11 +596,11 @@ The different input lengths preclude attributing the timing gap to caching alone
 
 ## ZUN for macOS
 
-[ZUN 0.1.0-alpha.12](https://github.com/NESHTAT/zun/releases/tag/v0.1.0-alpha.12)
-includes Smart Select, chat, the catalog, memory planner and [local GGUF API](GUIDE.md#terminal-and-other-apps). The ZIP is ad-hoc signed, not
-notarized by Apple. Compare `shasum -a 256 ZUN-0.1.0-alpha.12-macos-arm64.zip`
+[ZUN 0.1.0-alpha.13](https://github.com/NESHTAT/zun/releases/tag/v0.1.0-alpha.13)
+includes Smart Select, chat, the catalog, memory planner and [local GGUF and Qwen4 Mirai-M API](GUIDE.md#terminal-and-other-apps). The ZIP is ad-hoc signed, not
+notarized by Apple. Compare `shasum -a 256 ZUN-0.1.0-alpha.13-macos-arm64.zip`
 against its entry in `SHA256SUMS.txt`. The CLI is inside `ZUN.app/Contents/Helpers/zun`.
-No weights are bundled. Smart Select and the library install a pinned llama.cpp build separately for GGUF.
+No weights are bundled. Release builds include a pinned llama.cpp archive for GGUF. ZUN verifies the archive, server and libraries before use.
 
 On Apple Silicon with macOS 14 or newer, stable Rust and Xcode Command Line
 Tools, build and open the locally signed app:
@@ -737,7 +737,7 @@ the Metal shader. A guarded Apple Silicon run of this dyadic fixture
 matched all 175 Rust outputs exactly and preserved all 32 sentinel values.
 This tests indexing and arithmetic, not real-weight error or throughput.
 
-Single-file GGUF chat uses a separate, optional llama.cpp b13521
+Single-file GGUF chat uses the bundled llama.cpp b13521
 installation. Discovery pins the Hub revision, file size and LFS SHA-256.
 ZUN installs verified data under `GGUF-<sha256>` without fetching
 repository scripts. The GGUF header check is only a format filter; actual

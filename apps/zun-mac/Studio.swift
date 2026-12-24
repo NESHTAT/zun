@@ -283,7 +283,7 @@ final class Studio: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDel
         menu.addItem(.separator())
         if runtime.child != nil {
             add(runtime.stopTitle, #selector(toggle), icon: "stop.circle").isEnabled = runtime.status.state != "stopping"
-        } else if runtime.helper == nil && catalog.gguf == nil && !catalog.mlx {
+        } else if runtime.helper == nil && catalog.gguf == nil && !catalog.mlx && !catalog.mirai {
             add(text("Connect runtime…", "Подключить движок…"), #selector(server), icon: "point.3.connected.trianglepath.dotted")
         } else {
             add(text("Start server", "Запустить сервер"), #selector(toggle), icon: "play.circle").isEnabled = runtime.canStart(catalog)
@@ -419,7 +419,7 @@ struct StudioPanel: View {
         return running ? runtime.label : text("Idle", "В покое")
     }
     private var needsRuntime: Bool {
-        catalog.serverMode && catalog.gguf == nil && !catalog.mlx && runtime.helper == nil
+        catalog.serverMode && catalog.gguf == nil && !catalog.mlx && !catalog.mirai && runtime.helper == nil
     }
     private var issue: String? {
         if !runtime.problem.isEmpty { return runtime.problem }
@@ -529,7 +529,7 @@ struct StudioPanel: View {
                     }.contentShape(Rectangle())
                 }.buttonStyle(.plain).help(model)
                     .accessibilityLabel(text("Models", "Модели")).accessibilityValue(model)
-                if catalog.gguf != nil {
+                if catalog.gguf != nil || catalog.mirai {
                     HStack {
                         Text(text("Performance", "Производительность")).foregroundStyle(.secondary)
                         Spacer(minLength: 0)

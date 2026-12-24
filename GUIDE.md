@@ -1,10 +1,10 @@
 # ZUN for Mac
 
-**English** · [Русский](GUIDE.ru.md) · [Download](https://github.com/NESHTAT/zun/releases/tag/v0.1.0-alpha.12)
+**English** · [Русский](GUIDE.ru.md) · [Download](https://github.com/NESHTAT/zun/releases/tag/v0.1.0-alpha.13)
 
 ## First chat
 
-1. On Apple Silicon with macOS 14+, download `ZUN-0.1.0-alpha.12-macos-arm64.zip`. The Studio archive is identical and supports older updaters. The app is ad-hoc signed, not notarized by Apple.
+1. On Apple Silicon with macOS 14+, download `ZUN-0.1.0-alpha.13-macos-arm64.zip`. The Studio archive is identical and supports older updaters. The app is ad-hoc signed, not notarized by Apple.
 2. Unzip, move **ZUN.app** to Applications and open it. Use the fox in the menu bar to return to chat.
 3. Click **Download** to use the model suggested for this Mac. ZUN installs what it needs and opens chat after verification. **Other options** lets you change the task and compare models. No Terminal or Python setup is needed for the recommendation.
 4. Type a question and press **Enter**. **Shift+Enter** inserts a line break. Use **⌘K** to search and **⌘N** for a new conversation.
@@ -19,7 +19,9 @@ Names and pins are included in JSON exports and saved across launches when local
 
 ## Models and memory
 
-**On this Mac** lists local files. **Download** searches Hugging Face. Choose a compatible single-file GGUF. ZUN prepares llama.cpp (about 18 MB from GitHub on first use), checks the model and opens chat. Press Enter to send your first question and start the model. If you select another model during the download, ZUN keeps that selection. MLX and external engines have separate runtime requirements. The built-in Rust/Metal engine supports experimental Inkling generation.
+**[Qwen4 Mirai-M](MIRAI.md)** · Open **Other options** or **Models → All**. The download is 31.54 GB; allow 34 GB on disk. A paused download can resume after restarting ZUN. The built-in Metal engine needs macOS 27+, at least 32 GiB of unified memory and 22 GiB available to start. Balanced adjusts speed as the GPU warms. The 128K context includes both input and output.
+
+**On this Mac** lists local files. **Download** searches Hugging Face. Choose a compatible single-file GGUF. ZUN checks the model and opens chat. The GGUF runtime is included, so existing compatible files also work offline. Press Enter to send your first question and start the model. If you select another model during the download, ZUN keeps that selection. MLX and external engines have separate runtime requirements. The built-in Rust/Metal engine supports experimental Inkling generation.
 
 Recommendations are estimates. GGUF uses a 4,096-token context and a planning budget of file size plus 5 GiB. If startup is blocked, close memory-heavy apps or select a smaller model. **Auto** accounts for power and temperature at launch. In supported Qwen3 chats, **Think** shares the reply budget with the final answer.
 
@@ -35,7 +37,7 @@ Recommendations are estimates. GGUF uses a 4,096-token context and a planning bu
 
 ## Terminal and other apps
 
-Choose a GGUF model, open **Local API**, start the server and click **Connect other apps**. Use **Copy** beside `curl` to run a sample request in Terminal. Copy the key separately when prompted. The prompt hides input.
+Choose Qwen4 Mirai-M or a GGUF model, open **Local API**, start the server and click **Connect other apps**. Use **Copy** beside `curl` to run a sample request in Terminal. Copy the key separately when prompted. The prompt hides input.
 
 | Client field | Value |
 | --- | --- |
@@ -50,7 +52,7 @@ The app and API share one generation slot. Clients supply their own message hist
 
 Already downloaded an update in alpha.9 or later? Leave the ZIP in its original Downloads subfolder. After restarting, ZUN checks its size and SHA-256 again. Open the fox menu and choose **Install update…** to continue in Finder. If the file was moved or changed, download it again. Installation is manual.
 
-**Chat in browser** shares the current conversation on this Mac. The theme changes across windows. Click the model name to select a GGUF mode for the next launch. Models, server controls and settings open in the Mac app.
+**Chat in browser** shares the current conversation on this Mac. The theme changes across windows. Click the model name to select a performance mode for the next launch. Models, server controls and settings open in the Mac app.
 
 To browse earlier conversations, turn on **Settings → Show chat history in the browser** on Mac. Search titles and open a read-only preview without leaving your current chat. This also covers imports. Saving chats to disk is a separate choice. Disable web access from the fox menu to disconnect tabs. See [Security](SECURITY.md).
 

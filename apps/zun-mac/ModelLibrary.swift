@@ -302,10 +302,7 @@ struct ModelLibrary: View {
                     Text(text("RAM estimate unavailable", "Нет данных о доступной памяти"))
                 }
             }.font(.callout)
-            Text(GGUFModel.executable == nil
-                 ? text("ZUN also downloads llama.cpp from GitHub (18 MB), then opens chat.",
-                        "ZUN также скачает llama.cpp с GitHub (18 МБ) и откроет чат.")
-                 : text("Chat opens after verification. Your first message starts the model.",
+            Text(text("Chat opens after verification. Your first message starts the model.",
                         "После проверки откроется чат. Первое сообщение запустит модель."))
                 .font(.caption).foregroundStyle(.secondary)
             if visible.isEmpty {
@@ -509,13 +506,17 @@ struct ModelLibrary: View {
     }
 
     private func standardTitle(_ folder: String) -> String {
+        if folder == Mirai.standard { return "Qwen4 35B A3B · Mirai M" }
+        if folder == Mirai.names[1] { return "Qwen4 35B A3B · Mirai-M" }
         if folder == InklingSource.folder { return "Inkling Mini · M" }
         return folder == Runtime.models[1] ? "Qwen4 35B A3B · Uncensored" : "Inkling Mini · ZUN Q4"
     }
 
     private var visibleFolders: [String] {
-        [Runtime.models[1], Runtime.models[0], InklingSource.folder].filter { folder in
+        let local = Mirai.worker == nil ? [Runtime.models[1]] : Mirai.names
+        return (local + [Runtime.models[0], InklingSource.folder]).filter { folder in
             let installed = catalog.models.contains { $0.name == folder && $0.missing.isEmpty }
+            if folder == Mirai.names[1] && !installed { return false }
             return (!installedOnly || installed) && localMatch(standardTitle(folder) + " " + folder)
         }
     }
@@ -690,10 +691,11 @@ struct ModelLibrary: View {
         VStack(alignment: .leading, spacing: 10) {
             ForEach(folders, id: \.self) { folder in
                 let base = folder == InklingSource.folder
-                let qwen = folder == Runtime.models[1]
+                let qwen = Mirai.names.contains(folder)
                 let entry = catalog.models.first { $0.name == folder }
                 modelRow(standardTitle(folder), selected: catalog.selection == folder && catalog.inspection != nil) {
-                        Text(qwen ? text("ZUN · Local server", "ZUN · Локальный сервер") :
+                        Text(qwen && Mirai.worker != nil ? "Metal · DFlash · 128K · \(memory(Mirai.total))" :
+                            qwen ? text("ZUN · Local server", "ZUN · Локальный сервер") :
                             base ? "trymirai · Hugging Face · \(memory(InklingSource.total))" :
                             text("Local edition · Uncensored", "Локальная сборка · Uncensored"))
                             .font(.caption).foregroundStyle(.secondary)
@@ -707,6 +709,9 @@ struct ModelLibrary: View {
                                 if qwen { catalog.libraryOpen = false }
                             }.disabled(locked || catalog.busy)
                         }
+                    } else if folder == Mirai.standard {
+                        downloadButton(Mirai.assets, title: text("Download", "Скачать")) { catalog.download(mirai: true) }
+                            .disabled(locked || catalog.busy || catalog.root == nil || catalog.progress != nil)
                     } else if base {
                         downloadButton(InklingSource.assets, title: text("Download", "Скачать")) { catalog.download() }
                             .disabled(locked || catalog.busy || catalog.root == nil || catalog.progress != nil)

@@ -1,20 +1,20 @@
 [
   {
-    "tag_name": "v0.1.0-alpha.12",
+    "tag_name": "v0.1.0-alpha.13",
     "draft": false,
     "prerelease": true,
-    "body": "**Apple Silicon · macOS 14+** · [Download / Скачать ZIP](https://github.com/NESHTAT/zun/releases/download/v0.1.0-alpha.12/ZUN-0.1.0-alpha.12-macos-arm64.zip)\n\n### English\n- Download the recommendation or a compatible single-file GGUF from the library. ZUN prepares llama.cpp, checks the file and opens chat. Send your first question to start the model.\n- If you pick another model during the download, ZUN keeps your choice. Drafts are never sent automatically.\n\nSave chats, quit ZUN (⌘Q), unzip and replace the app in Finder. Models stay in place. Both archives are identical. Ad-hoc signed, not notarized by Apple.\n\n### Русский\n- Скачайте рекомендованную модель или совместимый GGUF из одного файла в библиотеке. ZUN подготовит llama.cpp, проверит файл и откроет чат. Чтобы запустить модель, отправьте первый вопрос.\n- Если во время загрузки вы выбрали другую модель, ZUN сохранит ваш выбор. Черновик не отправляется автоматически.\n\nСохраните чаты, завершите ZUN (⌘Q), распакуйте ZIP и замените приложение в Finder. Модели останутся на месте. Оба архива идентичны. Подпись локальная, без нотариального заверения Apple.\n",
+    "body": "**Apple Silicon · macOS 14+** · [Download / Скачать ZIP](https://github.com/NESHTAT/zun/releases/download/v0.1.0-alpha.13/ZUN-0.1.0-alpha.13-macos-arm64.zip)\n\n**Qwen3 and other compatible GGUF models:** download a model and start typing. Everything needed to run it is included, even if you bring your own file. No separate server installation.\n\n### Qwen4 Mirai-M preview\n\nChoose **Other options → Qwen4** or **Models → All**. Download once, resume if interrupted and send your first message after verification. No separate app, Python or Terminal required. The Mac app, browser and local API share a Metal session with 128K context, DFlash and prefix reuse. Balanced adjusts speed as the GPU warms.\n\nQwen4 requires macOS 27+, 32 GiB unified memory, 22 GiB available to start and 34 GB free disk space. The 31.54 GB model is downloaded separately from Hugging Face. Other Macs can use the recommended GGUF if it fits.\n\n### На русском\n\n**Qwen3 и другие совместимые GGUF:** скачайте модель и напишите вопрос. Всё для запуска уже в ZUN, даже если у вас свой файл. Отдельно устанавливать сервер не нужно.\n\nОткройте **Другие варианты → Qwen4** или **Модели → Все**. Скачивание можно продолжить после перезапуска. После проверки откроется чат. Первое сообщение запустит модель. Чат на Mac, браузер и локальный API используют общий движок Metal с контекстом 128K. «Баланс» регулирует скорость по нагреву GPU.\n\nДля Qwen4 нужны macOS 27+, от 32 ГиБ объединённой памяти, 22 ГиБ доступной памяти при запуске и 34 ГБ на диске. Модель (31,54 ГБ) скачивается отдельно с Hugging Face. На других Mac используйте подходящую рекомендацию GGUF.\n\nSave chats, quit ZUN (⌘Q), unzip and replace the app in Finder. Models stay in place. Both archives are identical. Ad-hoc signed, not notarized by Apple.\n",
     "assets": [
       {
-        "name": "ZUN-0.1.0-alpha.12-macos-arm64.zip",
-        "size": 4818385,
-        "digest": "sha256:6a6a537232483e94d27b70f575c7ecfb501f30307d0a77962e56541376b30219",
+        "name": "ZUN-0.1.0-alpha.13-macos-arm64.zip",
+        "size": 50603220,
+        "digest": "sha256:c67c2a5a70b8e93c627264b9743d0f8e1b22b7f747749371e7f1c46e4e82e9df",
         "state": "uploaded"
       },
       {
         "name": "SHA256SUMS.txt",
         "size": 209,
-        "digest": "sha256:5d35298fd237411b6963d1a9c4d2a796c92b15333ce8e8dfb26f8f852fd47d5b",
+        "digest": "sha256:c173885a856646adc424703d52979fcdf5229e3207a14fef5a15a0282e4dffe6",
         "state": "uploaded"
       }
     ]

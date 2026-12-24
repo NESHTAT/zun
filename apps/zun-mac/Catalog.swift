@@ -188,6 +188,7 @@ final class Catalog: ObservableObject {
     @Published private(set) var indexed: [String] = []
     var mlx: Bool { gguf == nil && indexed.contains(selection ?? "") }
     @Published private(set) var gguf: GGUFModel?
+    var mirai: Bool { gguf == nil && Mirai.names.contains(selection ?? "") && Mirai.worker != nil }
     func selectGGUF(_ requested: GGUFModel, remember: Bool = true) {
         guard !busy, let model = ggufs.first(where: { $0.id == requested.id }) else { return }
         if remember { lastModel.remember(model.file, mode: "gguf") }
@@ -201,7 +202,7 @@ final class Catalog: ObservableObject {
     }
     var serverTitle: String {
         if mlx { return selection ?? "MLX" }
-        return gguf?.title ?? (selection == Runtime.models[1] ? "Qwen4 · 35B A3B" : "Inkling Mini · ZUN Q4")
+        return gguf?.title ?? (Mirai.names.contains(selection ?? "") ? "Qwen4 · 35B A3B" : "Inkling Mini · ZUN Q4")
     }
     var localModel: String? {
         guard !serverMode, let selection, selection == Runtime.models[0] || selection == InklingSource.folder else { return nil }
@@ -256,8 +257,9 @@ final class Catalog: ObservableObject {
         let bundle: MLXBundle?
         let selection: UUID
         let recommended: Bool
+        let mirai: Bool
         var assets: [InklingSource.Asset] {
-            bundle?.assets ?? variant.map { [$0.asset] } ?? InklingSource.assets
+            mirai ? Mirai.assets : (bundle?.assets ?? variant.map { [$0.asset] } ?? InklingSource.assets)
         }
     }
     @Published private var suspended: SuspendedDownload?
@@ -288,7 +290,8 @@ final class Catalog: ObservableObject {
 
     func resumeDownload() {
         guard let suspended, suspended.root == root else { return }
-        download(suspended.variant, bundle: suspended.bundle, recommended: suspended.recommended, originalSelection: suspended.selection)
+        download(suspended.variant, bundle: suspended.bundle, recommended: suspended.recommended,
+                 originalSelection: suspended.selection, mirai: suspended.mirai)
     }
 
     func discardDownload() {
@@ -330,8 +333,10 @@ final class Catalog: ObservableObject {
 
     weak var chatRuntime: Runtime?
 
-    func download(_ variant: GGUFVariant? = nil, bundle: MLXBundle? = nil, recommended: Bool = false, originalSelection: UUID? = nil) {
+    func download(_ variant: GGUFVariant? = nil, bundle: MLXBundle? = nil, recommended: Bool = false,
+                  originalSelection: UUID? = nil, mirai: Bool = false) {
         guard let root, transfer == nil, !busy else { return }
+        guard !mirai || (Mirai.worker != nil && variant == nil && bundle == nil) else { return }
         let selectionAtStart = originalSelection ?? selectionID
         let id = UUID()
         transferID = id
@@ -348,9 +353,9 @@ final class Catalog: ObservableObject {
         }
         suspended = nil
         installed = nil
-        downloadName = bundle?.repo ?? variant?.asset.name ?? InklingSource.folder
+        downloadName = mirai ? Mirai.standard : (bundle?.repo ?? variant?.asset.name ?? InklingSource.folder)
         completedDownload = nil
-        downloadSize = bundle?.total ?? variant?.asset.size ?? InklingSource.total
+        downloadSize = mirai ? Mirai.total : (bundle?.total ?? variant?.asset.size ?? InklingSource.total)
         preparingRuntime = variant != nil
         transferDetail = ""
         sample = nil
@@ -406,7 +411,7 @@ final class Catalog: ObservableObject {
                         return
                     }
                 }
-                try await InklingSource.install(at: root, variant: variant, bundle: bundle, pause: intent) { value in
+                try await InklingSource.install(at: root, variant: variant, bundle: bundle, mirai: mirai, pause: intent) { value in
                     let now = ProcessInfo.processInfo.systemUptime
                     Task { @MainActor in
                         guard self.transferID == id else { return }
@@ -421,6 +426,11 @@ final class Catalog: ObservableObject {
                         ggufs.insert(model, at: 0)
                         installed = .gguf(model.id)
                         ready = true
+                    } else if mirai {
+                        models.removeAll { $0.name == Mirai.standard }
+                        models.insert(ModelFolder(name: Mirai.standard, missing: [], mlx: false), at: 0)
+                        installed = .folder(Mirai.standard)
+                        ready = true
                     } else {
                         installed = .folder(bundle?.folder ?? InklingSource.folder)
                         refresh()
@@ -432,13 +442,10 @@ final class Catalog: ObservableObject {
                 guard self.root == root else { return }
                 if intent.requested || (!Task.isCancelled && error is URLError) {
                     suspended = SuspendedDownload(root: root, variant: variant, bundle: bundle,
-                                                  selection: selectionAtStart, recommended: recommended)
+                                                  selection: selectionAtStart, recommended: recommended, mirai: mirai)
                 }
                 if !Task.isCancelled {
-                    downloadError = preparingRuntime
-                        ? text("Could not prepare llama.cpp. Check the connection and runtime folder.",
-                               "Не удалось подготовить llama.cpp. Проверьте соединение и папку движка.")
-                        : error.localizedDescription
+                    downloadError = error.localizedDescription
                 }
             }
         }
@@ -546,13 +553,20 @@ final class Catalog: ObservableObject {
                 indexed = bundles
                 busy = false
                 let sameRoot = previousRoot == path.standardizedFileURL.path
+                if transfer == nil, suspended == nil, pendingSource == nil, Mirai.worker != nil,
+                   !entries.contains(where: { $0.name == Mirai.standard }), savedBytes(Mirai.assets) > 0 {
+                    downloadName = Mirai.standard
+                    downloadSize = Mirai.total
+                    suspended = SuspendedDownload(root: path, variant: nil, bundle: nil,
+                                                  selection: selectionID, recommended: false, mirai: true)
+                }
                 if transfer == nil, suspended == nil, pendingSource == nil, let variant = SmartSelect.candidates.first(where: {
                     $0.installed(in: files) == nil && savedBytes([$0.asset]) > 0
                 }) {
                     downloadName = variant.asset.name
                     downloadSize = variant.asset.size
                     suspended = SuspendedDownload(root: path, variant: variant, bundle: nil,
-                                                  selection: selectionID, recommended: true)
+                                                  selection: selectionID, recommended: true, mirai: false)
                 }
                 if sameRoot, let previous = files.first(where: { $0.id == previousFile }) {
                     selectGGUF(previous, remember: false)
@@ -595,7 +609,7 @@ final class Catalog: ObservableObject {
         revision += 1
         let id = revision
         selectionID = UUID()
-        serverMode = indexed.contains(name) || name == Runtime.models[1] || (server && name == Runtime.models[0])
+        serverMode = indexed.contains(name) || Mirai.names.contains(name) || (server && name == Runtime.models[0])
         selection = name
         inspection = nil
         message = nil

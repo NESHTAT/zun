@@ -2,6 +2,12 @@
 
 **English** · [Подробная история на русском](CHANGELOG.ru.md)
 
+## [0.1.0-alpha.13](https://github.com/NESHTAT/zun/releases/tag/v0.1.0-alpha.13)
+
+- Start Qwen3 and other compatible GGUF models directly from chat. ZUN includes the runtime and automatically restores missing components, even offline.
+- Download Qwen4 Mirai-M from Other options or Models on supported Macs. Resume after restarting ZUN, verify the files and open chat with your draft intact.
+- Share the built-in Metal session across chat, menu bar, browser and local API. Balanced adapts to GPU temperature. Includes 128K context, DFlash and in-memory prefix reuse.
+
 ## [0.1.0-alpha.12](https://github.com/NESHTAT/zun/releases/tag/v0.1.0-alpha.12)
 
 - Download a compatible GGUF from the library and go straight to chat. ZUN prepares llama.cpp and verifies the file. The first message starts the model.

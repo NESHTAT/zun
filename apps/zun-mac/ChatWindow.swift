@@ -465,10 +465,7 @@ struct ChatWindow: View {
                     } else {
                         VStack(spacing: 6) { smartChoices(info) }
                         if !firstRun || estimateOpen || alternativesOpen {
-                            Text(GGUFModel.executable == nil
-                             ? text("Model from Hugging Face · llama.cpp from GitHub (~18 MB extra)",
-                                    "Модель с Hugging Face · llama.cpp с GitHub (ещё около 18 МБ)")
-                             : text("Model source: Hugging Face", "Источник модели: Hugging Face"))
+                            Text(text("Model source: Hugging Face", "Источник модели: Hugging Face"))
                             .font(.caption).foregroundStyle(.secondary)
                         }
                         smartResources(info)
@@ -537,6 +534,31 @@ struct ChatWindow: View {
                 Button(text("Refresh estimate", "Обновить оценку")) { refreshSmartSelect() }
             }.padding(.bottom, 6)
         }
+        if (!firstRun || alternativesOpen), Mirai.worker != nil,
+           !catalog.models.contains(where: { Mirai.names.contains($0.name) }) {
+            let size = ByteCountFormatter.string(fromByteCount: Mirai.total, countStyle: .file)
+            let room = (info.disk ?? 0) > Mirai.total + 2 * gib
+            let available = (info.available ?? 0) >= 22 * gib
+            HStack(spacing: 14) {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("Qwen4 35B A3B · Mirai M").font(.headline)
+                    Text(text("Long conversations", "Длинные диалоги") + " · 128K · " + size)
+                        .font(.callout).foregroundStyle(.secondary)
+                    if !room {
+                        Text(text("Free up 34 GB of disk space.", "Освободите 34 ГБ на диске."))
+                            .font(.caption).foregroundStyle(.secondary)
+                    } else if !available {
+                        Text(text("Launch needs 22 GiB of available memory.", "Для запуска нужно 22 ГиБ свободной памяти."))
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
+                }
+                Spacer()
+                Button(text("Download", "Скачать")) { catalog.download(mirai: true) }
+                    .disabled(!room || !available || catalog.busy || catalog.root == nil ||
+                              catalog.progress != nil || catalog.hasPausedTransfer)
+            }.padding(.horizontal, 14).padding(.vertical, 11)
+                .overlay(alignment: .bottom) { Divider().padding(.horizontal, 14) }
+        }
         ForEach(info.options) { option in
             if !firstRun || alternativesOpen {
                 smartCard(option, recommended: option.id == best)
@@ -599,10 +621,7 @@ struct ChatWindow: View {
                         .foregroundStyle(.white).background(Color(red: 0.84, green: 0.29, blue: 0), in: Capsule())
                         .contentShape(Capsule())
                 }.buttonStyle(.plain).disabled(catalog.busy || catalog.root == nil || catalog.preparingRuntime)
-                Text(GGUFModel.executable == nil && !local
-                     ? text("Setup needs about 18 MB more. Messages stay on this Mac.",
-                            "Для настройки нужно ещё около 18 МБ. Сообщения остаются на Mac.")
-                     : text("Your messages stay on this Mac.", "Ваши сообщения остаются на этом Mac."))
+                Text(text("Your messages stay on this Mac.", "Ваши сообщения остаются на этом Mac."))
                     .font(.caption).foregroundStyle(.secondary).frame(maxWidth: .infinity)
             }
         }.padding(20).frame(maxWidth: .infinity, alignment: .leading)
@@ -702,7 +721,7 @@ struct ChatWindow: View {
             } else if !external, let file = catalog.gguf {
                 VStack(spacing: 5) {
                     if expert {
-                        Text("GGUF · llama.cpp · \(memory(file.size))").font(.callout).foregroundStyle(.secondary)
+                        Text("GGUF · \(memory(file.size))").font(.callout).foregroundStyle(.secondary)
                     }
                     TimelineView(.periodic(from: .now, by: 5)) { _ in
                         if let available = estimatedFreeRAM() {
@@ -898,7 +917,7 @@ struct ChatWindow: View {
                 else { Circle().fill(runtime.ready ? Color.green : .secondary).frame(width: 7, height: 7) }
                 Text(!expert ? (runtime.ready ? text("Ready", "Можно писать") :
                     runtime.pendingQuestion != nil ? text("Loading model…", "Загружаем модель…") : text("Model", "Модель")) :
-                    catalog.mlx ? "MLX · β" : catalog.gguf == nil ? "ZUN 0.1 · \(runtime.profile.capitalized)" : "llama.cpp · GGUF")
+                    catalog.mirai ? "Metal · DFlash · 128K" : catalog.mlx ? "MLX · β" : catalog.gguf == nil ? "ZUN 0.1 · \(runtime.profile.capitalized)" : "GGUF")
                     .fontWeight(.medium).lineLimit(1)
                 Spacer()
                 if runtime.pendingQuestion != nil {
@@ -906,11 +925,9 @@ struct ChatWindow: View {
                     Button(text("Cancel launch", "Отменить запуск")) { runtime.stop() }
                 } else if external {
                     Text(runtime.label).foregroundStyle(.secondary)
-                } else if catalog.gguf != nil && GGUFModel.executable == nil {
-                    Text(text("Install llama-server b13521", "Установите llama-server b13521"))
                 } else if catalog.mlx && MLXChat.executable == nil {
                     Text(text("Compatible MLX runtime missing.", "Нет совместимого движка MLX."))
-                } else if !catalog.mlx && catalog.gguf == nil && runtime.helper == nil {
+                } else if !catalog.mirai && !catalog.mlx && catalog.gguf == nil && runtime.helper == nil {
                     Button(text("Connect ZUN 0.1…", "Подключить ZUN 0.1…")) { runtime.chooseRuntime() }
                 } else {
                     Button(catalog.mlx ? text("Check MLX", "Проверить MLX") : text("Check memory", "Проверить память")) {
@@ -925,7 +942,7 @@ struct ChatWindow: View {
             if !runtime.serverNote.isEmpty && !external {
                 Text(runtime.serverNote).font(.caption).foregroundStyle(.secondary)
             }
-            if !external && (expert || runtime.stableSwap) && runtime.helper != nil && catalog.gguf == nil && !catalog.mlx {
+            if !external && (expert || runtime.stableSwap) && runtime.helper != nil && catalog.gguf == nil && !catalog.mlx && !catalog.mirai {
                 Toggle(text("Stable swap · up to 512 MiB", "Swap без роста · до 512 МиБ"), isOn: $runtime.stableSwap)
                     .toggleStyle(.checkbox).font(.caption).foregroundStyle(.secondary)
             }
@@ -942,16 +959,16 @@ struct ChatWindow: View {
             }
         }
         if !catalog.ggufs.isEmpty {
-            Section("GGUF · llama.cpp") {
+            Section("GGUF") {
                 ForEach(catalog.ggufs) { file in
                     Button(file.title) { catalog.selectGGUF(file) }.disabled(runtime.child != nil || catalog.busy)
                 }
             }
         }
-        Section(text("Local server · ZUN 0.1", "Локальный сервер · ZUN 0.1")) {
-            ForEach(Runtime.models.reversed(), id: \.self) { name in
+        Section(text("Local server", "Локальный сервер")) {
+            ForEach(Mirai.worker == nil ? Runtime.models : Mirai.names + [Runtime.models[0]], id: \.self) { name in
                 if catalog.models.contains(where: { $0.name == name && $0.missing.isEmpty }) {
-                    Button(name == Runtime.models[1] ? "Qwen4 35B A3B · Uncensored" : "Inkling Mini · ZUN Q4") {
+                    Button(Mirai.names.contains(name) ? name : "Inkling Mini · ZUN Q4") {
                         catalog.select(name, server: true)
                     }.disabled(runtime.child != nil || catalog.busy)
                 }
@@ -1072,7 +1089,7 @@ struct ChatWindow: View {
                 }
                 Spacer(minLength: 0)
                 if catalog.busy || runtime.local?.checking == true { ProgressView().controlSize(.small) }
-                if catalog.gguf != nil {
+                if catalog.gguf != nil || catalog.mirai {
                     PerformanceMenu(active: runtime.activeMode)
                 }
                 if catalog.gguf?.museGlimmer == true {
@@ -1138,7 +1155,9 @@ struct ChatWindow: View {
                         Button(text("Check memory", "Проверить память")) { runtime.start(catalog, checkOnly: true) }
                         Button(text("Start without sending", "Запустить без отправки")) { runtime.start(catalog) }
                     }
-                    if catalog.mlx {
+                    if catalog.mirai {
+                        Text("Qwen4 · Metal · DFlash · 128K")
+                    } else if catalog.mlx {
                         Text(text("MLX · 4K · local process", "MLX · 4K · локальный процесс"))
                     } else if let gguf = catalog.gguf {
                         contextControls(gguf)
@@ -1147,7 +1166,7 @@ struct ChatWindow: View {
                             ForEach(Runtime.profiles, id: \.self) { Text($0.capitalized).tag($0) }
                         }.disabled(runtime.child != nil)
                     }
-                    if catalog.gguf != nil || catalog.mlx {
+                    if catalog.gguf != nil || catalog.mlx || catalog.mirai {
                         Label(text("Automatic memory protection", "Автоматическая защита памяти"), systemImage: "shield")
                         Text(text("ZUN checks memory pressure, available RAM and temperature. Existing swap is OK.",
                                   "ZUN проверяет нагрузку на память, свободную ОЗУ и температуру. Занятый swap допустим."))
@@ -1161,7 +1180,7 @@ struct ChatWindow: View {
                     }
                     Stepper(text("Tokens: ", "Токены: ") + "\(runtime.limit)", value: $runtime.limit,
                             in: 64...2048, step: 64).disabled(runtime.asking || runtime.pendingQuestion != nil)
-                    if catalog.gguf != nil { Button(Page.network.title) { show(.network) } }
+                    if catalog.gguf != nil || catalog.mirai { Button(Page.network.title) { show(.network) } }
                     if expert { Button(text("Server settings…", "Настройки сервера…")) { show(.server) } }
                 } else {
                     Toggle(text("Paired prefill · beta", "Парный ввод · бета"), isOn: $runtime.paired)
@@ -1265,7 +1284,7 @@ struct ChatWindow: View {
                     ForEach(model.contexts, id: \.self) { size in Text("\(size / 1024)K").tag(Optional(size)) }
                 }.disabled(locked)
             } else {
-                Text("llama.cpp · 4K")
+                Text("GGUF · 4K")
             }
             Picker(text("Extra RAM cache", "Доп. кеш в ОЗУ"), selection: Binding(
                 get: { runtime.options(for: model).cache },

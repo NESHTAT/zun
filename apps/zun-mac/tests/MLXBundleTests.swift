@@ -252,7 +252,7 @@ enum MLXBundleTests {
         print("Local selection: manual, managed, disk full, conflict, symlink and changed checksum passed")
     }
 
-    static func checkSmartSelect() throws {
+    static func checkSmartSelect() async throws {
         checkMacLaunchPlans()
         let small = SmartSelect.rank(ram: 8*gib, available: 7*gib, disk: 8*gib, cores: 8)
         let large = SmartSelect.rank(ram: 36*gib, available: 21*gib, disk: 30*gib, cores: 32)
@@ -313,8 +313,14 @@ enum MLXBundleTests {
         do { try StarterRuntime.install(bad, in: dir); fatalError("accepted wrong archive") }
         catch InklingSource.Failure.integrity {}
         if let source = ProcessInfo.processInfo.environment["ZUN_TEST_LLAMA_ARCHIVE"] {
-            try StarterRuntime.install(URL(fileURLWithPath: source), in: dir)
+            let resources = dir.appendingPathComponent("Resources")
+            try fs.createDirectory(at: resources, withIntermediateDirectories: false)
+            try fs.copyItem(at: URL(fileURLWithPath: source), to: resources.appendingPathComponent(StarterRuntime.archive.name))
+            let first = try await StarterRuntime.resolve(in: dir, resources: resources)
             let installed = dir.appendingPathComponent("llama-b13521")
+            precondition(first == installed.appendingPathComponent("llama-server"))
+            let offline = try await StarterRuntime.resolve(in: dir, resources: nil)
+            precondition(offline == first)
             try StarterRuntime.verify(installed)
             do { try StarterRuntime.install(URL(fileURLWithPath: source), in: dir); fatalError("overwrote runtime") }
             catch InklingSource.Failure.exists {}
@@ -322,6 +328,9 @@ enum MLXBundleTests {
                             to: dir.appendingPathComponent("moved-link"))
             do { try StarterRuntime.verify(installed); fatalError("accepted missing library") }
             catch InklingSource.Failure.integrity {}
+            let repaired = try await StarterRuntime.resolve(in: dir, resources: resources)
+            precondition(repaired != first && fs.fileExists(atPath: first.path))
+            try StarterRuntime.verify(repaired.deletingLastPathComponent())
             print("Pinned runtime staging, integrity, missing library and no overwrite passed")
         }
     }
@@ -469,7 +478,7 @@ enum MLXBundleTests {
         try await checkStream()
         try checkExperience()
         try await checkUpdates()
-        try checkSmartSelect()
+        try await checkSmartSelect()
         try await checkLocalCandidates()
         try checkChatTimingAndHistory()
         let reply = LiveReply()
