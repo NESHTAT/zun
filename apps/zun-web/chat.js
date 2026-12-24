@@ -369,6 +369,23 @@ function formatReply(node, text) {
 
 // Swift publishes the paced prefix. Only the newest four words need DOM nodes.
 const fades = new WeakMap();
+function fadingWords(text) {
+  // Skip a partial leading word, including a split surrogate pair. A long
+  // unbroken run (e.g. a URL) stays solid instead of fading on every update.
+  let end = text.length;
+  const floor = Math.max(0, end - 512);
+  const words = [];
+  while (end > floor && words.length < 4) {
+    let start = end;
+    while (start > floor && /\s/u.test(text[start - 1])) start--;
+    if (start === floor) break;
+    while (start > floor && !/\s/u.test(text[start - 1])) start--;
+    if (start > 0 && !/\s/u.test(text[start - 1])) break;
+    words.unshift(text.slice(start, end));
+    end = start;
+  }
+  return words;
+}
 function answer(node, row) {
   const old = fades.get(node);
   if (old?.value === row.content && row.live && !reduced.matches) return;
@@ -381,16 +398,18 @@ function answer(node, row) {
     return;
   }
   originals.delete(node);
-  const words = row.content.match(/\S+\s*/gu)?.slice(-4) || [];
+  const words = fadingWords(row.content);
   let start = row.content.length - words.join('').length;
   const continuing = old && row.content.startsWith(old.value);
   const prefix = continuing ? old.prefix : document.createTextNode('');
   if (!continuing) node.replaceChildren(prefix);
-  prefix.data = row.content.slice(0, start);
+  if (continuing && start >= prefix.length) {
+    if (start > prefix.length) prefix.appendData(row.content.slice(prefix.length, start));
+  } else prefix.data = row.content.slice(0, start);
   const spans = new Map();
   for (const [i, word] of words.entries()) {
     const span = continuing && old.spans.get(start) || document.createElement('span');
-    const alpha = .3 + (words.length - i - 1) * .175;
+    const alpha = .4 + (words.length - i - 1) * .15;
     span.style.opacity = String(Math.max(Number(span.style.opacity), alpha));
     put(span, word);
     if (!span.parentNode) node.append(span);
