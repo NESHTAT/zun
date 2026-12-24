@@ -254,7 +254,8 @@ final class Catalog: ObservableObject {
         let root: URL
         let variant: GGUFVariant?
         let bundle: MLXBundle?
-        let recommendedSelection: UUID?
+        let selection: UUID
+        let recommended: Bool
         var assets: [InklingSource.Asset] {
             bundle?.assets ?? variant.map { [$0.asset] } ?? InklingSource.assets
         }
@@ -287,7 +288,7 @@ final class Catalog: ObservableObject {
 
     func resumeDownload() {
         guard let suspended, suspended.root == root else { return }
-        download(suspended.variant, bundle: suspended.bundle, recommendedSelection: suspended.recommendedSelection)
+        download(suspended.variant, bundle: suspended.bundle, recommended: suspended.recommended, originalSelection: suspended.selection)
     }
 
     func discardDownload() {
@@ -324,15 +325,18 @@ final class Catalog: ObservableObject {
             $0.repo == variant.repo && $0.revision == variant.revision && $0.path == variant.path &&
             $0.asset.name == variant.asset.name && $0.asset.hash == variant.asset.hash && $0.asset.size == variant.asset.size
         }) else { return }
-        download(variant, recommendedSelection: selectionID)
+        download(variant, recommended: true)
     }
 
-    func download(_ variant: GGUFVariant? = nil, bundle: MLXBundle? = nil, recommendedSelection: UUID? = nil) {
+    weak var chatRuntime: Runtime?
+
+    func download(_ variant: GGUFVariant? = nil, bundle: MLXBundle? = nil, recommended: Bool = false, originalSelection: UUID? = nil) {
         guard let root, transfer == nil, !busy else { return }
+        let selectionAtStart = originalSelection ?? selectionID
         let id = UUID()
         transferID = id
         let key = bookmarkKey(root)
-        if recommendedSelection == nil {
+        if !recommended {
             if let variant {
                 let path = variant.path.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed)
                 if let path {
@@ -347,7 +351,7 @@ final class Catalog: ObservableObject {
         downloadName = bundle?.repo ?? variant?.asset.name ?? InklingSource.folder
         completedDownload = nil
         downloadSize = bundle?.total ?? variant?.asset.size ?? InklingSource.total
-        preparingRuntime = recommendedSelection != nil
+        preparingRuntime = variant != nil
         transferDetail = ""
         sample = nil
         speed = 0
@@ -359,7 +363,7 @@ final class Catalog: ObservableObject {
             var ready = false
             var finished = false
             defer {
-                if recommendedSelection == nil && (variant != nil || bundle != nil) &&
+                if !recommended && (variant != nil || bundle != nil) &&
                     (finished || (Task.isCancelled && !intent.requested)) {
                     UserDefaults.standard.removeObject(forKey: key)
                 }
@@ -368,14 +372,17 @@ final class Catalog: ObservableObject {
                 preparingRuntime = false
                 progress = nil
                 transferDetail = ""
-                if ready, recommendedSelection == selectionID, self.root == root,
+                if ready, selectionAtStart == selectionID, self.root == root,
+                   chatRuntime?.child == nil, chatRuntime?.asking != true, chatRuntime?.pendingQuestion == nil,
                    transferID == id, !Task.isCancelled, !intent.requested {
                     openInstalled()
                 }
             }
             do {
-                if recommendedSelection != nil, let variant {
-                    let match = SmartSelect.localMatch(variant, in: ggufs)
+                if let variant {
+                    // A library download targets the exact Hub revision, even if a
+                    // different repository uses the same filename.
+                    let match = recommended ? SmartSelect.localMatch(variant, in: ggufs) : .absent
                     if match == .conflict {
                         downloadError = text("File conflict. Choose manually.", "Конфликт файлов. Выберите вручную.")
                         return
@@ -425,7 +432,7 @@ final class Catalog: ObservableObject {
                 guard self.root == root else { return }
                 if intent.requested || (!Task.isCancelled && error is URLError) {
                     suspended = SuspendedDownload(root: root, variant: variant, bundle: bundle,
-                                                  recommendedSelection: recommendedSelection)
+                                                  selection: selectionAtStart, recommended: recommended)
                 }
                 if !Task.isCancelled {
                     downloadError = preparingRuntime
@@ -464,7 +471,7 @@ final class Catalog: ObservableObject {
                 try WeightTransfer.discard(root, asset: asset)
             }
             if suspended?.assets.map(\.hash) == assets.map(\.hash) {
-                if suspended?.recommendedSelection == nil && (suspended?.variant != nil || suspended?.bundle != nil) {
+                if suspended?.recommended == false && (suspended?.variant != nil || suspended?.bundle != nil) {
                     forgetSource()
                 }
                 suspended = nil
@@ -545,7 +552,7 @@ final class Catalog: ObservableObject {
                     downloadName = variant.asset.name
                     downloadSize = variant.asset.size
                     suspended = SuspendedDownload(root: path, variant: variant, bundle: nil,
-                                                  recommendedSelection: selectionID)
+                                                  selection: selectionID, recommended: true)
                 }
                 if sameRoot, let previous = files.first(where: { $0.id == previousFile }) {
                     selectGGUF(previous, remember: false)

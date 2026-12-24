@@ -7,7 +7,7 @@
 ## What goes where
 
 - **Chat** runs locally. Optional history, exported JSON and profile instructions are plaintext. Treat exports as private. Disabling history does not delete existing files.
-- **Search and downloads** contact Hugging Face for explicit searches and model files. Chat content and profile instructions are not search inputs. Recommended GGUF models use a separate pinned llama.cpp download from GitHub. Update checks and ZIP downloads contact GitHub.
+- **Search and downloads** contact Hugging Face for explicit searches and model files. Chat content and profile instructions are not search inputs. Both recommended and library GGUF downloads prepare a pinned llama.cpp build from GitHub. Update checks and ZIP downloads contact GitHub.
 - **Local API** binds to `127.0.0.1:8003` for GGUF. The server receives a per-launch key over stdin. Share it only with trusted local clients. ZUN marks clipboard copies as sensitive and clears its unchanged copy after a minute. Clipboard managers may retain copies. Stop the server to invalidate the key. Do not forward the port.
 - **Browser chat** is opt-in. The opening URL fragment grants access to the current conversation and is removed by the page. Do not share that link. Disable web access from the fox menu to disconnect all tabs.
 - Connected tabs can change the theme and GGUF mode. Enabling browser history access on Mac also allows them to read past and imported conversations. Turning it off blocks new reads but cannot recall copies already made.

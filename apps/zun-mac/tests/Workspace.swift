@@ -1,14 +1,57 @@
 import SwiftUI
+import CryptoKit
 
 @MainActor let fox = NSImage(size: NSSize(width: 20, height: 20))
 
 @main
 enum WorkspaceSmoke {
+    // A complete partial exercises verification and promotion without network
+    // access. Never execute the synthetic model or send the user's draft.
+    @MainActor static func checkLibraryDownload(_ runtime: Runtime) throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let catalog = Catalog()
+        catalog.chatRuntime = runtime
+        catalog.useEmptyLibrary(root, available: 16 * gib)
+        runtime.draft = "Unsent"
+        defer { runtime.draft = "" }
+        for changeSelection in [false, true] {
+            var data = Data("GGUF".utf8) + Data([3,0,0,0,1]) + Data(repeating: 0, count: 15)
+            if changeSelection { data.append(0) }
+            let digest = SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+            let asset = InklingSource.Asset(name: "sample.gguf", size: Int64(data.count), hash: digest)
+            let variant = GGUFVariant(repo: "example/model", revision: String(repeating: "a", count: 40),
+                                      path: asset.name, asset: asset)
+            try data.write(to: WeightTransfer.path(root, asset))
+            catalog.libraryOpen = true
+            catalog.download(variant)
+            precondition(catalog.preparingRuntime)
+            if changeSelection { catalog.useGGUFFixture() }
+            let deadline = Date().addingTimeInterval(10)
+            while catalog.progress != nil && Date() < deadline {
+                RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+            }
+            precondition(catalog.progress == nil && catalog.downloadError.isEmpty, catalog.downloadError)
+            precondition(catalog.libraryOpen == changeSelection)
+            precondition(catalog.gguf?.smartQwen == changeSelection)
+            if !changeSelection {
+                precondition(catalog.gguf?.id == variant.installed(in: catalog.ggufs)?.id)
+                precondition(runtime.canSubmit(catalog))
+            }
+            precondition(runtime.draft == "Unsent" && runtime.child == nil)
+        }
+        print("Library: verified GGUF ready for first message; later selection preserved")
+    }
+
     @MainActor static func main() throws {
         let app = NSApplication.shared
         app.setActivationPolicy(.accessory)
         app.finishLaunching()
         let runtime = Runtime()
+        if GGUFModel.executable != nil {
+            try checkLibraryDownload(runtime)
+        }
         let catalog = Catalog()
         let route = Route()
         let chat = ChatWindow(catalog: catalog, runtime: runtime, route: route) { route.page = $0 }

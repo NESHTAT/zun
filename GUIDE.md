@@ -1,10 +1,10 @@
 # ZUN for Mac
 
-**English** · [Русский](GUIDE.ru.md) · [Download](https://github.com/NESHTAT/zun/releases/tag/v0.1.0-alpha.11)
+**English** · [Русский](GUIDE.ru.md) · [Download](https://github.com/NESHTAT/zun/releases/tag/v0.1.0-alpha.12)
 
 ## First chat
 
-1. On Apple Silicon with macOS 14+, download `ZUN-0.1.0-alpha.11-macos-arm64.zip`. The Studio archive is identical and supports older updaters. The app is ad-hoc signed, not notarized by Apple.
+1. On Apple Silicon with macOS 14+, download `ZUN-0.1.0-alpha.12-macos-arm64.zip`. The Studio archive is identical and supports older updaters. The app is ad-hoc signed, not notarized by Apple.
 2. Unzip, move **ZUN.app** to Applications and open it. Use the fox in the menu bar to return to chat.
 3. Click **Download** to use the model suggested for this Mac. ZUN installs what it needs and opens chat after verification. **Other options** lets you change the task and compare models. No Terminal or Python setup is needed for the recommendation.
 4. Type a question and press **Enter**. **Shift+Enter** inserts a line break. Use **⌘K** to search and **⌘N** for a new conversation.
@@ -19,7 +19,7 @@ Names and pins are included in JSON exports and saved across launches when local
 
 ## Models and memory
 
-**On this Mac** lists local files. **Download** searches Hugging Face. For a first chat choose one supported, single-file GGUF. MLX and external engines have separate runtime requirements. The built-in Rust/Metal engine supports experimental Inkling generation; the GGUF path uses llama.cpp.
+**On this Mac** lists local files. **Download** searches Hugging Face. Choose a compatible single-file GGUF. ZUN prepares llama.cpp (about 18 MB from GitHub on first use), checks the model and opens chat. Press Enter to send your first question and start the model. If you select another model during the download, ZUN keeps that selection. MLX and external engines have separate runtime requirements. The built-in Rust/Metal engine supports experimental Inkling generation.
 
 Recommendations are estimates. GGUF uses a 4,096-token context and a planning budget of file size plus 5 GiB. If startup is blocked, close memory-heavy apps or select a smaller model. **Auto** accounts for power and temperature at launch. In supported Qwen3 chats, **Think** shares the reply budget with the final answer.
 

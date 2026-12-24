@@ -36,6 +36,7 @@ final class Studio: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDel
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        catalog.chatRuntime = runtime
         web.navigate = { [weak self] destination in
             switch destination {
             case .chat: self?.show(.chat)
