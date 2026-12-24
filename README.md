@@ -51,3 +51,10 @@ From alpha.14 use **Update and restart** in the fox menu. For older versions, qu
 **Alpha:** ad-hoc signed, not notarized by Apple. Macs with 8 GiB may have insufficient memory.
 
 [User guide](GUIDE.md) · [Engine](ENGINE.md) · [Changelog](CHANGELOG.md) · [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md)
+
+## Key terms
+
+- **GGUF** — a file format for storing model weights and metadata.
+- **Token** — a unit of text the model processes, such as a word or part of a word.
+- **Context window** — the maximum number of tokens the model can use at once, including the prompt and reply.
+- **Local API** — an interface that lets other apps send requests to a model running on your Mac.
