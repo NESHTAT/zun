@@ -40,8 +40,32 @@ window.addEventListener("load", () => {
     !document.body.innerText.includes("ZUN Studio") &&
     document.body.innerText.includes("Smart Select") &&
     !valid(7) && valid(8) && valid(512) && !valid(513) && valid(36);
+  const rows = document.querySelectorAll("#fit-list button");
+  const choose = (id, value) => {
+    const node = document.getElementById(id);
+    node.value = value;
+    node.dispatchEvent(new Event("input", {bubbles:true}));
+  };
+  choose("device", "MacBook Air");
+  choose("chip", "M1");
+  const small = ram.value === "8" && !document.querySelector("#fit-list .fits");
+  choose("available", 8);
+  const limited = rows[2].classList.contains("fits") && !rows[3].classList.contains("fits");
+  choose("device", "MacBook Pro");
+  choose("chip", "M5 Max");
+  choose("available", 22);
+  const preview = rows[6].classList.contains("fits");
+  choose("available", 21);
+  rows[4].click();
+  document.querySelector('#context [value="4"]').click();
+  document.querySelector('#prompt-cache [value="1024"]').click();
+  const metrics = () => [...document.querySelectorAll("#metrics strong")].map(n => n.innerText.replace(/[^0-9]/g, ""));
+  const fixed = metrics().join() === "4096,063,1438";
+  document.getElementById("optimize").click();
+  const auto = metrics().join() === "32768,500,1776";
   zip[0].focus();
-  if (ok && document.activeElement === zip[0]) document.body.dataset.accepted = "yes";
+  if (ok && small && limited && preview && !rows[6].classList.contains("fits") && fixed && auto &&
+      document.documentElement.scrollWidth <= innerWidth + 1 && document.activeElement === zip[0]) document.body.dataset.accepted = "yes";
 });
 </script>
 """
