@@ -2,6 +2,11 @@
 
 **English** · [Подробная история на русском](CHANGELOG.ru.md)
 
+## [0.1.0-alpha.10](https://github.com/NESHTAT/zun/releases/tag/v0.1.0-alpha.10)
+
+- Start with one model recommendation and a clear download size. Get specific help when memory or disk space runs low.
+- Start an editable draft in Mac or browser chat. The Mac sidebar links to chat history settings when saving is off.
+
 ## [0.1.0-alpha.9](https://github.com/NESHTAT/zun/releases/tag/v0.1.0-alpha.9)
 
 - Settings opens the same model library as chat. New rounded tabs, steadier chat controls and an update indicator in Settings.

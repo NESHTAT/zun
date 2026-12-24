@@ -1,20 +1,20 @@
 [
   {
-    "tag_name": "v0.1.0-alpha.9",
+    "tag_name": "v0.1.0-alpha.10",
     "draft": false,
     "prerelease": true,
-    "body": "**Apple Silicon · macOS 14+** · [Download / Скачать ZIP](https://github.com/NESHTAT/zun/releases/download/v0.1.0-alpha.9/ZUN-0.1.0-alpha.9-macos-arm64.zip)\n\n### English\n- Open the same model library from chat and Settings. Switch tabs with a sliding highlight, and see an update indicator in Settings.\n- Chat buttons stay in place on hover and press. The browser now has an orange send button and a distinct stop button.\n- Starting with alpha.9, ZUN can recheck an update ZIP in Downloads after restart. Continue from the fox menu.\n\nUnzip, save chats, quit ZUN (⌘Q) and replace the app in Finder. Models stay in place. Both ZIPs are identical. Ad-hoc signed, not notarized by Apple.\n\n### Русский\n- Из чата и настроек открывается одна библиотека моделей. Вкладки переключаются плавно, в настройках видна отметка обновления.\n- Кнопки чата не смещаются при наведении и нажатии. В браузере кнопка отправки стала оранжевой, остановка выделена контрастным цветом.\n- Начиная с alpha.9 ZUN повторно проверяет скачанный ZIP после перезапуска. Продолжить можно из меню лисёнка.\n\nРаспакуйте ZIP, сохраните чаты, завершите ZUN (⌘Q) и замените приложение в Finder. Модели останутся на месте. Оба ZIP идентичны. Подпись локальная, без нотариального заверения Apple.\n",
+    "body": "**Apple Silicon · macOS 14+** · [Download / Скачать ZIP](https://github.com/NESHTAT/zun/releases/download/v0.1.0-alpha.10/ZUN-0.1.0-alpha.10-macos-arm64.zip)\n\n### English\n- One model recommendation with the download size. Choose Other options to compare, or follow the tips if your Mac needs more free memory or disk space.\n- Summarize, brainstorm or make a plan. Prompts start an editable draft on Mac and in the browser.\n- The sidebar shows when chats won’t be saved on quit. Click the reminder to open Settings.\n\nSave chats, unzip, quit ZUN (⌘Q) and replace the app in Finder. Models stay in place. Both ZIPs are identical. Ad-hoc signed, not notarized by Apple.\n\n### Русский\n- Одна рекомендация с размером загрузки. Сравнить модели можно в разделе «Другие варианты». Если не хватает памяти или места на диске, ZUN подскажет, что делать.\n- «Сократить текст», «Найти идеи» и «Составить план» начинают черновик на Mac и в браузере.\n- Если чаты не сохраняются при выходе, в боковой панели появится подсказка. Нажмите на неё, чтобы открыть настройки.\n\nСохраните чаты, распакуйте ZIP, завершите ZUN (⌘Q) и замените приложение в Finder. Модели останутся на месте. Оба ZIP идентичны. Подпись локальная, без нотариального заверения Apple.\n",
     "assets": [
       {
-        "name": "ZUN-0.1.0-alpha.9-macos-arm64.zip",
-        "size": 4698270,
-        "digest": "sha256:352eab5235da428f9b03910d736b6631eb783e17370af455cf56dd9ca7048b54",
+        "name": "ZUN-0.1.0-alpha.10-macos-arm64.zip",
+        "size": 4803963,
+        "digest": "sha256:0f87ba47eab6b03c4b71720cd10030ad0a74b21ea6879746e88dc8b7bbb2282a",
         "state": "uploaded"
       },
       {
         "name": "SHA256SUMS.txt",
-        "size": 207,
-        "digest": "sha256:dca261d480201454055c8e421d0fd6c15d0292de8cac2f780d791681f94b896d",
+        "size": 209,
+        "digest": "sha256:9498f2fabadf06d56a7dc50ee04a640e3b10abb532ce5c58c1ddb4abb50fe0b5",
         "state": "uploaded"
       }
     ]

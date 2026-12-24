@@ -357,10 +357,12 @@ struct ChatWindow: View {
                 .overlay(RoundedRectangle(cornerRadius: 9).stroke(Color.orange.opacity(searchingChats ? 0.8 : 0)))
             VStack(spacing: 1) {
                 shortcut(Page.models.title, Page.models.symbol) { catalog.libraryOpen = true }
-                shortcut(Page.network.title, Page.network.symbol) { show(.network) }
-                shortcut(text("Workshop", "Мастерская"), "slider.horizontal.3") {
-                    catalog.openWorkshop = true
-                    catalog.libraryOpen = true
+                if expert {
+                    shortcut(Page.network.title, Page.network.symbol) { show(.network) }
+                    shortcut(text("Workshop", "Мастерская"), "slider.horizontal.3") {
+                        catalog.openWorkshop = true
+                        catalog.libraryOpen = true
+                    }
                 }
             }
             if !runtime.history.isEmpty || !runtime.messages.isEmpty {
@@ -385,9 +387,16 @@ struct ChatWindow: View {
                     }
                 }
             }
+            if !expert && !runtime.messages.isEmpty && !runtime.storesHistory {
+                Button { show(.preferences) } label: {
+                    Label(text("Chats aren’t saved on quit", "Чаты не сохраняются при выходе"), systemImage: "clock.badge.questionmark")
+                        .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                        .padding(9)
+                }.buttonStyle(ChatIconStyle(compact: true)).help(text("Chat settings", "Настройки чата"))
+            }
             HStack {
                 shortcut(text("Settings", "Настройки"), "gearshape") { show(.preferences) }
-                icon(Page.status.symbol, Page.status.title) { show(.status) }
+                if expert { icon(Page.status.symbol, Page.status.title) { show(.status) } }
                 Menu {
                     Picker(text("Theme", "Тема"), selection: $theme) {
                         Text(text("Light", "Светлая")).tag("light")
@@ -418,15 +427,9 @@ struct ChatWindow: View {
     private func smartSelect(minHeight: CGFloat) -> some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
+                let transferring = catalog.progress != nil || catalog.hasPausedTransfer
                 if firstRun {
-                    VStack(spacing: 8) {
-                        ZunFox(size: 52, mood: foxMood).foregroundStyle(.orange)
-                        Text(text("Welcome to ZUN", "Добро пожаловать в ZUN"))
-                            .font(.system(size: 26, weight: .semibold)).accessibilityAddTraits(.isHeader)
-                        Text(text("Download a model once, then chat offline on this Mac.",
-                                  "Скачайте модель один раз и общайтесь на Mac без интернета."))
-                            .foregroundStyle(.secondary).multilineTextAlignment(.center)
-                    }.frame(maxWidth: .infinity).padding(.bottom, 8)
+                    introduction(transferring: transferring)
                 } else {
                     HStack {
                         ZunFox(size: 34, mood: foxMood).foregroundStyle(.orange)
@@ -440,13 +443,12 @@ struct ChatWindow: View {
                     }
                 }
                 if let info = snapshot {
-                    let transferring = catalog.progress != nil || catalog.hasPausedTransfer
-                    if !firstRun || !transferring {
+                    if !firstRun || (alternativesOpen && !transferring) {
                         HStack(spacing: 16) {
                             Picker(text("Task", "Задача"), selection: $goal) {
                                 ForEach(SmartSelect.Goal.allCases, id: \.self) { Text($0.title).tag($0) }
                             }.disabled(transferring)
-                            if !firstRun || alternativesOpen { modePicker }
+                            modePicker
                             if firstRun && info.options.contains(where: \.fits) {
                                 icon("arrow.clockwise", text("Refresh estimate", "Обновить оценку")) { refreshSmartSelect() }
                             }
@@ -454,16 +456,20 @@ struct ChatWindow: View {
                     }
                     smartTransfer
                     if firstRun && transferring {
-                        Label(text("You can close this window. Check progress in the fox menu.",
-                                   "Окно можно закрыть. Прогресс виден в меню лисёнка."), systemImage: "menubar.rectangle")
+                        if !catalog.hasPausedTransfer {
+                            Label(text("You can close this window. Follow progress in the fox menu.",
+                                       "Окно можно закрыть. Прогресс виден в меню лисёнка."), systemImage: "menubar.rectangle")
                             .font(.callout).foregroundStyle(.secondary)
+                        }
                     } else {
                         VStack(spacing: 6) { smartChoices(info) }
-                        Text(GGUFModel.executable == nil
+                        if !firstRun || estimateOpen || alternativesOpen {
+                            Text(GGUFModel.executable == nil
                              ? text("Model from Hugging Face · llama.cpp from GitHub (~18 MB extra)",
                                     "Модель с Hugging Face · llama.cpp с GitHub (ещё около 18 МБ)")
                              : text("Model source: Hugging Face", "Источник модели: Hugging Face"))
                             .font(.caption).foregroundStyle(.secondary)
+                        }
                         smartResources(info)
                     }
                 } else { ProgressView(text("Checking this Mac…", "Проверка Mac…")) }
@@ -475,19 +481,39 @@ struct ChatWindow: View {
             .onChange(of: mode) { refreshSmartSelect() }
     }
 
+    private func introduction(transferring: Bool) -> some View {
+        let paused = catalog.hasPausedTransfer
+        let failed = !catalog.downloadError.isEmpty
+        let title = failed ? text("Download interrupted", "Загрузка прервалась") :
+            paused ? text("Download paused", "Загрузка на паузе") :
+            transferring ? text("Getting your chat ready", "Готовим чат") :
+            text("Welcome to ZUN", "Добро пожаловать в ZUN")
+        let detail = failed ? text("Review the message below, then try again.", "Проверьте причину ниже и повторите попытку.") :
+            paused ? text("Resume when you’re ready.", "Продолжите загрузку, когда будет удобно.") :
+            transferring ? text("Chat opens automatically when the files are ready.", "Когда файлы будут готовы, чат откроется сам.") :
+            text("Download a model once. Then ask questions, write and plan offline on this Mac.",
+                 "Скачайте модель один раз. Потом можно задавать вопросы, писать и строить планы без интернета.")
+        return VStack(spacing: 10) {
+            ZunFox(size: 54, mood: foxMood).foregroundStyle(.orange)
+            Text(title).font(.system(size: 26, weight: .semibold)).accessibilityAddTraits(.isHeader)
+            Text(detail).font(.system(size: 14)).foregroundStyle(.secondary)
+                .multilineTextAlignment(.center).lineSpacing(3).frame(maxWidth: 405).fixedSize(horizontal: false, vertical: true)
+        }.frame(maxWidth: .infinity).padding(.bottom, 8)
+    }
+
     @ViewBuilder private func smartResources(_ info: SmartSelect) -> some View {
         let gpu = info.gpuCores.map { " · GPU × \($0)" } ?? ""
         let available = info.available.map(memory) ?? "—"
         let disk = info.disk.map(memory) ?? "—"
         HStack {
             Button { withAnimation(motion) { estimateOpen.toggle() } } label: {
-                Label(text("How we choose", "Как устроен подбор"), systemImage: estimateOpen ? "chevron.down" : "chevron.right")
+                Label(text("How we choose", "Как выбираем модель"), systemImage: estimateOpen ? "chevron.down" : "chevron.right")
             }.buttonStyle(.plain).accessibilityValue(estimateOpen ? text("Expanded", "Раскрыто") : text("Collapsed", "Свёрнуто"))
             Spacer()
             Button { smartOpen = false; catalog.libraryOpen = true } label: {
-                Label(text("Choose manually", "Выбрать вручную"), systemImage: "books.vertical")
-            }
-        }
+                Label(text("Model library", "Библиотека моделей"), systemImage: "books.vertical")
+            }.buttonStyle(.plain)
+        }.font(.callout).foregroundStyle(.secondary)
         if estimateOpen {
             Text("\(info.chip)\(gpu) · RAM \(memory(info.ram))").font(.headline)
             Text(verbatim: "\(text("Available", "Свободно")) · RAM \(available) · \(text("Disk", "Диск")) \(disk)")
@@ -500,7 +526,9 @@ struct ChatWindow: View {
 
     @ViewBuilder private func smartChoices(_ info: SmartSelect) -> some View {
         let best = info.options.first(where: \.fits)?.id
-        if best == nil {
+        if firstRun && !alternativesOpen, let choice = info.options.first(where: \.fits) ?? info.options.first {
+            starter(choice)
+        } else if best == nil && !firstRun {
             HStack {
                 Label(text("No model fits right now.", "Пока нет подходящей модели."), systemImage: "exclamationmark.triangle")
                     .foregroundStyle(.orange)
@@ -509,13 +537,13 @@ struct ChatWindow: View {
             }.padding(.bottom, 6)
         }
         ForEach(info.options) { option in
-            if !firstRun || best == nil || option.id == best || alternativesOpen {
+            if !firstRun || alternativesOpen {
                 smartCard(option, recommended: option.id == best)
             }
         }
-        if firstRun && best != nil && info.options.count > 1 {
+        if firstRun && info.options.count > 1 {
             Button { withAnimation(motion) { alternativesOpen.toggle() } } label: {
-                Label(alternativesOpen ? text("Show fewer", "Свернуть") : text("Compare models", "Сравнить модели"),
+                Label(alternativesOpen ? text("Back to suggestion", "К рекомендации") : text("Other options", "Другие варианты"),
                       systemImage: alternativesOpen ? "chevron.up" : "chevron.down")
             }.buttonStyle(.borderless).padding(.top, 6)
         }
@@ -532,6 +560,52 @@ struct ChatWindow: View {
         if let fixture = catalog.workspaceEstimate { snapshot = fixture; return }
         #endif
         snapshot = SmartSelect.snapshot(root: catalog.root, installed: catalog.ggufs, goal: goal, mode: mode)
+    }
+
+    private func choose(_ option: SmartSelect.Option) {
+        guard canChoose, option.fits, !catalog.busy, catalog.progress == nil, !catalog.hasPausedTransfer else { return }
+        let current = SmartSelect.snapshot(root: catalog.root, installed: catalog.ggufs, keeping: option.id, goal: goal, mode: mode)
+        snapshot = current
+        guard current.options.contains(where: { $0.id == option.id && $0.fits && $0.local == option.local }) else { return }
+        catalog.installRecommended(option.variant)
+    }
+
+    private func starter(_ option: SmartSelect.Option) -> some View {
+        let local = option.local.fileID != nil
+        let name = option.title.split(separator: "-").prefix(2).joined(separator: " ")
+        return VStack(alignment: .leading, spacing: 14) {
+            if let reason = option.reason {
+                Label(reason, systemImage: "exclamationmark.circle").font(.headline)
+                if let recovery = option.recovery {
+                    Text(recovery).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                }
+                Button(text("Check again", "Проверить снова")) { refreshSmartSelect() }
+                    .controlSize(.large).buttonBorderShape(.capsule)
+            } else {
+                HStack(spacing: 12) {
+                    Image(systemName: "checkmark.circle.fill").font(.title2).foregroundStyle(.green)
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(text("Recommended for your Mac", "Рекомендуем для вашего Mac")).font(.headline)
+                        Text("\(name) · \(option.purpose)").foregroundStyle(.secondary).help(option.title)
+                    }
+                    Spacer()
+                }
+                Button { choose(option) } label: {
+                    Label(local ? text("Check and open", "Проверить и открыть") :
+                            text("Download", "Скачать") + " · " + ByteCountFormatter.string(fromByteCount: option.variant.asset.size, countStyle: .file),
+                          systemImage: local ? "checkmark" : "arrow.down.circle")
+                        .font(.system(size: 15, weight: .semibold)).frame(maxWidth: .infinity).frame(height: 44)
+                        .foregroundStyle(.white).background(Color(red: 0.84, green: 0.29, blue: 0), in: Capsule())
+                        .contentShape(Capsule())
+                }.buttonStyle(.plain).disabled(catalog.busy || catalog.root == nil || catalog.preparingRuntime)
+                Text(GGUFModel.executable == nil && !local
+                     ? text("Setup needs about 18 MB more. Messages stay on this Mac.",
+                            "Для настройки нужно ещё около 18 МБ. Сообщения остаются на Mac.")
+                     : text("Your messages stay on this Mac.", "Ваши сообщения остаются на этом Mac."))
+                    .font(.caption).foregroundStyle(.secondary).frame(maxWidth: .infinity)
+            }
+        }.padding(20).frame(maxWidth: .infinity, alignment: .leading)
+            .background(.primary.opacity(0.045), in: RoundedRectangle(cornerRadius: 20))
     }
 
     private func smartCard(_ option: SmartSelect.Option, recommended: Bool) -> some View {
@@ -560,11 +634,7 @@ struct ChatWindow: View {
             }.accessibilityElement(children: .combine)
             Spacer(minLength: 0)
             Button(action) {
-                guard canChoose else { return }
-                let current = SmartSelect.snapshot(root: catalog.root, installed: catalog.ggufs, keeping: option.id, goal: goal, mode: mode)
-                snapshot = current
-                guard current.options.contains(where: { $0.id == option.id && $0.fits && $0.local == option.local }) else { return }
-                catalog.installRecommended(variant)
+                choose(option)
             }.accessibilityLabel("\(action) · \(option.title)")
                 .buttonStyle(.borderedProminent).tint(recommended ? Color.orange : Color.secondary)
                 .disabled(!option.fits || catalog.busy || catalog.preparingRuntime ||
@@ -599,6 +669,18 @@ struct ChatWindow: View {
                 ZunFox(size: 42, mood: foxMood).foregroundStyle(.orange)
                 Text(text("How can I help?", "Чем могу помочь?"))
                     .font(.system(size: 28, weight: .medium)).accessibilityAddTraits(.isHeader)
+            }
+            if !expert && archive == nil && runtime.canSubmit(catalog) {
+                HStack(spacing: 8) {
+                    suggestion("text.alignleft", text("Summarize", "Сократить текст"),
+                               text("Summarize the main points of this text:\n", "Кратко изложи главное в этом тексте:\n"))
+                    suggestion("lightbulb", text("Brainstorm", "Найти идеи"),
+                               text("Suggest five ideas for ", "Предложи пять идей для "))
+                    suggestion("list.bullet", text("Make a plan", "Составить план"),
+                               text("Help me make a step-by-step plan for ", "Помоги составить пошаговый план для "))
+                }.opacity(runtime.draft.isEmpty ? 1 : 0)
+                    .disabled(!runtime.draft.isEmpty).accessibilityHidden(!runtime.draft.isEmpty)
+                    .animation(motion, value: runtime.draft.isEmpty)
             }
             if !external && catalog.mlx {
                 if let info = catalog.inspection, let parts = info.weights.shards {
@@ -639,6 +721,20 @@ struct ChatWindow: View {
                 }.buttonStyle(.borderedProminent).controlSize(.large)
             }
         }.frame(maxWidth: .infinity).opacity(entered ? 1 : 0)
+    }
+
+    private func suggestion(_ symbol: String, _ title: String, _ draft: String) -> some View {
+        Button {
+            guard runtime.draft.isEmpty, runtime.canSubmit(catalog) else { return }
+            runtime.draft = draft
+            focused = true
+        } label: {
+            HStack(spacing: 6) {
+                Image(systemName: symbol).foregroundStyle(.orange)
+                Text(title).lineLimit(1).minimumScaleFactor(0.85)
+            }.font(.callout).padding(.horizontal, 12).frame(height: 34)
+                .background(.primary.opacity(0.045), in: Capsule()).contentShape(Capsule())
+        }.buttonStyle(ChatIconStyle()).help(text("Add to draft", "Вставить в черновик"))
     }
 
     private var feed: some View {
@@ -799,7 +895,9 @@ struct ChatWindow: View {
             HStack(spacing: 10) {
                 if external && !runtime.ready { ProgressView().controlSize(.small) }
                 else { Circle().fill(runtime.ready ? Color.green : .secondary).frame(width: 7, height: 7) }
-                Text(catalog.mlx ? "MLX · β" : catalog.gguf == nil ? "ZUN 0.1 · \(runtime.profile.capitalized)" : "llama.cpp · GGUF")
+                Text(!expert ? (runtime.ready ? text("Ready", "Можно писать") :
+                    runtime.pendingQuestion != nil ? text("Loading model…", "Загружаем модель…") : text("Model", "Модель")) :
+                    catalog.mlx ? "MLX · β" : catalog.gguf == nil ? "ZUN 0.1 · \(runtime.profile.capitalized)" : "llama.cpp · GGUF")
                     .fontWeight(.medium).lineLimit(1)
                 Spacer()
                 if runtime.pendingQuestion != nil {
@@ -1118,8 +1216,11 @@ struct ChatWindow: View {
                     Text(text("Includes imported chats and conversations from this session while saving was off. Plain text, not encrypted.",
                               "Включая импорт и разговоры этой сессии, когда запись была выключена. Данные не шифруются."))
                 }
-            Text(text("Unencrypted JSON, up to 8 MiB. Includes imports, excludes reasoning. Turning off keeps the file.",
-                      "JSON без шифрования, до 8 МиБ. С импортом, без размышлений. При отключении файл останется."))
+            Text(runtime.storesHistory
+                 ? text("Chats are saved on this Mac without encryption. Switching this off keeps the existing file.",
+                        "Чаты сохраняются на этом Mac без шифрования. Если отключить сохранение, прежний файл останется.")
+                 : text("New conversations disappear when you quit ZUN. Turn this on to keep them on this Mac.",
+                        "Новые разговоры исчезнут при выходе из ZUN. Включите сохранение, чтобы вернуться к ним позже."))
                 .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             if !runtime.historyWarning.isEmpty { Text(runtime.historyWarning).foregroundStyle(.orange) }
             if runtime.storesHistory {
