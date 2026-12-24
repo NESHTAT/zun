@@ -108,11 +108,11 @@ final class Studio: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDel
                     continue
                 }
                 do {
-                    let data = try await StudioUpdate.fetch()
+                    let (data, source) = try await StudioUpdate.fetch()
                     try Task.checkCancellation()
                     let release = try StudioUpdate.newest(data, current: current,
                                                          skipped: defaults.string(forKey: "skippedRelease"))
-                    transfer.checked()
+                    transfer.checked(source)
                     guard transfer.percent == nil, transfer.archive == nil,
                           self?.updateWindow?.isVisible != true else { continue }
                     if let release { transfer.remember(release) } else { transfer.forget() }
@@ -311,7 +311,7 @@ final class Studio: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDel
         add(text("Usage", "Статистика"), nil, icon: "chart.bar").submenu = service
         menu.addItem(.separator())
         add(text("Settings…", "Настройки…"), #selector(settings), ",", icon: "gearshape")
-        add(text("Check GitHub for updates", "Проверять обновления на GitHub"),
+        add(text("Check for updates daily", "Проверять обновления ежедневно"),
             #selector(toggleUpdates), icon: "arrow.clockwise").state = checksEnabled ? .on : .off
         add(text("About ZUN", "О приложении ZUN"), #selector(about), icon: "info.circle")
         add(text("Quit ZUN", "Выйти из ZUN"), #selector(quit), "q", icon: "power")

@@ -80,21 +80,57 @@ struct StudioUpdate: Codable {
                         completionHandler: @escaping (URLRequest?) -> Void) { completionHandler(nil) }
     }
 
-    static func fetch() async throws -> Data {
+    enum Source: String, CaseIterable {
+        case site = "zun.neshtat.ru"
+        case github = "GitHub"
+
+        var url: URL {
+            switch self {
+            case .site: URL(string: "https://zun.neshtat.ru/releases.json")!
+            case .github: URL(string: "https://api.github.com/repos/NESHTAT/zun/releases?per_page=20")!
+            }
+        }
+    }
+
+    static func fetch(load: (Source) async throws -> Data = readFeed) async throws -> (data: Data, source: Source) {
+        for source in Source.allCases {
+            try Task.checkCancellation()
+            do {
+                let data = try await load(source)
+                try Task.checkCancellation()
+                let releases = try JSONDecoder().decode([Self].self, from: data)
+                let usable = releases.filter { !$0.draft && $0.download != nil && $0.package != nil &&
+                    $0.assets.contains { $0.name == "SHA256SUMS.txt" && $0.state == "uploaded" }
+                }
+                guard !usable.isEmpty, source != .site || usable.count == releases.count else {
+                    throw URLError(.cannotDecodeContentData)
+                }
+                return (try JSONEncoder().encode(usable), source)
+            } catch {
+                try Task.checkCancellation()
+                if error is CancellationError || (error as? URLError)?.code == .cancelled || source == .github {
+                    throw error
+                }
+            }
+        }
+        throw URLError(.badServerResponse)
+    }
+
+    private static func readFeed(_ source: Source) async throws -> Data {
         let config = URLSessionConfiguration.ephemeral
         config.httpCookieStorage = nil
         config.urlCredentialStorage = nil
         config.urlCache = nil
         config.httpAdditionalHeaders = ["User-Agent": "ZUN"]
-        config.timeoutIntervalForResource = 20
+        config.timeoutIntervalForResource = source == .site ? 8 : 20
         let session = URLSession(configuration: config, delegate: NoRedirect(), delegateQueue: nil)
         defer { session.invalidateAndCancel() }
-        let url = URL(string: "https://api.github.com/repos/NESHTAT/zun/releases?per_page=20")!
-        let (bytes, response) = try await session.bytes(from: url)
+        let (bytes, response) = try await session.bytes(from: source.url)
         guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw URLError(.badServerResponse) }
         var data = Data()
+        let limit = source == .site ? 131_072 : 2_097_152
         for try await byte in bytes {
-            guard data.count < 2_097_152 else { throw URLError(.dataLengthExceedsMaximum) }
+            guard data.count < limit else { throw URLError(.dataLengthExceedsMaximum) }
             data.append(byte)
         }
         return data
