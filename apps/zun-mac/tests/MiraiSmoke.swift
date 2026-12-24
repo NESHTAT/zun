@@ -1,6 +1,5 @@
 import SwiftUI
 
-@MainActor let fox = NSImage(size: NSSize(width: 20, height: 20))
 
 @main
 enum MiraiSmoke {
@@ -69,9 +68,21 @@ enum MiraiSmoke {
                   runtime.messages.last?.content.trimmingCharacters(in: .whitespacesAndNewlines) == pair.1 else {
                 throw URLError(.badServerResponse)
             }
-            print("Turn \(index + 1) OK, cached: \(runtime.session.cached)")
+            print("Turn \(index + 1) OK, cached this turn: \(runtime.messages.last?.info?.cached.map(String.init) ?? "n/a")")
         }
         guard runtime.session.cached > 0 else { throw URLError(.cannotDecodeContentData) }
+        if ProcessInfo.processInfo.environment["ZUN_TEST_MIRAI_METRICS"] == "1" {
+            runtime.limit = 512
+            runtime.draft = "Write the numbers from 1 through 60 in order, separated by commas. No commentary."
+            runtime.submitDraft(catalog)
+            try await wait { runtime.pendingQuestion == nil && !runtime.asking }
+            guard runtime.messages.count == 6, let info = runtime.messages.last?.info,
+                  let count = info.output, count > 1 else { throw URLError(.badServerResponse) }
+            print("Output tokens: \(count)")
+            print("Observed tok/s: \(info.rate.map { String(format: "%.2f", $0) } ?? "n/a")")
+            print("DFlash verification passes: \(info.verificationPasses.map(String.init) ?? "n/a")")
+            print("Session GPU peak °C: \(runtime.sessionGPUPeak.map { String(format: "%.1f", $0) } ?? "n/a")")
+        }
         runtime.stop()
         try await wait { runtime.child == nil }
     }

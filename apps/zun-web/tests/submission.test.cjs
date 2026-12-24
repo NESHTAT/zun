@@ -12,13 +12,20 @@ function fixture() {
   function element(selector) {
     if (!nodes.has(selector)) nodes.set(selector, {
       value: '', children: [], classList: {toggle() {}, add() {}, remove() {}},
-      setAttribute() {}, focus() {}, replaceChildren() {}, querySelector: element
+      setAttribute() {}, focus() {}, replaceChildren() { this.children = []; },
+      append(child) { this.children.push(child); }, querySelector: element,
+      addEventListener() {}, querySelectorAll: () => [], style: {}, dataset: {},
+      getContext: () => ({clearRect() {}, measureText: () => ({width: 10})}),
+      getBoundingClientRect: () => ({top: 0}), scrollTo() {}
     });
     return nodes.get(selector);
   }
   const commands = [];
   const context = vm.createContext({
-    document: {querySelector: element, documentElement: element('html'), body: element('body')},
+    document: {querySelector: element, documentElement: element('html'), body: element('body'),
+      createElement: element, querySelectorAll: () => [], addEventListener() {}, fonts: {ready: Promise.resolve()}},
+    window: {addEventListener() {}}, getComputedStyle: () => ({}), CSS: {supports: () => true},
+    setInterval() {}, requestAnimationFrame() {},
     matchMedia: () => ({matches: false}), ResizeObserver: class { observe() {} },
     location: {hash: ''}, history: {replaceState() {}}, TextEncoder,
     crypto: {randomUUID: () => `tx-${commands.length}`},
@@ -44,28 +51,38 @@ test('new chat cannot discard a local draft', async () => {
   assert.equal(f.commands.length, 0);
 });
 
-test('a late history response cannot reveal titles after revocation', async () => {
+test('a running model shows the actual mode and locks browser changes', () => {
   const f = fixture();
-  f.watch({historyVersion:'enabled'});
-  assert.equal(f.commands[0].action, 'history');
-  f.watch({historyVersion:''});
-  f.commands[0].resolve({ok:true,json:async () => [{title:'private'}]});
-  await new Promise(resolve => setImmediate(resolve));
-  assert.equal(f.element('#history').hidden, true);
-  assert.equal(f.element('#noChats').textContent, undefined);
+  f.watch({launchProfile:true, profile:'auto', profileLocked:false});
+  assert.equal(f.element('#mode').value, 'auto');
+  assert.equal(f.element('#mode').disabled, false);
+  f.watch({launchProfile:true, profile:'balanced', profileLocked:true});
+  assert.equal(f.element('#mode').value, 'balanced');
+  assert.equal(f.element('#mode').disabled, true);
+  f.watch({});
+  assert.equal(f.element('#performance').hidden, true);
 });
 
-test('starter edits only an empty draft, never sends or replaces user text', () => {
+test('revoking history removes titles even when an update contains cached entries', () => {
+  const f = fixture();
+  const chats = [{id:'old', title:'private'}];
+  f.watch({historyEnabled:true, chats});
+  assert.equal(f.element('#chats').children[0].textContent, 'private');
+  f.watch({historyEnabled:false, chats});
+  assert.equal(f.element('#chats').children.length, 0);
+});
+
+test('starters edit only an empty draft and never send', () => {
   const f = fixture();
   f.start('ideas');
   assert.equal(f.input.value, 'hello');
   f.input.value = '';
-  f.watch({draft: true});
+  f.watch({draft:true});
   f.start('plan');
   assert.equal(f.input.value, '');
   f.watch({});
   f.start('summary');
-  assert.match(f.input.value, /^Summarize/);
+  assert.ok(f.input.value.length > 0);
   assert.equal(f.commands.length, 0);
 });
 

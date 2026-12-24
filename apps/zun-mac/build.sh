@@ -10,8 +10,13 @@ mkdir -p "$contents/MacOS" "$contents/Helpers" "$contents/Resources"
 cp apps/zun-mac/Info.plist "$contents/Info.plist"
 cp LICENSE "$contents/Resources/LICENSE"
 cp apps/zun-mac/mlx_worker.py "$contents/Resources/"
+if [ -f ../scripts/model_profiles.json ]; then
+    cmp ../scripts/model_profiles.json scripts/model_profiles.json
+fi
+cp scripts/model_profiles.json "$contents/Resources/"
 mkdir "$contents/Resources/Web"
-cp apps/zun-web/index.html apps/zun-web/chat.css apps/zun-web/chat.js docs/mark.svg "$contents/Resources/Web/"
+cp apps/zun-web/index.html apps/zun-web/chat.css apps/zun-web/chat.js apps/zun-web/mark.svg apps/zun-web/Inter.ttf "$contents/Resources/Web/"
+cp docs/inter-LICENSE.txt "$contents/Resources/"
 plutil -lint "$contents/Info.plist"
 
 build() {

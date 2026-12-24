@@ -1,20 +1,20 @@
 [
   {
-    "tag_name": "v0.1.0-alpha.15",
+    "tag_name": "v0.1.0-alpha.16",
     "draft": false,
     "prerelease": true,
-    "body": "### English\n\nFrom alpha.14 use **Update and restart** in the fox menu. For older versions, quit ZUN and replace the app in Finder. Apple Silicon · macOS 14+ · ad hoc signature, not notarized.\n\nZUN now uses macOS thermal status when direct sensor readings are unavailable for Qwen. Memory and overheating checks stay active.\n\nChoose **Find a verified model** or **Suggest for this Mac**. The library shows installed models. Search shows pinned builds with Hugging Face repository downloads and likes. A dash means no data.\n\n[Mac calculator](https://zun.neshtat.ru/?lang=en#memory) · M5 Ultra · Top 3 by parameters, context or RAM.\n\n### Русский\n\nС alpha.14 выберите **Обновить и перезапустить** в меню лисёнка. Для более ранних версий завершите ZUN и замените приложение в Finder. Apple Silicon · macOS 14+ · локальная подпись, без нотариального заверения Apple.\n\nПри недоступных датчиках температуры Qwen использует тепловое состояние macOS. Защита от перегрева и нехватки памяти остаётся активной.\n\nВыберите **Найти проверенную модель** или **Подобрать для этого Mac**. В библиотеке видны установленные модели, в поиске — закреплённые сборки со статистикой скачиваний и лайков репозитория Hugging Face. Прочерк означает отсутствие данных.\n\n[Калькулятор Mac](https://zun.neshtat.ru/?lang=ru#memory) · M5 Ultra · Топ-3 по параметрам, контексту или расходу памяти.\n",
+    "body": "### English\n\nOne Apple Silicon download includes compact Mac and browser chat, the menu bar fox, GGUF and Qwen4 Mirai-M. Models and optional service settings stay on your Mac.\n\n- Choose Auto, Quiet, Balanced or Max in chat, the menu bar or a browser tab before starting GGUF or Qwen4. The Qwen4 memory bar compares available memory with the launch threshold, not peak use.\n- In Chat parameters → Profile, choose Auto or 4K–32K for compatible Qwen3 GGUF files. The RAM estimate includes the optional prompt cache (up to 1 GiB).\n- Click the chart below a reply for token reuse, time to first text and sampled GPU peak when available. Qwen4 reports DFlash verification passes when used. Approximate generation rates are marked ≈.\n- Saved chats and JSON exports now preserve answer versions. Browser tabs need history access to switch versions.\n- Find Qwen4 in verified search. The built-in Metal runtime needs macOS 27+, 32 GiB RAM, 22 GiB available at launch and 34 GB of free storage.\n- Review dictated text before sending. Updates wait for drafts, attachments and active sessions.\n- macOS 14+ for GGUF. Ad-hoc signed, not notarized by Apple.\n\n### Русский\n\nЕдиная сборка для Apple Silicon включает компактный чат на Mac и в браузере, лисёнка в строке меню, GGUF и Qwen4 Mirai-M. Модели и настройки дополнительных сервисов остаются на вашем Mac.\n\n- Перед запуском GGUF или Qwen4 выберите режим в чате, меню лисёнка или браузере: Авто, Тихий, Баланс или Макс. Шкала Qwen4 показывает доступную память и порог запуска, а не пиковый расход.\n- В «Параметрах чата → Профиль» для совместимых Qwen3 GGUF выберите «Авто» или окно 4K–32K. Оценка памяти учитывает дополнительный кеш запросов до 1 ГиБ.\n- Нажмите на диаграмму под ответом, чтобы увидеть время до первого текста, повторно использованные токены и пик GPU по доступным показаниям. Для Qwen4 отображается число проверок DFlash, если его передал движок. Расчётная скорость отмечена знаком ≈.\n- Сохранённые чаты и экспорт JSON теперь сохраняют связи между вариантами ответа. Для переключения версий в браузере нужен доступ к истории.\n- Qwen4 доступна в проверенном поиске. Для встроенного движка Metal нужны macOS 27+, 32 ГиБ памяти, из них 22 ГиБ доступных при запуске, и 34 ГБ на диске.\n- Текст диктовки можно проверить перед отправкой. Обновление отложит перезапуск, если остались черновики, вложения или активные сессии.\n- Для GGUF нужна macOS 14+. Подпись локальная, нотариальной проверки Apple нет.\n",
     "assets": [
       {
-        "name": "ZUN-0.1.0-alpha.15-macos-arm64.zip",
-        "size": 50567499,
-        "digest": "sha256:6b0e5de2bed5fe5e0c920329acae6834b491da5e7cd7e45b4b67e7c3466ab548",
+        "name": "ZUN-0.1.0-alpha.16-macos-arm64.zip",
+        "size": 52014747,
+        "digest": "sha256:dfedc6080c0f506fb07f202256d1d8f65a570c651889350ae6c1f1e0f8b33951",
         "state": "uploaded"
       },
       {
         "name": "SHA256SUMS.txt",
         "size": 209,
-        "digest": "sha256:dc09c346b7edec00ab0e30581f03af2936102159c0fd2a4682c528b3ef67b362",
+        "digest": "sha256:e0ef97daaa2e4c691982d7aa2e9272dffc0cca91e36c9130b6dc67cb96d14a33",
         "state": "uploaded"
       }
     ]

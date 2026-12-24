@@ -5,8 +5,27 @@ struct GGUFModel: Identifiable {
     let file: URL
     let size: Int64
     var id: String { file.path }
-    var title: String { file.deletingPathExtension().lastPathComponent }
+    var title: String {
+        if daily { return "Qwen3.5 9B · Uncensored · Vision" }
+        if museGlimmer && file.lastPathComponent == Self.museRelease.path && size == Self.museRelease.asset.size {
+            return Self.museTitle
+        }
+        return file.deletingPathExtension().lastPathComponent
+    }
+    static let museTitle = "Muse Glimmer 1.5 · 30B · Q4_K"
+    static let museRelease: GGUFVariant = {
+        let name = "Muse-Glimmer-1.5-30B-INT4-Q4_K.gguf"
+        return GGUFVariant(repo: "meta-models/Muse-Glimmer-1.5-30B-GGUF",
+                           revision: "916bf4e6737f6e99751310a7d4c569f21da516aa", path: name,
+                           asset: .init(name: name, size: 15_686_273_440,
+                                        hash: "ded20b3bb3e98b9872a53e6e4c59b4b2e4c77d793c9559ac5c534d415addeb91"))
+    }()
     let museGlimmer: Bool
+    static let dailyName = "Qwen3.5-9B-Uncensored-HauhauCS-Aggressive"
+    var daily: Bool { file.lastPathComponent == Self.dailyName + "-Q4_K_M.gguf" && size == 5_627_044_224 }
+    var projector: URL { file.deletingLastPathComponent().appendingPathComponent("mmproj-" + Self.dailyName + "-BF16.gguf") }
+    var context: Int { daily ? 8192 : 4096 }
+
     struct ContextLayout: Equatable {
         let maximum: Int
         let bytesPerToken: Int64
@@ -19,7 +38,8 @@ struct GGUFModel: Identifiable {
         self.layout = layout
     }
     var contexts: [Int] {
-        [4096, 8192, 16384, 32768].filter { $0 <= (layout?.maximum ?? 4096) }
+        if daily { return [8192] }
+        return [4096, 8192, 16384, 32768].filter { $0 <= (layout?.maximum ?? 4096) }
     }
     enum Cache: Int, CaseIterable {
         case off = 0, small = 256, medium = 512, large = 1024
@@ -30,6 +50,7 @@ struct GGUFModel: Identifiable {
         var cache: Cache = .off
     }
     func resolve(_ options: Options, available: Int64?) -> Int {
+        if daily { return 8192 }
         if let fixed = options.context { return fixed }
         guard let available else { return 4096 }
         // Grow beyond the baseline only with an extra GiB of breathing room.
@@ -37,14 +58,8 @@ struct GGUFModel: Identifiable {
     }
     func budget(context: Int) -> Int64 {
         // The baseline already budgets for 4K. Charge only extra FP16 K/V rows.
-        Self.budget(size) + Int64(context - 4096) * (layout?.bytesPerToken ?? 0)
+        Self.budget(size) + (daily ? 921_704_448 : 0) + Int64(context - 4096) * (layout?.bytesPerToken ?? 0)
     }
-    var smartQwen: Bool {
-        SmartSelect.candidates.contains {
-            $0.asset.size == size && $0.asset.name.lowercased() == file.lastPathComponent.lowercased()
-        }
-    }
-
     // Probe only the small leading metadata. Do not scan tokenizer strings or
     // allocate using file-supplied lengths. Unknown layouts keep generic GGUF defaults.
     private static func metadata(_ data: Data) -> (muse: Bool, layout: ContextLayout?) {
@@ -183,39 +198,55 @@ struct GGUFModel: Identifiable {
             .compactMap { try? inspect($0) }.sorted { $0.title < $1.title }
     }
 
-    func preflight(_ options: Options) throws -> (context: Int, plan: ServerPlan) {
+    func validate() throws {
         guard file.resolvingSymlinksInPath().standardizedFileURL == file.standardizedFileURL,
               case let current = try Self.inspect(file), current.size == size,
               current.museGlimmer == museGlimmer, current.layout == layout
         else { throw InklingSource.Failure.integrity }
+        if daily {
+            let meta = try projector.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey])
+            guard meta.isRegularFile == true, meta.isSymbolicLink != true, meta.fileSize == 921_704_448,
+                  projector.resolvingSymlinksInPath().standardizedFileURL == projector.standardizedFileURL
+            else { throw InklingSource.Failure.integrity }
+        }
+    }
+
+    func preflight(_ options: Options) throws -> (context: Int, plan: ServerPlan) {
+        try validate()
         guard let available = estimatedFreeRAM() else { throw InferenceGuard.Failure.memory }
-        let context = resolve(options, available: available)
-        guard contexts.contains(context) else { throw InklingSource.Failure.integrity }
-        return (context, estimate(available: available, context: context, cache: options.cache))
+        let tokens = resolve(options, available: available)
+        guard contexts.contains(tokens) else { throw InklingSource.Failure.integrity }
+        return (tokens, estimate(available: available, context: tokens, cache: options.cache))
     }
 
     static func budget(_ size: Int64) -> Int64 { size + 5 * gib }
 
-    func estimate(available: Int64, context: Int = 4096, cache: Cache = .off) -> ServerPlan {
+    func estimate(available: Int64, context: Int? = nil, cache: Cache = .off) -> ServerPlan {
+        let context = context ?? self.context
         let required = budget(context: context) + cache.bytes
         let ok = available >= required
         return ServerPlan(status: ok ? "PREFLIGHT_OK" : "BLOCKED", model: id, server: nil,
                           memory_estimate: .init(estimated_available_gib: Double(available) / Double(gib),
-                            scenarios: [.init(context: context, budget_gib: Double(required) / Double(gib),
+                             scenarios: [.init(context: context, budget_gib: Double(required) / Double(gib),
                                               margin_gib: Double(available - required) / Double(gib))]),
                           problems: [])
     }
 
-    func arguments(alias: String, mode: SmartSelect.Mode = .balance, context: Int = 4096, cache: Cache = .off) -> [String] {
+    func arguments(alias: String, mode: SmartSelect.Mode = .balance, context: Int? = nil, cache: Cache = .off) -> [String] {
+        let context = context ?? self.context
         let active = mode.resolved
         let threads = active == .eco ? "1" : "2"
         var args = ["--model", file.path, "--alias", alias, "--host", "127.0.0.1", "--port", "8003",
-         "--offline", "--no-webui", "--no-agent", "--no-slots", "--no-warmup", "--parallel", "1",
-         "--api-key-file", "/dev/stdin",
+         "--offline", "--no-webui", "--no-agent", "--no-slots", "--api-key-file", "/dev/stdin", "--no-warmup", "--parallel", "1",
          "--ctx-size", String(context), "--threads", threads, "--threads-batch", threads, "--batch-size", "128",
          "--ubatch-size", active == .eco ? "32" : active == .performance ? "128" : "64", "--cache-ram", String(cache.rawValue)]
-        // Do not spin CPU workers while waiting for Metal outside Max.
-        if active != .performance { args += ["--poll", "0", "--poll-batch", "0"] }
+        if daily || active != .performance {
+            args += ["--poll", "0", "--poll-batch", "0"]
+        }
+        if daily {
+            args += ["--mmproj", projector.path, "--image-max-tokens", "1024",
+                     "--chat-template-kwargs", #"{"enable_thinking":false}"#, "--sleep-idle-seconds", "300"]
+        }
         return args
     }
 }

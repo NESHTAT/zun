@@ -127,6 +127,9 @@ final class Catalog: ObservableObject {
     @Published private(set) var root: URL?
     @Published private(set) var models: [ModelFolder] = []
     @Published private(set) var selection: String?
+    @Published var optimized = false {
+        didSet { if optimized != oldValue { selectionID = UUID() } }
+    }
     @Published private(set) var inspection: Inspection?
     @Published private(set) var message: String?
     @Published private(set) var busy = false
@@ -154,26 +157,12 @@ final class Catalog: ObservableObject {
     }
 
     // Populate the view without scanning a folder, inspecting weights or starting a server.
-    func simulateFirstDownload(_ active: Bool) {
-        downloadName = active ? SmartSelect.candidates[3].asset.name : ""
-        downloadSize = SmartSelect.candidates[3].asset.size
-        progress = active ? 0.42 : nil
-        transferDetail = active ? "2.1 GB / 5.0 GB · 24 MB/s" : ""
-    }
-
-    func useGGUFFixture() {
-        let variant = SmartSelect.candidates[3]
-        let file = URL(fileURLWithPath: "/\(variant.folder)/\(variant.asset.name)")
-        let model = GGUFModel(file: file, size: variant.asset.size, museGlimmer: false,
-                              layout: .init(maximum: 32768, bytesPerToken: 147456))
-        ggufs = [model]
-        selectGGUF(model, remember: false)
-    }
-
-    func useWorkspaceFixture(server: Bool = false) {
+    @Published var previewFree: Int64?
+    func useWorkspaceFixture(server: Bool = false, miraiFree: Int64? = nil) {
+        previewFree = miraiFree
         workspaceEstimate = nil
         root = nil
-        let name = Runtime.models[0]
+        let name = miraiFree == nil ? Runtime.models[0] : Mirai.standard
         models = [ModelFolder(name: name, missing: [], mlx: false)]
         selection = name
         serverMode = server
@@ -186,12 +175,18 @@ final class Catalog: ObservableObject {
     private(set) var selectionID = UUID()
     @Published private(set) var ggufs: [GGUFModel] = []
     @Published private(set) var indexed: [String] = []
-    var mlx: Bool { gguf == nil && indexed.contains(selection ?? "") }
+    var mlx: Bool { gguf == nil && !mirai && indexed.contains(selection ?? "") }
     @Published private(set) var gguf: GGUFModel?
-    var mirai: Bool { gguf == nil && Mirai.names.contains(selection ?? "") && Mirai.worker != nil }
+    var mirai: Bool {
+        #if ZUN_WORKSPACE_TEST
+        if previewFree != nil && selection == Mirai.standard { return true }
+        #endif
+        return gguf == nil && Mirai.names.contains(selection ?? "") && Mirai.worker != nil
+    }
+    var hasPowerMode: Bool { !optimized && (gguf != nil || mirai) }
     func selectGGUF(_ requested: GGUFModel, remember: Bool = true) {
         guard !busy, let model = ggufs.first(where: { $0.id == requested.id }) else { return }
-        if remember { lastModel.remember(model.file, mode: "gguf") }
+        if remember { optimized = false; lastModel.remember(model.file, mode: "gguf") }
         revision += 1
         gguf = model
         selectionID = UUID()
@@ -605,6 +600,7 @@ final class Catalog: ObservableObject {
 
     func select(_ name: String, server: Bool = false, remember: Bool = true) {
         guard let entry = models.first(where: { $0.name == name }) else { return }
+        if remember { optimized = false }
         gguf = nil
         revision += 1
         let id = revision

@@ -20,6 +20,7 @@ final class LiveReply: NSObject, ObservableObject {
     private var started = ContinuousClock.now
     private(set) var firstTextAt: ContinuousClock.Instant?
     var firstTextSeconds: Double? { firstTextAt?.seconds(since: started) }
+    var elapsedSeconds: Double { ContinuousClock.now.seconds(since: started) }
     @Published var reasoning = ""
     private(set) var received = ""
     // The animation can lag behind the received stream at completion.
@@ -31,7 +32,11 @@ final class LiveReply: NSObject, ObservableObject {
     private var ticker: CADisplayLink?
     private var revision = 0
     private var finishing = false
-    private var tail: [(text: String, time: ContinuousClock.Instant)] = []
+    private struct Word {
+        var text: String
+        let born: ContinuousClock.Instant
+    }
+    private var tail: [Word] = []
     private var solid = ""
 
     func reset() {
@@ -68,6 +73,7 @@ final class LiveReply: NSObject, ObservableObject {
         guard ticker == nil else { return }
         advance()
         let link = screen.displayLink(target: self, selector: #selector(tick(_:)))
+        link.preferredFrameRateRange = CAFrameRateRange(minimum: 30, maximum: 60, preferred: 60)
         ticker = link
         link.add(to: .main, forMode: .common)
     }
@@ -85,22 +91,39 @@ final class LiveReply: NSObject, ObservableObject {
         let now = ContinuousClock.now
         if !queue.isEmpty {
             let count = queue.count
-            let pace = finishing ? max(4, (count + 2) / 3) : min(24, 1 + count / 16)
+            let pace: Int
+            switch count {
+            case _ where finishing: pace = max(4, (count + 2) / 3)
+            case ...20: pace = 1
+            case ...120: pace = 2 + (count - 21) / 25
+            default: pace = min(12, 6 + (count - 120) / 80)
+            }
             let end = queue.index(queue.startIndex, offsetBy: min(count, pace))
             let piece = String(queue[..<end])
             queue.removeSubrange(..<end)
             visible += piece
-            tail.append((piece, now))
+            for character in piece {
+                if tail.isEmpty {
+                    if character.isWhitespace || solid.last?.isWhitespace == false {
+                        solid.append(character)
+                        continue
+                    }
+                    tail.append(Word(text: "", born: now))
+                } else if !character.isWhitespace && tail.last?.text.last?.isWhitespace == true {
+                    tail.append(Word(text: "", born: now))
+                }
+                tail[tail.count - 1].text.append(character)
+            }
         }
-        while let first = tail.first, now - first.time >= .milliseconds(144) {
+        while let first = tail.first, tail.count > 4 || now - first.born >= .milliseconds(180) {
             solid += tail.removeFirst().text
         }
         var result = AttributedString(solid)
-        for part in tail {
-            let elapsed = (now - part.time).components
-            let progress = min(1, Double(elapsed.attoseconds) / 1.44e17)
+        for (index, part) in tail.enumerated() {
+            let progress = min(1, now.seconds(since: part.born) / 0.18)
+            let distance = Double(tail.count - index - 1) / 4
             var fresh = AttributedString(part.text)
-            fresh.foregroundColor = Color.primary.opacity(1 - 0.62 * pow(1 - progress, 2))
+            fresh.foregroundColor = Color.primary.opacity(0.3 + 0.7 * max(distance, progress))
             result += fresh
         }
         frame = result
@@ -143,24 +166,22 @@ struct LiveReplyView: View {
     var body: some View {
         ReasoningView(content: reply.reasoning, active: reply.frame.characters.isEmpty)
         if reply.frame.characters.isEmpty && reply.reasoning.isEmpty {
-            HStack(spacing: 10) {
+            let label = Text(text("Preparing an answer…", "Готовлю ответ…")).font(.chat(15))
+            label.foregroundStyle(.secondary).overlay {
                 if !reduced {
-                    TimelineView(.animation(minimumInterval: 1.0 / 30)) { tick in
-                        let time = tick.date.timeIntervalSinceReferenceDate
-                        HStack(spacing: 4) {
-                            ForEach(0..<3, id: \.self) { i in
-                                let wave = (sin(time * 5 - Double(i) * 0.95) + 1) / 2
-                                Circle().fill(.orange).frame(width: 5, height: 5)
-                                    .offset(y: 2 - 4 * wave).opacity(0.35 + wave * 0.65)
-                            }
+                    GeometryReader { area in
+                        TimelineView(.animation(minimumInterval: 1.0 / 30)) { tick in
+                            let phase = tick.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 1.5) / 1.5
+                            LinearGradient(colors: [.clear, .primary.opacity(0.82), .clear],
+                                           startPoint: .leading, endPoint: .trailing)
+                                .frame(width: area.size.width * 0.5)
+                                .offset(x: area.size.width * (1.5 * phase - 0.5))
                         }
-                    }.frame(width: 24, height: 18)
+                    }.mask(label).accessibilityHidden(true)
                 }
-                Text(text("Preparing an answer…", "Готовлю ответ…"))
-                    .foregroundStyle(.secondary)
             }
         } else if !reply.frame.characters.isEmpty {
-            Text(reply.frame).font(.system(size: 15)).lineSpacing(4)
+            Text(reply.frame).font(.chat(16)).lineSpacing(6)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .transaction { $0.animation = nil }
         }

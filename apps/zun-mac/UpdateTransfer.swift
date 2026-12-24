@@ -193,6 +193,9 @@ final class UpdateTransfer: ObservableObject {
                 if beforeRestart() == nil { NSApp.terminate(nil) }
                 else { message = text("Update installed. Save your work and quit this window.",
                                       "Обновление установлено. Сохраните работу и закройте прежнюю версию.") }
+            } catch AppUpdate.Failure.incompatibleWorkspace {
+                message = text("This release lacks the required Qwen4 runtime. Keep the installed version.",
+                               "В выпуске нет совместимого движка Qwen4. Текущая версия сохранена.")
             } catch {
                 message = text("Couldn’t install automatically. Retry or use the ZIP in Finder.",
                                "Не удалось обновить автоматически. Повторите попытку или откройте ZIP в Finder.")

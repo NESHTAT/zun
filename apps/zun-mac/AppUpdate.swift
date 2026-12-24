@@ -5,6 +5,7 @@ import AppKit
 // Keep both directories on the same volume. Only exchange two complete,
 // verified bundles; never remove the installed app before launching its replacement.
 struct AppUpdate {
+    enum Failure: Error { case incompatibleWorkspace }
     let app, stage: URL
     private struct Identity: Equatable {
         let device: dev_t
@@ -59,6 +60,14 @@ struct AppUpdate {
             let next = stage.appendingPathComponent("ZUN.app")
             let replacement = try inode(next)
             try validate(next, tag: selected.tag_name)
+            do {
+                let data = try Data(contentsOf: next.appendingPathComponent("Contents/Info.plist"))
+                let worker = next.appendingPathComponent("Contents/Helpers/zun-qwen4")
+                guard let info = try PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any],
+                      info["ZUNWorkspaceProtocol"] as? Int == 1,
+                      worker.resolvingSymlinksInPath().path == worker.path,
+                      fs.isExecutableFile(atPath: worker.path) else { throw Failure.incompatibleWorkspace }
+            }
             try fs.removeItem(at: copy)
             return Self(app: app, stage: stage, original: original, replacement: replacement)
         } catch {

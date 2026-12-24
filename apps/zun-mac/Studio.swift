@@ -10,11 +10,33 @@ let fox: NSImage = {
     return image
 }()
 
-@main
 @MainActor
-final class Studio: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDelegate {
+enum MenuFox {
+    static let offline = colored(.white)
+    static let online = colored(NSColor(srgbRed: 1, green: 90.0 / 255, blue: 0, alpha: 1))
+
+    // Draw the silhouette into a non-template image; NSStatusBarButton can
+    // override contentTintColor when the menu bar changes appearance.
+    private static func colored(_ color: NSColor) -> NSImage {
+        let source = fox.copy() as! NSImage
+        source.isTemplate = false
+        return NSImage(size: source.size, flipped: false) { rect in
+            source.draw(in: rect, from: .zero, operation: .copy, fraction: 1)
+            color.setFill()
+            rect.fill(using: .sourceAtop)
+            return true
+        }
+    }
+}
+
+#if !ZUN_WORKSPACE_TEST
+@main
+#endif
+@MainActor
+final class Studio: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDelegate, NSPopoverDelegate {
     private let catalog = Catalog()
     private let runtime = Runtime()
+    private let workspaceChat = WorkspaceChat.shared
     private lazy var web = WebChat(runtime: runtime, catalog: catalog)
     private let route = Route()
     private let menu = NSMenu()
@@ -22,10 +44,10 @@ final class Studio: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDel
     private let system = NSMenu()
     private let service = NSMenu()
     private var item: NSStatusItem!
+    private var indicator: AnyCancellable?
     private var window: NSWindow!
     private var updateWindow: NSPanel?
     private var updates: Task<Void, Never>?
-    private var indicator: AnyCancellable?
     private var checksEnabled: Bool { !UserDefaults.standard.bool(forKey: "disableReleaseChecks") }
 
     static func main() {
@@ -37,13 +59,7 @@ final class Studio: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDel
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         catalog.chatRuntime = runtime
-        web.navigate = { [weak self] destination in
-            switch destination {
-            case .chat: self?.show(.chat)
-            case .preferences: self?.show(.preferences)
-            case .server: self?.show(.server)
-            }
-        }
+        web.navigate = { [weak self] page in self?.show(page) }
         let view = ChatWindow(catalog: catalog, runtime: runtime, route: route) { [weak self] page in self?.show(page) }
         window = workspaceWindow(NSHostingController(rootView: view))
         window.delegate = self
@@ -51,11 +67,7 @@ final class Studio: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDel
         window.center()
         window.setFrameAutosaveName("StudioChat")
         item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
-        item.button?.image = fox
-        indicator = runtime.objectWillChange.receive(on: RunLoop.main).sink { [weak self] _ in
-            guard let self else { return }
-            self.item.button?.contentTintColor = self.runtime.ready ? .systemOrange : nil
-        }
+        item.button?.image = MenuFox.offline
         item.button?.toolTip = text("ZUN · Right-click for all commands",
                                     "ZUN · Все команды по правому клику")
         item.button?.setAccessibilityLabel("ZUN")
@@ -78,18 +90,61 @@ final class Studio: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDel
             }
         }
         catalog.refresh()
-        chat()
+        if hasWorkspace {
+            workspaceChat.presentChat = { [weak self] in
+                guard let self, self.runtime.child == nil else { return }
+                self.catalog.optimized = true
+                self.show(.chat)
+            }
+            workspaceChat.presentBrowser = { [weak self] in self?.web.open() }
+            workspaceChat.presentDashboard = { [weak self] in self?.show(.workspace) }
+            workspaceChat.presentChat?()
+            workspaceChat.open(serverOnly: true)
+            Task { [weak self] in
+                var lastBrowserRequest: String?
+                while let self, !Task.isCancelled {
+                    let health = await self.workspaceChat.health()
+                    if health == nil { self.workspaceChat.recoverExitedServer() }
+                    if let request = health?.openBrowser, request != lastBrowserRequest,
+                       self.workspaceChat.acceptsBrowserRequest(request) {
+                        lastBrowserRequest = request
+                        self.web.open()
+                    }
+                    let button = self.item.button
+                    let icon = health != nil || self.runtime.ready ? MenuFox.online : MenuFox.offline
+                    if button?.image !== icon { button?.image = icon }
+                    let status = health.map {
+                        $0.busy ? ($0.ready ? "Генерация" : "Загрузка модели") :
+                            ($0.ready ? "Модель в памяти" : "Модель по запросу")
+                    }
+                    let label = status.map { "ZUN · API :8001 · \($0)" } ?? "ZUN · Сервер недоступен"
+                    button?.toolTip = label
+                    button?.setAccessibilityLabel(label)
+                    if health != nil { await self.web.refreshProfile() }
+                    try? await Task.sleep(for:.seconds(2))
+                }
+            }
+        } else {
+            chat()
+            indicator = runtime.$status.map(\.state).removeDuplicates().receive(on: RunLoop.main).sink { [weak self] _ in
+                guard let self else { return }
+                self.item.button?.image = self.runtime.ready ? MenuFox.online : MenuFox.offline
+            }
+        }
         UpdateTransfer.shared.offer = { [weak self] in self?.showUpdate($0) }
         UpdateTransfer.shared.beforeRestart = { [weak self] in
-            guard let self, runtime.child == nil, !runtime.asking, runtime.pendingQuestion == nil,
+            guard let self, !self.workspaceChat.blocksRestart else {
+                return text("Turn off the local API in the fox menu first.",
+                            "Сначала выключите локальный API в меню лисёнка.")
+            }
+            guard runtime.child == nil, !runtime.asking, runtime.pendingQuestion == nil,
                   catalog.progress == nil, !web.running else {
                 return text("Finish downloads, stop the model and close browser access first.",
                             "Дождитесь загрузки, остановите модель и отключите доступ из браузера.")
             }
-            guard runtime.draft.isEmpty, runtime.interrupted.isEmpty, runtime.historyWarning.isEmpty,
-                  runtime.storesHistory || (runtime.messages.isEmpty && runtime.history.isEmpty) else {
-                return text("Save your chats and clear any draft before restarting.",
-                            "Сохраните чаты и уберите черновик перед перезапуском.")
+            guard !runtime.hasUnfinishedChat, window.attachedSheet == nil else {
+                return text("Save your chats and finish editing before restarting.",
+                            "Сохраните чаты и завершите редактирование перед перезапуском.")
             }
             return nil
         }
@@ -186,15 +241,31 @@ final class Studio: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDel
             return
         }
         if panel.isShown { panel.close(); return }
+        if hasWorkspace && catalog.optimized && runtime.child == nil {
+            let view = WorkspaceMenu(chat: workspaceChat) { [weak self] action in
+                self?.performPanelAction(action)
+            }
+            presentPanel(view, sender)
+            return
+        }
         let view = StudioPanel(runtime: runtime, catalog: catalog, web: web) { [weak self] action in
             self?.performPanelAction(action)
         }
+        presentPanel(view, sender)
+    }
+
+    private func presentPanel<V: View>(_ view: V, _ sender: NSStatusBarButton) {
         let host = NSHostingController(rootView: view)
         host.sizingOptions = [.preferredContentSize]
         panel.contentViewController = host
         panel.contentSize = host.view.fittingSize
         panel.show(relativeTo: sender.bounds, of: sender, preferredEdge: .minY)
+        panel.delegate = self
         host.view.window?.makeKey()
+    }
+
+    func popoverDidClose(_ notification: Notification) {
+        if !panel.isShown { panel.contentViewController = nil }
     }
 
     private func allCommands() {
@@ -216,10 +287,10 @@ final class Studio: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDel
         }
         switch action {
         case .chat: chat()
+        case .workspace: workspace()
         case .browser: browser()
         case .disableWeb: disableWeb()
         case .library: library()
-        case .api: localAPI()
         case .server: server()
         case .settings: settings()
         case .more: allCommands()
@@ -245,7 +316,8 @@ final class Studio: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDel
     }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
-        if window.isVisible || window.isMiniaturized { presentWorkspace() }
+        if hasWorkspace && catalog.optimized { workspace() }
+        else if window.isVisible || window.isMiniaturized { presentWorkspace() }
         else { chat() }
         return false
     }
@@ -267,11 +339,7 @@ final class Studio: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDel
         route.visible = false
         if runtime.local != nil { runtime.stop() }
     }
-    func applicationWillTerminate(_ notification: Notification) {
-        web.stop()
-        runtime.clearSessionKey()
-        runtime.stop()
-    }
+    func applicationWillTerminate(_ notification: Notification) { workspaceChat.stop(); web.stop(); runtime.stop() }
 
     private func show(_ page: Page) {
         panel.close()
@@ -290,6 +358,18 @@ final class Studio: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDel
     func menuNeedsUpdate(_ list: NSMenu) {
         guard list === menu else { return }
         menu.removeAllItems()
+        if catalog.optimized && runtime.child == nil {
+            add(text("Open chat", "Открыть чат"), #selector(chat), icon: "bubble.left")
+            add(text("Chat in browser", "Чат в браузере"), #selector(browser), icon: "safari")
+            add(text("Models", "Модели"), #selector(library), icon: "cube")
+            add(text("Settings…", "Настройки…"), #selector(settings), ",", icon: "gearshape")
+            menu.addItem(.separator())
+            add(text("Check for updates daily", "Проверять обновления ежедневно"),
+                #selector(toggleUpdates), icon: "arrow.clockwise").state = checksEnabled ? .on : .off
+            add(text("About ZUN", "О приложении ZUN"), #selector(about), icon: "info.circle")
+            add(text("Quit ZUN", "Выйти из ZUN"), #selector(quit), "q", icon: "power")
+            return
+        }
         let header = NSMenuItem()
         let status = NSHostingView(rootView: MenuIdentity(runtime: runtime, catalog: catalog))
         status.frame.size = status.fittingSize
@@ -304,7 +384,7 @@ final class Studio: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDel
         menu.addItem(.separator())
         if runtime.child != nil {
             add(runtime.stopTitle, #selector(toggle), icon: "stop.circle").isEnabled = runtime.status.state != "stopping"
-        } else if runtime.helper == nil && catalog.gguf == nil && !catalog.mlx && !catalog.mirai {
+        } else if runtime.metalHelper(catalog) == nil && catalog.gguf == nil && !catalog.mirai && !catalog.mlx {
             add(text("Connect runtime…", "Подключить движок…"), #selector(server), icon: "point.3.connected.trianglepath.dotted")
         } else {
             add(text("Start server", "Запустить сервер"), #selector(toggle), icon: "play.circle").isEnabled = runtime.canStart(catalog)
@@ -333,7 +413,6 @@ final class Studio: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDel
         models.addItem(.separator())
         models.addItem(withTitle: text("Manage models…", "Управление моделями…"), action: #selector(library), keyEquivalent: "").target = self
         add(text("Models", "Модели"), nil, icon: "cube").submenu = models
-        add(Page.network.title, #selector(localAPI), icon: Page.network.symbol)
         add(text("Server settings…", "Настройки сервера…"), #selector(server), icon: "server.rack")
         menu.addItem(.separator())
         for list in [system, service] where list.items.isEmpty {
@@ -395,11 +474,15 @@ final class Studio: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDel
         chat()
     }
     @objc private func settings() { show(.preferences) }
-    @objc private func browser() { web.open() }
+    @objc private func workspace() { workspaceChat.open() }
+    @objc private func browser() {
+        if catalog.optimized { workspaceChat.open(browser: true) } else { web.open() }
+    }
     @objc private func disableWeb() { web.stop() }
     @objc private func server() { show(.server) }
-    @objc private func localAPI() { show(.network) }
-    @objc private func chat() { show(.chat) }
+    @objc private func chat() {
+        if catalog.optimized { workspace() } else { show(.chat) }
+    }
     @objc private func library() {
         panel.close()
         route.page = .chat
@@ -412,12 +495,12 @@ final class Studio: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDel
 
 @MainActor
 struct StudioPanel: View {
-    enum Action { case chat, browser, disableWeb, start, stop, library, server, api, settings, more, quit }
+    enum Action { case chat, workspace, browser, disableWeb, start, stop, library, server, settings, more, quit }
+    @ObservedObject private var transfer = UpdateTransfer.shared
 
     @ObservedObject var runtime: Runtime
     @ObservedObject var catalog: Catalog
     @ObservedObject var web: WebChat
-    @ObservedObject private var transfer = UpdateTransfer.shared
     let action: (Action) -> Void
 
     private var running: Bool { runtime.child != nil }
@@ -427,20 +510,15 @@ struct StudioPanel: View {
         return catalog.gguf?.title ?? catalog.selection ?? text("Choose a model", "Выберите модель")
     }
     private var status: String {
-        if !running {
-            if catalog.progress != nil { return text("Installing model", "Установка модели") }
-            if !catalog.downloadError.isEmpty { return text("Download failed", "Ошибка загрузки") }
-            if catalog.hasPausedTransfer { return text("Download paused", "Загрузка на паузе") }
-        }
+        if catalog.progress != nil { return text("Downloading", "Загрузка") }
         if catalog.completedDownload != nil && !running { return text("Download complete", "Загрузка завершена") }
         if runtime.status.state == "stopping" { return runtime.label }
         if runtime.cooling { return text("Cooling down", "Охлаждение") }
         if runtime.asking { return text("Generating", "Генерация") }
-        if runtime.servingClients && runtime.ready { return text("Local API active", "Локальный API включён") }
         return running ? runtime.label : text("Idle", "В покое")
     }
     private var needsRuntime: Bool {
-        catalog.serverMode && catalog.gguf == nil && !catalog.mlx && !catalog.mirai && runtime.helper == nil
+        catalog.serverMode && catalog.gguf == nil && !catalog.mirai && !catalog.mlx && runtime.metalHelper(catalog) == nil
     }
     private var issue: String? {
         if !runtime.problem.isEmpty { return runtime.problem }
@@ -478,68 +556,6 @@ struct StudioPanel: View {
                 icon("gearshape", text("Settings", "Настройки"), .settings)
                 icon("ellipsis.circle", text("All commands", "Все команды"), .more)
             }
-            if catalog.progress != nil || catalog.hasPausedTransfer || !catalog.downloadError.isEmpty {
-                transferRow
-            }
-            let setup = !running && catalog.selection == nil && catalog.ggufs.isEmpty && catalog.models.isEmpty
-            if running || (!setup && catalog.progress == nil && !catalog.hasPausedTransfer) {
-                modelRow
-            }
-            UpdateRow()
-            command(setup ? text("Set up ZUN", "Настроить ZUN") : text("Open chat", "Открыть чат"),
-                    setup ? "sparkles" : "bubble.left.fill", .chat)
-                .buttonStyle(.borderedProminent).tint(.orange).controlSize(.large)
-            HStack(spacing: 12) {
-                Button { action(.library) } label: {
-                    Label(text("Models", "Модели"), systemImage: "square.stack.3d.up")
-                }
-                Button { action(.api) } label: {
-                    Label(Page.network.title, systemImage: Page.network.symbol)
-                }
-                Spacer(minLength: 0)
-                icon("safari", text("Browser chat", "Чат в браузере"), .browser)
-                if web.running {
-                    icon("network.slash", text("Disable web access", "Отключить веб-доступ"), .disableWeb)
-                }
-                icon("power", text("Quit ZUN", "Выйти из ZUN"), .quit)
-            }.buttonStyle(.borderless).font(.callout)
-        }.padding(15).frame(width: 332).fixedSize(horizontal: false, vertical: true)
-            .background(.ultraThinMaterial)
-    }
-
-    private var transferRow: some View {
-        Button { action(.library) } label: {
-            VStack(alignment: .leading, spacing: 7) {
-                HStack {
-                    Image(systemName: "arrow.down.circle").foregroundStyle(.orange)
-                    Text(verbatim: catalog.downloadName).lineLimit(1).truncationMode(.middle)
-                    Spacer(minLength: 0)
-                    Image(systemName: "chevron.right").font(.caption)
-                }
-                if let progress = catalog.progress {
-                    if catalog.preparingRuntime || progress >= 1 {
-                        HStack {
-                            ProgressView().controlSize(.small)
-                            Text(catalog.preparingRuntime ? text("Preparing runtime…", "Подготовка движка…") :
-                                    text("Checking files…", "Проверка файлов…"))
-                        }
-                    } else {
-                        HStack {
-                            ProgressView(value: progress).tint(.orange)
-                            Text(progress, format: .percent.precision(.fractionLength(0)).rounded(rule: .down))
-                        }
-                        Text(verbatim: catalog.transferDetail).lineLimit(2).foregroundStyle(.secondary)
-                    }
-                } else {
-                    Text(catalog.downloadError.isEmpty ? text("Paused · Open to resume", "На паузе · Открыть для продолжения") :
-                         text("Download failed · View details", "Ошибка загрузки · Подробнее")).foregroundStyle(.orange)
-                }
-            }.font(.caption.monospacedDigit()).padding(12)
-                .background(.thinMaterial, in: RoundedRectangle(cornerRadius: 12))
-        }.buttonStyle(.plain)
-    }
-
-    private var modelRow: some View {
             VStack(alignment: .leading, spacing: 10) {
                 Button { action(.library) } label: {
                     HStack(spacing: 8) {
@@ -550,12 +566,14 @@ struct StudioPanel: View {
                     }.contentShape(Rectangle())
                 }.buttonStyle(.plain).help(model)
                     .accessibilityLabel(text("Models", "Модели")).accessibilityValue(model)
-                if catalog.gguf != nil || catalog.mirai {
+                if catalog.hasPowerMode {
                     HStack {
-                        Text(text("Performance", "Производительность")).foregroundStyle(.secondary)
-                        Spacer(minLength: 0)
-                        PerformanceMenu(active: runtime.activeMode)
-                    }.font(.callout)
+                        let tokens = catalog.gguf.map { runtime.context(for: $0, available: estimatedFreeRAM()) }
+                        Text(tokens.map { "GGUF · \($0 / 1024)K" } ?? "Metal · 128K")
+                            .font(.caption).foregroundStyle(.secondary)
+                        Spacer()
+                        PowerModeMenu(runtime: runtime, catalog: catalog)
+                    }
                 }
                 if let issue {
                     Text(verbatim: issue).font(.caption).foregroundStyle(.secondary)
@@ -575,6 +593,24 @@ struct StudioPanel: View {
                         .font(.caption).foregroundStyle(.secondary).lineLimit(2)
                 }
             }.padding(12).background(.thinMaterial, in: RoundedRectangle(cornerRadius: 12))
+            UpdateRow()
+            command(text("Open chat", "Открыть чат"), "bubble.left.fill", .chat)
+                .buttonStyle(.borderedProminent).tint(.orange).controlSize(.large)
+            HStack(spacing: 12) {
+                Button { action(.library) } label: {
+                    Label(text("Models", "Модели"), systemImage: "square.stack.3d.up")
+                }
+                Button { action(.browser) } label: {
+                    Label(text("Browser chat", "Чат в браузере"), systemImage: "safari")
+                }
+                Spacer(minLength: 0)
+                if web.running {
+                    icon("network.slash", text("Disable web access", "Отключить веб-доступ"), .disableWeb)
+                }
+                icon("power", text("Quit ZUN", "Выйти из ZUN"), .quit)
+            }.buttonStyle(.borderless).font(.callout)
+        }.padding(15).frame(width: 332).fixedSize(horizontal: false, vertical: true)
+            .background(.ultraThinMaterial)
     }
 
     private func command(_ title: String, _ symbol: String, _ command: Action) -> some View {

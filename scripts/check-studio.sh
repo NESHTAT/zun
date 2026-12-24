@@ -14,19 +14,7 @@ build() {
     fi
 }
 
-sdk=$(xcrun --sdk macosx --show-sdk-path)
-bin=$(dirname "$(xcrun --find swift-frontend)")
-target=arm64-apple-macosx14.0
-set -- crates/zun-metal/src/InferenceGuard.swift
-for source in apps/zun-mac/*.swift; do
-    case "${source##*/}" in
-        Studio.swift|UpdateNotice.swift|ChatWindow.swift|Settings.swift|Views.swift|ModelLibrary.swift|SystemStats.swift) continue ;;
-    esac
-    set -- "$@" "$source"
-done
-. scripts/studio-object.sh
-studio_object CheckStudio "$@" apps/zun-mac/tests/MLXBundleTests.swift
-build "$bin/clang" "$stage"/objects/*.o -isysroot "$sdk" -target "$target" \
-    -L "$bin/../lib/swift/macosx" -L "$sdk/usr/lib/swift" -rpath /usr/lib/swift \
-    -o "$stage/check"
+build xcrun swiftc -D ZUN_WORKSPACE_TEST -j 1 -whole-module-optimization -parse-as-library \
+    -target arm64-apple-macosx14.0 crates/zun-metal/src/InferenceGuard.swift \
+    apps/zun-mac/*.swift apps/zun-mac/tests/MLXBundleTests.swift -o "$stage/check"
 taskpolicy -b nice -n 15 "$stage/check"

@@ -9,7 +9,12 @@ enum StarterRuntime {
     static let server = InklingSource.Asset(name: "llama-server", size: 49_984,
         hash: "b98ac18a32c1f421253cdf26b304884469a9f40f585d1bab8579544ca3a3108f")
     static var parent: URL {
-        FileManager.default.homeDirectoryForCurrentUser
+        #if ZUN_WORKSPACE_TEST
+        if let folder = ProcessInfo.processInfo.environment["ZUN_TEST_RUNTIME"] {
+            return URL(fileURLWithPath: folder, isDirectory: true)
+        }
+        #endif
+        return FileManager.default.homeDirectoryForCurrentUser
             .appendingPathComponent("Library/Application Support/ZUN Studio/Runtime")
     }
 
@@ -83,6 +88,11 @@ enum StarterRuntime {
             try install(file, in: directory)
             return binary
         }
+        #if ZUN_WORKSPACE_TEST
+        if ProcessInfo.processInfo.environment["ZUN_TEST_RUNTIME"] != nil {
+            throw InklingSource.Failure.integrity
+        }
+        #endif
         // Unpackaged developer builds can still fetch the pinned archive.
         let config = URLSessionConfiguration.ephemeral
         config.httpCookieStorage = nil

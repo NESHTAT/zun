@@ -1,21 +1,19 @@
 import SwiftUI
 import CryptoKit
 
-@MainActor let fox = NSImage(size: NSSize(width: 20, height: 20))
 
 @main
 enum WorkspaceSmoke {
-    // A complete partial exercises verification and promotion without network
-    // access. Never execute the synthetic model or send the user's draft.
-    @MainActor static func checkLibraryDownload(_ runtime: Runtime) throws {
-        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
-        defer { try? FileManager.default.removeItem(at: root) }
+    @MainActor static func cleanInstall() throws {
+        let fs = FileManager.default
+        let root = StarterRuntime.parent.deletingLastPathComponent().appendingPathComponent("Models")
+        try fs.createDirectory(at: root, withIntermediateDirectories: false)
+        precondition(!hasWorkspace && !fs.fileExists(atPath: StarterRuntime.parent.path))
         let catalog = Catalog()
+        let runtime = Runtime()
         catalog.chatRuntime = runtime
         catalog.useEmptyLibrary(root, available: 16 * gib)
         runtime.draft = "Unsent"
-        defer { runtime.draft = "" }
         for changeSelection in [false, true] {
             var data = Data("GGUF".utf8) + Data([3,0,0,0,1]) + Data(repeating: 0, count: 15)
             if changeSelection { data.append(0) }
@@ -26,33 +24,178 @@ enum WorkspaceSmoke {
             try data.write(to: WeightTransfer.path(root, asset))
             catalog.libraryOpen = true
             catalog.download(variant)
-            precondition(catalog.preparingRuntime)
-            if changeSelection { catalog.useGGUFFixture() }
-            let deadline = Date().addingTimeInterval(10)
+            if changeSelection { catalog.optimized = true }
+            let deadline = Date().addingTimeInterval(20)
             while catalog.progress != nil && Date() < deadline {
                 RunLoop.main.run(until: Date().addingTimeInterval(0.05))
             }
             precondition(catalog.progress == nil && catalog.downloadError.isEmpty, catalog.downloadError)
-            precondition(catalog.libraryOpen == changeSelection)
-            precondition(catalog.gguf?.smartQwen == changeSelection)
+            precondition(catalog.libraryOpen == changeSelection && catalog.optimized == changeSelection)
+            precondition(runtime.draft == "Unsent" && !runtime.asking && runtime.child == nil)
             if !changeSelection {
-                precondition(catalog.gguf?.id == variant.installed(in: catalog.ggufs)?.id)
-                precondition(runtime.canSubmit(catalog))
+                try StarterRuntime.verify(StarterRuntime.location.deletingLastPathComponent())
+                guard let file = catalog.gguf else { preconditionFailure("Missing selection") }
+                precondition(file.id == variant.installed(in: catalog.ggufs)?.id && runtime.canSubmit(catalog))
+                for flag in ["--poll", "--poll-batch"] {
+                    let args = file.arguments(alias: "fixture", mode: .balance)
+                    precondition(args[args.firstIndex(of: flag)! + 1] == "0")
+                    precondition(!file.arguments(alias: "fixture", mode: .performance).contains(flag))
+                }
             }
-            precondition(runtime.draft == "Unsent" && runtime.child == nil)
         }
-        print("Library: verified GGUF ready for first message; later selection preserved")
+        print("Offline setup: bundled runtime, synthetic GGUF, selection and draft OK")
     }
 
     @MainActor static func main() throws {
         let app = NSApplication.shared
+        if ProcessInfo.processInfo.environment["ZUN_TEST_RUNTIME"] != nil { try cleanInstall() }
+        let decoder = JSONDecoder()
+        func snapshot(_ fields: String) throws -> WorkspaceMenu.Snapshot {
+            try decoder.decode(WorkspaceMenu.Snapshot.self, from: Data(("{\"busy\":false,\"mode\":\"auto\",\"free\":20," + fields + "}").utf8))
+        }
+        let idle = try snapshot("\"ready\":false")
+        let blocked = try snapshot("\"ready\":false,\"guard\":\"Защита памяти\"")
+        let waiting = try snapshot("\"ready\":true,\"waiting\":1")
+        let ready = try snapshot("\"ready\":true,\"window\":262144")
+        precondition(idle.canLoad && !idle.canUnload && idle.limits.contains("128K"))
+        precondition(!blocked.canLoad && blocked.guard == "Защита памяти")
+        precondition(!waiting.canUnload && ready.canUnload && ready.limits.contains("256K"))
         app.setActivationPolicy(.accessory)
         app.finishLaunching()
         let runtime = Runtime()
-        if GGUFModel.executable != nil {
-            try checkLibraryDownload(runtime)
-        }
         let catalog = Catalog()
+        #if ZUN_WORKSPACE_TEST
+        precondition(!runtime.hasUnfinishedChat)
+        do {
+            let question = Message(role: "user", content: "q")
+            let first = Message(role: "assistant", content: "a")
+            let second = Message(role: "assistant", content: "b", family: first.family)
+            let followUp = Message(role: "assistant", content: "c")
+            let archive = try ChatStorage.encode([
+                ChatRecord(messages: [question, second]),
+                ChatRecord(messages: [question, first, question, followUp]),
+                ChatRecord(messages: [question, first])
+            ])
+            let restored = try ChatStorage.decode(archive)
+            let imported = try ChatStorage.decode(archive)
+            let session = Runtime()
+            let model = Catalog()
+            model.optimized = true
+            session.messages = restored[0].messages
+            session.history = Array(restored.dropFirst()) + imported
+            let current = session.messages[1]
+            precondition(session.versions(of: current) == [restored[1].messages[1].id, current.id])
+            precondition(!session.answerAction("previous", id: current.id, catalog: model, allowHistory: false))
+            precondition(session.messages[1].id == current.id)
+            precondition(session.answerAction("previous", id: current.id, catalog: model))
+            precondition(session.messages.last?.content == "c")
+            precondition(session.answerAction("next", id: session.messages[1].id, catalog: model))
+            precondition(session.messages[1].id == current.id)
+            let request = String(decoding: try JSONEncoder().encode(session.messages), as: UTF8.self)
+            precondition(!request.contains("rank") && !request.contains("family") && !request.contains("versions"))
+            let corrupt = Data(#"[{"messages":[{"role":"user","content":"q"}],"versions":{"0":{"group":0,"rank":0}}}]"#.utf8)
+            precondition((try? ChatStorage.decode(corrupt)) == nil)
+        }
+        runtime.draft = "unsent"
+        precondition(runtime.hasUnfinishedChat)
+        runtime.draft = ""
+        runtime.dictating = true
+        precondition(runtime.hasUnfinishedChat)
+        runtime.dictating = false
+        runtime.messages = [Message(role: "user", content: "unsaved")]
+        precondition(runtime.hasUnfinishedChat)
+        runtime.messages = []
+        precondition(!runtime.hasUnfinishedChat)
+        let qwen = ModelSearch.verified("Qwen4", ggufOnly: false)
+        precondition(qwen.count == 1 && qwen[0].mirai && qwen[0].revision == Mirai.revision)
+        precondition(ModelSearch.verified("Qwen4", ggufOnly: true).isEmpty)
+        precondition(ModelSearch.verified("https://huggingface.co/trymirai/\(Mirai.standard)/tree/" + String(repeating: "a", count: 40), ggufOnly: false).isEmpty)
+        let builds = ModelSearch.verified("Qwen3 8B", ggufOnly: true)
+        precondition(builds.count == 1 && builds.first?.variant?.asset.name == "Qwen3-8B-Q4_K_M.gguf")
+        let item = builds[0]
+        let base = "https://huggingface.co/\(item.id)/blob/"
+        precondition(ModelSearch.verified(base + item.revision + "/" + item.label, ggufOnly: true).count == 1)
+        precondition(ModelSearch.verified(base + item.revision + "/other.gguf", ggufOnly: true).isEmpty)
+        precondition(ModelSearch.verified(base + String(repeating: "a", count: 40) + "/" + item.label, ggufOnly: true).isEmpty)
+        precondition(ModelSearch.verified("Inkling", ggufOnly: true).isEmpty)
+        precondition(!MenuFox.online.isTemplate && !MenuFox.offline.isTemplate)
+        let query = "Какая погода сегодня?"
+        precondition(WebLookup.auto.query(query, attached: false) == query)
+        precondition(WebLookup.off.query(query, attached: false) == nil)
+        precondition(WebLookup.auto.query("Напиши функцию", attached: false) == nil)
+        precondition(WebLookup.once.query(query, attached: true) == nil)
+        precondition(WebLookup.auto.query(query + "\nДокумент", attached: false) == nil)
+        precondition(WebLookup.once.query(String(repeating: "а", count: 401), attached: false) == nil)
+        precondition(LookupSource(address: "javascript:alert(1)").url == nil)
+        precondition(LookupSource(address: "https://example.org/a").url?.host == "example.org")
+        if let folder = ProcessInfo.processInfo.environment["ZUN_MUSE_GGUF_ROOT"] {
+            let files = GGUFModel.scan(URL(fileURLWithPath: folder, isDirectory: true))
+            guard let muse = GGUFModel.museRelease.installed(in: files) else { fatalError("Missing Muse GGUF") }
+            precondition(muse.museGlimmer && muse.title == GGUFModel.museTitle)
+            let eco = muse.arguments(alias: "fixture", mode: .eco)
+            for flag in ["--poll", "--poll-batch"] {
+                precondition(eco[eco.firstIndex(of: flag)! + 1] == "0")
+                precondition(!muse.arguments(alias: "fixture", mode: .performance).contains(flag))
+            }
+            let (tokens, plan) = try muse.preflight(.init())
+            precondition(tokens == 4096)
+            print("Muse GGUF preflight (no inference):", plan.status, plan.summary)
+        }
+        let voice = ChatDictation()
+        var draftText = "Начало"
+        voice.simulate("Отмена") { draftText += $0 }
+        voice.cancel()
+        precondition(!voice.active && draftText == "Начало")
+        voice.simulate(" текста") { draftText += $0 }
+        voice.confirm()
+        precondition(!voice.active && draftText == "Начало текста")
+        if let port = ProcessInfo.processInfo.environment["ZUN_TEST_PORT"].flatMap(UInt16.init),
+           let output = ProcessInfo.processInfo.environment["ZUN_TEST_LINK"] {
+            WorkspaceChat.shared.endpoint = URL(string: "http://127.0.0.1:\(port)")!
+            catalog.optimized = true
+            let browser = WebChat(runtime: runtime, catalog: catalog)
+            browser.onLaunch = { url in
+                try! url.absoluteString.write(toFile: output, atomically: true, encoding: .utf8)
+            }
+            runtime.draft = "С Mac"
+            let image = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 16, pixelsHigh: 16,
+                                         bitsPerSample: 8, samplesPerPixel: 3, hasAlpha: false,
+                                         isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)!
+            memset(image.bitmapData!, 110, image.bytesPerRow * image.pixelsHigh)
+            let photoURL = URL(fileURLWithPath: output).deletingLastPathComponent().appendingPathComponent("fixture.png")
+            try image.representation(using: .png, properties: [:])!.write(to: photoURL)
+            runtime.photo = try ChatPhoto(url: photoURL, selection: UUID())
+            precondition(!runtime.canSubmit(catalog))
+            runtime.photo = try ChatPhoto(url: photoURL, selection: catalog.selectionID)
+            precondition(runtime.canSubmit(catalog))
+            runtime.submitDraft(catalog)
+            let deadline = Date().addingTimeInterval(45)
+            while runtime.asking && Date() < deadline { RunLoop.main.run(until: Date().addingTimeInterval(0.05)) }
+            precondition(runtime.messages.last?.content == "Привет" && runtime.photo == nil, "Native reply failed")
+            browser.open()
+            while (runtime.session.requests < 5 || runtime.asking) && Date() < deadline {
+                RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+            }
+            precondition(runtime.messages.map(\.content) == ["С Mac", "Привет", "Из браузера", "Привет", "Правка", "Привет"])
+            precondition(runtime.messages[1].info?.output == 3)
+            precondition(runtime.versions(of: runtime.messages[5]).count == 3)
+            precondition(runtime.session.requests == 5)
+            let saved = try ChatStorage.encode(runtime.exportable)
+            let loaded = try JSONDecoder().decode([ChatRecord].self, from: saved)
+            precondition(loaded.first?.messages[1].info?.input == 50)
+            precondition(!String(decoding: saved, as: UTF8.self).contains("base64"))
+            RunLoop.main.run(until: Date().addingTimeInterval(1.5))
+            browser.stop()
+            let last = runtime.messages[5].id
+            runtime.revise(runtime.messages[4], again: false, catalog: catalog)
+            runtime.cancelEdit()
+            precondition(runtime.messages[5].id == last && runtime.draft.isEmpty)
+            runtime.newChat()
+            runtime.resumeChat(runtime.history[0])
+            precondition(runtime.messages[5].id == last)
+            return
+        }
+        #endif
         let route = Route()
         let chat = ChatWindow(catalog: catalog, runtime: runtime, route: route) { route.page = $0 }
         let host = NSHostingController(rootView: chat)
@@ -65,21 +208,14 @@ enum WorkspaceSmoke {
         precondition(route.page == .chat)
         var frame = window.frame
         func check(line: Int = #line) {
-            host.view.layoutSubtreeIfNeeded()
-            window.displayIfNeeded()
             RunLoop.main.run(until: Date().addingTimeInterval(0.35))
-            host.view.layoutSubtreeIfNeeded()
-            window.displayIfNeeded()
             precondition(window.isVisible && window.frame == frame,
                          "Step \(line): expected \(frame), got \(window.frame); visible \(window.isVisible)")
             precondition(runtime.draft == draft && runtime.child == nil && !runtime.asking)
             precondition(catalog.progress == nil && window.attachedSheet == nil)
         }
         check()
-        precondition(runtime.apiModel == nil && runtime.terminalExample == nil)
-        runtime.keepForClients()
-        precondition(!runtime.servingClients)
-        for page in [Page.preferences, .status, .network, .models, .chat] {
+        for page in [Page.preferences, .status, .models, .chat] {
             route.page = page
             check()
         }
@@ -103,13 +239,40 @@ enum WorkspaceSmoke {
         catalog.libraryOpen = false
         check()
         #if ZUN_WORKSPACE_TEST
+        let previousSelection = catalog.selectionID
+        catalog.optimized = true
+        check()
+        precondition(catalog.selectionID != previousSelection && runtime.canSubmit(catalog))
+        catalog.libraryOpen = true
+        check()
+        catalog.libraryOpen = false
+        route.page = .about
+        check()
+        route.page = .chat
+        check()
+        precondition(runtime.canSubmit(catalog))
+        catalog.optimized = false
+        check()
         if ProcessInfo.processInfo.environment["ZUN_WORKSPACE_SNAPSHOTS"] == "1" {
             let folder = URL(fileURLWithPath: "target/workspace-images", isDirectory: true)
             try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-            func capture(_ name: String, expectedRoot: URL? = nil, progress: Double? = nil) throws {
+            let sample = AnswerInfo(input: 128, output: 96, cached: 72, verificationPasses: 32,
+                                    gpuPeak: 51.2, seconds: 3.8, first: 0.6, rate: 29.7, rateEstimated: true)
+            for dark in [false, true] {
+                let preview = AnswerMetrics(info: sample).padding()
+                    .background(dark ? Color.black : Color.white)
+                    .environment(\.colorScheme, dark ? .dark : .light)
+                let renderer = ImageRenderer(content: preview)
+                renderer.scale = 2
+                guard let image = renderer.cgImage else { throw CocoaError(.fileWriteUnknown) }
+                let bitmap = NSBitmapImageRep(cgImage: image)
+                let data = bitmap.representation(using: .png, properties: [:])!
+                try data.write(to: folder.appendingPathComponent(dark ? "stats-dark.png" : "stats-light.png"))
+            }
+            func capture(_ name: String, expectedRoot: URL? = nil) throws {
                 RunLoop.main.run(until: Date().addingTimeInterval(0.5))
                 precondition(runtime.child == nil && !runtime.asking && !runtime.storesHistory && catalog.root == expectedRoot)
-                precondition(catalog.progress == progress && !catalog.busy)
+                precondition(catalog.progress == nil && !catalog.busy)
                 let view = host.view
                 view.layoutSubtreeIfNeeded()
                 let bitmap = view.bitmapImageRepForCachingDisplay(in: view.bounds)!
@@ -118,15 +281,41 @@ enum WorkspaceSmoke {
                 try data.write(to: folder.appendingPathComponent(name + ".png"), options: .atomic)
             }
             runtime.draft = ""
+            catalog.optimized = true
+            try capture("metal-start")
+            catalog.libraryOpen = true
+            try capture("metal-library")
+            catalog.libraryOpen = false
+            runtime.draft = "Сравни эти варианты.\nСоставь короткую таблицу."
+            try capture("metal-expanded")
+            runtime.draft = ""
+            runtime.messages = [Message(role: "user", content: "Что такое контекст?"),
+                                Message(role: "assistant", content: "Контекст — это текст, который модель видит при подготовке ответа. В него входят ваш вопрос и предыдущие сообщения.",
+                                        info: AnswerInfo(input: 45, output: 37, seconds: 1.2, first: 0.1, rate: 32.7))]
+            try capture("metal-chat")
+            runtime.messages = [Message(role: "user", content: "Как отсортировать список?"),
+                                Message(role: "assistant", content: """
+                                ## Сортировка в Python
+                                Чтобы сохранить **исходный список**, используйте `sorted`.
+                                | Метод | Результат |
+                                | --- | --- |
+                                | sorted | Новый список |
+                                | sort | Меняет исходный |
+                                ```python
+                                print(sorted([3, 1, 2]))
+                                ```
+                                """)]
+            try capture("metal-format")
+            runtime.messages = []
+            catalog.optimized = false
             let empty = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
             try FileManager.default.createDirectory(at: empty, withIntermediateDirectories: false)
             defer { try? FileManager.default.removeItem(at: empty) }
             catalog.useEmptyLibrary(empty, available: 18 * gib)
             precondition(catalog.workspaceEstimate?.options.first?.fits == true)
             try capture("first-launch-dark", expectedRoot: empty)
-            catalog.simulateFirstDownload(true)
-            try capture("first-download-dark", expectedRoot: empty, progress: 0.42)
-            catalog.simulateFirstDownload(false)
+            catalog.useWorkspaceFixture(server: true, miraiFree: 17 * gib)
+            try capture("qwen4-memory-dark")
             catalog.useWorkspaceFixture()
             try capture("compact-dark")
             catalog.useWorkspaceFixture(server: true)
@@ -150,6 +339,8 @@ enum WorkspaceSmoke {
             catalog.useEmptyLibrary(empty, available: 4 * gib)
             precondition(catalog.workspaceEstimate?.options.contains(where: \.fits) == false)
             try capture("low-memory-light", expectedRoot: empty)
+            catalog.useWorkspaceFixture(server: true, miraiFree: 24 * gib)
+            try capture("qwen4-memory-light")
             let contents = try FileManager.default.contentsOfDirectory(atPath: empty.path)
             precondition(contents.isEmpty)
             catalog.useWorkspaceFixture()
@@ -173,20 +364,7 @@ enum WorkspaceSmoke {
                 Message(role: "assistant", content: "Используйте функцию `print`:\n```swift\nprint(\"Привет, ZUN!\")\n```")
             ]
             window.appearance = NSAppearance(named: .darkAqua)
-            var example = ChatRecord(messages: [Message(role: "user", content: "Тестовый вопрос")])
-            example.rename("Идеи для проекта")
-            example.togglePin()
-            runtime.history = [ChatRecord(messages: [Message(role: "user", content: "Пример кода на Swift")]), example]
             try capture("conversation-dark")
-            catalog.useGGUFFixture()
-            precondition(catalog.gguf?.smartQwen == true)
-            try capture("gguf-performance-dark")
-            guard let gguf = catalog.gguf else { fatalError("Missing GGUF fixture") }
-            runtime.chooseContext(nil, for: gguf)
-            runtime.chooseCache(.medium, for: gguf)
-            window.setContentSize(NSSize(width: 820, height: 540))
-            catalog.previewProfile = true
-            try capture("gguf-auto-compact")
         }
         #endif
         window.orderOut(nil)

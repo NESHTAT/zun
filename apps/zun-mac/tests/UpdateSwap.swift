@@ -33,6 +33,17 @@ enum UpdateSwap {
         let next = try StudioUpdate.newest(feed, current: current, skipped: nil)!
         let zip = URL(fileURLWithPath: args[3])
         if args.contains("--github") { try await next.confirmForInstall(current: current) }
+        if args.contains("--reject-workspace") {
+            do {
+                let invalid = try AppUpdate.prepare(app: app, current: current, release: next, zip: zip)
+                invalid.discard()
+                fatalError("accepted incompatible workspace update")
+            } catch AppUpdate.Failure.incompatibleWorkspace {
+                try AppUpdate.validate(app, tag: current)
+                print("Incomplete package rejected before exchange")
+                return
+            }
+        }
         let update = try AppUpdate.prepare(app: app, current: current, release: next, zip: zip)
         try update.exchange()
         try AppUpdate.validate(app, tag: next.tag_name)

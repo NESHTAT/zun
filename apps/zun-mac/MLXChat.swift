@@ -3,6 +3,7 @@ import Darwin
 
 @MainActor
 final class MLXChat {
+    static let museQAD = "Muse-Glimmer-1.5-30B-Uncensored-QAD-Q4-MLX"
     static func inspect(root: URL, name: String) async throws -> Inspection {
         try await Task.detached(priority: .utility) {
             try ModelCLI(directory: root).inspect(name)
@@ -19,9 +20,12 @@ final class MLXChat {
               let estimate = inspection.estimate, let free, free >= 0 else {
             throw ModelCLI.Failure(error: text("Unsupported MLX layout.", "Нет проверенного плана для этой сборки MLX."))
         }
-        let unsupported = inspection.weights.modelType == "qwen4_moe"
+        let muse = ["muse_glimmer", "muse_glimmer_text"].contains(inspection.weights.modelType ?? "")
+        let unsupported = muse || inspection.weights.modelType == "qwen4_moe"
         let ok = !unsupported && free >= estimate.totalBytes
-        let reason = text("The MLX adapter cannot run Qwen4 with PLE yet.",
+        let reason = muse ? text("Choose Muse Glimmer GGUF in Models. This MLX adapter does not support Muse.",
+                                 "В «Моделях» выберите Muse Glimmer GGUF. Этот адаптер MLX не поддерживает Muse.")
+                          : text("The MLX adapter cannot run Qwen4 with PLE yet.",
                           "Адаптер MLX пока не запускает Qwen4 с PLE.")
         return ServerPlan(status: ok ? "PREFLIGHT_OK" : "BLOCKED", model: name, server: nil,
             memory_estimate: .init(estimated_available_gib: Double(free) / Double(gib),

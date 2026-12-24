@@ -2,6 +2,18 @@
 
 **English** · [Подробная история на русском](CHANGELOG.ru.md)
 
+## 0.1.0-alpha.16
+
+One Apple Silicon download includes compact Mac and browser chat, the menu bar fox, GGUF and Qwen4 Mirai-M. Models and optional service settings stay on your Mac.
+
+- Choose Auto, Quiet, Balanced or Max in chat, the menu bar or a browser tab before starting GGUF or Qwen4. The Qwen4 memory bar compares available memory with the launch threshold, not peak use.
+- In Chat parameters → Profile, choose Auto or 4K–32K for compatible Qwen3 GGUF files. The RAM estimate includes the optional prompt cache (up to 1 GiB).
+- Click the chart below a reply for token reuse, time to first text and sampled GPU peak when available. Qwen4 reports DFlash verification passes when used. Approximate generation rates are marked ≈.
+- Saved chats and JSON exports now preserve answer versions. Browser tabs need history access to switch versions.
+- Find Qwen4 in verified search. The built-in Metal runtime needs macOS 27+, 32 GiB RAM, 22 GiB available at launch and 34 GB of free storage.
+- Review dictated text before sending. Updates wait for drafts, attachments and active sessions.
+- macOS 14+ for GGUF. Ad-hoc signed, not notarized by Apple.
+
 ## [0.1.0-alpha.15](https://github.com/NESHTAT/zun/releases/tag/v0.1.0-alpha.15)
 
 - ZUN now uses macOS thermal status when direct sensor readings are unavailable for Qwen. Memory and overheating checks stay active.
