@@ -32,13 +32,16 @@ function initPlanner(series, showResults) {
     node.textContent = value;
     return node;
   }
+  function memoryOptions(name) {
+    return device.value === "MacBook Pro" && name === "M4 Pro" ? [24, 48] : presets[name];
+  }
   function configure(changeDevice) {
     if (changeDevice) {
       const chips = devices[device.value];
       chip.replaceChildren(...chips.map(name => new Option(name, name)));
       chip.value = device.value === "MacBook Pro" ? "M5 Max" : chips.at(-1);
     }
-    const sizes = device.value === "MacBook Pro" && chip.value === "M4 Pro" ? [24, 48] : presets[chip.value];
+    const sizes = memoryOptions(chip.value);
     get("capacities").replaceChildren(...sizes.map(n => {
       const button = element("button", n);
       button.type = "button";
@@ -46,7 +49,14 @@ function initPlanner(series, showResults) {
       return button;
     }));
     ram.value = sizes[0];
+    pickers.forEach(sync => sync());
   }
+  const pickers = [device, chip].map(select => hardwarePicker(select, name => {
+    if (select === chip) return `${memoryOptions(name).join(" · ")} ${unit}`;
+    const names = devices[name];
+    const generations = [...new Set(names.map(n => n.split(" ")[0]))];
+    return names.length === 1 ? names[0] : generations.join(" · ");
+  }));
   configure(true);
   options("ranking", ["scale", "context", "light"], "scale",
     [t("Parameters", "Параметры"), t("Context", "Контекст"), t("Least RAM", "Меньше ОЗУ")]);
@@ -270,4 +280,127 @@ function initPlanner(series, showResults) {
     update();
   });
   update();
+}
+
+function hardwareIcon(name) {
+  const paths = {
+    laptop: "M4 17V6Q4 4 6 4H18Q20 4 20 6V17M2 17H22L20 20H4Z",
+    iMac: "M3 4H21V17H3ZM3 14H21M12 17V20M8 20H16",
+    "Mac mini": "M3 10Q3 8 5 8H19Q21 8 21 10V15Q21 17 19 17H5Q3 17 3 15ZM6 13H8M10 13H12M18 13H18.1",
+    "Mac Studio": "M3 7Q3 5 5 5H19Q21 5 21 7V17Q21 19 19 19H5Q3 19 3 17ZM6 14H8M10 14H12M16 14H18",
+    "Mac Pro": "M6 4H18V20H6ZM8 2V4M16 2V4M8 20V22M16 20V22M9 8H15M9 12H15M9 16H15",
+    chip: "M5 5H19V19H5ZM9 9H15V15H9ZM9 2V5M15 2V5M9 19V22M15 19V22M2 9H5M2 15H5M19 9H22M19 15H22",
+    arrow: "M6 9L12 15L18 9",
+    check: "M5 12L10 17L19 7",
+  };
+  const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+  svg.setAttribute("viewBox", "0 0 24 24");
+  svg.setAttribute("aria-hidden", "true");
+  const path = document.createElementNS(svg.namespaceURI, "path");
+  path.setAttribute("d", paths[name] || paths.laptop);
+  svg.append(path);
+  return svg;
+}
+
+function hardwarePicker(select, detail) {
+  const label = document.getElementById(`${select.id}-label`);
+  const button = document.createElement("button");
+  const list = document.createElement("div");
+  button.type = "button";
+  button.className = "picker";
+  button.id = label.htmlFor = `${select.id}-picker`;
+  list.id = `${select.id}-list`;
+  list.className = "picker-list";
+  button.setAttribute("role", "combobox");
+  button.setAttribute("aria-controls", list.id);
+  list.setAttribute("role", "listbox");
+  for (const node of [button, list]) node.setAttribute("aria-labelledby", label.id);
+  select.hidden = true;
+  select.after(button, list);
+  let active, prefix = "", typedAt = 0;
+  const icon = value => hardwareIcon(select.id === "chip" ? "chip" : value);
+  function close() {
+    list.hidden = true;
+    button.setAttribute("aria-expanded", "false");
+    button.removeAttribute("aria-activedescendant");
+    prefix = "";
+  }
+  function highlight(index) {
+    active = Math.max(0, Math.min(index, list.children.length - 1));
+    const row = list.children[active];
+    list.querySelector(".active")?.classList.remove("active");
+    row.classList.add("active");
+    button.setAttribute("aria-activedescendant", row.id);
+    if (row.offsetTop < list.scrollTop + 6) list.scrollTop = row.offsetTop - 6;
+    if (row.offsetTop + row.offsetHeight > list.scrollTop + list.clientHeight - 6)
+      list.scrollTop = row.offsetTop + row.offsetHeight - list.clientHeight + 6;
+  }
+  function choose(index) {
+    close();
+    button.focus({preventScroll:true});
+    if (index === select.selectedIndex) return;
+    select.selectedIndex = index;
+    for (const type of ["input", "change"]) select.dispatchEvent(new Event(type, {bubbles:true}));
+  }
+  function open() {
+    button.focus({preventScroll:true});
+    const rect = button.getBoundingClientRect();
+    const below = innerHeight - rect.bottom;
+    const above = below < 434 && rect.top > below;
+    list.classList.toggle("above", above);
+    list.style.maxHeight = `${Math.min(414, (above ? rect.top : below) - 20)}px`;
+    list.hidden = false;
+    button.setAttribute("aria-expanded", "true");
+    highlight(select.selectedIndex);
+  }
+  button.onclick = () => list.hidden ? open() : close();
+  document.addEventListener("focusin", e => {
+    if (!list.hidden && e.target !== button) close();
+  });
+  list.onmousedown = e => e.preventDefault();
+  document.addEventListener("pointerdown", e => {
+    if (!list.hidden && !list.contains(e.target) && !button.contains(e.target)) close();
+  });
+  button.onkeydown = e => {
+    if (e.metaKey || e.ctrlKey || e.altKey) return;
+    if (e.key === "Tab") return close();
+    if (e.key === "Escape") { close(); return; }
+    if (["Enter", " "].includes(e.key)) {
+      e.preventDefault();
+      if (!e.repeat) list.hidden ? open() : choose(active);
+      return;
+    }
+    if (["ArrowDown", "ArrowUp", "Home", "End"].includes(e.key)) {
+      e.preventDefault();
+      if (list.hidden) open();
+      highlight(e.key === "Home" ? 0 : e.key === "End" ? list.children.length - 1 :
+        active + (e.key === "ArrowDown" ? 1 : -1));
+    } else if (e.key.length === 1) {
+      if (list.hidden) open();
+      prefix = (e.timeStamp - typedAt < 800 ? prefix : "") + e.key.toLowerCase();
+      typedAt = e.timeStamp;
+      const i = [...select.options].findIndex(o => o.value.toLowerCase().startsWith(prefix));
+      if (i >= 0) highlight(i);
+    }
+  };
+  return () => {
+    close();
+    const name = document.createElement("span");
+    name.textContent = select.value;
+    button.replaceChildren(icon(select.value), name, hardwareIcon("arrow"));
+    list.replaceChildren(...[...select.options].map(({value, selected}, i) => {
+      const row = document.createElement("div");
+      row.id = `${list.id}-${i}`;
+      row.setAttribute("role", "option");
+      row.setAttribute("aria-selected", selected);
+      const title = document.createElement("span");
+      title.textContent = value;
+      const hint = document.createElement("small");
+      hint.textContent = detail(value);
+      row.append(icon(value), title, hint);
+      if (selected) row.append(hardwareIcon("check"));
+      row.onclick = () => choose(i);
+      return row;
+    }));
+  };
 }
