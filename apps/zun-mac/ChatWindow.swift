@@ -1487,6 +1487,24 @@ struct ChatWindow: View {
                     Text(text("Estimated headroom: ", "Расчётный запас: ") + memory(free - required))
                         .font(.caption).foregroundStyle(.secondary)
                 }
+                if !locked, let suggestion = model.cacheSuggestion(options, available: free) {
+                    let size = "\(suggestion.tokens / 1024)K"
+                    let limit = "\(suggestion.cache.rawValue)" + text(" MiB", " МиБ")
+                    Text(tokens < suggestion.tokens
+                         ? text("A smaller cache allows \(size) in Auto.", "С меньшим кешем «Авто» выберет \(size).")
+                         : text("A smaller cache fits \(size) in RAM.", "С меньшим кешем \(size) поместится в память."))
+                        .font(.caption).fixedSize(horizontal: false, vertical: true)
+                    Button(suggestion.cache == .off
+                           ? text("Turn off extra cache", "Выключить доп. кеш")
+                           : text("Reduce cache to \(limit)", "Уменьшить кеш до \(limit)")) {
+                        let latest = runtime.options(for: model)
+                        let available = estimatedFreeRAM()
+                        previewRAM = available
+                        guard let check = model.cacheSuggestion(latest, available: available),
+                              check.cache == suggestion.cache, check.tokens == suggestion.tokens else { return }
+                        runtime.chooseCache(check.cache, for: model)
+                    }.controlSize(.small)
+                }
             }
         }
     }

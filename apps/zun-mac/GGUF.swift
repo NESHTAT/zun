@@ -56,6 +56,24 @@ struct GGUFModel: Identifiable {
         // Grow beyond the baseline only with an extra GiB of breathing room.
         return contexts.last { budget(context: $0) + options.cache.bytes + gib <= available } ?? 4096
     }
+
+    // Keep the largest possible part of the selected cache while restoring the
+    // window available without it. Never shorten a manually selected context.
+    func cacheSuggestion(_ options: Options, available: Int64?) -> (cache: Cache, tokens: Int)? {
+        guard options.cache != .off, let available else { return nil }
+        let target = resolve(Options(context: options.context), available: available)
+        let current = resolve(options, available: available)
+        guard contexts.contains(target), budget(context: target) <= available,
+              current < target || budget(context: current) + options.cache.bytes > available else { return nil }
+        for cache in Cache.allCases.reversed() where cache.rawValue < options.cache.rawValue {
+            let candidate = Options(context: options.context, cache: cache)
+            if resolve(candidate, available: available) == target,
+               budget(context: target) + cache.bytes <= available {
+                return (cache, target)
+            }
+        }
+        return nil
+    }
     func budget(context: Int) -> Int64 {
         // The baseline already budgets for 4K. Charge only extra FP16 K/V rows.
         Self.budget(size) + (daily ? 921_704_448 : 0) + Int64(context - 4096) * (layout?.bytesPerToken ?? 0)

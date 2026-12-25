@@ -789,6 +789,19 @@ enum MLXBundleTests {
         runtime.chooseCache(.medium, for: qwen)
         precondition(runtime.context(for: qwen, available: needed + gib) == 8192)
         precondition(runtime.context(for: qwen, available: needed + gib + (512 << 20)) == 16384)
+        let automatic = GGUFModel.Options(context: nil, cache: .large)
+        for cache in GGUFModel.Cache.allCases {
+            let free = needed + gib + cache.bytes
+            let suggestion = qwen.cacheSuggestion(automatic, available: free)
+            if cache == .large { precondition(suggestion == nil) }
+            else { precondition(suggestion?.tokens == 16384 && suggestion?.cache == cache) }
+        }
+        let fixed = GGUFModel.Options(context: 16384, cache: .large)
+        precondition(qwen.cacheSuggestion(fixed, available: nil) == nil)
+        precondition(qwen.cacheSuggestion(fixed, available: needed - 1) == nil)
+        precondition(qwen.cacheSuggestion(fixed, available: needed)?.cache == .off)
+        precondition(qwen.cacheSuggestion(fixed, available: needed + (512 << 20) - 1)?.cache == .small)
+        precondition(qwen.cacheSuggestion(fixed, available: needed + gib) == nil)
         precondition(runtime.options(for: generic).cache == .off)
         precondition(qwen.estimate(available: needed, context: 16384, cache: .medium).status == "BLOCKED")
         for cache in GGUFModel.Cache.allCases {

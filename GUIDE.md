@@ -37,6 +37,8 @@ Recommendations are estimates. GGUF uses a 4,096-token context and a planning bu
 
 **Extra RAM cache** lets the GGUF server keep prompt state for reuse until it stops. Choose Off (default), 256, 512 or 1024 MiB. The full limit counts toward the estimate and may reduce Auto context. This is separate from the active conversation’s KV cache.
 
+If the extra cache reduces Auto context or pushes a fixed window over the memory budget, the profile suggests the largest smaller cache that restores the window. Clicking the suggestion checks RAM again. The context setting stays unchanged.
+
 ## Terminal and other apps
 
 Choose Qwen4 Mirai-M or a GGUF model, open **Local API**, start the server and click **Connect other apps**. Use **Copy** beside `curl` to run a sample request in Terminal. Copy the key separately when prompted. The prompt hides input.
