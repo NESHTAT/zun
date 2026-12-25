@@ -121,12 +121,6 @@ final class Studio: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDel
         }
         installCommands()
         if UserDefaults.standard.bool(forKey: "saveLocalChats") { runtime.storeHistory(true) }
-        Task { [weak self] in
-            while self != nil {
-                try? await Task.sleep(for: .seconds(15))
-                self?.runtime.checkIdle(minutes: UserDefaults.standard.integer(forKey: "studioIdle"))
-            }
-        }
         catalog.refresh()
         indicator = runtime.$status.combineLatest(runtime.$asking)
             .receive(on: RunLoop.main).sink { [weak self] _ in self?.refreshIndicator() }

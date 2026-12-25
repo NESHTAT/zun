@@ -525,7 +525,7 @@ final class Runtime: ObservableObject {
     func keepForClients() {
         guard apiModel != nil else { return }
         servingClients = true
-        idleChild = nil
+        cancelIdleChecks()
     }
 
     // The shell history and curl's arguments contain no session credential.
@@ -547,7 +547,27 @@ final class Runtime: ObservableObject {
     var effectiveLimit: Int { metalSession?.max_tokens ?? limit }
     private var lastActivity = ContinuousClock.now
     private weak var idleChild: Process?
-    func checkIdle(minutes: Int) {
+    private var idleChecks: Task<Void, Never>?
+
+    private func cancelIdleChecks() {
+        idleChecks?.cancel()
+        idleChecks = nil
+        idleChild = nil
+    }
+
+    private func startIdleChecks(for process: Process) {
+        cancelIdleChecks()
+        guard !servingClients, apiSession != nil || mlxSession != nil else { return }
+        idleChecks = Task { [weak self, weak process] in
+            while !Task.isCancelled {
+                do { try await Task.sleep(for: .seconds(15)) } catch { return }
+                guard !Task.isCancelled, let process, self?.child === process else { return }
+                self?.checkIdle(minutes: UserDefaults.standard.integer(forKey: "studioIdle"))
+            }
+        }
+    }
+
+    private func checkIdle(minutes: Int) {
         guard !servingClients, [5, 15, 30, 60].contains(minutes), let child, ready, apiSession != nil || mlxSession != nil,
               !asking, pendingQuestion == nil, !cooling, draft.isEmpty else {
             idleChild = nil
@@ -1006,6 +1026,7 @@ final class Runtime: ObservableObject {
                     let question = self.pendingQuestion
                     self.clearChat()
                     self.draft = saved
+                    self.startIdleChecks(for: p)
                     if gguf?.daily == true && photo?.selection == selectionID { self.photo = photo }
                     if let question, question == saved, let submittedAt {
                         self.send(coldStart: ColdStart(submittedAt: submittedAt, runAt: runAt, readyAt: readyAt))
@@ -1108,6 +1129,7 @@ final class Runtime: ObservableObject {
     }
 
     private func reset() {
+        cancelIdleChecks()
         pendingQuestion = nil
         mlxSession = nil
         try? miraiPipe?.fileHandleForWriting.close()
@@ -1131,6 +1153,7 @@ final class Runtime: ObservableObject {
     }
 
     func stop() {
+        cancelIdleChecks()
         clearSessionKey()
         guard let p = child else { return }
         pendingQuestion = nil

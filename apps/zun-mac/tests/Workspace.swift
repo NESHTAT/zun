@@ -269,6 +269,26 @@ enum WorkspaceSmoke {
         precondition(runtime.canSubmit(catalog))
         catalog.optimized = false
         check()
+        catalog.useWorkspaceFixture(server: true, miraiFree: 24 * gib)
+        let before = PreviewProbe.reads
+        check()
+        precondition(PreviewProbe.reads == before)
+        route.visible = true
+        check()
+        precondition(PreviewProbe.reads == before + 1)
+        route.visible = false
+        check()
+        route.page = .about
+        route.visible = true
+        check()
+        precondition(PreviewProbe.reads == before + 1)
+        route.page = .chat
+        check()
+        precondition(PreviewProbe.reads == before + 2)
+        route.visible = false
+        catalog.useWorkspaceFixture()
+        check()
+        print("Memory previews: hidden, visible, covered and restored chat passed")
         if ProcessInfo.processInfo.environment["ZUN_WORKSPACE_SNAPSHOTS"] == "1" {
             let folder = URL(fileURLWithPath: "target/workspace-images", isDirectory: true)
             try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
