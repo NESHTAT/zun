@@ -50,6 +50,22 @@ enum WorkspaceSmoke {
         let app = NSApplication.shared
         if ProcessInfo.processInfo.environment["ZUN_TEST_RUNTIME"] != nil { try cleanInstall() }
         let decoder = JSONDecoder()
+        // A slow tab must not hold back the other three or queue every frame.
+        var delivery = BrowserDelivery()
+        let slow = UUID(), fast: Set<UUID> = [UUID(), UUID(), UUID()]
+        let all = fast.union([slow])
+        precondition(delivery.begin(all) == all)
+        precondition(delivery.begin([]).isEmpty)
+        for _ in 0..<20 {
+            for id in fast { precondition(!delivery.finish(id)) }
+            precondition(delivery.begin(all) == fast)
+        }
+        precondition(delivery.begin(all).isEmpty)
+        precondition(delivery.finish(slow))
+        precondition(delivery.begin([slow]) == [slow])
+        precondition(!delivery.finish(slow))
+        for id in fast { precondition(delivery.finish(id)) }
+        precondition(delivery.begin(all) == all)
         func snapshot(_ fields: String) throws -> WorkspaceMenu.Snapshot {
             try decoder.decode(WorkspaceMenu.Snapshot.self, from: Data(("{\"busy\":false,\"mode\":\"auto\",\"free\":20," + fields + "}").utf8))
         }
@@ -68,6 +84,26 @@ enum WorkspaceSmoke {
         let runtime = Runtime()
         let catalog = Catalog()
         #if ZUN_WORKSPACE_TEST
+        do {
+            let browser = WebChat(runtime: runtime, catalog: catalog)
+            var packets = [UUID: Data]()
+            browser.testDelivery = { packets[$0] = $1 }
+            browser.simulateUpdate(all)
+            precondition(browser.encodedSnapshots == 1 && packets.count == 4 && Set(packets.values).count == 1)
+            runtime.messages = [Message(role: "user", content: "intermediate")]
+            browser.simulateUpdate(all)
+            runtime.messages = [Message(role: "user", content: "latest")]
+            browser.simulateUpdate(all)
+            precondition(browser.encodedSnapshots == 1)
+            browser.simulateCompletion(slow)
+            precondition(browser.encodedSnapshots == 2)
+            let data = packets[slow]!
+            precondition(data.last == 10)
+            let state = try JSONSerialization.jsonObject(with: data) as! [String: Any]
+            let messages = state["messages"] as! [[String: Any]]
+            precondition(messages.count == 1 && messages[0]["content"] as? String == "latest")
+            runtime.messages = []
+        }
         precondition(!runtime.hasUnfinishedChat)
         do {
             let question = Message(role: "user", content: "q")
