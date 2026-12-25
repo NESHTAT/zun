@@ -65,6 +65,9 @@ struct SmartSelect {
         let title, purpose: String
         let variant: GGUFVariant
         let local: LocalMatch
+        let available: Int64?
+        var required: Int64 { GGUFModel.budget(variant.asset.size) }
+        var headroom: Int64? { available.map { $0 - required } }
         let reason: String?
         var fits: Bool { reason == nil }
         var id: String { variant.asset.hash }
@@ -161,9 +164,10 @@ struct SmartSelect {
             let saved = root.flatMap { try? WeightTransfer.saved(WeightTransfer.path($0, asset), size: asset.size) } ?? 0
             let need = GGUFModel.budget(asset.size)
             let reason: String?
-            if available == nil { reason = text("RAM unknown", "Нет оценки памяти") }
-            else if need > min(available ?? 0, ram) {
-                reason = text("Available RAM required: ", "Нужно свободной памяти: ") + memory(need)
+            let free = available.map { max(0, min($0, ram)) }
+            if free == nil { reason = text("RAM unknown", "Нет оценки памяти") }
+            else if let free, need > free {
+                reason = text("RAM shortfall: ", "Не хватает RAM: ") + memory(max(need - free, gib / 100))
             } else if local == .conflict {
                 reason = text("File conflict. Choose manually.", "Конфликт файлов. Выберите вручную.")
             } else if local.fileID != nil { reason = nil }
@@ -172,7 +176,7 @@ struct SmartSelect {
                 reason = text("Not enough disk space", "Недостаточно места")
             } else { reason = nil }
             return Option(title: String(variant.path.dropLast(5)), purpose: labels[i], variant: variant,
-                          local: local, reason: reason)
+                          local: local, available: free, reason: reason)
         }
         // Prefer breathing room over the largest model that barely fits.
         // Missing IORegistry data is not evidence of a high-end GPU.

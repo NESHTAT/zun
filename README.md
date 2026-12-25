@@ -38,6 +38,8 @@ Saved chats and JSON exports now preserve answer versions. Browser tabs need his
 
 When text arrives in a burst, chat catches up immediately and animates the last few words. Browser tabs no longer split the whole answer into words on every frame.
 
+Compare file size, estimated RAM and headroom for a 4K context before downloading a Qwen3 model. Orange shows missing memory. Hover over the download in chat for speed and estimated time remaining.
+
 **[Qwen4 Mirai-M](MIRAI.md)** · Search for **Qwen4** in **Find a verified model** for a 128K chat with the built-in Metal engine. Requires macOS 27+, 32 GiB unified memory, 22 GiB available at launch and 34 GB of free disk space.
 
 To keep conversations after quitting, enable **Settings → Save chats on this Mac**. **⌘K** searches chats. **⌘N** starts a new one.

@@ -5,6 +5,11 @@ import CryptoKit
 @main
 enum MLXBundleTests {
     @MainActor static func checkExperience() throws {
+        precondition(Catalog.remainingTime(59) == text("59 s", "59 с"))
+        precondition(Catalog.remainingTime(3600) == text("1 h", "1 ч"))
+        precondition(Catalog.remainingTime(3610) == text("1 h 1 min", "1 ч 1 мин"))
+        let unknown = SmartSelect.rank(ram: 8*gib, available: nil, disk: 40*gib, cores: 8)
+        precondition(unknown.allSatisfy { !$0.fits && $0.headroom == nil })
         let fs = FileManager.default
         let folder = fs.temporaryDirectory.appendingPathComponent(UUID().uuidString).resolvingSymlinksInPath()
         defer { try? fs.removeItem(at: folder) }
@@ -174,6 +179,7 @@ enum MLXBundleTests {
                         let model = GGUFModel(file: file, size: asset.size, museGlimmer: false)
                         let plan = model.estimate(available: free)
                         precondition(option.fits == (plan.status == "PREFLIGHT_OK"))
+                        precondition(option.headroom == free - model.budget(context: 4096))
                         precondition(plan.memory_estimate?.scenarios.first?.context == 4096)
                         guard option.fits else { continue }
                         let args = model.arguments(alias: "test", mode: mode)
