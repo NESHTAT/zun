@@ -47,6 +47,8 @@ Choose Auto, Quiet, Balanced or Max in chat, the menu bar or a browser tab befor
 
 In Chat parameters → Profile, choose Auto or 4K–32K for compatible Qwen3 GGUF files. The optional **Auto cache** preserves context and uses up to 1 GiB for prompt reuse only when the estimate leaves at least 1 GiB spare. Extra cache is off by default.
 
+The development build also offers an experimental [Q8_0 KV cache](GUIDE.md#models-and-memory) for compatible Qwen3 GGUF files. It is off by default and does not change launch memory requirements.
+
 Click the chart below a reply for token reuse, time to first text and sampled GPU peak when available. Qwen4 reports DFlash verification passes when used. Approximate generation rates are marked ≈.
 
 Saved chats and JSON exports now preserve answer versions. Browser tabs need history access to switch versions.

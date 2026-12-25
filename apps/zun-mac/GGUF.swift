@@ -29,6 +29,7 @@ struct GGUFModel: Identifiable {
     struct ContextLayout: Equatable {
         let maximum: Int
         let bytesPerToken: Int64
+        let q8Compatible: Bool
     }
     let layout: ContextLayout?
     init(file: URL, size: Int64, museGlimmer: Bool, layout: ContextLayout? = nil) {
@@ -48,6 +49,17 @@ struct GGUFModel: Identifiable {
     struct Options {
         var context: Int? = 4096 // nil means automatic
         var cache: Cache? = .off // nil: use only spare RAM after choosing context
+        var q8KV = false
+    }
+
+    var supportsQ8KV: Bool { !daily && !museGlimmer && layout?.q8Compatible == true }
+
+    // Tensor payload only. Keep the FP16 launch budget until measured on hardware.
+    func kvPayload(context: Int, q8: Bool) -> Int64? {
+        guard let layout, contexts.contains(context), !q8 || supportsQ8KV else { return nil }
+        let fp16 = layout.bytesPerToken * Int64(context)
+        // Q8_0 stores 32 signed bytes and one FP16 scale per block.
+        return q8 ? (fp16 / 64) * 34 : fp16
     }
     func resolve(_ options: Options, available: Int64?) -> Int {
         if daily { return 8192 }
@@ -137,7 +149,8 @@ struct GGUFModel: Identifiable {
                let heads = values["qwen3.attention.head_count_kv"], (1...128).contains(heads),
                let k = values["qwen3.attention.key_length"], (1...512).contains(k),
                let v = values["qwen3.attention.value_length"], (1...512).contains(v) {
-                return (false, ContextLayout(maximum: maximum, bytesPerToken: Int64(2 * layers * heads * (k + v))))
+                return (false, ContextLayout(maximum: maximum, bytesPerToken: Int64(2 * layers * heads * (k + v)),
+                                             q8Compatible: k == 128 && v == 128))
             }
         }
         return unknown
@@ -241,7 +254,7 @@ struct GGUFModel: Identifiable {
         try validate()
         guard let available = estimatedFreeRAM() else { throw InferenceGuard.Failure.memory }
         let (tokens, cache) = allocation(options, available: available)
-        guard contexts.contains(tokens) else { throw InklingSource.Failure.integrity }
+        guard contexts.contains(tokens), !options.q8KV || supportsQ8KV else { throw InklingSource.Failure.integrity }
         return (tokens, cache, estimate(available: available, context: tokens, cache: cache))
     }
 
@@ -258,7 +271,8 @@ struct GGUFModel: Identifiable {
                           problems: [])
     }
 
-    func arguments(alias: String, mode: SmartSelect.Mode = .balance, context: Int? = nil, cache: Cache = .off) -> [String] {
+    func arguments(alias: String, mode: SmartSelect.Mode = .balance, context: Int? = nil, cache: Cache = .off,
+                   q8KV: Bool = false) -> [String] {
         let context = context ?? self.context
         let active = mode.resolved
         let threads = active == .eco ? "1" : "2"
@@ -266,6 +280,9 @@ struct GGUFModel: Identifiable {
          "--offline", "--no-webui", "--no-agent", "--no-slots", "--api-key-file", "/dev/stdin", "--no-warmup", "--parallel", "1",
          "--ctx-size", String(context), "--threads", threads, "--threads-batch", threads, "--batch-size", "128",
          "--ubatch-size", active == .eco ? "32" : active == .performance ? "128" : "64", "--cache-ram", String(cache.rawValue)]
+        if q8KV && supportsQ8KV {
+            args += ["--flash-attn", "on", "--cache-type-k", "q8_0", "--cache-type-v", "q8_0"]
+        }
         if daily || active != .performance {
             args += ["--poll", "0", "--poll-batch", "0"]
         }
