@@ -789,7 +789,35 @@ enum MLXBundleTests {
         runtime.chooseCache(.medium, for: qwen)
         precondition(runtime.context(for: qwen, available: needed + gib) == 8192)
         precondition(runtime.context(for: qwen, available: needed + gib + (512 << 20)) == 16384)
+        let automatic = GGUFModel.Options(context: nil, cache: .large)
+        for cache in GGUFModel.Cache.allCases {
+            let free = needed + gib + cache.bytes
+            let suggestion = qwen.cacheSuggestion(automatic, available: free)
+            if cache == .large { precondition(suggestion == nil) }
+            else { precondition(suggestion?.tokens == 16384 && suggestion?.cache == cache) }
+        }
+        let fixed = GGUFModel.Options(context: 16384, cache: .large)
+        precondition(qwen.cacheSuggestion(fixed, available: nil) == nil)
+        precondition(qwen.cacheSuggestion(fixed, available: needed - 1) == nil)
+        precondition(qwen.cacheSuggestion(fixed, available: needed)?.cache == .off)
+        precondition(qwen.cacheSuggestion(fixed, available: needed + (512 << 20) - 1)?.cache == .small)
+        precondition(qwen.cacheSuggestion(fixed, available: needed + gib) == nil)
         precondition(runtime.options(for: generic).cache == .off)
+        runtime.chooseCache(nil, for: qwen)
+        precondition(runtime.options(for: qwen).cache == nil)
+        let auto = runtime.options(for: qwen)
+        precondition(qwen.allocation(auto, available: nil) == (4096, .off))
+        precondition(qwen.allocation(auto, available: needed + gib) == (16384, .off))
+        for (limit, lower) in zip(GGUFModel.Cache.allCases.dropFirst(), GGUFModel.Cache.allCases) {
+            let threshold = needed + gib + limit.bytes
+            precondition(runtime.allocation(for: qwen, available: threshold) == (16384, limit))
+            precondition(runtime.allocation(for: qwen, available: threshold - 1) == (16384, lower))
+            precondition(qwen.cacheSuggestion(auto, available: threshold) == nil)
+        }
+        let fixedWindow = GGUFModel.Options(context: 16384, cache: nil)
+        precondition(qwen.allocation(fixedWindow, available: needed - 1) == (16384, .off))
+        precondition(qwen.allocation(.init(context: 16384, cache: .small), available: needed + 4*gib) == (16384, .small))
+        precondition(qwen.allocation(.init(), available: needed + 4*gib) == (4096, .off))
         precondition(qwen.estimate(available: needed, context: 16384, cache: .medium).status == "BLOCKED")
         for cache in GGUFModel.Cache.allCases {
             let command = qwen.arguments(alias: "fixture", context: 8192, cache: cache)
@@ -804,6 +832,8 @@ enum MLXBundleTests {
         let vision = GGUFModel(file: tmp.appendingPathComponent(GGUFModel.dailyName + "-Q4_K_M.gguf"),
                                size: 5_627_044_224, museGlimmer: false)
         let visionBudget = GGUFModel.budget(vision.size) + 921_704_448 + (256 << 20)
+        precondition(vision.allocation(auto, available: visionBudget + gib) == (8192, .small))
+        precondition(vision.allocation(auto, available: visionBudget + gib - 1) == (8192, .off))
         runtime.chooseContext(4096, for: vision)
         runtime.chooseCache(.small, for: vision)
         precondition(runtime.context(for: vision) == 8192)

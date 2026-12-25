@@ -45,7 +45,7 @@ ZUN now uses macOS thermal status when direct sensor readings are unavailable fo
 
 Choose Auto, Quiet, Balanced or Max in chat, the menu bar or a browser tab before starting GGUF or Qwen4. The Qwen4 memory bar compares available memory with the launch threshold, not peak use.
 
-In Chat parameters → Profile, choose Auto or 4K–32K for compatible Qwen3 GGUF files. The RAM estimate includes the optional prompt cache (up to 1 GiB).
+In Chat parameters → Profile, choose Auto or 4K–32K for compatible Qwen3 GGUF files. The optional **Auto cache** preserves context and uses up to 1 GiB for prompt reuse only when the estimate leaves at least 1 GiB spare. Extra cache is off by default.
 
 Click the chart below a reply for token reuse, time to first text and sampled GPU peak when available. Qwen4 reports DFlash verification passes when used. Approximate generation rates are marked ≈.
 

@@ -47,14 +47,40 @@ struct GGUFModel: Identifiable {
     }
     struct Options {
         var context: Int? = 4096 // nil means automatic
-        var cache: Cache = .off
+        var cache: Cache? = .off // nil: use only spare RAM after choosing context
     }
     func resolve(_ options: Options, available: Int64?) -> Int {
         if daily { return 8192 }
         if let fixed = options.context { return fixed }
         guard let available else { return 4096 }
         // Grow beyond the baseline only with an extra GiB of breathing room.
-        return contexts.last { budget(context: $0) + options.cache.bytes + gib <= available } ?? 4096
+        return contexts.last { budget(context: $0) + (options.cache?.bytes ?? 0) + gib <= available } ?? 4096
+    }
+
+    func allocation(_ options: Options, available: Int64?) -> (tokens: Int, cache: Cache) {
+        let tokens = resolve(options, available: available)
+        if let fixed = options.cache { return (tokens, fixed) }
+        guard let available, available > 0, contexts.contains(tokens) else { return (tokens, .off) }
+        let spare = available - budget(context: tokens) - gib
+        return (tokens, Cache.allCases.last { $0.bytes <= spare } ?? .off)
+    }
+
+    // Keep the largest possible part of the selected cache while restoring the
+    // window available without it. Never shorten a manually selected context.
+    func cacheSuggestion(_ options: Options, available: Int64?) -> (cache: Cache, tokens: Int)? {
+        guard let selected = options.cache, selected != .off, let available else { return nil }
+        let target = resolve(Options(context: options.context), available: available)
+        let current = resolve(options, available: available)
+        guard contexts.contains(target), budget(context: target) <= available,
+              current < target || budget(context: current) + selected.bytes > available else { return nil }
+        for cache in Cache.allCases.reversed() where cache.rawValue < selected.rawValue {
+            let candidate = Options(context: options.context, cache: cache)
+            if resolve(candidate, available: available) == target,
+               budget(context: target) + cache.bytes <= available {
+                return (cache, target)
+            }
+        }
+        return nil
     }
     func budget(context: Int) -> Int64 {
         // The baseline already budgets for 4K. Charge only extra FP16 K/V rows.
@@ -211,12 +237,12 @@ struct GGUFModel: Identifiable {
         }
     }
 
-    func preflight(_ options: Options) throws -> (context: Int, plan: ServerPlan) {
+    func preflight(_ options: Options) throws -> (context: Int, cache: Cache, plan: ServerPlan) {
         try validate()
         guard let available = estimatedFreeRAM() else { throw InferenceGuard.Failure.memory }
-        let tokens = resolve(options, available: available)
+        let (tokens, cache) = allocation(options, available: available)
         guard contexts.contains(tokens) else { throw InklingSource.Failure.integrity }
-        return (tokens, estimate(available: available, context: tokens, cache: options.cache))
+        return (tokens, cache, estimate(available: available, context: tokens, cache: cache))
     }
 
     static func budget(_ size: Int64) -> Int64 { size + 5 * gib }
