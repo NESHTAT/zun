@@ -2,6 +2,30 @@ import AppKit
 import Combine
 import Network
 
+// Slow tabs keep only a dirty bit, never an old snapshot containing history.
+// The next send must re-evaluate the current sharing preference.
+struct BrowserDelivery {
+    private var sending = Set<UUID>()
+    private var pending = Set<UUID>()
+
+    mutating func begin(_ ids: Set<UUID>) -> Set<UUID> {
+        if sending.isEmpty {
+            sending = ids
+            return ids
+        }
+        pending.formUnion(ids.intersection(sending))
+        let ready = ids.subtracting(sending)
+        sending.formUnion(ready)
+        return ready
+    }
+
+    @discardableResult
+    mutating func finish(_ id: UUID) -> Bool {
+        sending.remove(id)
+        return pending.remove(id) != nil
+    }
+}
+
 // A browser is another view of the current Studio conversation. Only the
 // menu can create a listener. Listing and resuming history requires local opt-in.
 @MainActor
@@ -13,8 +37,7 @@ final class WebChat: ObservableObject {
     private var host = ""
     private var clients: [UUID: NWConnection] = [:]
     private var streams = Set<UUID>()
-    private var sending = Set<UUID>()
-    private var pending = Set<UUID>()
+    private var delivery = BrowserDelivery()
     private var observation: AnyCancellable?
     private var preferences: AnyCancellable?
     var navigate: ((Page) -> Void)?
@@ -36,7 +59,7 @@ final class WebChat: ObservableObject {
             modelStatus = status
             profile = next
             profileLocked = locked
-            for id in streams { publish(id) }
+            publish(streams)
         }
     }
     private var sharesHistory: Bool { UserDefaults.standard.bool(forKey: "browserChatHistory") }
@@ -47,6 +70,12 @@ final class WebChat: ObservableObject {
     var running: Bool { listener != nil }
     #if ZUN_WORKSPACE_TEST
     var onLaunch: ((URL) -> Void)?
+    var testDelivery: ((UUID, Data) -> Void)?
+    private(set) var encodedSnapshots = 0
+    func simulateUpdate(_ ids: Set<UUID>) { publish(ids) }
+    func simulateCompletion(_ id: UUID) {
+        if delivery.finish(id) { publish([id]) }
+    }
     #endif
 
     init(runtime: Runtime, catalog: Catalog) {
@@ -97,7 +126,7 @@ final class WebChat: ObservableObject {
                                 self.runtime.photo = nil
                             }
                         }
-                        for id in self.streams { self.publish(id) }
+                        self.publish(self.streams)
                     }
                 }
             preferences = NotificationCenter.default.publisher(for: UserDefaults.didChangeNotification)
@@ -105,7 +134,7 @@ final class WebChat: ObservableObject {
                 .sink { [weak self] _ in
                     Task { @MainActor in
                         guard let self else { return }
-                        for id in self.streams { self.publish(id) }
+                        self.publish(self.streams)
                     }
                 }
             server.start(queue: .main)
@@ -149,8 +178,7 @@ final class WebChat: ObservableObject {
             profileLocked = true
             modelStatus = ""
         }
-        sending.remove(id)
-        pending.remove(id)
+        delivery.finish(id)
         clients.removeValue(forKey: id)?.cancel()
     }
 
@@ -260,7 +288,7 @@ final class WebChat: ObservableObject {
                 } catch {
                     self.reply(id, "409 Conflict")
                 }
-                for stream in self.streams { self.publish(stream) }
+                self.publish(self.streams)
             }
             return
         case "resume":
@@ -352,7 +380,7 @@ final class WebChat: ObservableObject {
                 if !stream || error != nil { self?.close(id) }
             }
         })
-        if stream { publish(id) }
+        if stream { publish([id]) }
     }
 
     private func browserMessage(_ message: Message, at index: Int, historyEnabled: Bool) -> [String:Any] {
@@ -374,9 +402,33 @@ final class WebChat: ObservableObject {
         return result
     }
 
-    private func publish(_ id: UUID) {
-        guard streams.contains(id), let connection = clients[id] else { return }
-        guard sending.insert(id).inserted else { pending.insert(id); return }
+    private func publish(_ ids: Set<UUID>) {
+        guard !ids.isEmpty else { return }
+        let ready = delivery.begin(ids)
+        guard !ready.isEmpty else { return }
+        guard let packet = snapshotPacket() else {
+            for id in ready { close(id) }
+            return
+        }
+        for id in ready {
+            #if ZUN_WORKSPACE_TEST
+            if let testDelivery { testDelivery(id, packet); continue }
+            #endif
+            guard let connection = clients[id] else { close(id); continue }
+            connection.send(content: packet, completion: .contentProcessed { [weak self] error in
+                Task { @MainActor in
+                    guard let self, self.streams.contains(id) else { return }
+                    if error != nil { self.close(id) }
+                    else if self.delivery.finish(id) { self.publish([id]) }
+                }
+            })
+        }
+    }
+
+    private func snapshotPacket() -> Data? {
+        #if ZUN_WORKSPACE_TEST
+        encodedSnapshots += 1
+        #endif
         let checking = runtime.local?.checking == true
         let active = runtime.asking && !checking
         let external = catalog.optimized || catalog.serverMode || (runtime.child != nil && runtime.local == nil)
@@ -415,15 +467,8 @@ final class WebChat: ObservableObject {
             "ended": !catalog.optimized && runtime.child == nil && !runtime.messages.isEmpty,
             "note": starting ? runtime.label : (external ? "" : runtime.localNote), "error": runtime.problem
         ]
-        guard var packet = try? JSONSerialization.data(withJSONObject: state) else { close(id); return }
+        guard var packet = try? JSONSerialization.data(withJSONObject: state) else { return nil }
         packet.append(10)
-        connection.send(content: packet, completion: .contentProcessed { [weak self] error in
-            Task { @MainActor in
-                guard let self else { return }
-                self.sending.remove(id)
-                if error != nil { self.close(id) }
-                else if self.pending.remove(id) != nil { self.publish(id) }
-            }
-        })
+        return packet
     }
 }
