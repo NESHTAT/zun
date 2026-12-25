@@ -1,0 +1,36 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 840 376" role="img">
+  <title>Qwen4 35B A3B · Скорость генерации · токенов/с</title>
+  <rect width="840" height="376" rx="18" fill="#171717"/>
+  <g font-family="system-ui, sans-serif" fill="#faf8f3" font-size="18">
+    <text x="28" y="40" font-weight="600" font-size="22">Скорость генерации · токенов/с</text>
+    <rect x="600" y="25" width="15" height="15" rx="3" fill="#ff743b"/>
+    <text x="623" y="39">DFlash</text>
+    <rect x="720" y="25" width="15" height="15" rx="3" fill="#cbc9c3"/>
+    <text x="743" y="39">Plain</text>
+    <text x="77" y="89" text-anchor="end" font-weight="600">1K</text>
+    <rect x="96" y="64" width="646.9" height="16" rx="4" fill="#ff743b"/>
+    <text x="752.9" y="78">359,4</text>
+    <rect x="96" y="87" width="128.5" height="16" rx="4" fill="#cbc9c3"/>
+    <text x="234.5" y="101">71,4</text>
+    <text x="77" y="149" text-anchor="end" font-weight="600">4K</text>
+    <rect x="96" y="124" width="487.1" height="16" rx="4" fill="#ff743b"/>
+    <text x="593.1" y="138">270,6</text>
+    <rect x="96" y="147" width="115.7" height="16" rx="4" fill="#cbc9c3"/>
+    <text x="221.7" y="161">64,3</text>
+    <text x="77" y="209" text-anchor="end" font-weight="600">8K</text>
+    <rect x="96" y="184" width="487.6" height="16" rx="4" fill="#ff743b"/>
+    <text x="593.6" y="198">270,9</text>
+    <rect x="96" y="207" width="118.4" height="16" rx="4" fill="#cbc9c3"/>
+    <text x="224.4" y="221">65,8</text>
+    <text x="77" y="269" text-anchor="end" font-weight="600">16K</text>
+    <rect x="96" y="244" width="463.5" height="16" rx="4" fill="#ff743b"/>
+    <text x="569.5" y="258">257,5</text>
+    <rect x="96" y="267" width="140.8" height="16" rx="4" fill="#cbc9c3"/>
+    <text x="246.8" y="281">78,2</text>
+    <text x="77" y="329" text-anchor="end" font-weight="600">32K</text>
+    <rect x="96" y="304" width="380.0" height="16" rx="4" fill="#ff743b"/>
+    <text x="486.0" y="318">211,1</text>
+    <rect x="96" y="327" width="138.8" height="16" rx="4" fill="#cbc9c3"/>
+    <text x="244.8" y="341">77,1</text>
+  </g>
+</svg>

@@ -12,9 +12,24 @@ Ask questions, summarize text and plan your day offline on your Mac.
 
 [Download for Mac](https://github.com/NESHTAT/zun/releases/tag/v0.1.0-alpha.15) · [Website](https://zun.neshtat.ru/?lang=en) · [Mac calculator: models, cache and tokens](https://zun.neshtat.ru/?lang=en#memory)
 
-macOS 14+ · Apple Silicon · [Apache 2.0](LICENSE)
+macOS 14+ · Apple Silicon · [Benchmarks](#benchmarks) · [Apache 2.0](LICENSE)
 
 </div>
+
+| Qwen4 · local chat | Qwen4 · memory before launch |
+|:---:|:---:|
+| [![Qwen4 explaining context in the Mac app](.github/screens/metal-chat.png)](.github/screens/metal-chat.png) | [![Qwen4 comparing available memory with the launch threshold](.github/screens/qwen4-memory-light.png)](.github/screens/qwen4-memory-light.png) |
+
+<details>
+<summary>Swift code example and response statistics</summary>
+
+| Inkling Mini · Swift reply | Response statistics |
+|:---:|:---:|
+| ![A Swift greeting with a copy button](.github/screens/conversation-dark.png) | <img src=".github/screens/stats-dark.png" width="270" alt="Cache hits, time to first text and generation speed"> |
+
+These Mac app previews use sample data. See [benchmarks](#benchmarks) for measured results.
+
+</details>
 
 **Available download: Alpha.15.** The features described below reflect the Alpha.16 source preview.
 
@@ -57,6 +72,35 @@ From alpha.14 use **Update and restart** in the fox menu. For older versions, qu
 **Alpha:** ad-hoc signed, not notarized by Apple. Macs with 8 GiB may have insufficient memory.
 
 [User guide](GUIDE.md) · [Engine](ENGINE.md) · [Changelog](CHANGELOG.md) · [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md)
+
+## Benchmarks
+
+**Qwen4 35B A3B · ZUN Q4 Uncensored** on a MacBook Pro with M5 Max and 36 GiB of unified memory. These archived measurements use runtime 0.7.14 and a synthetic counting task. They don’t measure the current CLI worker or typical chat speed.
+
+![Median generation speed by input length. DFlash leads Plain at all five lengths.](docs/qwen4-decode.svg)
+
+At **4K input**, DFlash generated tokens **4.21× as fast** as Plain, but the first token arrived **72 ms later**. At 32K, the wait for the first token grew to 11.07 s with DFlash versus 8.92 s with Plain.
+
+| Input | DFlash (tok/s) | Plain (tok/s) | Speedup | TTFT (ms)¹ | Peak (GiB)¹ |
+|---:|---:|---:|---:|---:|---:|
+| 1K | 359.4 | 71.4 | 5.03× | 220 / 299 | 20.76 / 20.58 |
+| 4K | 270.6 | 64.3 | 4.21× | 1356 / 1284 | 21.25 / 20.93 |
+| 8K | 270.9 | 65.8 | 4.12× | 2634 / 2472 | 21.44 / 21.00 |
+| 16K | 257.5 | 78.2 | 3.29× | 5331 / 4640 | 21.44 / 21.02 |
+| 32K | 211.1 | 77.1 | 2.74× | 11070 / 8918 | 21.65 / 21.20 |
+
+¹ DFlash / Plain. **TTFT** is the wait for the first token. **Peak** is the largest observed physical memory footprint of the process. **DFlash** proposes several tokens for the model to verify together; **Plain** generates one at a time.
+
+<details>
+<summary>Test setup and Inkling Mini result</summary>
+
+- M5 Max: 18 CPU cores, 32 GPU cores. One request at a time. 1K = 1,024 input tokens.
+- Qwen4: repeated padding followed by “count from 1 to 100”, 64 output tokens, temperature 0, reasoning off. Speed and TTFT are medians of five runs per mode and input size, except six for DFlash at 32K. The 32K results combine two warmed processes per mode.
+- **Inkling 2 Mini · ZUN Q4 Uncensored**: one Eco run on an experimental engine, 3,870 input and 128 output tokens, no speculative decoding. **42.4 tok/s**, 6.35 s to first token, 14.94 GiB peak. The workload differs from Qwen4, so the results aren’t directly comparable.
+
+</details>
+
+[Interactive charts and CSV](https://zun.neshtat.ru/?lang=en#benchmarks) · [Source data](docs/benchmarks.js)
 
 ## Key terms
 
