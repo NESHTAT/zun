@@ -185,9 +185,17 @@ final class WorkspaceChat {
             throw ModelCLI.Failure(error: "Вопрос не помещается в контекст. Сократите его или увеличьте окно.")
         }
         guard (response as? HTTPURLResponse)?.statusCode == 200,
-              let drop = try? JSONDecoder().decode(Int.self, from: data),
-              drop >= 0, drop < messages.count, drop.isMultiple(of: 2) else { throw URLError(.badServerResponse) }
-        return Array(messages.dropFirst(drop))
+              let drop = try? JSONDecoder().decode(Int.self, from: data) else { throw URLError(.badServerResponse) }
+        return try Self.contextSuffix(messages, dropping: drop)
+    }
+
+    static func contextSuffix(_ messages: [Message], dropping drop: Int) throws -> [Message] {
+        // The budget counts messages after the optional system instruction.
+        let first = messages.first?.role == "system" ? 1 : 0
+        guard drop >= 0, drop.isMultiple(of: 2), drop < messages.count - first,
+              messages.last?.role == "user" else { throw URLError(.badServerResponse) }
+        guard drop > 0 else { return messages }
+        return Array(messages.prefix(first) + messages.dropFirst(first + drop))
     }
 
     func open(browser: Bool = false, section: String? = nil, serverOnly: Bool = false, warmup: Bool = false,

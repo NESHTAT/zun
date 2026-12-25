@@ -538,6 +538,9 @@ function message(index, row) {
   stats.hidden = !row.stats;
   put(stats.querySelector('span'), row.stats || '');
   put(node.querySelector('.turnStats'), row.details || '');
+  const contextNote = node.querySelector('.contextNote');
+  contextNote.hidden = !row.contextNote;
+  put(contextNote, row.contextNote || '');
   stats.title = row.details || '';
   node.querySelector('.versions').hidden = !(row.count > 1);
   put(node.querySelector('.versions span'),`${row.position}/${row.count}`);
@@ -548,7 +551,7 @@ function message(index, row) {
       (op === 'next' && row.position >= row.count) || (op === 'regenerate' && !!row.image));
     if (op === 'regenerate') button.title = row.image ? 'Для повтора прикрепите фото заново' : 'Повторить в новой ветке';
   }
-  put(node.querySelector('small'), row.live ? (row.reasoning && !row.content ? 'размышляет' : 'отвечает') :
+  put(node.querySelector('.author small'), row.live ? (row.reasoning && !row.content ? 'размышляет' : 'отвечает') :
     row.partial ? 'неполный ответ' : '');
   const details = node.querySelector('details');
   details.hidden = !row.reasoning;
