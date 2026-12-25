@@ -162,8 +162,7 @@ private struct Report: View {
         } else if let file = catalog.gguf {
             Label("GGUF · llama.cpp · \(memory(file.size))", systemImage: "doc")
             if file.museGlimmer { Text("Muse Glimmer · 52 " + text("layers", "слоя")) }
-            let tokens = runtime.context(for: file, available: free)
-            let cache = runtime.options(for: file).cache
+            let (tokens, cache) = runtime.allocation(for: file, available: free)
             if runtime.ready {
                 Text("\(tokens / 1024)K · RAM ≈ \(memory(file.budget(context: tokens) + cache.bytes))")
                     .foregroundStyle(.secondary)

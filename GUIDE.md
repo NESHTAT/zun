@@ -35,7 +35,9 @@ Recommendations are estimates. GGUF uses a 4,096-token context and a planning bu
 
 **Auto context** selects the largest supported window that fits, reserving an extra 1 GiB before expanding beyond 4K. ZUN checks again just before launch. A manual selection is never silently reduced.
 
-**Extra RAM cache** lets the GGUF server keep prompt state for reuse until it stops. Choose Off (default), 256, 512 or 1024 MiB. The full limit counts toward the estimate and may reduce Auto context. This is separate from the active conversation’s KV cache.
+**Extra RAM cache** lets the GGUF server keep prompt state for reuse until it stops. Choose Off (default), Auto, 256, 512 or 1024 MiB. A fixed limit counts toward the estimate and may reduce Auto context. This is separate from the active conversation’s KV cache.
+
+**Auto cache** chooses context first, then the largest cache that leaves at least 1 GiB of estimated headroom. It stays off if even 256 MiB would eat into that reserve. ZUN recalculates at launch and keeps the selected limit until the server stops.
 
 If the extra cache reduces Auto context or pushes a fixed window over the memory budget, the profile suggests the largest smaller cache that restores the window. Clicking the suggestion checks RAM again. The context setting stays unchanged.
 

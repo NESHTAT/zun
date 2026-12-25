@@ -471,7 +471,7 @@ final class Runtime: ObservableObject {
     private var safety: ServerGuard?
     private var apiSession: (alias: String, key: String, muse: Bool, daily: Bool)?
     @Published private var launchChoices: [String: GGUFModel.Options] = [:]
-    @Published private var activeContext: (id: String, tokens: Int)?
+    @Published private var activeContext: (id: String, tokens: Int, cache: GGUFModel.Cache)?
     func options(for model: GGUFModel) -> GGUFModel.Options {
         var options = launchChoices[model.id] ?? .init()
         if !model.contexts.contains(options.context ?? model.context) || model.contexts.count == 1 {
@@ -481,8 +481,12 @@ final class Runtime: ObservableObject {
     }
 
     func context(for model: GGUFModel, available: Int64? = nil) -> Int {
-        if let activeContext, activeContext.id == model.id { return activeContext.tokens }
-        return model.resolve(options(for: model), available: available)
+        allocation(for: model, available: available).tokens
+    }
+
+    func allocation(for model: GGUFModel, available: Int64?) -> (tokens: Int, cache: GGUFModel.Cache) {
+        if let activeContext, activeContext.id == model.id { return (activeContext.tokens, activeContext.cache) }
+        return model.allocation(options(for: model), available: available)
     }
 
     func chooseContext(_ tokens: Int?, for model: GGUFModel) {
@@ -491,7 +495,7 @@ final class Runtime: ObservableObject {
         clearServerNote()
     }
 
-    func chooseCache(_ cache: GGUFModel.Cache, for model: GGUFModel) {
+    func chooseCache(_ cache: GGUFModel.Cache?, for model: GGUFModel) {
         guard child == nil, !asking else { return }
         launchChoices[model.id, default: .init()].cache = cache
         clearServerNote()
@@ -928,11 +932,12 @@ final class Runtime: ObservableObject {
                 guard catalog.selectionID == selectionID, catalog.root == root, !catalog.busy,
                       catalog.progress == nil else { reset(); return }
                 var context = gguf?.context ?? 4096
+                var cache = GGUFModel.Cache.off
                 if mirai || gguf != nil || mlx != nil {
                     let current: ServerPlan
                     if mirai { current = try Mirai.plan(folder) }
                     else if let gguf {
-                        (context, current) = try gguf.preflight(options)
+                        (context, cache, current) = try gguf.preflight(options)
                         serverNote = current.summary
                     }
                     else if let inspected {
@@ -961,8 +966,8 @@ final class Runtime: ObservableObject {
                 } else if let gguf, let session = apiSession {
                     let resolved = power.resolved
                     activeMode = resolved
-                    activeContext = (gguf.id, context)
-                    p.arguments = gguf.arguments(alias: alias, mode: resolved, context: context, cache: options.cache)
+                    activeContext = (gguf.id, context, cache)
+                    p.arguments = gguf.arguments(alias: alias, mode: resolved, context: context, cache: cache)
                     // llama.cpp reads the file to EOF. Keep the key out of argv and the environment.
                     let input = Pipe()
                     try input.fileHandleForWriting.write(contentsOf: Data((session.key + "\n").utf8))

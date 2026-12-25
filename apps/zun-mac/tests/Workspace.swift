@@ -189,8 +189,8 @@ enum WorkspaceSmoke {
                 precondition(eco[eco.firstIndex(of: flag)! + 1] == "0")
                 precondition(!muse.arguments(alias: "fixture", mode: .performance).contains(flag))
             }
-            let (tokens, plan) = try muse.preflight(.init())
-            precondition(tokens == 4096)
+            let (tokens, cache, plan) = try muse.preflight(.init())
+            precondition(tokens == 4096 && cache == .off)
             print("Muse GGUF preflight (no inference):", plan.status, plan.summary)
         }
         let voice = ChatDictation()

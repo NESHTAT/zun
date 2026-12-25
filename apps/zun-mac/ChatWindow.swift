@@ -710,8 +710,8 @@ struct ChatWindow: View {
                         Text("GGUF · \(memory(file.size))").font(.callout).foregroundStyle(.secondary)
                     }
                     if let available = previewRAM {
-                        let plan = file.estimate(available: available, context: runtime.context(for: file, available: available),
-                                                 cache: runtime.options(for: file).cache)
+                        let allocation = runtime.allocation(for: file, available: available)
+                        let plan = file.estimate(available: available, context: allocation.tokens, cache: allocation.cache)
                         if expert || plan.status == "BLOCKED" {
                             Text(plan.summary).font(.callout)
                                 .foregroundStyle(plan.status == "BLOCKED" ? Color.orange : Color.secondary)
@@ -1449,8 +1449,9 @@ struct ChatWindow: View {
                 get: { runtime.options(for: model).cache },
                 set: { runtime.chooseCache($0, for: model) }
             )) {
+                Text(text("Auto", "Авто")).tag(nil as GGUFModel.Cache?)
                 ForEach(GGUFModel.Cache.allCases, id: \.self) { cache in
-                    Text(cache == .off ? text("Off", "Выкл.") : "\(cache.rawValue)" + text(" MiB", " МиБ")).tag(cache)
+                    Text(cache == .off ? text("Off", "Выкл.") : "\(cache.rawValue)" + text(" MiB", " МиБ")).tag(Optional(cache))
                 }
             }.disabled(locked)
             Text(locked ? text("Stop the model to change these settings.", "Для изменения настроек остановите модель.")
@@ -1459,14 +1460,22 @@ struct ChatWindow: View {
                 .font(.caption).foregroundStyle(.secondary)
             Group {
                 let free = previewRAM
-                let tokens = runtime.context(for: model, available: free)
-                let required = model.budget(context: tokens) + options.cache.bytes
+                let (tokens, cache) = runtime.allocation(for: model, available: free)
+                let required = model.budget(context: tokens) + cache.bytes
                 let extra = model.budget(context: tokens) - GGUFModel.budget(model.size)
                 HStack {
                     Label("\(tokens / 1024)K", systemImage: "text.alignleft")
                     Spacer()
                     Text("RAM ≈ \(memory(required))").monospacedDigit()
                 }.font(.callout.weight(.medium))
+                if options.cache == nil {
+                    let size = cache == .off ? text("Off", "Выкл.") : "\(cache.rawValue)" + text(" MiB", " МиБ")
+                    let known = runtime.ready || (!locked && free != nil)
+                    LabeledContent(text("Auto cache", "Автокеш"), value: known ? size : "—")
+                        .font(.caption).monospacedDigit()
+                        .help(text("Keeps the context and leaves 1 GiB spare before adding cache.",
+                                   "Сохраняет контекст и добавляет кеш только при запасе от 1 ГиБ сверх него."))
+                }
                 if !locked, let free {
                     ProgressView(value: Double(min(free, required)), total: Double(required))
                         .tint(required > free ? .orange : .green)
