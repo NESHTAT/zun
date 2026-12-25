@@ -160,7 +160,7 @@ struct SettingsWindow<Preferences: View>: View {
                 if route.page == .preferences {
                     ScrollView { preferences().frame(maxWidth: .infinity, alignment: .leading) }
                 } else if route.page == .models {
-                    LibraryView(catalog: catalog, runtime: runtime)
+                    LibraryView(catalog: catalog, runtime: runtime, windowVisible: route.visible)
                 } else {
                     ScrollView {
                         VStack(alignment: .leading, spacing: 18) {

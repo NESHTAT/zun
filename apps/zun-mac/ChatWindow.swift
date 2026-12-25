@@ -39,6 +39,7 @@ struct ChatWindow: View {
     @ViewState private var smartOpen = false
     @ViewState private var estimateOpen = false
     @ViewState private var snapshot: SmartSelect?
+    @ViewState private var previewRAM: Int64?
     @AppStorage("studioGoal") private var goal: SmartSelect.Goal = .chat
     @AppStorage("studioMode") private var mode: SmartSelect.Mode = .auto
     @AppStorage("studioIdle") private var idle = 0
@@ -94,6 +95,11 @@ struct ChatWindow: View {
     }
 
     private var showingChat: Bool { route.page == .chat && !catalog.libraryOpen }
+    private var needsMemoryPreview: Bool {
+        guard route.visible, showingChat, !catalog.optimized, !external, !choosing else { return false }
+        return (empty && (catalog.mirai || catalog.mlx || catalog.gguf != nil)) ||
+            (inspector && !metrics && catalog.gguf != nil)
+    }
 
     var body: some View {
         ZStack {
@@ -103,7 +109,7 @@ struct ChatWindow: View {
                 .allowsHitTesting(showingChat)
                 .accessibilityHidden(!showingChat)
             if catalog.libraryOpen {
-                ModelLibrary(catalog: catalog, runtime: runtime)
+                ModelLibrary(catalog: catalog, runtime: runtime, windowVisible: route.visible)
                     .padding(.top, 24)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .background(surface)
@@ -115,6 +121,7 @@ struct ChatWindow: View {
         .frame(minWidth: 820, minHeight: 540)
         .ignoresSafeArea()
         .tint(accent)
+        .previewMemory(while: needsMemoryPreview, into: $previewRAM)
         .animation(motion, value: showingChat)
         .onChange(of: catalog.libraryOpen) { if catalog.libraryOpen { route.page = .chat } }
         .onChange(of: showingChat) {
@@ -682,23 +689,19 @@ struct ChatWindow: View {
             if catalog.optimized {
                 if let reason = metal?.guard { Text(reason).foregroundStyle(.orange).font(.callout) }
             } else if !external && catalog.mirai {
-                TimelineView(.periodic(from: .now, by: 5)) { _ in
-                    MiraiMemoryCard(available: launchMemory)
-                }
+                MiraiMemoryCard(available: launchMemory)
             } else if !external && catalog.mlx {
                 if let info = catalog.inspection, let parts = info.weights.shards {
                     if expert {
                         Text("Safetensors · \(parts) × · \(memory(info.weights.fileBytes))")
                             .font(.callout).foregroundStyle(.secondary)
                     }
-                    TimelineView(.periodic(from: .now, by: 5)) { _ in
-                        if let plan = try? MLXChat.plan(inspection: info, name: catalog.serverTitle, free: estimatedFreeRAM()),
-                           expert || plan.status == "BLOCKED" || !plan.problems.isEmpty {
-                            Text(plan.problems.first ?? plan.summary)
-                                .font(.callout)
-                                .foregroundStyle(plan.status == "BLOCKED" ? Color.orange : Color.secondary)
-                                .multilineTextAlignment(.center)
-                        }
+                    if let plan = try? MLXChat.plan(inspection: info, name: catalog.serverTitle, free: previewRAM),
+                       expert || plan.status == "BLOCKED" || !plan.problems.isEmpty {
+                        Text(plan.problems.first ?? plan.summary)
+                            .font(.callout)
+                            .foregroundStyle(plan.status == "BLOCKED" ? Color.orange : Color.secondary)
+                            .multilineTextAlignment(.center)
                     }
                 }
             } else if !external, let file = catalog.gguf {
@@ -706,15 +709,13 @@ struct ChatWindow: View {
                     if expert {
                         Text("GGUF · \(memory(file.size))").font(.callout).foregroundStyle(.secondary)
                     }
-                    TimelineView(.periodic(from: .now, by: 5)) { _ in
-                        if let available = estimatedFreeRAM() {
-                            let plan = file.estimate(available: available, context: runtime.context(for: file, available: available),
-                                                     cache: runtime.options(for: file).cache)
-                            if expert || plan.status == "BLOCKED" {
-                                Text(plan.summary).font(.callout)
-                                    .foregroundStyle(plan.status == "BLOCKED" ? Color.orange : Color.secondary)
-                                    .multilineTextAlignment(.center)
-                            }
+                    if let available = previewRAM {
+                        let plan = file.estimate(available: available, context: runtime.context(for: file, available: available),
+                                                 cache: runtime.options(for: file).cache)
+                        if expert || plan.status == "BLOCKED" {
+                            Text(plan.summary).font(.callout)
+                                .foregroundStyle(plan.status == "BLOCKED" ? Color.orange : Color.secondary)
+                                .multilineTextAlignment(.center)
                         }
                     }
                 }.padding(.horizontal, 24)
@@ -951,7 +952,7 @@ struct ChatWindow: View {
         #if ZUN_WORKSPACE_TEST
         if let preview = catalog.previewFree { return preview }
         #endif
-        return estimatedFreeRAM()
+        return previewRAM
     }
 
     private var serverControls: some View {
@@ -1456,8 +1457,8 @@ struct ChatWindow: View {
                  : text("Extra prompt cache is cleared when the server stops.",
                         "Дополнительный кеш запросов очищается при остановке сервера."))
                 .font(.caption).foregroundStyle(.secondary)
-            TimelineView(.periodic(from: .now, by: 5)) { _ in
-                let free = estimatedFreeRAM()
+            Group {
+                let free = previewRAM
                 let tokens = runtime.context(for: model, available: free)
                 let required = model.budget(context: tokens) + options.cache.bytes
                 let extra = model.budget(context: tokens) - GGUFModel.budget(model.size)

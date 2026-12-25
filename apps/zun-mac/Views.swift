@@ -62,6 +62,8 @@ private struct Brand: View {
 struct LibraryView: View {
     @ObservedObject var catalog: Catalog
     @ObservedObject var runtime: Runtime
+    let windowVisible: Bool
+    @ViewState private var previewRAM: Int64?
     private var locked: Bool { runtime.child != nil || catalog.busy || catalog.progress != nil }
 
     var body: some View {
@@ -125,7 +127,9 @@ struct LibraryView: View {
                         Text(catalog.selection ?? text("Model library", "Библиотека моделей"))
                             .font(.system(size: 27, weight: .medium, design: .serif))
                             .textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
-                        Report(catalog: catalog, runtime: runtime, compact: false)
+                        Report(catalog: catalog, runtime: runtime, compact: false, free: previewRAM)
+                            .previewMemory(while: windowVisible && catalog.gguf != nil && !runtime.ready,
+                                           into: $previewRAM)
                     }.frame(maxWidth: .infinity, alignment: .leading).padding(28)
                 }
                 Divider()
@@ -148,6 +152,7 @@ private struct Report: View {
     @ObservedObject var catalog: Catalog
     @ObservedObject var runtime: Runtime
     let compact: Bool
+    let free: Int64?
 
     var body: some View {
         if catalog.busy {
@@ -157,18 +162,14 @@ private struct Report: View {
         } else if let file = catalog.gguf {
             Label("GGUF · llama.cpp · \(memory(file.size))", systemImage: "doc")
             if file.museGlimmer { Text("Muse Glimmer · 52 " + text("layers", "слоя")) }
-            TimelineView(.periodic(from: .now, by: 5)) { _ in
-                if let free = estimatedFreeRAM() {
-                    let tokens = runtime.context(for: file, available: free)
-                    let cache = runtime.options(for: file).cache
-                    if runtime.ready {
-                        Text("\(tokens / 1024)K · RAM ≈ \(memory(file.budget(context: tokens) + cache.bytes))")
-                            .foregroundStyle(.secondary)
-                    } else {
-                        let plan = file.estimate(available: free, context: tokens, cache: cache)
-                        Text(plan.summary).foregroundStyle(plan.status == "BLOCKED" ? Color.orange : Color.secondary)
-                    }
-                }
+            let tokens = runtime.context(for: file, available: free)
+            let cache = runtime.options(for: file).cache
+            if runtime.ready {
+                Text("\(tokens / 1024)K · RAM ≈ \(memory(file.budget(context: tokens) + cache.bytes))")
+                    .foregroundStyle(.secondary)
+            } else if let free {
+                let plan = file.estimate(available: free, context: tokens, cache: cache)
+                Text(plan.summary).foregroundStyle(plan.status == "BLOCKED" ? Color.orange : Color.secondary)
             }
         } else if let model = catalog.current, !model.missing.isEmpty {
             Label(text("Missing or unreadable files", "Нет файлов или они недоступны"),

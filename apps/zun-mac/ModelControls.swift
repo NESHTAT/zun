@@ -1,5 +1,30 @@
 import SwiftUI
 
+// Display estimates only. Launch and continuous protection always read fresh RAM.
+#if ZUN_WORKSPACE_TEST
+@MainActor enum PreviewProbe {
+    static var reads = 0
+}
+#endif
+
+extension View {
+    @MainActor
+    func previewMemory(while active: Bool, into value: Binding<Int64?>) -> some View {
+        task(id: active) { @MainActor in
+            guard active else { return }
+            while !Task.isCancelled {
+                #if ZUN_WORKSPACE_TEST
+                PreviewProbe.reads += 1
+                #endif
+                let free = estimatedFreeRAM()
+                if value.wrappedValue != free { value.wrappedValue = free }
+                do { try await Task.sleep(for: .seconds(5), tolerance: .milliseconds(500)) }
+                catch { return }
+            }
+        }
+    }
+}
+
 struct ModelBudget: View {
     let option: SmartSelect.Option
 

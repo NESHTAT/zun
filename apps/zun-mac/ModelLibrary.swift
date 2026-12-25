@@ -110,6 +110,16 @@ private struct LibraryTabs: View {
 struct ModelLibrary: View {
     @ObservedObject var catalog: Catalog
     @ObservedObject var runtime: Runtime
+    let windowVisible: Bool
+    @ViewState private var previewRAM: Int64?
+    private var needsMemoryPreview: Bool {
+        guard windowVisible else { return false }
+        switch tab {
+        case 0: return !installedOnly || (!locked && !catalog.ggufs.isEmpty)
+        case 1: return !variants.isEmpty || pinned.contains { $0.variant != nil }
+        default: return false
+        }
+    }
     @ViewState private var editing: UUID?
     @ViewState private var name = ""
     @ViewState private var instruction = ""
@@ -179,6 +189,7 @@ struct ModelLibrary: View {
                     .foregroundStyle(.secondary)
             }
         }.padding(24).frame(maxWidth: 920, maxHeight: .infinity, alignment: .topLeading).tint(.orange)
+        .previewMemory(while: needsMemoryPreview, into: $previewRAM)
         .onAppear {
             edit(runtime.persona)
             openRequestedTab()
@@ -300,9 +311,7 @@ struct ModelLibrary: View {
             if let bundle { mlxChoice(bundle) }
             if !searchNote.isEmpty { Text(searchNote) }
             if !variants.isEmpty {
-                TimelineView(.periodic(from: .now, by: 5)) { _ in
-                    ggufChoices(available: estimatedFreeRAM())
-                }
+                ggufChoices(available: previewRAM)
             }
         }
     }
@@ -515,7 +524,7 @@ struct ModelLibrary: View {
                 if item.mirai {
                     Text("macOS 27+ · Metal · 32 GiB RAM · 34 GB SSD · 128K").font(.caption)
                 } else if let variant = item.variant {
-                    GGUFMemoryLabel(size: variant.asset.size, available: estimatedFreeRAM())
+                    GGUFMemoryLabel(size: variant.asset.size, available: previewRAM)
                 }
             }
             Spacer()
@@ -645,12 +654,12 @@ struct ModelLibrary: View {
                         emptyResults
                     } else {
                         if optimized {
-                            OptimizedModelRow(selected: catalog.optimized, locked: locked || catalog.busy)
+                            OptimizedModelRow(selected: catalog.optimized, locked: locked || catalog.busy, windowVisible: windowVisible)
                         }
                         if offerMuse {
                             let release = GGUFModel.museRelease
                             modelRow(GGUFModel.museTitle, selected: false) {
-                                GGUFMemoryLabel(size: release.asset.size, available: estimatedFreeRAM())
+                                GGUFMemoryLabel(size: release.asset.size, available: previewRAM)
                             } actions: {
                                 downloadButton([release.asset], title: text("Download", "Скачать")) {
                                     catalog.download(release)
@@ -673,9 +682,7 @@ struct ModelLibrary: View {
                         }
                         if !files.isEmpty {
                             if !updateNote.isEmpty { Text(updateNote).font(.callout).foregroundStyle(.secondary) }
-                            TimelineView(.periodic(from: .now, by: 5)) { _ in
-                                localGGUFs(files, available: locked ? nil : estimatedFreeRAM())
-                            }
+                            localGGUFs(files, available: locked ? nil : previewRAM)
                         }
                         standardModels(folders)
                     }
@@ -717,7 +724,7 @@ struct ModelLibrary: View {
     }
 
     private struct OptimizedModelRow: View {
-        let selected, locked: Bool
+        let selected, locked, windowVisible: Bool
         @ViewState private var live: WorkspaceMenu.Snapshot?
         @ViewState private var checked = false
 
@@ -750,10 +757,13 @@ struct ModelLibrary: View {
             }
             .padding(12)
             .background(.primary.opacity(selected ? 0.055 : 0), in: RoundedRectangle(cornerRadius: 14))
-            .task {
+            .task(id: windowVisible) {
                 #if !ZUN_WORKSPACE_TEST
+                guard windowVisible else { checked = false; return }
                 while !Task.isCancelled {
-                    live = try? await WorkspaceChat.shared.snapshot()
+                    let snapshot = try? await WorkspaceChat.shared.snapshot()
+                    guard !Task.isCancelled else { return }
+                    live = snapshot
                     checked = true
                     do { try await Task.sleep(for: .seconds(3)) } catch { break }
                 }
