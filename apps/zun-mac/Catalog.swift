@@ -235,9 +235,19 @@ final class Catalog: ObservableObject {
         if speed >= 1, bytes < downloadSize {
             let seconds = ceil(Double(downloadSize - bytes) / speed)
             detail += " · " + size(Int64(speed.rounded())) + text("/s", "/с")
-            detail += text(" · ETA ≈ ", " · Осталось ≈ ") + seconds.formatted() + text(" s", " с")
+            detail += text(" · ETA ≈ ", " · Осталось ≈ ") + Self.remainingTime(seconds)
         }
         transferDetail = detail
+    }
+
+    static func remainingTime(_ seconds: Double) -> String {
+        if seconds < 60 { return seconds.rounded(.up).formatted() + text(" s", " с") }
+        let minutes = Int(ceil(seconds / 60))
+        let hours = minutes / 60
+        let rest = minutes % 60
+        let hourText = hours > 0 ? "\(hours)" + text(" h", " ч") : ""
+        let minuteText = rest > 0 ? "\(rest)" + text(" min", " мин") : ""
+        return [hourText, minuteText].filter { !$0.isEmpty }.joined(separator: " ")
     }
     @Published private(set) var preparingRuntime = false
     @Published private(set) var downloadError = ""

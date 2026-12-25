@@ -1,5 +1,35 @@
 import SwiftUI
 
+struct ModelBudget: View {
+    let option: SmartSelect.Option
+
+    var body: some View {
+        VStack(spacing: 6) {
+            HStack {
+                Text("RAM ≈ " + memory(option.required))
+                Spacer(minLength: 4)
+                if let reason = option.reason {
+                    Label(reason, systemImage: "exclamationmark.circle").foregroundStyle(.orange)
+                } else if let margin = option.headroom {
+                    Text(text("Headroom ≈ ", "Запас ≈ ") + memory(margin))
+                }
+            }.font(.caption).monospacedDigit().foregroundStyle(.secondary)
+            if let free = option.available {
+                GeometryReader { area in
+                    let short = free < option.required
+                    let fraction = CGFloat(min(free, option.required)) / CGFloat(max(free, option.required))
+                    ZStack(alignment: .leading) {
+                        Rectangle().fill(short ? Color.orange : .primary.opacity(0.09))
+                        Rectangle().fill(short ? Color.primary.opacity(0.2) : .green)
+                            .frame(width: area.size.width * fraction)
+                            .background(.background)
+                    }.clipShape(Capsule())
+                }.frame(height: 4).accessibilityHidden(true)
+            }
+        }.accessibilityElement(children: .combine)
+    }
+}
+
 struct SessionStrip: View {
     let totals: Totals
     let peak: Float?

@@ -320,7 +320,8 @@ struct ChatWindow: View {
                             Text(progress, format: .percent.precision(.fractionLength(0)).rounded(rule: .down)).monospacedDigit()
                         }
                     }.font(.caption)
-                }.buttonStyle(.plain).help(catalog.downloadName)
+                }.buttonStyle(.plain).help([catalog.downloadName, catalog.transferDetail]
+                    .filter { !$0.isEmpty }.joined(separator: "\n"))
             } else if catalog.hasPausedTransfer || !catalog.downloadError.isEmpty {
                 Button { catalog.libraryOpen = true } label: {
                     if catalog.downloadError.isEmpty {
@@ -529,7 +530,7 @@ struct ChatWindow: View {
                                   "Модель с Hugging Face запустится на Mac с первого сообщения."))
                     }.font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                     smartTransfer
-                    VStack(spacing: 4) { smartChoices(info) }
+                    VStack(spacing: 9) { smartChoices(info) }
                     smartResources(info)
                 } else { ProgressView(text("Checking this Mac…", "Проверка Mac…")) }
             }.frame(maxWidth: 640, alignment: .leading).padding(.horizontal, 24)
@@ -569,6 +570,13 @@ struct ChatWindow: View {
 
     @ViewBuilder private func smartChoices(_ info: SmartSelect) -> some View {
         let best = info.options.first(where: \.fits)?.id
+        if let available = info.options.first?.available {
+            HStack {
+                Label(text("Available RAM", "Свободно RAM") + " · " + memory(available), systemImage: "memorychip")
+                Spacer()
+                Text(text("Estimate · 4K context", "Оценка · контекст 4K"))
+            }.font(.caption).foregroundStyle(.secondary).monospacedDigit()
+        }
         if best == nil {
             HStack {
                 Label(text("No model fits right now.", "Пока нет подходящей модели."), systemImage: "exclamationmark.triangle")
@@ -597,39 +605,41 @@ struct ChatWindow: View {
         let variant = option.variant
         let local = option.local.fileID != nil
         let action = local ? text("Verify & select", "Проверить и выбрать") : text("Download", "Скачать")
-        return HStack(spacing: 14) {
-            VStack(alignment: .leading, spacing: 4) {
-                HStack(spacing: 8) {
-                    Text(expert ? option.title : option.title.split(separator: "-").prefix(2).joined(separator: " "))
-                        .font(.headline).help(option.title)
-                    if recommended {
-                        Label(text("Recommended", "Рекомендуем"), systemImage: "star.fill")
-                            .font(.caption.weight(.medium))
+        return VStack(alignment: .leading, spacing: 9) {
+            HStack(spacing: 14) {
+                VStack(alignment: .leading, spacing: 4) {
+                    HStack(spacing: 8) {
+                        Text(expert ? option.title : option.title.split(separator: "-").prefix(2).joined(separator: " "))
+                            .font(.headline).help(option.title)
+                        if recommended {
+                            Label(text("Recommended", "Рекомендуем"), systemImage: "star.fill")
+                                .font(.caption.weight(.medium)).foregroundStyle(.orange)
+                        }
                     }
-                }
-                let size = local ? text("On this Mac", "На Mac") : memory(variant.asset.size)
-                Text(verbatim: "\(option.purpose) · \(size)").font(.callout).foregroundStyle(.secondary)
-                if expert {
-                    Text("GGUF · RAM ≈ \(memory(GGUFModel.budget(variant.asset.size))) · \(variant.revision.prefix(8))")
-                        .font(.caption).foregroundStyle(.secondary)
-                }
-                if let reason = option.reason {
-                    Label(reason, systemImage: "exclamationmark.circle").font(.callout)
-                }
-            }.accessibilityElement(children: .combine)
-            Spacer(minLength: 0)
-            Button(action) {
-                guard canChoose else { return }
-                let current = SmartSelect.snapshot(root: catalog.root, installed: catalog.ggufs, keeping: option.id, goal: goal, mode: mode)
-                snapshot = current
-                guard current.options.contains(where: { $0.id == option.id && $0.fits && $0.local == option.local }) else { return }
-                catalog.installRecommended(variant)
-            }.accessibilityLabel("\(action) · \(option.title)")
-                .disabled(!option.fits || catalog.busy || catalog.preparingRuntime ||
-                          catalog.progress != nil || catalog.hasPausedTransfer || catalog.root == nil)
+                    let size = local ? text("On this Mac", "На Mac") : text("File ", "Файл ") + memory(variant.asset.size)
+                    Text(verbatim: "\(option.purpose) · \(size)").font(.callout).foregroundStyle(.secondary)
+                    if expert {
+                        Text("GGUF · \(variant.revision.prefix(8))")
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
+                }.accessibilityElement(children: .combine)
+                Spacer(minLength: 0)
+                Button(action) {
+                    guard canChoose else { return }
+                    let current = SmartSelect.snapshot(root: catalog.root, installed: catalog.ggufs, keeping: option.id, goal: goal, mode: mode)
+                    snapshot = current
+                    guard current.options.contains(where: { $0.id == option.id && $0.fits && $0.local == option.local }) else { return }
+                    catalog.installRecommended(variant)
+                }.accessibilityLabel("\(action) · \(option.title)")
+                    .buttonStyle(.bordered).tint(recommended ? .orange : nil)
+                    .disabled(!option.fits || catalog.busy || catalog.preparingRuntime ||
+                              catalog.progress != nil || catalog.hasPausedTransfer || catalog.root == nil)
+            }
+            ModelBudget(option: option)
         }.padding(.horizontal, 14).padding(.vertical, 11)
-            .background(Color.orange.opacity(recommended ? 0.1 : 0), in: RoundedRectangle(cornerRadius: 12))
-            .overlay(alignment: .bottom) { if !recommended { Divider().padding(.horizontal, 14) } }
+            .background(recommended ? Color.orange.opacity(0.09) : Color.primary.opacity(0.04),
+                        in: RoundedRectangle(cornerRadius: 14))
+            .overlay { RoundedRectangle(cornerRadius: 14).strokeBorder(.orange.opacity(recommended ? 0.32 : 0)) }
     }
 
     @ViewBuilder private var smartTransfer: some View {
