@@ -1722,6 +1722,11 @@ private struct AnswerBar: View {
                         .accessibilityLabel(text("Statistics: ", "Статистика: ") + info.summary)
                 }
             }
+            if let note = info?.contextNote {
+                Label(note, systemImage: "text.badge.minus")
+                    .font(.caption).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
             if details, let info {
                 AnswerMetrics(info: info)
                     .transition(.opacity.combined(with: .offset(y: -3)))

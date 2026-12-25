@@ -19,6 +19,8 @@ Use **…** beside a past chat to pin it, rename it or delete it. Pinned chats a
 
 Names, pins and answer versions are included in JSON exports and saved across launches when local history is enabled. Use the arrows below an answer to switch branches. Each import is independent. Older archives without version links still open as separate chats. Deleting a chat while history is off only removes the in-memory copy.
 
+**Workspace (development build).** If older question–answer pairs are left out of a request, the Mac and browser show the count below that reply. The messages remain in the chat. Repeat any important details from earlier in the conversation.
+
 ## Models and memory
 
 **[Qwen4 Mirai-M](MIRAI.md)** · Search for Qwen4 in **Find a verified model**. The meter shows the current estimate against the 22 GiB launch threshold. The download is 31.54 GB; allow 34 GB on disk. A paused download can resume after restarting ZUN. The built-in Metal engine needs macOS 27+, at least 32 GiB of unified memory and 22 GiB available to start. Balanced adjusts speed as the GPU warms. The 128K context includes both input and output.

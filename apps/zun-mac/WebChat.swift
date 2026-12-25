@@ -395,6 +395,7 @@ final class WebChat: ObservableObject {
                     source.url.map { ["url": $0.absoluteString, "title": source.headline] }
                 }
                 result["stats"] = info.summary
+                result["contextNote"] = info.contextNote
                 result["details"] = info.description
                 result["image"] = info.image
             }

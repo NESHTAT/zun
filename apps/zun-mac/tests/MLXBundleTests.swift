@@ -13,19 +13,31 @@ enum MLXBundleTests {
         let fs = FileManager.default
         let folder = fs.temporaryDirectory.appendingPathComponent(UUID().uuidString).resolvingSymlinksInPath()
         defer { try? fs.removeItem(at: folder) }
-        let metrics = AnswerInfo(input: 42, output: 9, cached: 18, verificationPasses: 3, gpuPeak: 49.5)
+        let history = [Message(role: "system", content: "instruction"), Message(role: "user", content: "old"),
+                       Message(role: "assistant", content: "reply"), Message(role: "user", content: "current")]
+        let trimmed = try WorkspaceChat.contextSuffix(history, dropping: 2)
+        precondition(trimmed.map(\.content) == ["instruction", "current"])
+        let plain = try WorkspaceChat.contextSuffix(Array(history.dropFirst()), dropping: 2)
+        precondition(plain.map(\.content) == ["current"])
+        for invalid in [-2, 1, 4, Int.max] {
+            precondition((try? WorkspaceChat.contextSuffix(history, dropping: invalid)) == nil)
+        }
+        let metrics = AnswerInfo(input: 42, output: 9, omittedPairs: 1, cached: 18, verificationPasses: 3, gpuPeak: 49.5)
         let record = ChatRecord(messages: [Message(role: "user", content: "пример"),
                                             Message(role: "assistant", content: "ok", reasoning: "not stored", info: metrics)])
         try ChatStorage.save([record], in: folder)
         let restored = try ChatStorage.load(in: folder)
         precondition(restored.first?.messages.last?.content == "ok" && restored.first?.messages.last?.reasoning == "")
         let measured = restored.first?.messages.last?.info
+        precondition(measured?.omittedPairs == 1 && measured?.contextNote != nil)
         precondition(measured?.cached == 18 && measured?.verificationPasses == 3 && measured?.gpuPeak == 49.5)
         let request = String(decoding: try JSONEncoder().encode(record.messages), as: UTF8.self)
+        precondition(!request.contains("omittedPairs"))
         precondition(!request.contains("verificationPasses") && !request.contains("gpuPeak") && !request.contains("cached"))
         let oldInfo = try JSONDecoder().decode(AnswerInfo.self, from: Data(#"{"input":5,"image":false}"#.utf8))
         precondition(oldInfo.cached == nil && oldInfo.verificationPasses == nil && oldInfo.gpuPeak == nil)
         precondition(oldInfo.rows.count == 1)
+        precondition(oldInfo.contextNote == nil && AnswerInfo(omittedPairs: 0).contextNote == nil)
         precondition(AnswerInfo(rate: 24, rateEstimated: true).summary.contains("≈"))
         precondition(!AnswerInfo(rate: 24, rateEstimated: false).summary.contains("≈"))
         let data = try Data(contentsOf: folder.appendingPathComponent("history.json"))

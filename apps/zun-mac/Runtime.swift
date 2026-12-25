@@ -86,6 +86,12 @@ struct ChatRecord: Codable, Identifiable {
 
 struct AnswerInfo: Codable {
     var input, output: Int?
+    var omittedPairs: Int?
+    var contextNote: String? {
+        guard let omittedPairs, omittedPairs > 0 else { return nil }
+        return text("Earlier Q&A pairs excluded from this reply: \(omittedPairs)",
+                    "Вне контекста ответа · пар «вопрос — ответ»: \(omittedPairs)")
+    }
     var cached, verificationPasses: Int?
     var gpuPeak: Float?
     var seconds, first, rate: Double?
@@ -1647,7 +1653,9 @@ final class Runtime: ObservableObject {
                 let gpu = workspace == nil ? await safety?.gpu : nil
                 guard token == id, !Task.isCancelled else { return }
                 let passes = miraiPipe == nil ? nil : usage?.spec_verify_ct.map(Int.init)
+                let omitted = (turns.count - input.count) / 2
                 let info = AnswerInfo(input: usage?.prompt_tokens, output: usage?.completion_tokens,
+                                      omittedPairs: omitted > 0 ? omitted : nil,
                                       cached: usage?.prompt_tokens_details?.cached_tokens,
                                       verificationPasses: passes, gpuPeak: gpu?.turnPeak,
                                       seconds: elapsed, first: first, rate: rate,
@@ -1669,8 +1677,8 @@ final class Runtime: ObservableObject {
                 if let peak = info.gpuPeak {
                     turnMetrics.append(Metric(label: text("GPU peak", "Пик GPU"), value: peak.formatted(.number.precision(.fractionLength(1))) + " °C"))
                 }
-                if input.count != turns.count {
-                    turnMetrics.append(Metric(label: "Пропущено старых пар", value: "\((turns.count - input.count)/2)"))
+                if let count = info.omittedPairs {
+                    turnMetrics.append(Metric(label: text("Earlier pairs omitted", "Пропущено старых пар"), value: "\(count)"))
                 }
                 draft = ""
                 if let usage {
