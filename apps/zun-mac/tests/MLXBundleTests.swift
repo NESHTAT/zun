@@ -440,12 +440,30 @@ enum MLXBundleTests {
             let args = Mirai.arguments(folder: URL(fileURLWithPath: "/fixture"), mode: mode)
             precondition(args[args.firstIndex(of: "--q4-lab")! + 1] == expected)
         }
-        let hot = try InferenceGuard.hottest([nil, 47, .nan, 82], adaptive: true)
+        var stats = vm_statistics64_data_t()
+        stats.wire_count = 3
+        stats.active_count = 4
+        stats.compressor_page_count = 2
+        stats.free_count = 1
+        for page: Int64 in [4096, 16384] {
+            precondition(availableRAM(stats, physical: 12 * page, pageSize: page) == 3 * page)
+            precondition(availableRAM(stats, physical: 8 * page, pageSize: page) == 0)
+        }
+        var sample = InferenceGuard.ThermalSample()
+        for value: Float? in [nil, .nan, .infinity, -1, 0, 125] { sample.record(value) }
+        precondition((try? sample.hottest(adaptive: true)) == nil)
+        sample.record(47)
+        sample.record(82)
+        sample.record(40)
+        let hot = try sample.hottest(adaptive: true)
         var window = InferenceGuard.IdleWindow()
         do { _ = try window.record(hot, used: 0); fatalError("ignored partial hot reading") }
         catch InferenceGuard.Failure.temperature {}
-        do { _ = try InferenceGuard.hottest([nil, 40], adaptive: false); fatalError("strict guard accepted missing key") }
+        do { _ = try sample.hottest(adaptive: false); fatalError("strict guard accepted missing key") }
         catch InferenceGuard.Failure.sensors {}
+        var fresh = InferenceGuard.ThermalSample()
+        fresh.record(48)
+        precondition((try? fresh.hottest(adaptive: false)) == 48)
         let search = ModelSearch.verified("qwen", ggufOnly: false)
         precondition(search.count == 7 && ModelSearch.verified("qwen4", ggufOnly: true).isEmpty)
         let item = SmartSelect.candidates[2]

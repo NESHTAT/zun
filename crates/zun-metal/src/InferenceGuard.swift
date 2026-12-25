@@ -84,7 +84,7 @@ final class InferenceGuard {
             var input = [UInt8](repeating: 0, count: 80)
             input[0..<4] = ArraySlice(key.utf8.reversed())
             input[42] = 9
-            guard let info = try? read(input), info[28..<32].elementsEqual([4,0,0,0]),
+            guard let info = try? read(input, decode: { Array($0) }), info[28..<32].elementsEqual([4,0,0,0]),
                   info[32..<36].reversed().elementsEqual("flt ".utf8) else {
                 if memory.adaptiveSession { continue }
                 throw Failure.sensors
@@ -99,36 +99,50 @@ final class InferenceGuard {
 
     deinit { if connection != 0 { IOServiceClose(connection) } }
 
-    private func read(_ bytes: [UInt8]) throws -> [UInt8] {
-        var result = [UInt8](repeating: 0, count: 80)
-        var size = result.count
-        let status = bytes.withUnsafeBytes { input in
-            result.withUnsafeMutableBytes { output in
+    // Decode the fixed-size SMC reply in place. Never reuse a previous sample
+    // when the driver reports an error or returns a short response.
+    private func read<T>(_ bytes: [UInt8], decode: (UnsafeRawBufferPointer) -> T) throws -> T {
+        try withUnsafeTemporaryAllocation(byteCount: 80, alignment: 8) { output in
+            output.initializeMemory(as: UInt8.self, repeating: 0)
+            var size = output.count
+            let status = bytes.withUnsafeBytes { input in
                 IOConnectCallStructMethod(connection, 2, input.baseAddress, input.count, output.baseAddress, &size)
             }
+            guard status == 0, size == 80, output[40] == 0 else { throw Failure.sensors }
+            return decode(UnsafeRawBufferPointer(output))
         }
-        guard status == 0, size == 80, result[40] == 0 else { throw Failure.sensors }
-        return result
     }
 
     private func sample() throws -> Float {
         try memory.check()
-        let values: [Float?] = requests.map { request in
-            try? read(request).withUnsafeBytes { $0.loadUnaligned(fromByteOffset: 48, as: Float.self) }
+        var readings = ThermalSample()
+        for (index, request) in requests.enumerated() {
+            let value = try? read(request) { $0.loadUnaligned(fromByteOffset: 48, as: Float.self) }
+            if index == gpuIndex, let value {
+                if value >= gpuLimit { throw Failure.temperature }
+                gpu.record(value)
+            }
+            readings.record(value)
         }
-        if let gpuIndex, let value = values[gpuIndex] {
-            if value >= gpuLimit { throw Failure.temperature }
-            gpu.record(value)
-        }
-        return try Self.hottest(values, adaptive: memory.adaptiveSession)
+        return try readings.hottest(adaptive: memory.adaptiveSession)
     }
 
-    static func hottest(_ readings: [Float?], adaptive: Bool) throws -> Float {
-        let valid = readings.compactMap { $0 }.filter { $0 > 0 && $0 < 125 }
-        guard let hottest = valid.max(), adaptive || valid.count == readings.count else {
-            throw Failure.sensors
+    struct ThermalSample {
+        private var peak: Float = 0
+        private var incomplete = false
+
+        mutating func record(_ value: Float?) {
+            guard let value, value > 0, value < 125 else {
+                incomplete = true
+                return
+            }
+            peak = max(peak, value)
         }
-        return hottest
+
+        func hottest(adaptive: Bool) throws -> Float {
+            guard peak > 0, adaptive || !incomplete else { throw Failure.sensors }
+            return peak
+        }
     }
 
     // A warm reading resets the streak. During preflight and generation,
