@@ -1477,6 +1477,10 @@ struct ChatWindow: View {
             if !catalog.optimized {
             if catalog.hasPowerMode {
                 LabeledContent(text("Mode", "Режим")) { PowerModeMenu(runtime: runtime, catalog: catalog) }
+                if let choice = runtime.launchChoice {
+                    Text(text("Auto at launch: ", "Авто при запуске: ") + choice.mode.compactTitle + " · " + choice.reason)
+                        .font(.caption).foregroundStyle(.secondary)
+                }
             }
             Picker(text("Unload idle model", "Выгрузка при простое"), selection: $idle) {
                 Text(text("Never", "Никогда")).tag(0)

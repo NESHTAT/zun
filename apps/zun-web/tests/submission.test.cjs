@@ -69,7 +69,10 @@ test('a running model shows the actual mode and locks browser changes', () => {
   f.watch({launchProfile:true, profile:'balanced', profileLocked:true});
   assert.equal(f.element('#mode').value, 'balanced');
   assert.equal(f.element('#mode').disabled, true);
+  f.watch({launchProfile:true, profile:'quiet', profileLocked:true, profileReason:'питание от батареи'});
+  assert.match(f.element('#performance').title, /батареи/);
   f.watch({});
+  assert.equal(f.element('#performance').title, '');
   assert.equal(f.element('#performance').hidden, true);
 });
 

@@ -6,9 +6,23 @@ private func property(_ node: io_object_t, _ name: String) -> Any? {
     IORegistryEntryCreateCFProperty(node, name as CFString, kCFAllocatorDefault, 0)?.takeRetainedValue()
 }
 
-private struct Processor {
+struct Processor {
     let active: UInt64
     let total: UInt64
+
+    static func sample() -> [Processor] { Snapshot.cpu() }
+
+    static func utilization(from start: [Processor], to end: [Processor]) -> Double? {
+        guard !start.isEmpty, start.count == end.count else { return nil }
+        var busy = 0.0, ticks = 0.0
+        for (a, b) in zip(start, end) {
+            guard b.active >= a.active, b.total >= a.total,
+                  b.active - a.active <= b.total - a.total else { return nil }
+            busy += Double(b.active - a.active)
+            ticks += Double(b.total - a.total)
+        }
+        return ticks > 0 ? busy / ticks : nil
+    }
 }
 
 private struct Snapshot {

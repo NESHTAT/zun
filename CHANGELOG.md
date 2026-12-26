@@ -4,6 +4,8 @@
 
 ## In development
 
+- GGUF Auto considers CPU load and estimated memory headroom at launch. Chat settings and the browser explain the choice.
+
 - Inspect the largest app processes from the Qwen4 memory meter and switch to an app to save work before quitting it yourself.
 - Review passages from up to eight local PDFs, text files and code sources. Optional seven-day chat insights keep daily counters on this Mac.
 

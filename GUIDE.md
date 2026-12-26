@@ -41,7 +41,9 @@ Recommendations are estimates. GGUF uses a 4,096-token context and a planning bu
 
 **Source builds · GGUF and MLX:** Existing swap does not block launch. ZUN checks the model budget, memory pressure and temperature. Once loaded, a model can stay active during a memory warning. Critical pressure, less than 1 GiB available or serious thermal stress stops the session.
 
-**GGUF performance:** Before launch, use the gauge in chat, the fox menu or browser settings. Stop the model to change mode. **Auto** selects **Quiet** on battery, in Low Power Mode or when warm; otherwise it selects **Balanced**. **Max** uses a larger processing batch. While running, the label shows the active profile. Changes apply at the next model start, independently of **Think**.
+**GGUF performance:** Before launch, use the gauge in chat, the fox menu or browser settings. **Auto** selects **Quiet** on battery, in Low Power Mode or when warm; otherwise it selects **Balanced**. **Max** uses a larger processing batch. Stop the model to change mode. Changes apply at the next model start, independently of **Think**.
+
+In the development build, **Auto** also selects **Quiet** when estimated headroom after context and cache is below 1 GiB or average CPU use reaches 75% during the launch checks. ZUN skips the CPU check if the interval is shorter than 200 ms or the readings are unavailable. See the reason in chat settings or hover over the browser mode control. The profile stays fixed until unload. These thresholds are selection rules, not measured power savings.
 
 **Qwen3 context:** Before starting the model, open **Chat parameters → Profile → Context**. Compatible GGUF headers unlock 8K, 16K and 32K up to the file’s declared limit. The default is 4K. The estimate includes extra KV cache for longer windows. The choice applies to chat and API for that model until you quit ZUN.
 

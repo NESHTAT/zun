@@ -568,6 +568,7 @@ final class Runtime: ObservableObject {
     private var mlxSession: MLXChat?
     private var miraiPipe: Pipe?
     @Published private(set) var activeMode: SmartSelect.Mode?
+    @Published private(set) var launchChoice: SmartSelect.Mode.AutoChoice?
     @Published private(set) var sessionGPUPeak: Float?
     private var metalSession: MetalProfile?
     var effectiveLimit: Int { metalSession?.max_tokens ?? limit }
@@ -932,6 +933,9 @@ final class Runtime: ObservableObject {
                 }
                 let guardrail = try ServerGuard(stable: stable, daily: daily, adaptive: mirai || gguf != nil || mlx != nil)
                 status.state = "cooling"
+                // Reuse the cold-start window; don't delay launch or add a background timer.
+                let cpuStart = gguf != nil && SmartSelect.Mode.selected == .auto ? Processor.sample() : []
+                let sampleStart = ContinuousClock.now
                 try await guardrail.awaitCold()
                 guard child === p, !Task.isCancelled else { return }
                 // Inspecting MLX can take long enough to invalidate the cold window.
@@ -955,11 +959,13 @@ final class Runtime: ObservableObject {
                       catalog.progress == nil else { reset(); return }
                 var context = gguf?.context ?? 4096
                 var cache = GGUFModel.Cache.off
+                var marginGiB: Double?
                 if mirai || gguf != nil || mlx != nil {
                     let current: ServerPlan
                     if mirai { current = try Mirai.plan(folder) }
                     else if let gguf {
                         (context, cache, current) = try gguf.preflight(options)
+                        marginGiB = current.memory_estimate?.scenarios.first?.margin_gib
                         serverNote = current.summary
                     }
                     else if let inspected {
@@ -986,7 +992,10 @@ final class Runtime: ObservableObject {
                     miraiPipe = input
                     p.standardInput = input.fileHandleForReading
                 } else if let gguf, let session = apiSession {
-                    let resolved = power.resolved
+                    let cpu = !cpuStart.isEmpty && sampleStart.duration(to: .now) >= .milliseconds(200)
+                        ? Processor.utilization(from: cpuStart, to: Processor.sample()) : nil
+                    launchChoice = power.launchChoice(marginGiB: marginGiB, cpu: cpu)
+                    let resolved = launchChoice?.mode ?? power
                     activeMode = resolved
                     activeContext = (gguf.id, context, cache)
                     p.arguments = gguf.arguments(alias: alias, mode: resolved, context: context, cache: cache,
@@ -1163,6 +1172,7 @@ final class Runtime: ObservableObject {
         try? miraiPipe?.fileHandleForWriting.close()
         miraiPipe = nil
         activeMode = nil
+        launchChoice = nil
         activeContext = nil
         servingClients = false
         clearSessionKey()

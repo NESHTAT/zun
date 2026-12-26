@@ -451,6 +451,7 @@ final class WebChat: ObservableObject {
             "profile": catalog.hasPowerMode ? (runtime.activeMode ?? SmartSelect.Mode.selected).wireName : catalog.optimized ? profile : "",
             "launchProfile": catalog.hasPowerMode,
             "modelStatus": catalog.optimized ? modelStatus : "",
+            "profileReason": runtime.launchChoice?.reason ?? "",
             "profileLocked": catalog.hasPowerMode ? runtime.child != nil || catalog.busy || catalog.progress != nil : profileLocked,
             "lookup": catalog.optimized ? runtime.lookupMode.rawValue : "",
             "searching": active ? runtime.lookupQuery : "",

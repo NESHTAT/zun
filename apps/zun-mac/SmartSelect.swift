@@ -45,15 +45,38 @@ struct SmartSelect {
             case .performance: return text("Performance", "Производительность")
             }
         }
-        var resolved: Mode {
-            guard self == .auto else { return self }
-            let system = ProcessInfo.processInfo
-            return resolve(lowPower: system.isLowPowerModeEnabled, nominal: system.thermalState == .nominal,
-                           onBattery: Self.onBattery)
+        enum AutoChoice {
+            case warm, lowPower, battery, memory, cpu, balanced
+            var mode: Mode { self == .balanced ? .balance : .eco }
+            var reason: String {
+                switch self {
+                case .warm: text("Mac is warm", "Mac нагрелся")
+                case .lowPower: text("Low Power Mode", "энергосбережение")
+                case .battery: text("on battery", "питание от батареи")
+                case .memory: text("less than 1 GiB of estimated headroom", "расчётный запас меньше 1 ГиБ")
+                case .cpu: text("CPU load at least 75%", "нагрузка CPU от 75%")
+                case .balanced: text("no limits triggered", "нет причин снижать нагрузку")
+                }
+            }
         }
-        func resolve(lowPower: Bool, nominal: Bool, onBattery: Bool) -> Mode {
-            guard self == .auto else { return self }
-            return lowPower || !nominal || onBattery ? .eco : .balance
+
+        static func autoChoice(lowPower: Bool, nominal: Bool, onBattery: Bool,
+                               marginGiB: Double?, cpu: Double?) -> AutoChoice {
+            if !nominal { return .warm }
+            if lowPower { return .lowPower }
+            if onBattery { return .battery }
+            if let marginGiB, marginGiB < 1 { return .memory }
+            if let cpu, (0.75...1).contains(cpu) { return .cpu }
+            return .balanced
+        }
+
+        var resolved: Mode { launchChoice(marginGiB: nil, cpu: nil)?.mode ?? self }
+
+        func launchChoice(marginGiB: Double?, cpu: Double?) -> AutoChoice? {
+            guard self == .auto else { return nil }
+            let system = ProcessInfo.processInfo
+            return Self.autoChoice(lowPower: system.isLowPowerModeEnabled, nominal: system.thermalState == .nominal,
+                                   onBattery: Self.onBattery, marginGiB: marginGiB, cpu: cpu)
         }
         private static var onBattery: Bool {
             guard let info = IOPSCopyPowerSourcesInfo()?.takeRetainedValue(),
