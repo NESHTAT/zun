@@ -481,6 +481,21 @@ enum WorkspaceSmoke {
             try capture("qwen4-memory-dark", expectedRoot: empty)
             catalog.useWorkspaceFixture()
             try capture("compact-dark")
+            let projectRoot = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+            defer { try? FileManager.default.removeItem(at: projectRoot) }
+            route.projectFile = projectRoot.appendingPathComponent("library.json")
+            let project = LocalProject(title: "Заметки о Mac", instructions: "Сравни варианты в таблице. Отделяй расчёты от измерений.",
+                                       notes: [.init(name: "Контекст.md", content: "Сравнить память при 4K и 16K.")])
+            try LocalProject.save([project, LocalProject(title: "Разработка")], to: route.projectFile)
+            var linked = ChatRecord(messages: [Message(role: "user", content: "Как выбрать размер контекста?")])
+            linked.projectID = project.id
+            let savedHistory = runtime.history
+            runtime.history = [linked]
+            route.projectsOpen = true
+            try capture("projects-dark")
+            route.projectsOpen = false
+            runtime.history = savedHistory
+            precondition(runtime.draft.isEmpty && route.document.content.isEmpty)
             route.document.append("Заметка для ZUN")
             route.editorOpen = true
             try capture("editor-compact-dark")

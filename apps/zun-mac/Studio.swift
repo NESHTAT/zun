@@ -411,6 +411,7 @@ final class Studio: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDel
     }
 
     private func show(_ page: Page) {
+        route.projectsOpen = false
         quick?.orderOut(nil)
         panel.close()
         catalog.libraryOpen = false

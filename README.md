@@ -37,6 +37,8 @@ One Apple Silicon download includes compact Mac and browser chat, the menu bar f
 
 ## Get started
 
+**Projects · in development.** Press **⇧⌘P** to organize local document copies, instructions and archived chats. Search by file name or text. Adding instructions to the draft is a separate action.
+
 **Editor · in development.** Use **⇧⌘E** to write alongside the chat. The pencil under a reply appends it to your document. Preview Markdown and highlighted Swift, Rust or Python locally. Save a copy with **⌘S**.
 
 **In development · ZUN for Mac.** Click the model name in the message field or press **⇧⌘M**. Search installed models by name and engine, for example `qwen gguf`. The picker shows context and estimated launch RAM when available. Use the sidebar to browse models, get recommendations for this Mac or start a supported model without sending the draft. For image input, use **+** or the **Image** control shown in wide windows with compatible models.

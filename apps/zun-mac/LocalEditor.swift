@@ -3,7 +3,7 @@ import UniformTypeIdentifiers
 
 // Kept outside Runtime: the editor is not part of browser state or chat history.
 @MainActor final class LocalDocument: ObservableObject {
-    static let maxInput = 1 << 20
+    nonisolated static let maxInput = 1 << 20
     @Published var content = ""
     @Published var preview = false
     var supportsPreview: Bool {

@@ -39,20 +39,24 @@ enum ChatStorage {
         return bytes
     }
 
-    static func load(in root: URL = folder) throws -> [ChatRecord] {
-        let file = root.appendingPathComponent("history.json")
+    static func privateData(_ file: URL) throws -> Data? {
         var info = stat()
         if lstat(file.path, &info) != 0 {
-            if errno == ENOENT { return [] }
+            if errno == ENOENT { return nil }
             throw CocoaError(.fileReadNoPermission)
         }
         guard info.st_uid == getuid(), info.st_nlink == 1, info.st_mode & 0o077 == 0 else {
             throw CocoaError(.fileReadNoPermission)
         }
-        return try decode(readFile(file, limit: maximum))
+        return try readFile(file, limit: maximum)
     }
 
-    static func decode(_ data: Data) throws -> [ChatRecord] {
+    static func load(in root: URL = folder) throws -> [ChatRecord] {
+        guard let data = try privateData(root.appendingPathComponent("history.json")) else { return [] }
+        return try decode(data, local: true)
+    }
+
+    static func decode(_ data: Data, local: Bool = false) throws -> [ChatRecord] {
         var records = try JSONDecoder().decode([ChatRecord].self, from: data)
         guard records.allSatisfy({ !$0.messages.isEmpty && $0.messages.allSatisfy {
             $0.role == "user" || $0.role == "assistant"
@@ -61,6 +65,7 @@ enum ChatStorage {
         var groups: [Int: (family: UUID, index: Int)] = [:]
         var answers: [ChatRecord.Link: (UUID, String)] = [:]
         for i in records.indices {
+            if !local { records[i].projectID = nil }
             for (index, link) in records[i].versions ?? [:] {
                 guard link.group >= 0, (0..<records.count).contains(link.rank),
                       records[i].messages.indices.contains(index), index > 0,
@@ -80,12 +85,12 @@ enum ChatStorage {
     }
 
     static func encode(_ records: [ChatRecord]) throws -> Data {
-        let data = try export(records)
+        let data = try export(records, local: true)
         guard data.count <= maximum else { throw CocoaError(.fileWriteOutOfSpace) }
         return data
     }
 
-    static func export(_ records: [ChatRecord]) throws -> Data {
+    static func export(_ records: [ChatRecord], local: Bool = false) throws -> Data {
         // Only multi-version answers need links. Shared prefixes keep one rank.
         var families: [UUID: [UUID: Message]] = [:]
         for record in records {
@@ -102,6 +107,7 @@ enum ChatStorage {
         }
         let archive = records.map { record in
             var copy = record
+            if !local { copy.projectID = nil }
             var versions: [Int: ChatRecord.Link] = [:]
             for (index, message) in record.messages.enumerated() {
                 if let link = links[message.id] { versions[index] = link }
@@ -113,7 +119,12 @@ enum ChatStorage {
     }
 
     static func save(_ records: [ChatRecord], in root: URL = folder) throws {
-        let data = try encode(records)
+        try writePrivate(encode(records), to: root.appendingPathComponent("history.json"))
+    }
+
+    static func writePrivate(_ data: Data, to file: URL) throws {
+        guard data.count <= maximum else { throw CocoaError(.fileWriteOutOfSpace) }
+        let root = file.deletingLastPathComponent()
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true,
                                                 attributes: [.posixPermissions: 0o700])
         var info = stat()
@@ -126,7 +137,7 @@ enum ChatStorage {
         defer { unlink(temp.path) }
         try handle.write(contentsOf: data)
         try handle.close()
-        guard rename(temp.path, root.appendingPathComponent("history.json").path) == 0 else {
+        guard rename(temp.path, file.path) == 0 else {
             throw CocoaError(.fileWriteUnknown)
         }
     }

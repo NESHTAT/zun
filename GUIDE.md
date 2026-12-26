@@ -13,6 +13,12 @@ ZUN now uses macOS thermal status when direct sensor readings are unavailable fo
 
 ## Organize chats
 
+**Projects (development build).** Open **⇧⌘P → New project**. Enter a name and optional instructions up to 8 KiB. **Add to draft** appends the instructions to the current draft and disables web lookup. Review before sending.
+
+Copy the editor contents or a local UTF-8 TXT, MD, CSV, Swift, Rust or Python file up to 1 MiB into Documents. Search within the project. **Append to editor** adds a copy to the end of the open document. Copies do not sync with originals. The library limit is 8 MiB including JSON overhead.
+
+Link an archived chat. To move it, unlink it from the previous project first. Links are stored with local history and excluded from exports. With history off, new links last until quit. Projects persist separately. Deleting a project removes its copies and instructions but keeps original files and chats.
+
 **Editor (development build).** Press **⇧⌘E** to edit a document beside the chat. Narrow windows switch between the two views. The pencil below a reply appends its text to the open document. Open local UTF-8 TXT, MD, CSV, Swift, Rust or Python files up to 1 MiB. **⌘S** opens Save As. Hiding the editor retains the document in memory, even across chats. Save before quitting.
 
 The editor is separate from chat history. **Add to draft** appends up to 8 KiB to the current chat, disables web lookup and leaves sending to you.

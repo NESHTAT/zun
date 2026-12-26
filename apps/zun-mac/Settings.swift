@@ -61,6 +61,8 @@ enum Page: String, CaseIterable {
 
 @MainActor final class Route: ObservableObject {
     let document = LocalDocument()
+    @Published var projectsOpen = false
+    var projectFile = URL.applicationSupportDirectory.appendingPathComponent("ZUN Studio/Projects/library.json")
     @Published var editorOpen = false
     @Published var memoryWait: LaunchWait?
     @Published var visible = false

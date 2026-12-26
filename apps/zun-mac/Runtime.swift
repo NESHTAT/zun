@@ -30,6 +30,7 @@ struct Persona: Codable, Identifiable {
 
 struct ChatRecord: Codable, Identifiable {
     let id = UUID()
+    var projectID: UUID?
     private(set) var messages: [Message]
     struct Link: Codable, Hashable {
         let group, rank: Int
@@ -49,7 +50,7 @@ struct ChatRecord: Codable, Identifiable {
     }
     private var name: String?
     private var pinned: Bool?
-    enum CodingKeys: String, CodingKey { case messages, details, name, pinned, versions }
+    enum CodingKeys: String, CodingKey { case messages, details, name, pinned, versions, projectID }
     init(from decoder: Decoder) throws {
         let values = try decoder.container(keyedBy: CodingKeys.self)
         var turns = try values.decode([Message].self, forKey: .messages)
@@ -58,6 +59,7 @@ struct ChatRecord: Codable, Identifiable {
             turns[i].info = info
         }
         self.init(messages: turns)
+        projectID = try values.decodeIfPresent(UUID.self, forKey: .projectID)
         versions = try values.decodeIfPresent([Int: Link].self, forKey: .versions)
         name = try values.decodeIfPresent(String.self, forKey: .name)
         pinned = try values.decodeIfPresent(Bool.self, forKey: .pinned)
@@ -338,11 +340,20 @@ final class Runtime: ObservableObject {
         saveHistory()
     }
 
-    private var activeLabel: (title: String, pinned: Bool)?
+    private var activeLabel: (title: String, pinned: Bool, project: UUID?)?
+    func unlinkProject(_ id: UUID) {
+        if activeLabel?.project == id { activeLabel?.project = nil }
+        history = history.map { record in
+            var copy = record
+            if copy.projectID == id { copy.projectID = nil }
+            return copy
+        }
+    }
     private var currentRecord: ChatRecord {
         var record = ChatRecord(messages: messages)
         if let activeLabel {
             record.rename(activeLabel.title)
+            record.projectID = activeLabel.project
             if activeLabel.pinned { record.togglePin() }
         }
         return record
@@ -424,7 +435,7 @@ final class Runtime: ObservableObject {
         turnMetrics = []
         interrupted = ""
         problem = ""
-        activeLabel = selected.map { ($0.title, $0.isPinned) }
+        activeLabel = selected.map { ($0.title, $0.isPinned, $0.projectID) }
         messages = next
     }
 

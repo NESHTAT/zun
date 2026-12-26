@@ -45,9 +45,30 @@ enum MLXBundleTests {
         precondition(LocalInsights(defaults: defaults).days.isEmpty)
         let record = ChatRecord(messages: [Message(role: "user", content: "пример"),
                                             Message(role: "assistant", content: "ok", reasoning: "not stored", info: metrics)])
-        try ChatStorage.save([record], in: folder)
+        let projectFile = folder.appendingPathComponent("Projects/library.json")
+        let project = LocalProject(title: "Research", instructions: "Review", notes: [.init(name: "a.md", content: "private")])
+        try LocalProject.save([project], to: projectFile)
+        let loaded = try LocalProject.read(projectFile)
+        precondition(loaded.first?.notes.first?.content == "private" && loaded.first?.id == project.id)
+        do { try LocalProject.save([project, project], to: projectFile); fatalError("duplicate project") } catch {}
+        let intact = try LocalProject.read(projectFile)
+        precondition(intact.count == 1)
+        var linked = record
+        linked.projectID = project.id
+        let portable = try ChatStorage.export([linked])
+        precondition(!String(decoding: portable, as: UTF8.self).contains("projectID"))
+        let imported = try ChatStorage.decode(ChatStorage.encode([linked]))
+        precondition(imported.first?.projectID == nil)
+        try ChatStorage.save([linked], in: folder)
         try checkDocumentReview(in: folder)
         let restored = try ChatStorage.load(in: folder)
+        precondition(restored.first?.projectID == project.id)
+        let session = Runtime()
+        session.history = restored
+        session.resumeChat(restored[0])
+        precondition(session.exportable.first?.projectID == project.id)
+        session.unlinkProject(project.id)
+        precondition(session.exportable.first?.projectID == nil && !session.messages.isEmpty)
         precondition(restored.first?.messages.last?.content == "ok" && restored.first?.messages.last?.reasoning == "")
         let measured = restored.first?.messages.last?.info
         precondition(measured?.omittedPairs == 1 && measured?.contextNote != nil)

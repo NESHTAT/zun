@@ -99,7 +99,7 @@ struct ChatWindow: View {
                                                removal: .opacity.combined(with: .offset(y: -5)))
     }
 
-    private var showingChat: Bool { route.page == .chat && !catalog.libraryOpen }
+    private var showingChat: Bool { route.page == .chat && !catalog.libraryOpen && !route.projectsOpen }
     private var needsMemoryPreview: Bool {
         guard route.visible, showingChat, route.memoryWait == nil, !catalog.optimized, !external, !choosing else { return false }
         return (empty && (catalog.mirai || catalog.mlx || catalog.gguf != nil)) ||
@@ -124,6 +124,18 @@ struct ChatWindow: View {
                             .frame(maxWidth: .infinity, maxHeight: .infinity)
                     }.background(surface)
                 }
+            } else if route.page == .chat && route.projectsOpen {
+                ProjectLibrary(file: route.projectFile, document: route.document, runtime: runtime) { destination in
+                    route.projectsOpen = false
+                    switch destination {
+                    case .back: break
+                    case .editor: inspector = false; route.editorOpen = true
+                    case .chat(let record):
+                        route.editorOpen = false
+                        smartOpen = false
+                        archive = record
+                    }
+                }.background(surface)
             } else if route.page != .chat {
                 SettingsWindow(catalog: catalog, runtime: runtime, route: route,
                                openChat: { show(.chat) }) { preferences }
@@ -134,7 +146,7 @@ struct ChatWindow: View {
         .tint(accent)
         .previewMemory(while: needsMemoryPreview, into: $previewRAM)
         .animation(motion, value: showingChat)
-        .onChange(of: catalog.libraryOpen) { if catalog.libraryOpen { route.page = .chat } }
+        .onChange(of: catalog.libraryOpen) { if catalog.libraryOpen { route.projectsOpen = false; route.page = .chat } }
         .onChange(of: showingChat) {
             if !showingChat { launcherOpen = false; speech.stop(); voice.cancel(); searchingChats = false }
             focused = showingChat && archive == nil && !choosing && !runtime.asking
@@ -559,6 +571,10 @@ struct ChatWindow: View {
                 }
                     .background(.primary.opacity(catalog.libraryOpen ? 0.07 : 0), in: RoundedRectangle(cornerRadius: 9))
                 shortcut(text("Downloads", "Загрузки"), "arrow.down.circle", expanded: expanded, action: findModels)
+                shortcut(text("Projects", "Проекты"), "folder", expanded: expanded) {
+                    catalog.libraryOpen = false
+                    route.projectsOpen = true
+                }.keyboardShortcut("p", modifiers: [.command, .shift])
                 shortcut(text("Editor", "Редактор"), "square.and.pencil", expanded: expanded) {
                     let open = catalog.libraryOpen || !route.editorOpen
                     catalog.libraryOpen = false

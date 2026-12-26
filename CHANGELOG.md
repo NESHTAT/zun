@@ -4,6 +4,8 @@
 
 ## In development
 
+- Organize local document copies, instructions and archived chats in Projects (⇧⌘P). Search documents by name or text.
+
 - Preview Markdown locally and copy individual code blocks. Chat and preview highlight Swift, Rust and Python.
 
 - Open the local editor with ⇧⌘E, append replies, edit text beside chat and save a copy with ⌘S. Unsaved changes block update restarts.
