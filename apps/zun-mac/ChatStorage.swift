@@ -91,15 +91,18 @@ enum ChatStorage {
     }
 
     static func export(_ records: [ChatRecord], local: Bool = false) throws -> Data {
-        // Only multi-version answers need links. Shared prefixes keep one rank.
+        // A shared prefix can have several continuations even with a single version.
         var families: [UUID: [UUID: Message]] = [:]
+        var shared = Set<UUID>()
         for record in records {
             for answer in record.messages where answer.role == "assistant" {
+                if families[answer.family] != nil { shared.insert(answer.family) }
                 families[answer.family, default: [:]][answer.id] = answer
             }
         }
         var links: [UUID: ChatRecord.Link] = [:]
-        for variants in families.values where variants.count > 1 {
+        for family in shared {
+            guard let variants = families[family] else { continue }
             let group = links.count
             for (rank, answer) in variants.values.sorted(by: Message.older).enumerated() {
                 links[answer.id] = .init(group: group, rank: rank)

@@ -1921,6 +1921,7 @@ private struct AnswerBar: View {
     let editDocument: () -> Void
     let focus: () -> Void
     @ViewState private var details = false
+    @ViewState private var branches = false
     @Environment(\.accessibilityReduceMotion) private var reduced
 
     private func tool(_ symbol: String, _ title: String,
@@ -1939,17 +1940,41 @@ private struct AnswerBar: View {
 
     var body: some View {
         let canEdit = live && (catalog.optimized || runtime.ready)
-        let ids = canEdit ? runtime.versions(of: message) : []
+        let summary = canEdit ? runtime.branchSummary(of: message) : (versions: [UUID](), fork: false)
+        let ids = summary.versions
         let playing = speech.current == message.id
         let info = message.info
         VStack(alignment: .leading, spacing: 4) {
             HStack(spacing: 1) {
-                if ids.count > 1, let pos = ids.firstIndex(of: message.id) {
-                    tool("chevron.left", "Предыдущая ветка") { change("previous") }
-                        .disabled(pos == 0 || !runtime.canBranch)
-                    Text("\(pos + 1)/\(ids.count)").font(.chat(12)).monospacedDigit()
-                    tool("chevron.right", "Следующая ветка") { change("next") }
-                        .disabled(pos == ids.count - 1 || !runtime.canBranch)
+                if (ids.count > 1 || summary.fork), let pos = ids.firstIndex(of: message.id) {
+                    if ids.count > 1 {
+                        tool("chevron.left", "Предыдущая ветка") { change("previous") }
+                            .disabled(pos == 0 || !runtime.canBranch)
+                    }
+                    Button { branches = true } label: {
+                        HStack(spacing: 3) {
+                            if ids.count > 1 {
+                                Text("\(pos + 1)/\(ids.count)").font(.chat(12)).monospacedDigit()
+                            } else {
+                                Text(text("Branches", "Ветки")).font(.chat(12))
+                            }
+                            Image(systemName: "chevron.down").font(.caption2)
+                        }.frame(minHeight: 28).contentShape(Rectangle())
+                    }.buttonStyle(.plain).help(text("Show branches", "Показать ветки"))
+                        .accessibilityLabel(text("Show branches", "Показать ветки"))
+                        .popover(isPresented: $branches) {
+                            BranchNavigator(answerID: message.id, runtime: runtime) { target in
+                                if runtime.selectContinuation(target, from: message.id, catalog: catalog) {
+                                    speech.stop()
+                                    branches = false
+                                    focus()
+                                }
+                            } close: { branches = false }
+                        }
+                    if ids.count > 1 {
+                        tool("chevron.right", "Следующая ветка") { change("next") }
+                            .disabled(pos == ids.count - 1 || !runtime.canBranch)
+                    }
                 }
                 CopyButton(value: message.content, title: text("Copy reply", "Скопировать ответ"))
                 tool("square.and.pencil", text("Append to editor", "Добавить в редактор"), action: editDocument)

@@ -39,6 +39,8 @@ Use **…** beside a past chat to pin it, rename it or delete it. Pinned chats a
 
 Names, pins and answer versions are included in JSON exports and saved across launches when local history is enabled. Use the arrows below an answer to switch branches. Each import is independent. Older archives without version links still open as separate chats. Deleting a chat while history is off only removes the in-memory copy.
 
+**Branch navigator · development build.** Click the version counter (for example **1/3**) or **Branches** below a reply in the active Mac chat. The checkmark marks the current path. Choose a continuation by its question and reply preview. The previous path moves to history. You can browse with an unsent draft, but switching requires an empty composer and an idle chat. The navigator uses saved links, not text similarity.
+
 **Workspace (development build).** If older question–answer pairs are left out of a request, the Mac and browser show the count below that reply. The messages remain in the chat. Repeat any important details from earlier in the conversation.
 
 ## Models and memory

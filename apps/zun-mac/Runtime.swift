@@ -375,18 +375,30 @@ final class Runtime: ObservableObject {
     }
 
     var canBranch: Bool {
-        !asking && editing == nil && pendingQuestion == nil && draft.isEmpty && photo == nil && local == nil
+        !asking && !dictating && interrupted.isEmpty && editing == nil && pendingQuestion == nil &&
+        draft.isEmpty && photo == nil && local == nil
     }
 
     func versions(of answer: Message, at position: Int? = nil) -> [UUID] {
-        guard let index = position ?? messages.firstIndex(where: { $0.id == answer.id }) else { return [] }
+        branchSummary(of: answer, at: position).versions
+    }
+
+    func branchSummary(of answer: Message, at position: Int? = nil) -> (versions: [UUID], fork: Bool) {
+        guard let index = position ?? messages.firstIndex(where: { $0.id == answer.id }) else { return ([], false) }
         var siblings = [answer]
         var seen = Set([answer.id])
+        var fork = false
+        let next = index + 2
+        let continuation = messages.indices.contains(next) ? messages[next].id : nil
         for record in history where record.messages.indices.contains(index) {
             let other = record.messages[index]
-            if other.family == answer.family && seen.insert(other.id).inserted { siblings.append(other) }
+            guard other.family == answer.family else { continue }
+            if other.id == answer.id {
+                let alternate = record.messages.indices.contains(next) ? record.messages[next].id : nil
+                if alternate != continuation { fork = true }
+            } else if seen.insert(other.id).inserted { siblings.append(other) }
         }
-        return siblings.sorted(by: Message.older).map(\.id)
+        return (siblings.sorted(by: Message.older).map(\.id), fork)
     }
 
     @discardableResult
@@ -427,6 +439,19 @@ final class Runtime: ObservableObject {
         activate(record.messages, removing: index)
     }
 
+    @discardableResult
+    func selectContinuation(_ recordID: UUID, from answerID: UUID, catalog: Catalog) -> Bool {
+        guard canBranch, ready || catalog.optimized,
+              let index = messages.firstIndex(where: { $0.id == answerID && $0.role == "assistant" }),
+              let target = history.firstIndex(where: { $0.id == recordID }),
+              history[target].messages.indices.contains(index),
+              history[target].messages[index].family == messages[index].family,
+              history[target].messages[index].role == "assistant" else { return false }
+        lookupMode = .off
+        activate(history[target].messages, removing: target)
+        return true
+    }
+
     private func activate(_ next: [Message], removing target: Int?) {
         archiving = true
         let selected = target.map { history.remove(at: $0) }
@@ -435,7 +460,13 @@ final class Runtime: ObservableObject {
         turnMetrics = []
         interrupted = ""
         problem = ""
-        activeLabel = selected.map { ($0.title, $0.isPinned, $0.projectID) }
+        if let selected {
+            activeLabel = (selected.title, selected.isPinned, selected.projectID)
+        } else if let project = activeLabel?.project {
+            activeLabel = ("", false, project)
+        } else {
+            activeLabel = nil
+        }
         messages = next
     }
 

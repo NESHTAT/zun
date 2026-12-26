@@ -155,6 +155,18 @@ enum WorkspaceSmoke {
             session.messages = restored[0].messages
             session.history = Array(restored.dropFirst()) + imported
             let current = session.messages[1]
+            let tree = BranchTree(answerID: current.id, messages: session.messages, history: session.history)
+            precondition(tree.rows.filter(\.current).count == 1)
+            precondition(tree.rows.compactMap(\.version) == [1, 2])
+            precondition(Set(tree.rows.compactMap(\.record)) == Set(restored.dropFirst().map(\.id)))
+            precondition(!session.selectContinuation(imported[1].id, from: current.id, catalog: model))
+            session.draft = "keep me"
+            precondition(!session.selectContinuation(restored[2].id, from: current.id, catalog: model))
+            precondition(session.draft == "keep me" && session.messages[1].id == current.id)
+            session.draft = ""
+            session.dictating = true
+            precondition(!session.selectContinuation(restored[2].id, from: current.id, catalog: model))
+            session.dictating = false
             precondition(session.versions(of: current) == [restored[1].messages[1].id, current.id])
             precondition(!session.answerAction("previous", id: current.id, catalog: model, allowHistory: false))
             precondition(session.messages[1].id == current.id)
@@ -162,6 +174,26 @@ enum WorkspaceSmoke {
             precondition(session.messages.last?.content == "c")
             precondition(session.answerAction("next", id: session.messages[1].id, catalog: model))
             precondition(session.messages[1].id == current.id)
+            precondition(session.selectContinuation(restored[2].id, from: current.id, catalog: model))
+            precondition(session.messages.count == 2 && session.messages.last?.content == "a")
+            precondition(!session.selectContinuation(restored[2].id, from: current.id, catalog: model))
+            let roundTrip = try ChatStorage.decode(ChatStorage.encode(session.exportable))
+            let reopened = BranchTree(answerID: roundTrip[0].messages[1].id, messages: roundTrip[0].messages,
+                                      history: Array(roundTrip.dropFirst()))
+            precondition(reopened.rows.filter(\.selectable).count == 3 && reopened.rows.contains { $0.reply == "c" })
+            let fork = Message(role: "assistant", content: "d", family: followUp.family)
+            let paths = try ChatStorage.decode(ChatStorage.encode([
+                ChatRecord(messages: [question, first, question, followUp]),
+                ChatRecord(messages: [question, first, question, fork])
+            ]))
+            precondition(paths[0].messages[1].id == paths[1].messages[1].id)
+            precondition(paths[0].messages[3].id != paths[1].messages[3].id)
+            session.messages = paths[0].messages
+            session.history = [paths[1]]
+            let prefix = session.branchSummary(of: session.messages[1])
+            precondition(prefix.versions.count == 1 && prefix.fork)
+            precondition(session.selectContinuation(paths[1].id, from: session.messages[1].id, catalog: model))
+            precondition(session.messages.last?.content == "d" && session.history.first?.messages.last?.content == "c")
             let request = String(decoding: try JSONEncoder().encode(session.messages), as: UTF8.self)
             precondition(!request.contains("rank") && !request.contains("family") && !request.contains("versions"))
             let corrupt = Data(#"[{"messages":[{"role":"user","content":"q"}],"versions":{"0":{"group":0,"rank":0}}}]"#.utf8)
@@ -407,6 +439,27 @@ enum WorkspaceSmoke {
             launcherHost.view.cacheDisplay(in: bounds, to: shot)
             guard let previewData = shot.representation(using: .png, properties: [:]) else { throw CocoaError(.fileWriteUnknown) }
             try previewData.write(to: folder.appendingPathComponent("launcher-dark.png"))
+            let branchSession = Runtime()
+            let prompt = Message(role: "user", content: "Как уменьшить расход памяти?")
+            let answer = Message(role: "assistant", content: "Начните с контекста 4K. Оставьте дополнительный кеш выключенным.")
+            let alternative = Message(role: "assistant", content: "Выберите модель меньшего размера.", family: answer.family)
+            let nextQuestion = Message(role: "user", content: "А если нужен большой контекст?")
+            branchSession.messages = [prompt, answer, nextQuestion, Message(role: "assistant", content: "Попробуйте 16K и проверьте запас памяти.")]
+            branchSession.history = [
+                ChatRecord(messages: [prompt, answer, Message(role: "user", content: "Как включить автокеш?"),
+                                      Message(role: "assistant", content: "Откройте настройки запуска модели.")]),
+                ChatRecord(messages: [prompt, alternative])
+            ]
+            let branchesHost = NSHostingController(rootView: BranchNavigator(answerID: answer.id, runtime: branchSession,
+                choose: { _ in }, close: {}).background(Color(nsColor: .windowBackgroundColor)))
+            quick.contentViewController = branchesHost
+            quick.setContentSize(NSSize(width: 374, height: 378))
+            check()
+            branchesHost.view.layoutSubtreeIfNeeded()
+            let branchBounds = branchesHost.view.bounds
+            let branchesShot = branchesHost.view.bitmapImageRepForCachingDisplay(in: branchBounds)!
+            branchesHost.view.cacheDisplay(in: branchBounds, to: branchesShot)
+            try branchesShot.representation(using: .png, properties: [:])!.write(to: folder.appendingPathComponent("branches-dark.png"))
             let low = try snapshot(#""ready":false,"window":131072,"guard":"Qwen4: доступно 16,20 из 22 ГиБ.","launch_memory":{"available":17394617549,"required":23622320128}"#)
             let ready = try snapshot(#""ready":true,"window":131072,"speed":30.5,"gpu":42"#)
             for (name, state) in [("menu-compact", low), ("menu-ready", ready)] {

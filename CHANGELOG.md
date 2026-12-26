@@ -4,6 +4,8 @@
 
 ## In development
 
+- Browse reply versions and their continuations in a branch tree on Mac. JSON archives now retain shared prefixes even when the common reply has no alternate version.
+
 - Settings → Models now keeps the settings sidebar in place. The compact Qwen4 menu shows a single memory warning, with context, profile and model controls close at hand. Updates and Quit are under **…**.
 
 - Open local models from Finder without copying weights. Preview memory, validate GGUF tensor ranges and adjust launch settings from model cards.
