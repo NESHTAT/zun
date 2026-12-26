@@ -43,6 +43,8 @@ Names, pins and answer versions are included in JSON exports and saved across la
 
 ## Models and memory
 
+**Navigation (development build).** Open **Settings → Models** to browse the catalog without leaving settings. In the compact Qwen4 menu, the model name opens the catalog. The power button controls the server; play and stop load and unload the model. Click the context size to change it. Use **…** for updates and Quit.
+
 **Open in place (development build).** Stop the active model and finish any downloads. Under **Models**, click **Open model…** or drag one file or folder from Finder. Choose a standalone GGUF v2/v3 or a supported Qwen4, ZUN or indexed MLX Safetensors folder. Select the whole folder rather than an individual shard. Check runtime availability and estimated memory before selecting. If a library switch is shown, confirming changes the folder ZUN scans for this session. No weights are copied and no prompt is sent.
 
 GGUF import checks the tensor directory, alignment and file bounds. Split models, projectors, symlinks, unknown tensor encodings and directories beyond the first 32 MiB are not supported by this importer. Structural checks do not verify a publisher checksum or guarantee inference compatibility. Use the sliders on a GGUF card to adjust context and prompt cache; available choices depend on model metadata. Memory is rechecked at launch.

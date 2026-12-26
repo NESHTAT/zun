@@ -4,6 +4,8 @@
 
 ## In development
 
+- Settings → Models now keeps the settings sidebar in place. The compact Qwen4 menu shows a single memory warning, with context, profile and model controls close at hand. Updates and Quit are under **…**.
+
 - Open local models from Finder without copying weights. Preview memory, validate GGUF tensor ranges and adjust launch settings from model cards.
 
 - Open Monitoring from the chat sidebar to compare Mac load, available memory, GPU temperature when reported, model state and reply speed.

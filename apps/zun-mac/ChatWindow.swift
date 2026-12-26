@@ -427,7 +427,7 @@ struct ChatWindow: View {
                     }
                     Button(text("Models & profiles…", "Модели и профили…")) { launcherOpen = false; catalog.libraryOpen = true }
                     if !catalog.optimized {
-                        Button(text("Model details…", "Сведения о моделях…")) { launcherOpen = false; show(.models) }
+                        Button(text("Model details…", "Сведения о моделях…")) { launcherOpen = false; show(.modelDetails) }
                         Button(text("External server…", "Внешний сервер…")) { launcherOpen = false; show(.server) }
                     }
                 } label: {

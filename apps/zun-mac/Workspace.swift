@@ -313,6 +313,13 @@ struct WorkspaceMenu: View {
         let `guard`: String?
         var canLoad: Bool { !ready && !busy && (waiting ?? 0) == 0 && self.guard == nil }
         var canUnload: Bool { ready && !busy && (waiting ?? 0) == 0 }
+        var shortNotice: String? {
+            guard let reason = self.guard else { return nil }
+            guard let memory = launchMemory, memory.required > memory.available else { return reason }
+            let missing = Double(memory.required - memory.available) / Double(gib)
+            let amount = (ceil(missing * 100) / 100).formatted(.number.precision(.fractionLength(2)))
+            return text("Free up \(amount) GiB to start", "Для запуска освободите \(amount) ГиБ")
+        }
         var limits: String {
             let tokens = window ?? 131072
             let context = tokens == 1048576 ? "1M" : "\(tokens / 1024)K"
@@ -325,7 +332,11 @@ struct WorkspaceMenu: View {
         }
     }
     let chat: WorkspaceChat
+    #if ZUN_WORKSPACE_TEST
+    var fixture: Snapshot?
+    #endif
     let action: (StudioPanel.Action) -> Void
+    @ObservedObject private var transfer = UpdateTransfer.shared
     @ViewState private var live: Snapshot?
     @ViewState private var problem = ""
     @ViewState private var changing = false
@@ -381,19 +392,26 @@ struct WorkspaceMenu: View {
         }
     }
 
+    private func icon(_ symbol: String, _ title: String, _ perform: @escaping () -> Void) -> some View {
+        Button(action: perform) {
+            Image(systemName: symbol).font(.system(size: 14, weight: .medium))
+                .frame(width: 29, height: 29).contentShape(Circle())
+        }.buttonStyle(ComposerCircle()).help(title).accessibilityLabel(title)
+    }
+
     var body: some View {
-        VStack(spacing: 13) {
-            HStack(spacing: 12) {
-                ZunFox(size: 38, mood: live?.busy == true ? .working : live?.ready == true ? .ready : .idle)
+        VStack(spacing: 10) {
+            HStack(spacing: 8) {
+                ZunFox(size: 29, mood: live?.busy == true ? .working : live?.ready == true ? .ready : .idle)
                     .foregroundStyle(.orange)
-                VStack(alignment: .leading, spacing: 4) {
-                    Text("ZUN").font(.chat(16, weight: .semibold))
-                    HStack(spacing: 6) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("ZUN").font(.chat(14, weight: .semibold))
+                    HStack(spacing: 5) {
                         Circle().fill(online ? Color.orange : .secondary)
-                            .frame(width: 7,height: 7)
+                            .frame(width: 6,height: 6)
                         Text(!checked ? "Проверка…" : switching ? (online ? "Выключение…" : "Запуск…") :
-                             online ? "Сервер включён · :8001" : "Сервер выключен")
-                            .font(.chat(11)).foregroundStyle(.secondary)
+                             online ? "Сервер · 8001" : "Сервер выключен")
+                            .font(.chat(11)).foregroundStyle(.secondary).lineLimit(1)
                     }
                 }
                 Spacer()
@@ -402,99 +420,97 @@ struct WorkspaceMenu: View {
                     ZStack {
                         Circle().fill(online ? Color.orange : .primary.opacity(0.09))
                         if switching || !checked { ProgressView().controlSize(.small) }
-                        else { Image(systemName: "power").font(.system(size: 16, weight: .semibold))
+                        else { Image(systemName: "power").font(.system(size: 14, weight: .medium))
                             .foregroundStyle(online ? Color.white : .primary) }
-                    }.frame(width: 34, height: 34).contentShape(Circle())
+                    }.frame(width: 29, height: 29).contentShape(Circle())
                 }.buttonStyle(.plain)
                     .disabled(!checked || switching || changing || (online && (!chat.ownsServer || live == nil || live?.busy == true || (live?.waiting ?? 0) > 0)))
                     .accessibilityLabel(power)
                     .help(online && !chat.ownsServer ? "Сервер запущен вне ZUN" : live?.busy == true ? "Дождитесь окончания генерации" : power)
-                Button { action(.more) } label: {
-                    Image(systemName: "ellipsis").font(.system(size: 16, weight: .medium))
-                        .frame(width: 34, height: 34).contentShape(Circle())
-                }.buttonStyle(ComposerCircle()).help("Все команды ZUN").accessibilityLabel("Все команды ZUN")
+                icon("ellipsis", "Все команды ZUN") { action(.more) }
+                    .overlay(alignment: .topTrailing) {
+                        if transfer.release != nil { Circle().fill(.orange).frame(width: 6, height: 6).allowsHitTesting(false) }
+                    }
+            }
+            Divider()
+            HStack(spacing: 6) {
+                Button { action(.library) } label: {
+                    HStack(spacing: 5) {
+                        Text("Qwen4 35B · A3B").font(.chat(13, weight: .semibold))
+                        Image(systemName: "chevron.down").font(.caption2).foregroundStyle(.secondary)
+                    }
+                }.buttonStyle(.plain).help("Модели").accessibilityLabel("Модели · Qwen4 35B A3B")
+                Spacer(minLength: 0)
+                if let live {
+                    if let window = live.window {
+                        Menu {
+                            Picker("Контекст чата", selection: Binding(get: { window }, set: { run("window", ["window": $0]) })) {
+                                ForEach([32,64,128,256,512,1024], id: \.self) { k in
+                                    Text(k == 1024 ? "1M · эксперимент" : "\(k)K").tag(k * 1024)
+                                }
+                            }
+                        } label: {
+                            Text(window == 1048576 ? "1M" : "\(window / 1024)K").font(.caption.monospacedDigit())
+                        }.menuStyle(.borderlessButton).fixedSize().help("Контекст чата")
+                            .disabled(changing || switching || live.busy)
+                    }
+                    icon(live.ready ? "stop.fill" : "play.fill", live.ready ? "Выгрузить модель" : "Загрузить модель") {
+                        run(live.ready ? "stop" : "warmup")
+                    }.disabled(switching || changing || !(live.canLoad || live.canUnload))
+                        .opacity(live.canLoad || live.canUnload ? 1 : 0.4)
+                }
             }
             if let live {
-                VStack(spacing: 10) {
-                    HStack {
-                        Text("Qwen4 35B · A3B").font(.chat(13, weight: .semibold))
-                        Spacer()
-                        Text(live.status).font(.caption).foregroundStyle(.secondary)
-                    }
-                    if let waiting = live.waiting, waiting > 0 { Text("В очереди: \(waiting)").font(.caption) }
-                    if let reason = live.guard {
-                        Text(reason).font(.caption).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true)
-                    }
-                    HStack {
-                        if let speed = live.speed {
-                            Text("\(speed, specifier: "%.1f") ток/с").help("Последний ответ в чате")
-                        }
-                        Spacer()
-                        if let ram = live.ram { Text("\(ram, specifier: "%.1f") ГиБ") }
-                        else { Text("Свободно \(live.free, specifier: "%.1f") ГиБ") }
-                        Spacer()
-                        Text("GPU \(live.gpu.map { String(Int($0.rounded())) } ?? "—") °C")
-                    }.font(.caption.monospacedDigit()).foregroundStyle(.secondary)
-                    if let totals = live.session?.menuTotals {
-                        SessionStrip(totals: totals, peak: nil)
-                    }
-                    Picker("Профиль", selection: Binding(get: { live.mode }, set: { run("mode", ["mode": $0]) })) {
-                        Text("Авто").tag("auto")
-                        Text("Тихий").tag("quiet")
-                        Text("Баланс").tag("balanced")
-                        Text("Максимум").tag("max")
-                    }.labelsHidden().pickerStyle(.segmented).disabled(changing || live.busy)
-                    if let window = live.window {
-                        Picker("Контекст чата", selection: Binding(get: { window }, set: { run("window", ["window": $0]) })) {
-                            ForEach([32,64,128,256,512,1024], id: \.self) { k in
-                                Text(k == 1024 ? "1M · эксперимент" : "\(k)K").tag(k * 1024)
+                VStack(spacing: 9) {
+                    if let reason = live.shortNotice {
+                        Text(reason).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true)
+                            .frame(maxWidth: .infinity, alignment: .leading).help(live.guard ?? reason)
+                    } else {
+                        HStack(spacing: 8) {
+                            Text(live.status)
+                            Spacer(minLength: 0)
+                            if let speed = live.speed, live.ready {
+                                Text("\(speed, specifier: "%.1f") ток/с").help("Последний ответ в чате")
                             }
-                        }.disabled(changing || live.busy)
+                            if let gpu = live.gpu { Text("\(gpu, specifier: "%.0f") °C").help("GPU") }
+                        }.monospacedDigit().foregroundStyle(.secondary)
                     }
-                }.padding(12).background(.thinMaterial, in: RoundedRectangle(cornerRadius: 13)).disabled(switching)
+                    if let waiting = live.waiting, waiting > 0 { Text("В очереди: \(waiting)") }
+                    HStack(spacing: 2) {
+                        ForEach(SmartSelect.Mode.allCases, id: \.self) { mode in
+                            let selected = live.mode == mode.wireName
+                            Button {
+                                if !selected { run("mode", ["mode": mode.wireName]) }
+                            } label: {
+                                Text(mode.compactTitle).font(.chat(12, weight: .medium)).lineLimit(1)
+                                    .foregroundStyle(selected ? Color.primary : .secondary)
+                                    .frame(maxWidth: .infinity, minHeight: 24)
+                                    .background(.primary.opacity(selected ? 0.13 : 0), in: Capsule())
+                                    .contentShape(Capsule())
+                            }.buttonStyle(.plain).accessibilityAddTraits(selected ? .isSelected : [])
+                        }
+                    }.padding(3).background(.primary.opacity(0.055), in: Capsule())
+                        .disabled(changing || live.busy)
+                }.font(.caption).controlSize(.small).disabled(switching)
             }
-            Button { action(.workspace) } label: {
-                Label("Открыть чат", systemImage: "bubble.left").frame(maxWidth: .infinity)
-            }.buttonStyle(.borderedProminent).tint(.orange).controlSize(.large).keyboardShortcut("o")
-            Grid(alignment: .leading, horizontalSpacing: 8, verticalSpacing: 6) {
-                GridRow {
-                    Button { action(.browser) } label: { Label("Веб-чат",systemImage:"globe") }
-                    Button { action(.library) } label: { Label("Модели",systemImage:"cube") }
-                }
-                GridRow {
-                    Button { run("opencode") } label: { Label("OpenCode",systemImage:"terminal") }.disabled(!online || switching)
-                    Button { action(.settings) } label: { Label("Управление",systemImage:"slider.horizontal.3") }
-                }
-            }.buttonStyle(.plain).labelStyle(WorkspaceShortcut())
-            UpdateRow()
+            HStack(spacing: 8) {
+                Button { action(.workspace) } label: {
+                    Label("Открыть чат", systemImage: "bubble.left").frame(maxWidth: .infinity)
+                }.buttonStyle(.borderedProminent).tint(.orange).controlSize(.large).keyboardShortcut("o")
+                icon("globe", "Веб-чат") { action(.browser) }
+                icon("gearshape", "Настройки") { action(.settings) }
+            }
+            if transfer.percent != nil { UpdateRow() }
             if !problem.isEmpty { Text(problem).font(.caption).foregroundStyle(.orange) }
-            Divider()
-            HStack {
-                Button(live?.ready == true ? "Выгрузить модель" : "Загрузить модель") {
-                    run(live?.ready == true ? "stop" : "warmup")
-                }.disabled(switching || changing || !(live?.canLoad == true || live?.canUnload == true))
-                Spacer()
-                Button("Выйти из ZUN") { action(.quit) }
-            }.buttonStyle(.borderless).font(.callout)
-        }.padding(17).frame(width: 316).fixedSize(horizontal:false, vertical:true)
+        }.padding(14).frame(width: 304).fixedSize(horizontal:false, vertical:true)
         .task {
+            #if ZUN_WORKSPACE_TEST
+            if let fixture { live = fixture; online = true; checked = true; return }
+            #endif
             while !Task.isCancelled {
                 if !changing && !switching { await refresh() }
                 do { try await Task.sleep(for:.seconds(2)) } catch { break }
             }
         }
-    }
-}
-
-private struct WorkspaceShortcut: LabelStyle {
-    func makeBody(configuration: Configuration) -> some View {
-        HStack(spacing: 7) {
-            configuration.icon.font(.system(size: 15, weight: .regular))
-                .symbolRenderingMode(.monochrome).foregroundStyle(.secondary)
-                .frame(width: 24, height: 24)
-            configuration.title.font(.chat(12, weight: .medium)).lineLimit(1)
-        }.padding(.horizontal, 8).frame(width: 137, height: 38, alignment: .leading)
-            .background(.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 11))
-            .contentShape(Rectangle())
     }
 }

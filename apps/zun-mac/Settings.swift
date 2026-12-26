@@ -21,7 +21,7 @@ struct QwenProfilePicker: View {
 typealias ViewState<Value> = SwiftUI.State<Value>
 
 enum Page: String, CaseIterable {
-    case insights
+    case insights, modelDetails
     case status, server, network, performance, system, logs, appearance, chat, preferences, models, about, workspace
     var title: String {
         switch self {
@@ -36,6 +36,7 @@ enum Page: String, CaseIterable {
         case .chat: text("Chat with ZUN", "Чат с ZUN")
         case .preferences: text("Chat settings", "Настройки чата")
         case .models: text("Models", "Модели")
+        case .modelDetails: text("Model details", "Сведения о моделях")
         case .about: text("About & updates", "О ZUN и обновления")
         case .workspace: text("Control Center", "Центр управления")
         }
@@ -52,7 +53,7 @@ enum Page: String, CaseIterable {
         case .appearance: "paintbrush"
         case .chat: "bubble.left.and.bubble.right"
         case .preferences: "slider.horizontal.3"
-        case .models: "cube"
+        case .models, .modelDetails: "cube"
         case .about: "info.circle"
         case .workspace: "gauge.with.dots.needle.67percent"
         }
@@ -173,6 +174,8 @@ struct SettingsWindow<Preferences: View>: View {
                 if route.page == .preferences {
                     ScrollView { preferences().frame(maxWidth: .infinity, alignment: .leading) }
                 } else if route.page == .models {
+                    ModelLibrary(catalog: catalog, runtime: runtime, windowVisible: route.visible, openChat: openChat)
+                } else if route.page == .modelDetails {
                     LibraryView(catalog: catalog, runtime: runtime, windowVisible: route.visible)
                 } else {
                     ScrollView {
@@ -203,8 +206,7 @@ struct SettingsWindow<Preferences: View>: View {
             Text(name).font(.caption.bold()).foregroundStyle(.secondary).padding(.leading, 7).padding(.top, 12)
             ForEach(matches, id: \.self) { page in
                 Button {
-                    if page == .models { catalog.libraryOpen = true }
-                    else { route.page = page }
+                    route.page = page
                 } label: {
                     HStack(spacing: 9) {
                         Image(systemName: page.symbol).frame(width: 18)
@@ -397,7 +399,7 @@ struct SettingsWindow<Preferences: View>: View {
         case .about: AboutZUN()
         case .workspace:
             if route.visible { WorkspaceDashboard() }
-        case .chat, .preferences, .models: EmptyView()
+        case .chat, .preferences, .models, .modelDetails: EmptyView()
         }
     }
 
@@ -446,7 +448,7 @@ struct SettingsWindow<Preferences: View>: View {
         } else {
             Text(text("Select a GGUF model and start it here or send a chat message.",
                       "Выберите модель GGUF и запустите её здесь или отправьте сообщение в чате."))
-            Button(Page.models.title) { catalog.libraryOpen = true }
+            Button(Page.models.title) { route.page = .models }
         }
     }
 

@@ -4,6 +4,7 @@ import UniformTypeIdentifiers
 struct ModelTransfer: View {
     @ObservedObject var catalog: Catalog
     let locked: Bool
+    var openChat: (() -> Void)? = nil
 
     var body: some View {
         if let progress = catalog.progress {
@@ -68,7 +69,7 @@ struct ModelTransfer: View {
                         .font(.caption).foregroundStyle(.secondary)
                 }
                 Spacer()
-                Button(text("Open in chat", "Открыть в чате")) { catalog.openInstalled() }
+                Button(text("Open in chat", "Открыть в чате")) { catalog.openInstalled(); openChat?() }
                     .buttonStyle(.borderedProminent).disabled(locked || catalog.busy)
             }.tile()
         }
@@ -112,6 +113,10 @@ struct ModelLibrary: View {
     @ObservedObject var catalog: Catalog
     @ObservedObject var runtime: Runtime
     let windowVisible: Bool
+    var openChat: (() -> Void)? = nil
+    private func returnToChat() {
+        if let openChat { openChat() } else { catalog.libraryOpen = false }
+    }
     @ViewState private var previewRAM: Int64?
     @ViewState private var reviewing: ModelImport?
     @ViewState private var checking: Task<Void, Never>?
@@ -253,12 +258,15 @@ struct ModelLibrary: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 18) {
             HStack {
-                Button { catalog.libraryOpen = false } label: {
-                Label(text("Back to chat", "Назад в чат"), systemImage: "chevron.left").font(.headline)
-                }.buttonStyle(.plain).keyboardShortcut(.cancelAction)
-                Spacer()
-                LibraryTabs(titles: [text("Models", "Модели"), text("Find online", "Скачать"),
+                if openChat == nil {
+                    Button(action: returnToChat) {
+                        Label(text("Back to chat", "Назад в чат"), systemImage: "chevron.left").font(.headline)
+                    }.buttonStyle(.plain).keyboardShortcut(.cancelAction)
+                    Spacer()
+                }
+                LibraryTabs(titles: [openChat == nil ? text("Models", "Модели") : text("Library", "Каталог"), text("Find online", "Скачать"),
                                      text("Workshop", "Мастерская")], selection: $tab)
+                if openChat != nil { Spacer() }
             }
             Divider()
             if let source = catalog.pendingSource {
@@ -272,7 +280,7 @@ struct ModelLibrary: View {
                     Button(text("Hide", "Скрыть")) { catalog.forgetSource() }
                 }.font(.callout)
             }
-            ModelTransfer(catalog: catalog, locked: locked)
+            ModelTransfer(catalog: catalog, locked: locked, openChat: openChat)
             switch tab {
             case 1: discovery
             case 2: ScrollView {
@@ -286,7 +294,9 @@ struct ModelLibrary: View {
                 Text(text("End the session to make changes.", "Для изменений завершите сессию."))
                     .foregroundStyle(.secondary)
             }
-        }.padding(24).frame(maxWidth: 920, maxHeight: .infinity, alignment: .topLeading).tint(.orange)
+        }.padding(.horizontal, openChat == nil ? 24 : 18).padding(.bottom, 18)
+        .padding(.top, openChat == nil ? 24 : 0)
+        .frame(maxWidth: 920, maxHeight: .infinity, alignment: .topLeading).tint(.orange)
         .previewMemory(while: needsMemoryPreview, into: $previewRAM)
         .onAppear {
             edit(runtime.persona)
@@ -400,7 +410,7 @@ struct ModelLibrary: View {
 
     private func use(_ model: GGUFModel) {
         catalog.selectGGUF(model)
-        catalog.libraryOpen = false
+        returnToChat()
     }
 
     private var fileChoices: some View {
@@ -503,7 +513,7 @@ struct ModelLibrary: View {
             if let name = catalog.indexed.first(where: { $0 == bundle.folder || $0 == (bundle.repo as NSString).lastPathComponent }) {
                 Button(text("Select local", "Выбрать локальную")) {
                     catalog.select(name)
-                    catalog.libraryOpen = false
+                    returnToChat()
                 }.disabled(locked || catalog.busy)
             } else {
                 downloadButton(bundle.assets, title: text("Download MLX", "Скачать MLX")) { catalog.download(bundle: bundle) }
@@ -646,7 +656,7 @@ struct ModelLibrary: View {
                 } else if item.mirai {
                     miraiAction
                 } else if catalog.models.contains(where: { $0.name == InklingSource.folder && $0.missing.isEmpty }) {
-                    Button(text("Use", "Выбрать")) { catalog.select(InklingSource.folder); catalog.libraryOpen = false }
+                    Button(text("Use", "Выбрать")) { catalog.select(InklingSource.folder); returnToChat() }
                 } else {
                     downloadButton(InklingSource.assets, title: text("Download", "Скачать")) { catalog.download() }
                 }
@@ -659,7 +669,7 @@ struct ModelLibrary: View {
             Text(text("Unavailable on this Mac", "Недоступно на этом Mac")).font(.caption)
         } else if let entry = catalog.models.first(where: { $0.name == Mirai.standard }) {
             if entry.missing.isEmpty {
-                Button(text("Use", "Выбрать")) { catalog.select(Mirai.standard); catalog.libraryOpen = false }
+                Button(text("Use", "Выбрать")) { catalog.select(Mirai.standard); returnToChat() }
             } else { Text(text("Incomplete", "Не все файлы")) }
         } else {
             downloadButton(Mirai.assets, title: text("Download", "Скачать")) { catalog.download(mirai: true) }
@@ -794,7 +804,7 @@ struct ModelLibrary: View {
                                 if name != MLXChat.museQAD {
                                     Button(text("Use", "Выбрать")) {
                                         catalog.select(name)
-                                        catalog.libraryOpen = false
+                                        returnToChat()
                                     }.disabled(locked || catalog.busy)
                                 }
                             }
@@ -907,7 +917,7 @@ struct ModelLibrary: View {
             }
             Spacer(minLength: 0)
             if selected {
-                Button(text("Back to chat", "В чат")) { catalog.libraryOpen = false }
+                Button(text("Back to chat", "В чат"), action: returnToChat)
                     .help(text("Already selected", "Модель уже выбрана"))
             } else {
                 actions()
@@ -1002,7 +1012,7 @@ struct ModelLibrary: View {
                         } else {
                             Button(text("Use", "Выбрать")) {
                                 catalog.select(folder)
-                                if qwen { catalog.libraryOpen = false }
+                                if qwen { returnToChat() }
                             }.disabled(locked || catalog.busy)
                         }
                     } else if folder == Mirai.standard {
@@ -1147,7 +1157,7 @@ struct ModelLibrary: View {
                 runtime.personas.removeAll { $0.id == item.id }
                 runtime.personas.append(item)
                 runtime.apply(item)
-                catalog.libraryOpen = false
+                returnToChat()
             }.buttonStyle(.borderedProminent).disabled(!valid)
         }
     }

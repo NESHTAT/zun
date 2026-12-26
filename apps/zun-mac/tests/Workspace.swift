@@ -74,6 +74,7 @@ enum WorkspaceSmoke {
         let launch = #""launch_memory":{"available":23622320127,"required":23622320128}"#
         let almost = try snapshot("\"ready\":false,\"guard\":\"1 MiB\"," + launch)
         let loaded = try snapshot("\"ready\":true," + launch)
+        precondition(almost.shortNotice != nil && blocked.shortNotice == "Защита памяти" && loaded.shortNotice == nil)
         precondition(almost.launchMemory?.available == 22 * gib - 1 && almost.launchMemory?.required == 22 * gib)
         precondition(!almost.canLoad && loaded.launchMemory == nil && idle.launchMemory == nil)
         let selection = UUID()
@@ -406,6 +407,22 @@ enum WorkspaceSmoke {
             launcherHost.view.cacheDisplay(in: bounds, to: shot)
             guard let previewData = shot.representation(using: .png, properties: [:]) else { throw CocoaError(.fileWriteUnknown) }
             try previewData.write(to: folder.appendingPathComponent("launcher-dark.png"))
+            let low = try snapshot(#""ready":false,"window":131072,"guard":"Qwen4: доступно 16,20 из 22 ГиБ.","launch_memory":{"available":17394617549,"required":23622320128}"#)
+            let ready = try snapshot(#""ready":true,"window":131072,"speed":30.5,"gpu":42"#)
+            for (name, state) in [("menu-compact", low), ("menu-ready", ready)] {
+                let menuHost = NSHostingController(rootView: WorkspaceMenu(chat: .shared, fixture: state) { _ in }
+                    .background(Color(nsColor: .windowBackgroundColor)))
+                quick.contentViewController = menuHost
+                quick.setContentSize(menuHost.view.fittingSize)
+                check()
+                quick.setContentSize(menuHost.view.fittingSize)
+                menuHost.view.layoutSubtreeIfNeeded()
+                let bounds = menuHost.view.bounds
+                precondition(bounds.width == 304 && bounds.height < 270 && bounds.height > 150)
+                let bitmap = menuHost.view.bitmapImageRepForCachingDisplay(in: bounds)!
+                menuHost.view.cacheDisplay(in: bounds, to: bitmap)
+                try bitmap.representation(using: .png, properties: [:])!.write(to: folder.appendingPathComponent(name + ".png"))
+            }
             quick.orderOut(nil)
             catalog.optimized = false
             for dark in [false, true] {
@@ -481,6 +498,21 @@ enum WorkspaceSmoke {
             try capture("qwen4-memory-dark", expectedRoot: empty)
             catalog.useWorkspaceFixture()
             try capture("compact-dark")
+            let visible = Set(NSApp.windows.filter(\.isVisible).map(\.windowNumber))
+            route.page = .preferences
+            try capture("settings-compact-dark")
+            // Press the third settings row in the fixed 820 × 540 fixture.
+            let point = NSPoint(x: 86, y: host.view.bounds.height - 246)
+            for kind in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+                let event = NSEvent.mouseEvent(with: kind, location: point, modifierFlags: [],
+                    timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+                    context: nil, eventNumber: 1, clickCount: 1, pressure: 1)!
+                window.sendEvent(event)
+            }
+            try capture("settings-models-dark")
+            precondition(!catalog.libraryOpen && route.page == .models && window.attachedSheet == nil)
+            precondition(visible == Set(NSApp.windows.filter(\.isVisible).map(\.windowNumber)))
+            route.page = .chat
             let projectRoot = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
             defer { try? FileManager.default.removeItem(at: projectRoot) }
             route.projectFile = projectRoot.appendingPathComponent("library.json")

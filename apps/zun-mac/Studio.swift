@@ -435,6 +435,10 @@ final class Studio: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDel
             add(text("Models", "Модели"), #selector(library), icon: "cube")
             add(text("Settings…", "Настройки…"), #selector(settings), ",", icon: "gearshape")
             menu.addItem(.separator())
+            if let release = UpdateTransfer.shared.release {
+                add(text("Update ZUN…", "Обновить ZUN…"), #selector(openUpdate), icon: "arrow.down.circle")
+                    .toolTip = release.version
+            }
             add(text("Check for updates daily", "Проверять обновления ежедневно"),
                 #selector(toggleUpdates), icon: "arrow.clockwise").state = checksEnabled ? .on : .off
             add(text("About ZUN", "О приложении ZUN"), #selector(about), icon: "info.circle")
@@ -543,6 +547,9 @@ final class Studio: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDel
               let file = catalog.ggufs.first(where: { $0.id == id }) else { return }
         catalog.selectGGUF(file)
         chat()
+    }
+    @objc private func openUpdate() {
+        if let release = UpdateTransfer.shared.release { showUpdate(release) }
     }
     @objc private func settings() { show(.preferences) }
     @objc private func workspace() { workspaceChat.open() }
