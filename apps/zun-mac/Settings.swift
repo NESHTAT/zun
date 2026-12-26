@@ -57,6 +57,7 @@ enum Page: String, CaseIterable {
 }
 
 @MainActor final class Route: ObservableObject {
+    @Published var memoryWait: LaunchWait?
     @Published var visible = false
     @Published var page = Page.chat
     @Published var search = ""

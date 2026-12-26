@@ -76,6 +76,20 @@ enum WorkspaceSmoke {
         let loaded = try snapshot("\"ready\":true," + launch)
         precondition(almost.launchMemory?.available == 22 * gib - 1 && almost.launchMemory?.required == 22 * gib)
         precondition(!almost.canLoad && loaded.launchMemory == nil && idle.launchMemory == nil)
+        let selection = UUID()
+        let clock = ContinuousClock.now
+        let threshold = Mirai.minimumAvailable
+        var wait = LaunchWait(selection: selection, required: threshold, now: clock)
+        precondition(wait.sample(threshold, selection: selection, eligible: true) == .wait)
+        precondition(wait.sample(threshold - 1, selection: selection, eligible: true) == .wait)
+        precondition(wait.sample(threshold, selection: selection, eligible: true) == .wait)
+        for invalid in [(nil as Int64?, selection, true), (threshold, UUID(), true), (threshold, selection, false)] {
+            var other = wait
+            precondition(other.sample(invalid.0, selection: invalid.1, eligible: invalid.2) == .cancel)
+        }
+        var expired = wait
+        precondition(expired.sample(threshold, selection: selection, eligible: true, now: clock + .seconds(900)) == .cancel)
+        precondition(wait.sample(threshold, selection: selection, eligible: true) == .launch)
         let waiting = try snapshot("\"ready\":true,\"waiting\":1")
         let ready = try snapshot("\"ready\":true,\"window\":262144")
         let measured = try snapshot(#""ready":true,"session":{"requests":2,"prompt":20,"completion":52,"measured":2}"#)
@@ -403,8 +417,8 @@ enum WorkspaceSmoke {
             catalog.useEmptyLibrary(empty, available: 18 * gib)
             precondition(catalog.workspaceEstimate?.options.first?.fits == true)
             try capture("first-launch-dark", expectedRoot: empty)
-            catalog.useWorkspaceFixture(server: true, miraiFree: 17 * gib)
-            try capture("qwen4-memory-dark")
+            catalog.useWorkspaceFixture(server: true, miraiFree: 17 * gib, fixtureRoot: empty)
+            try capture("qwen4-memory-dark", expectedRoot: empty)
             catalog.useWorkspaceFixture()
             try capture("compact-dark")
             catalog.useWorkspaceFixture(server: true)

@@ -358,6 +358,7 @@ final class Studio: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDel
             return
         }
         guard notification.object as? NSWindow === window else { return }
+        route.memoryWait = nil
         route.visible = false
         if runtime.local != nil { runtime.stop() }
     }

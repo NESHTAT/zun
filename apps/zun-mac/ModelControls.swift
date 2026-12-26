@@ -138,10 +138,38 @@ struct PowerModeMenu: View {
     }
 }
 
+// A one-shot warmup, never a queued prompt. Reuse normal engine admission at launch.
+struct LaunchWait: Identifiable {
+    enum Decision { case wait, cancel, launch }
+    let id = UUID()
+    let selection: UUID
+    let required: Int64
+    let expires: ContinuousClock.Instant
+    private var confirmed = false
+
+    init(selection: UUID, required: Int64, now: ContinuousClock.Instant = .now) {
+        self.selection = selection
+        self.required = required
+        expires = now + .seconds(900)
+    }
+
+    mutating func sample(_ available: Int64?, selection: UUID, eligible: Bool,
+                         now: ContinuousClock.Instant = .now) -> Decision {
+        guard selection == self.selection, eligible, now < expires,
+              let available, available >= 0 else { return .cancel }
+        let enough = available >= required
+        if enough && confirmed { return .launch }
+        confirmed = enough
+        return .wait
+    }
+}
+
 struct MiraiMemoryCard: View {
     let available: Int64?
     var threshold = Mirai.minimumAvailable
     var context = 131072
+    var waiting = false
+    var toggleWait: (() -> Void)?
     @Environment(\.accessibilityReduceMotion) private var reduced
     @ViewState private var showHelp = false
 
@@ -206,6 +234,17 @@ struct MiraiMemoryCard: View {
                     } else {
                         Text(text("Launch threshold", "Порог запуска")).foregroundStyle(.secondary)
                     }
+                }
+                if let toggleWait, short || waiting {
+                    Button(action: toggleWait) {
+                        Label(waiting ? text("Waiting for memory · Cancel", "Жду память · Отменить") :
+                                    text("Start when memory is available", "Запустить, когда хватит памяти"),
+                              systemImage: waiting ? "xmark.circle" : "clock")
+                            .frame(maxWidth: .infinity)
+                    }.controlSize(.small)
+                    Text(text("Up to 15 min with chat open. Your draft stays unsent.",
+                              "До 15 минут с открытым чатом. Черновик не отправится."))
+                        .font(.caption2).foregroundStyle(.secondary)
                 }
             } else {
                 Text(text("Memory estimate unavailable", "Оценка памяти недоступна")).foregroundStyle(.secondary)
