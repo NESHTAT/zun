@@ -2,6 +2,13 @@
 
 **English** · [Подробная история на русском](CHANGELOG.ru.md)
 
+## In development
+
+- Qwen4 shows how much memory to free and can wait up to 15 minutes for one guarded launch without sending the draft.
+- Compatible Qwen3 GGUF files gain an automatic prompt cache and experimental Q8_0 KV storage. FP16 admission budgets remain in force.
+- Open the current chat in Quick with an optional ⌥Space shortcut. Workspace replies show how many earlier pairs were omitted.
+- Reduce work in hidden windows and share browser updates across ready tabs.
+
 ## 0.1.0-alpha.16
 
 - The menu bar fox shows the active server port on hover. Open the menu to see session requests and output tokens when reported.
