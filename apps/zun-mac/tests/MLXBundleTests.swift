@@ -778,7 +778,7 @@ enum MLXBundleTests {
             context.endPDFPage()
         }
         context.closePDF()
-        let doc = try DocumentExcerpts.read(url)
+        let doc = try DocumentExcerpts.read([url])
         let results = doc.matching("INVOICE")
         precondition(doc.pageCount == 2 && results.count == 1 && results[0].page == 2)
         let chat = Runtime()
@@ -792,7 +792,21 @@ enum MLXBundleTests {
         precondition(!chat.draft.contains("Private") && !chat.draft.contains(url.lastPathComponent))
         let link = folder.appendingPathComponent("linked.pdf")
         try FileManager.default.createSymbolicLink(at: link, withDestinationURL: url)
-        precondition((try? DocumentExcerpts.read(link)) == nil)
+        precondition((try? DocumentExcerpts.read([link])) == nil)
+        let notes = folder.appendingPathComponent("private-name.md")
+        try Data((String(repeating: "Проект ", count: 1000) + "invoice N72").utf8).write(to: notes)
+        let combined = try DocumentExcerpts.read([url, notes])
+        let hits = combined.matching("INVOICE")
+        precondition(hits.map(\.fileIndex) == [0, 1] && hits[0].page == 2 && hits[1].page == nil)
+        precondition(hits[1].preview("invoice").contains("N72"))
+        precondition(!hits[1].excerpt.contains(notes.lastPathComponent) && hits[1].excerpt.contains("#2"))
+        precondition(combined.matching("invoice", file: 0).count == 1)
+        precondition(combined.matching("Private", file: 1).isEmpty)
+        precondition((try? DocumentExcerpts.read([notes, link])) == nil)
+        precondition((try? DocumentExcerpts.read([notes, notes])) == nil)
+        let oversized = folder.appendingPathComponent("large.txt")
+        try Data(repeating: 65, count: 4 << 20).write(to: oversized)
+        precondition((try? DocumentExcerpts.read([notes, oversized])) == nil)
     }
 
     @MainActor static func checkGGUF(_ tmp: URL, officialName: String) throws {

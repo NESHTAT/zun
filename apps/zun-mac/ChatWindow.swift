@@ -45,7 +45,7 @@ struct ChatWindow: View {
     @AppStorage("studioIdle") private var idle = 0
     @AppStorage("studioExpert") private var expert = false
     @ViewState private var attachment = ""
-    @ViewState private var pdfFile: URL?
+    @ViewState private var reviewFiles: [URL] = []
     @ViewState private var attachmentError = ""
     @StateObject private var voice = ChatDictation()
     @StateObject private var speech = AnswerSpeech()
@@ -246,8 +246,8 @@ struct ChatWindow: View {
                     }
             }
         }
-        .sheet(isPresented: Binding(get: { pdfFile != nil }, set: { if !$0 { pdfFile = nil } })) {
-            if let pdfFile { DocumentReview(file: pdfFile, runtime: runtime) }
+        .sheet(isPresented: Binding(get: { !reviewFiles.isEmpty }, set: { if !$0 { reviewFiles = [] } })) {
+            DocumentReview(files: reviewFiles, runtime: runtime)
         }
         .sheet(isPresented: Binding(get: { !attachment.isEmpty }, set: { if !$0 { attachment = "" } })) {
             VStack(alignment: .leading, spacing: 14) {
@@ -1118,23 +1118,30 @@ struct ChatWindow: View {
         return text("Send", "Отправить")
     }
 
-    private func attach(_ url: URL) {
-        guard !runtime.asking, runtime.pendingQuestion == nil, attachment.isEmpty, pdfFile == nil else { return }
+    @discardableResult private func attach(_ urls: [URL]) -> Bool {
+        guard !runtime.asking, runtime.pendingQuestion == nil, attachment.isEmpty, reviewFiles.isEmpty,
+              let url = urls.first, urls.allSatisfy(\.isFileURL) else { return false }
         attachmentError = ""
-        if url.pathExtension.lowercased() == "pdf" { pdfFile = url; return }
+        guard urls.count <= DocumentExcerpts.fileLimit else {
+            attachmentError = text("Choose up to eight documents at once.", "Выберите до восьми документов за раз.")
+            return false
+        }
+        if urls.count > 1 || url.pathExtension.lowercased() == "pdf" { reviewFiles = urls; return true }
         if (catalog.optimized || catalog.gguf?.daily == true) && ["jpeg", "jpg", "png", "heic", "heif", "webp"].contains(url.pathExtension.lowercased()) {
             do {
                 runtime.photo = try ChatPhoto(url: url, selection: catalog.selectionID)
                 if runtime.lookupMode == .once { runtime.lookupMode = .off }
             }
             catch { attachmentError = text("Cannot read image (32 MB maximum).", "Не удалось открыть изображение (до 32 МБ).") }
-            return
+            return attachmentError.isEmpty
         }
         do { attachment = try ChatStorage.readText(url) }
+        catch CocoaError.fileReadTooLarge { reviewFiles = urls }
         catch {
-            attachmentError = text("Choose a local UTF-8 file up to 8 KiB: TXT, MD, CSV, Swift, Rust or Python.",
-                                   "Выберите локальный файл UTF-8 до 8 КиБ: TXT, MD, CSV, Swift, Rust или Python.")
+            attachmentError = text("Choose a local PDF or UTF-8 file: TXT, MD, CSV, Swift, Rust or Python.",
+                                   "Выберите локальный PDF или файл UTF-8: TXT, MD, CSV, Swift, Rust или Python.")
         }
+        return attachmentError.isEmpty
     }
 
     private var placeholder: String {
@@ -1210,11 +1217,7 @@ struct ChatWindow: View {
                 }
                 .frame(maxWidth: .infinity, minHeight: 24, alignment: .leading)
                 .focused($focused).disabled(runtime.asking || runtime.pendingQuestion != nil)
-                .dropDestination(for: URL.self) { urls, _ in
-                    guard urls.count == 1, let url = urls.first, url.isFileURL else { return false }
-                    attach(url)
-                    return true
-                }
+                .dropDestination(for: URL.self) { urls, _ in attach(urls) }
                 .onKeyPress(.return, phases: .down) { key in
                     if (catalog.optimized || external || catalog.serverMode) && key.modifiers.contains(.shift) { return .ignored }
                     submit()
@@ -1225,7 +1228,8 @@ struct ChatWindow: View {
                      text("Insert PDF or text", "Вставить PDF или текст")
                 Button {
                     let picker = NSOpenPanel()
-                    if picker.runModal() == .OK, let url = picker.url { attach(url) }
+                    picker.allowsMultipleSelection = true
+                    if picker.runModal() == .OK { attach(picker.urls) }
                 } label: {
                     ChatGlyph(.plus)
                         .frame(width: 38, height: 38).contentShape(Circle())
