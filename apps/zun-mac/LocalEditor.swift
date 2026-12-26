@@ -5,6 +5,18 @@ import UniformTypeIdentifiers
 @MainActor final class LocalDocument: ObservableObject {
     static let maxInput = 1 << 20
     @Published var content = ""
+    @Published var preview = false
+    var supportsPreview: Bool {
+        content.utf8.count <= 32768 && (codeLanguage != nil || content.lazy.filter { $0.isNewline }.prefix(256).count < 256)
+    }
+    var codeLanguage: String? {
+        switch (name as NSString).pathExtension.lowercased() {
+        case "swift": "Swift"
+        case "rs": "Rust"
+        case "py": "Python"
+        default: nil
+        }
+    }
     @Published private(set) var name = "ZUN.md"
     @Published private var saved = ""
     @Published private(set) var revision = UUID()
@@ -17,6 +29,7 @@ import UniformTypeIdentifiers
 
     func load(_ file: URL?) throws {
         let value = try file.map { try ChatStorage.readText($0, limit: Self.maxInput, allowEmpty: true) } ?? ""
+        preview = false
         content = value
         saved = value
         name = file?.lastPathComponent ?? "ZUN.md"
@@ -95,7 +108,20 @@ struct LocalEditor: View {
                 Spacer()
                 Button(text("Save as…", "Сохранить как…"), action: save).keyboardShortcut("s")
             }.controlSize(.small)
-            Divider()
+            let available = document.supportsPreview
+            let previewing = available && document.preview
+            Picker(text("Document view", "Вид документа"), selection: $document.preview) {
+                Text(text("Edit", "Текст")).tag(false)
+                Text(text("Preview", "Просмотр")).tag(true)
+            }.pickerStyle(.segmented).labelsHidden().disabled(!available)
+                .onChange(of: available, initial: true) { if !available { document.preview = false } }
+            if !available {
+                Text(text("Preview supports 32 KiB and up to 256 Markdown lines.",
+                          "Предпросмотр доступен до 32 КиБ и 256 строк Markdown."))
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+            // Keep the native editor alive to retain its selection and undo stack.
+            ZStack(alignment: .topLeading) {
             TextEditor(text: $document.content)
                 .font(.system(size: 14, design: .monospaced)).scrollContentBackground(.hidden)
                 .focused($editing).id(document.revision)
@@ -106,6 +132,22 @@ struct LocalEditor: View {
                             .foregroundStyle(.secondary).padding(.leading, 5).allowsHitTesting(false)
                     }
                 }
+                .opacity(previewing ? 0 : 1)
+                .disabled(previewing).accessibilityHidden(previewing)
+            if previewing {
+                ScrollView {
+                    if document.content.isEmpty {
+                        Text(text("Nothing to preview yet.", "Пока нет текста для просмотра."))
+                            .foregroundStyle(.secondary)
+                    } else {
+                        ChatMarkup(source: document.content, codeLanguage: document.codeLanguage)
+                            .font(.chat(15)).lineSpacing(4)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(.horizontal, 4)
+                    }
+                }.frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+            }.onChange(of: document.preview) { editing = !document.preview }
             if !error.isEmpty { Text(error).font(.caption).foregroundStyle(.orange) }
             Divider()
             let bytes = document.content.utf8.count
@@ -123,6 +165,6 @@ struct LocalEditor: View {
                  text("Adding to the draft turns off web search. Send separately.",
                       "При вставке веб-поиск выключится. Отправка — отдельное действие."))
                 .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-        }.padding(16).onAppear { editing = true }
+        }.padding(16).onAppear { editing = !document.preview }
     }
 }

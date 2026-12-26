@@ -17,6 +17,8 @@ ZUN now uses macOS thermal status when direct sensor readings are unavailable fo
 
 The editor is separate from chat history. **Add to draft** appends up to 8 KiB to the current chat, disables web lookup and leaves sending to you.
 
+Switch to **Preview** for Markdown headings, lists, quotes, tables and fenced code. Use `swift`, `rust` or `python` after the opening fence for basic highlighting. The copy button copies the code without formatting. External images stay as text. Preview accepts up to 32 KiB and 256 Markdown lines. Swift, Rust and Python files use code view with the same byte limit. Larger files remain editable.
+
 **Local sources (development build).** Drop up to eight documents into chat or select them with **+**. Combine PDFs with UTF-8 TXT, MD, CSV, Swift, Rust or Python files. Search all passages or filter by file, select matches and edit the excerpt before inserting it. A single short text file opens directly in the editor.
 
 The draft receives just the reviewed excerpt (up to 8 KiB per insertion). Source labels use file numbers with PDF pages or text passage numbers, not paths or file names. Web lookup turns off. Nothing is sent until you submit. No persistent index is created. Sent text follows your history and browser settings. Combined limits: 32 MiB of files, 500 PDF pages and 4 MiB of extracted text. Scans without a text layer, locked PDFs and copying restrictions are not supported.

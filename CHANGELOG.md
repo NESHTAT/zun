@@ -4,6 +4,8 @@
 
 ## In development
 
+- Preview Markdown locally and copy individual code blocks. Chat and preview highlight Swift, Rust and Python.
+
 - Open the local editor with ⇧⌘E, append replies, edit text beside chat and save a copy with ⌘S. Unsaved changes block update restarts.
 
 - Choose a model in the message field, start it from the sidebar, and compare the recommended first download with other options. Local GGUF cards include the selected context and prompt cache in memory estimates.

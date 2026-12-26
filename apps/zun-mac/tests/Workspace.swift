@@ -484,6 +484,14 @@ enum WorkspaceSmoke {
             route.document.append("Заметка для ZUN")
             route.editorOpen = true
             try capture("editor-compact-dark")
+            route.document.append("# Заметки\n- **Проверить** данные\n\n```python\ndef total(items):\n    return sum(items) # сумма\n```")
+            let originalText = route.document.content
+            route.document.preview = true
+            try capture("editor-preview-dark")
+            route.document.preview = false
+            precondition(route.document.content == originalText && route.document.changed)
+            route.document.append(String(repeating: "\n", count: 256))
+            precondition(!route.document.supportsPreview)
             route.editorOpen = false
             precondition(route.document.changed && runtime.draft.isEmpty)
             try route.document.load(nil)
