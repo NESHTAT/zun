@@ -263,6 +263,12 @@
             <fieldset>
               <legend><span lang="ru">Кеш запросов · МиБ</span><span lang="en">Prompt cache · MiB</span></legend>
               <div class="segments" id="prompt-cache"></div>
+              <small id="cache-policy" hidden></small>
+            </fieldset>
+            <fieldset id="kv-preview">
+              <legend><span lang="ru">KV-кеш · расчёт</span><span lang="en">KV cache · estimate</span></legend>
+              <div class="segments" id="kv-format"></div>
+              <small id="kv-policy"></small>
             </fieldset>
             <button type="button" id="optimize"><span lang="ru">Подобрать контекст без кеша запросов</span><span lang="en">Auto-fit without prompt cache</span></button>
           </details>

@@ -86,6 +86,17 @@ window.addEventListener("load", () => {
   document.getElementById("optimize").click();
   const auto = metrics().join() === "32,1776,324" &&
     document.querySelector("#reference span:nth-child(2)").innerText.replace(/[^0-9]/g, "") === "409632768";
+  document.querySelector('#prompt-cache [value="auto"]').click();
+  document.querySelector('#kv-format [value="q8"]').click();
+  const withCache = metrics().join() === "32,1876,224" &&
+    document.getElementById("cache-policy").textContent.includes("1024") &&
+    document.getElementById("kv-policy").textContent.replace(/,/g, ".").includes("2.66") &&
+    document.getElementById("parts").textContent.includes("KV Q8_0");
+  choose("available", 19);
+  const noCache = metrics().join() === "32,1776,124";
+  choose("available", 21);
+  document.querySelector('#kv-format [value="fp16"]').click();
+  document.querySelector('#prompt-cache [value="0"]').click();
   const blocked = !rows[6].classList.contains("fits");
   const mac = document.getElementById("device-picker");
   const chip = document.getElementById("chip-picker");
@@ -118,7 +129,7 @@ window.addEventListener("load", () => {
   document.querySelector('#ranking [value="context"]').click();
   const longest = document.querySelector("#top-models strong").innerText.includes("Qwen4");
   zip[0].focus();
-  if (ok && fits && studio && cancelled && firstChip && small && limited && preview && blocked && fixed && auto && verified && largest && longest && sizes === "96,256,512" &&
+  if (ok && fits && studio && cancelled && firstChip && small && limited && preview && blocked && fixed && auto && withCache && noCache && verified && largest && longest && sizes === "96,256,512" &&
       document.documentElement.scrollWidth <= innerWidth + 1 && document.activeElement === zip[0]) document.body.dataset.accepted = "yes";
 });
 </script>
