@@ -140,15 +140,32 @@ struct PowerModeMenu: View {
 
 struct MiraiMemoryCard: View {
     let available: Int64?
-    private let threshold = Mirai.minimumAvailable
+    var threshold = Mirai.minimumAvailable
+    var context = 131072
+    @Environment(\.accessibilityReduceMotion) private var reduced
+    @ViewState private var showHelp = false
+
+    private func deficit(_ bytes: Int64) -> String {
+        if bytes < gib {
+            return "\((bytes + (1 << 20) - 1) >> 20)" + text(" MiB", " МиБ")
+        }
+        return (Double(bytes) / Double(gib)).formatted(.number.precision(.fractionLength(2)).rounded(rule: .up))
+            + text(" GiB", " ГиБ")
+    }
+
+    private var monitor: URL? {
+        NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.apple.ActivityMonitor")
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack {
-                Label("Metal · 128K", systemImage: "cpu").fontWeight(.medium)
+                Label("Metal · " + (context == 1048576 ? "1M" : "\(context / 1024)K"), systemImage: "cpu")
+                    .fontWeight(.medium)
                 Spacer()
                 if let available {
-                    Text(memory(available) + " / " + memory(threshold)).monospacedDigit()
+                    let value = (Double(available) / Double(gib)).formatted(.number.precision(.fractionLength(2)).rounded(rule: .down))
+                    Text(value + " / " + memory(threshold)).monospacedDigit()
                 }
             }
             if let available {
@@ -157,16 +174,38 @@ struct MiraiMemoryCard: View {
                     Capsule().fill(.primary.opacity(0.09)).overlay(alignment: .leading) {
                         Capsule().fill(short ? Color.orange : .green)
                             .frame(width: geo.size.width * CGFloat(min(max(0, available), threshold)) / CGFloat(threshold))
+                            .animation(reduced ? nil : .easeOut(duration: 0.25), value: available)
                     }
                 }.frame(height: 5)
                     .accessibilityLabel(text("Available memory for launch", "Доступно памяти для запуска"))
                 HStack {
-                    Label(short ? text("Free up ", "Освободите ") + memory(max(threshold - available, gib / 100)) :
+                    Label(short ? text("Free up ", "Освободите ") + deficit(threshold - available) :
                             text("Memory available", "Памяти достаточно"),
                           systemImage: short ? "memorychip" : "checkmark.circle")
                         .foregroundStyle(short ? Color.orange : .secondary)
                     Spacer()
-                    Text(text("Launch threshold", "Порог запуска")).foregroundStyle(.secondary)
+                    if short {
+                        Button(text("How?", "Как освободить?")) { showHelp.toggle() }
+                            .buttonStyle(.link)
+                            .popover(isPresented: $showHelp) {
+                                VStack(alignment: .leading, spacing: 10) {
+                                    Text(text("Memory for Qwen4", "Память для Qwen4")).font(.headline)
+                                    Text(text("Save your work, then quit unused apps with ⌘Q. ZUN already counts an estimate of reclaimable file cache.",
+                                              "Сохраните работу и закройте ненужные приложения через ⌘Q. ZUN уже учитывает часть файлового кеша, которую macOS может освободить."))
+                                    Text(text("The bar updates automatically. There is no need to clear the cache.",
+                                              "Шкала обновится автоматически. Очищать кеш вручную не нужно."))
+                                        .foregroundStyle(.secondary)
+                                    if let monitor {
+                                        Button(text("Open Activity Monitor", "Открыть «Мониторинг системы»")) {
+                                            showHelp = false
+                                            NSWorkspace.shared.openApplication(at: monitor, configuration: .init())
+                                        }
+                                    }
+                                }.font(.callout).fixedSize(horizontal: false, vertical: true).padding(16).frame(width: 296)
+                            }
+                    } else {
+                        Text(text("Launch threshold", "Порог запуска")).foregroundStyle(.secondary)
+                    }
                 }
             } else {
                 Text(text("Memory estimate unavailable", "Оценка памяти недоступна")).foregroundStyle(.secondary)
@@ -174,6 +213,6 @@ struct MiraiMemoryCard: View {
         }
         .font(.caption).padding(14).frame(maxWidth: 350)
         .background(.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 16))
-        .accessibilityElement(children: .combine)
+        .accessibilityElement(children: .contain)
     }
 }

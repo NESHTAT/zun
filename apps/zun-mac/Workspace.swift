@@ -301,6 +301,15 @@ struct WorkspaceMenu: View {
         let waiting: Int?
         let free: Double
         let window: Int?
+        struct LaunchMemory: Decodable {
+            let available, required: Int64
+        }
+        let launch_memory: LaunchMemory?
+        var launchMemory: LaunchMemory? {
+            guard !ready, !busy, (waiting ?? 0) == 0, let launch_memory,
+                  launch_memory.available >= 0, launch_memory.required > 0 else { return nil }
+            return launch_memory
+        }
         let `guard`: String?
         var canLoad: Bool { !ready && !busy && (waiting ?? 0) == 0 && self.guard == nil }
         var canUnload: Bool { ready && !busy && (waiting ?? 0) == 0 }

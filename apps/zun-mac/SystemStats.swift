@@ -167,7 +167,7 @@ struct SystemStats: View {
             Divider()
             if ram.count == 4 {
                 let labels = [text("Wired", "Закреплённая"), text("Active", "Активная"),
-                              text("Compressed", "Сжатая"), text("Free pages", "Свободные страницы")]
+                              text("Compressed", "Сжатая"), text("Available to ZUN", "Доступно ZUN")]
                 let palette: [Color] = [.blue, .red, .purple, .secondary]
                 StatRow(text("Memory", "Память"), value: memory(total)).bold()
                 GeometryReader { geo in
