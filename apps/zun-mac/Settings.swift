@@ -21,10 +21,12 @@ struct QwenProfilePicker: View {
 typealias ViewState<Value> = SwiftUI.State<Value>
 
 enum Page: String, CaseIterable {
+    case insights
     case status, server, network, performance, system, logs, appearance, chat, preferences, models, about, workspace
     var title: String {
         switch self {
         case .status: text("Monitoring", "Мониторинг")
+        case .insights: text("Chat insights", "Аналитика чата")
         case .server: text("Server", "Сервер")
         case .network: text("Local API", "Локальный API")
         case .performance: text("Performance", "Производительность")
@@ -41,6 +43,7 @@ enum Page: String, CaseIterable {
     var symbol: String {
         switch self {
         case .status: "gauge.with.dots.needle.50percent"
+        case .insights: "chart.bar.xaxis"
         case .server: "server.rack"
         case .network: "globe"
         case .performance: "bolt.fill"
@@ -109,10 +112,10 @@ struct SettingsWindow<Preferences: View>: View {
 
     private var sections: [(String, [Page])] {
         let all: [(String, [Page])] = catalog.optimized ? [
-            ("ZUN", [.preferences, .models, .workspace, .system, .about])
+            ("ZUN", [.preferences, .models, .workspace, .insights, .system, .about])
         ] : [
             (text("Application", "Приложение"), [.preferences, .appearance, .models]),
-            (text("Activity", "Активность"), [.status, .system, .performance]),
+            (text("Activity", "Активность"), [.status, .insights, .system, .performance]),
             (text("Advanced", "Дополнительно"), [.server, .network, .logs]),
             ("ZUN", [.about])
         ]
@@ -331,6 +334,7 @@ struct SettingsWindow<Preferences: View>: View {
     @ViewBuilder private var content: some View {
         switch route.page {
         case .status: overview
+        case .insights: InsightsView(insights: runtime.insights)
         case .server:
             if catalog.hasPowerMode {
                 Label(text("Runs on this Mac", "Работает на этом Mac"), systemImage: "cpu").tile()

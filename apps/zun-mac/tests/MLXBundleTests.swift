@@ -23,6 +23,25 @@ enum MLXBundleTests {
             precondition((try? WorkspaceChat.contextSuffix(history, dropping: invalid)) == nil)
         }
         let metrics = AnswerInfo(input: 42, output: 9, omittedPairs: 1, cached: 18, verificationPasses: 3, gpuPeak: 49.5)
+        let suite = "zun-tests-" + UUID().uuidString
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let insights = LocalInsights(defaults: defaults)
+        insights.record(metrics)
+        precondition(insights.days.isEmpty && insights.current.replies == 1)
+        insights.setEnabled(true)
+        let today = Date()
+        for offset in -8...0 {
+            insights.record(metrics, at: Calendar.current.date(byAdding: .day, value: offset, to: today)!)
+        }
+        insights.record(AnswerInfo(input: 100, output: 20, first: 2), at: today)
+        insights.record(AnswerInfo(input: 58, output: 12, cached: 0, first: 1), at: today)
+        let counters = LocalInsights(defaults: defaults)
+        precondition(counters.days.count == 7 && counters.current.replies == 0)
+        let daily = counters.week(at: today).last!.counts
+        precondition(daily.replies == 3 && daily.firstMean == 1.5 && daily.reuse == 0.18)
+        counters.setEnabled(false)
+        precondition(LocalInsights(defaults: defaults).days.isEmpty)
         let record = ChatRecord(messages: [Message(role: "user", content: "пример"),
                                             Message(role: "assistant", content: "ok", reasoning: "not stored", info: metrics)])
         try ChatStorage.save([record], in: folder)
