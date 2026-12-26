@@ -240,8 +240,8 @@ struct ModelLibrary: View {
         if name.contains("://") {
             searching = false
             guard let selection = HubSelection(link: name) else {
-                searchNote = text("Use a Hugging Face repository or single GGUF link (main or full commit ID).",
-                                  "Вставьте ссылку на репозиторий Hugging Face или отдельный GGUF (main или полный хеш коммита).")
+                searchNote = text("Use a catalog repository or single GGUF link (main or full commit ID).",
+                                  "Вставьте ссылку на репозиторий из каталога или отдельный GGUF (main или полный хеш коммита).")
                 return
             }
             showFiles(selection)
@@ -256,8 +256,8 @@ struct ModelLibrary: View {
                 matches = result
                 if matches.isEmpty { searchNote = text("No models found", "Модели не найдены") }
             } catch {
-                if !Task.isCancelled { searchNote = text("Hugging Face is unavailable. Try again.",
-                                                        "Hugging Face недоступен. Повторите поиск.") }
+                if !Task.isCancelled { searchNote = text("The model catalog is unavailable. Try again.",
+                                                        "Каталог моделей недоступен. Повторите поиск.") }
             }
         }
     }
@@ -418,7 +418,7 @@ struct ModelLibrary: View {
         HStack(spacing: 12) {
             HStack {
                 Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
-                let hint = text("Model name or Hugging Face URL", "Название или ссылка Hugging Face")
+                let hint = text("Model name or repository URL", "Название модели или ссылка на репозиторий")
                 TextField("", text: $query)
                     .accessibilityLabel(hint)
                     .overlay(alignment: .leading) {
@@ -460,7 +460,7 @@ struct ModelLibrary: View {
                 Button("ZUN Q4") { tab = 0 }
             }.menuStyle(.borderlessButton).fixedSize()
             Spacer()
-            Text(text("Search sends your query to Hugging Face.", "Запрос отправляется на Hugging Face."))
+            Text(text("Online search sends the query to huggingface.co.", "При поиске в сети запрос отправляется на huggingface.co."))
                 .font(.callout).foregroundStyle(.secondary)
         }.buttonStyle(.borderless).tint(.primary)
     }
@@ -479,7 +479,7 @@ struct ModelLibrary: View {
                 HStack {
                     Button(text("Show all verified builds", "Все проверенные сборки")) { query = ""; search(browse: true) }
                     Spacer()
-                    Text(text("Local search · Hub statistics", "Поиск на Mac · статистика Hugging Face"))
+                    Text(text("Local search · Catalog statistics", "Поиск на Mac · статистика каталога"))
                         .font(.caption).foregroundStyle(.secondary)
                 }
                 if !searchNote.isEmpty { Text(searchNote).foregroundStyle(.secondary) }
@@ -717,7 +717,7 @@ struct ModelLibrary: View {
                      : text("No matching models", "Модели не найдены")).font(.headline)
                 HStack {
                     Button(text("Show all", "Показать все")) { localQuery = ""; installedOnly = false }
-                    Button(text("Find on Hugging Face", "Найти на Hugging Face")) { tab = 1 }
+                    Button(text("Find a model", "Найти модель")) { tab = 1 }
                 }
             }
         }.frame(maxWidth: .infinity).padding(.vertical, 40)
@@ -821,7 +821,7 @@ struct ModelLibrary: View {
                     if let original = (SmartSelect.candidates + [GGUFModel.museRelease]).first(where: { $0.installed(in: [model]) != nil }) {
                         Button(text("Check revision", "Проверить версию")) { checkRevision(original) }
                             .buttonStyle(.link).font(.caption)
-                            .help(text("Check the published file on Hugging Face", "Сверить файл с Hugging Face"))
+                            .help(text("Check against the published file", "Сверить с опубликованным файлом"))
                             .disabled(locked || catalog.progress != nil)
                     }
                 } actions: {
@@ -834,7 +834,7 @@ struct ModelLibrary: View {
     private func checkRevision(_ original: GGUFVariant) {
         updateTask?.cancel()
         let model = HubModel(id: original.repo, downloads: nil, tags: nil, safetensors: nil)
-        updateNote = text("Checking Hugging Face…", "Проверка Hugging Face…")
+        updateNote = text("Checking the catalog…", "Проверка каталога…")
         updateTask = Task {
             do {
                 let (files, _) = try await HubSelection(model, file: original.path).choices()
@@ -857,7 +857,7 @@ struct ModelLibrary: View {
                 let entry = catalog.models.first { $0.name == folder }
                 modelRow(standardTitle(folder), selected: !catalog.optimized && catalog.selection == folder && catalog.inspection != nil) {
                         Text(qwen ? text("ZUN · Local server", "ZUN · Локальный сервер") :
-                            base ? "trymirai · Hugging Face · \(memory(InklingSource.total))" :
+                            base ? text("Download · ", "Загрузка · ") + memory(InklingSource.total) :
                             text("Local edition · Uncensored", "Локальная сборка · Uncensored"))
                             .font(.caption).foregroundStyle(.secondary)
                 } actions: {

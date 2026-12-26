@@ -82,7 +82,7 @@ enum WorkspaceSmoke {
         let examples = [
             LauncherModel(id: "a", name: "Qwen3 8B · Q4_K_M", engine: "GGUF · 16K", symbol: "cube",
                           selected: true, required: 11 * gib + gib / 2) {},
-            LauncherModel(id: "b", name: "Qwen4 35B · A3B", engine: "Mirai · Metal · 128K", symbol: "cpu",
+            LauncherModel(id: "b", name: "Qwen4 35B · A3B", engine: "ZUN Metal · 128K", symbol: "cpu",
                           selected: false, required: threshold) {},
             LauncherModel(id: "c", name: "Qwen3 4B", engine: "MLX β · Safetensors", symbol: "cpu", selected: false) {}
         ]
@@ -396,13 +396,14 @@ enum WorkspaceSmoke {
                 Button(Page.models.title) {}.buttonStyle(.link)
                 Image(systemName: "ellipsis.circle")
             }.background(Color(nsColor: .windowBackgroundColor))
-            let host = NSHostingController(rootView: launcher)
-            quick.contentViewController = host
-            quick.setContentSize(host.view.fittingSize)
-            host.view.layoutSubtreeIfNeeded()
-            let bounds = host.view.bounds
-            guard let shot = host.view.bitmapImageRepForCachingDisplay(in: bounds) else { throw CocoaError(.fileWriteUnknown) }
-            host.view.cacheDisplay(in: bounds, to: shot)
+            let launcherHost = NSHostingController(rootView: launcher)
+            quick.contentViewController = launcherHost
+            quick.setContentSize(launcherHost.view.fittingSize)
+            check()
+            launcherHost.view.layoutSubtreeIfNeeded()
+            let bounds = launcherHost.view.bounds
+            guard let shot = launcherHost.view.bitmapImageRepForCachingDisplay(in: bounds) else { throw CocoaError(.fileWriteUnknown) }
+            launcherHost.view.cacheDisplay(in: bounds, to: shot)
             guard let previewData = shot.representation(using: .png, properties: [:]) else { throw CocoaError(.fileWriteUnknown) }
             try previewData.write(to: folder.appendingPathComponent("launcher-dark.png"))
             quick.orderOut(nil)
@@ -435,6 +436,7 @@ enum WorkspaceSmoke {
                 precondition(runtime.child == nil && !runtime.asking && !runtime.storesHistory && catalog.root == expectedRoot)
                 precondition(catalog.progress == nil && !catalog.busy)
                 let view = host.view
+                precondition(view.window === window && view.bounds.width >= 820)
                 view.layoutSubtreeIfNeeded()
                 let bitmap = view.bitmapImageRepForCachingDisplay(in: view.bounds)!
                 view.cacheDisplay(in: view.bounds, to: bitmap)

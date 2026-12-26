@@ -128,7 +128,7 @@ struct ChatWindow: View {
         .animation(motion, value: showingChat)
         .onChange(of: catalog.libraryOpen) { if catalog.libraryOpen { route.page = .chat } }
         .onChange(of: showingChat) {
-            if !showingChat { speech.stop(); voice.cancel(); searchingChats = false }
+            if !showingChat { launcherOpen = false; speech.stop(); voice.cancel(); searchingChats = false }
             focused = showingChat && archive == nil && !choosing && !runtime.asking
         }
         .onChange(of: theme) { applyTheme() }
@@ -327,14 +327,26 @@ struct ChatWindow: View {
         focused = true
     }
 
+    private func openLauncher() {
+        launcherRAM = estimatedFreeRAM()
+        launcherOpen = true
+    }
+
+    private func findModels() {
+        launcherOpen = false
+        catalog.openSearch = true
+        catalog.libraryOpen = true
+    }
+
+    private var centeredLauncher: Bool {
+        empty && archive == nil && (catalog.optimized || catalog.selection != nil || external)
+    }
+
     private func toolbar(left: Bool) -> some View {
         HStack(spacing: 8) {
             if !left { Color.clear.frame(width: 14, height: 1) }
-            if !choosing, archive == nil {
-                Button {
-                    launcherRAM = estimatedFreeRAM()
-                    launcherOpen = true
-                } label: {
+            if !choosing, archive == nil, !centeredLauncher {
+                Button(action: openLauncher) {
                     HStack(spacing: 6) {
                         Text(model).font(.chat(14, weight: .semibold)).lineLimit(1).truncationMode(.middle)
                         Image(systemName: "chevron.down").font(.caption.bold()).accessibilityHidden(true)
@@ -355,7 +367,7 @@ struct ChatWindow: View {
                         catalog.busy || catalog.progress != nil || changingMetal || (catalog.optimized && metal?.busy == true),
                       sessionActive: runtime.child != nil || (catalog.optimized && metal?.ready == true),
                       close: { launcherOpen = false },
-                      find: { catalog.openSearch = true; catalog.libraryOpen = true }) {
+                      find: findModels) {
             Button(Page.models.title) { launcherOpen = false; catalog.libraryOpen = true }.buttonStyle(.link)
             Menu {
                     if !catalog.optimized && !catalog.serverMode && !runtime.personas.isEmpty {
@@ -502,7 +514,18 @@ struct ChatWindow: View {
                 .background(surface.opacity(searchingChats || !search.isEmpty ? 1 : 0), in: RoundedRectangle(cornerRadius: 9))
                 .overlay(RoundedRectangle(cornerRadius: 9).stroke(Color.orange.opacity(searchingChats ? 0.8 : 0)))
             VStack(spacing: 1) {
-                shortcut(Page.models.title, Page.models.symbol, expanded: expanded) { catalog.libraryOpen = true }
+                if expanded {
+                    Text(text("Models", "Модели")).font(.caption.weight(.medium)).foregroundStyle(.secondary)
+                        .frame(maxWidth: .infinity, alignment: .leading).padding(.leading, 10).padding(.top, 12).padding(.bottom, 4)
+                }
+                shortcut(text("On this Mac", "На этом Mac"), "internaldrive", expanded: expanded) { catalog.libraryOpen = true }
+                shortcut(text("Find a model", "Найти модель"), "plus.circle", expanded: expanded, action: findModels)
+                if canChoose && !noModels && !catalog.busy {
+                    shortcut(choosing ? text("Back to chat", "В чат") : text("Suggest for my Mac", "Подобрать для Mac"),
+                             choosing ? "arrow.left" : "wand.and.stars", expanded: expanded) {
+                        smartOpen.toggle()
+                    }.disabled(catalog.progress != nil)
+                }
                 if catalog.optimized {
                     shortcut("Управление", "slider.horizontal.3", expanded: expanded) { show(.workspace) }
                 } else if expert {
@@ -549,6 +572,7 @@ struct ChatWindow: View {
                 }.buttonStyle(ChatIconStyle(compact: true)).help(text("Chat settings", "Настройки чата"))
             }
             } else { Spacer(minLength: 0) }
+            shortcut(Page.insights.title, Page.insights.symbol, expanded: expanded) { show(.insights) }
             HStack {
                 shortcut(text("Settings", "Настройки"), "gearshape", expanded: expanded) { show(.preferences) }
                 if expanded {
@@ -602,8 +626,8 @@ struct ChatWindow: View {
                 }
                 if let info = snapshot {
                     VStack(alignment: .leading, spacing: 3) {
-                        Text(text("Models from Hugging Face run on this Mac after your first message.",
-                                  "Модель с Hugging Face запустится на Mac с первого сообщения."))
+                        Text(text("ZUN starts the downloaded model on this Mac with your first message.",
+                                  "ZUN запустит скачанную модель на этом Mac с первого сообщения."))
                     }.font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                     smartTransfer
                     VStack(spacing: 9) { smartChoices(info) }
@@ -739,10 +763,23 @@ struct ChatWindow: View {
 
     private var welcome: some View {
         VStack(spacing: 13) {
-            HStack(spacing: 10) {
-                ZunFox(size: 40, mood: foxMood)
-                Text(text("How can I help?", "Чем могу помочь?"))
-                    .font(.chat(30, weight: .medium)).tracking(-0.75).accessibilityAddTraits(.isHeader)
+            HStack(spacing: 9) {
+                ZunFox(size: 44, mood: foxMood)
+                Text("ZUN").font(.chat(32, weight: .semibold)).tracking(-1).accessibilityAddTraits(.isHeader)
+            }
+            if centeredLauncher {
+                Button(action: openLauncher) {
+                    HStack(spacing: 6) {
+                        let ready = catalog.optimized ? metal?.ready == true : runtime.ready
+                        Circle().fill(ready ? Color.green : Color.secondary.opacity(0.55)).frame(width: 7, height: 7)
+                        Text(model).lineLimit(1).truncationMode(.middle)
+                        Image(systemName: "chevron.down").font(.caption2.weight(.semibold))
+                    }.font(.chat(13, weight: .medium))
+                        .padding(.horizontal, 13).frame(height: 32)
+                        .background(.primary.opacity(0.055), in: Capsule()).contentShape(Capsule())
+                }.buttonStyle(.plain).help(text("Choose a model", "Выбрать модель") + " · ⇧⌘M")
+                    .keyboardShortcut("m", modifiers: [.command, .shift])
+                    .popover(isPresented: $launcherOpen) { launcher }
             }
             if !expert && archive == nil && runtime.canSubmit(catalog) && metal?.guard == nil {
                 HStack(spacing: 8) {
@@ -1089,7 +1126,7 @@ struct ChatWindow: View {
     private var modelChoices: [LauncherModel] {
         var choices: [LauncherModel] = []
         if hasWorkspace {
-            choices.append(LauncherModel(id: "workspace", name: "Qwen4 35B · A3B", engine: "ZUN Metal · Workspace",
+            choices.append(LauncherModel(id: "workspace", name: "Qwen4 35B · A3B", engine: "ZUN Metal",
                                          symbol: "cpu", selected: catalog.optimized, required: metal?.launchMemory?.required) {
                 WorkspaceChat.shared.open()
             })
@@ -1111,7 +1148,7 @@ struct ChatWindow: View {
         }
         for name in Mirai.names where !hasWorkspace || name != Runtime.models[1] {
             add(name, name == Runtime.models[1] ? "Qwen4 35B A3B · Uncensored" : name,
-                "Mirai · Metal · 128K", server: true, required: Mirai.minimumAvailable)
+                "ZUN Metal · 128K", server: true, required: Mirai.minimumAvailable)
         }
         for name in catalog.indexed where !Mirai.names.contains(name) && name != MLXChat.museQAD {
             add(name, name, "MLX β · Safetensors", server: true)
