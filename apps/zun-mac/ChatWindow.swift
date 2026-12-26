@@ -96,7 +96,7 @@ struct ChatWindow: View {
 
     private var showingChat: Bool { route.page == .chat && !catalog.libraryOpen }
     private var needsMemoryPreview: Bool {
-        guard route.visible, showingChat, !catalog.optimized, !external, !choosing else { return false }
+        guard route.visible, showingChat, route.memoryWait == nil, !catalog.optimized, !external, !choosing else { return false }
         return (empty && (catalog.mirai || catalog.mlx || catalog.gguf != nil)) ||
             (inspector && !metrics && catalog.gguf != nil)
     }
@@ -136,13 +136,58 @@ struct ChatWindow: View {
             runtime.photo = nil
             runtime.clearServerNote()
         }
-        .task(id: catalog.optimized && showingChat && route.visible) {
-            guard catalog.optimized && showingChat && route.visible else { return }
+        .onChange(of: waitEligible) { if !waitEligible { route.memoryWait = nil } }
+        .onChange(of: catalog.selectionID) { route.memoryWait = nil }
+        .task(id: route.memoryWait?.id) { await awaitMemory() }
+        .task(id: catalog.optimized && showingChat && route.visible && route.memoryWait == nil) {
+            guard catalog.optimized && showingChat && route.visible && route.memoryWait == nil else { return }
             while !Task.isCancelled {
                 let snapshot = try? await WorkspaceChat.shared.snapshot()
                 if Task.isCancelled { return }
                 metal = snapshot
                 do { try await Task.sleep(for: .seconds(2)) } catch { return }
+            }
+        }
+    }
+
+    private var waitEligible: Bool {
+        showingChat && canChoose && !choosing && !changingMetal && !catalog.busy &&
+            catalog.progress == nil && (catalog.optimized || (catalog.mirai && runtime.canStart(catalog)))
+    }
+
+    private func memoryCard(_ available: Int64?, required: Int64 = Mirai.minimumAvailable, context: Int = 131072) -> some View {
+        MiraiMemoryCard(available: available, threshold: required, context: context,
+                        waiting: route.memoryWait != nil, toggleWait: waitEligible ? {
+            route.memoryWait = route.memoryWait == nil ? LaunchWait(selection: catalog.selectionID, required: required) : nil
+        } : nil)
+    }
+
+    @MainActor private func awaitMemory() async {
+        guard var wait = route.memoryWait else { return }
+        defer { if route.memoryWait?.id == wait.id { route.memoryWait = nil } }
+        while !Task.isCancelled {
+            do { try await Task.sleep(for: .seconds(4), tolerance: .milliseconds(300)) } catch { return }
+            guard route.memoryWait?.id == wait.id, waitEligible, catalog.selectionID == wait.selection else { return }
+            let available: Int64?
+            if catalog.optimized {
+                let snapshot = try? await WorkspaceChat.shared.snapshot()
+                guard !Task.isCancelled, route.memoryWait?.id == wait.id, catalog.selectionID == wait.selection else { return }
+                metal = snapshot
+                guard let snapshot, let memory = snapshot.launchMemory, memory.required == wait.required,
+                      memory.available < memory.required || snapshot.canLoad else { return }
+                available = memory.available
+            } else {
+                available = estimatedFreeRAM()
+                previewRAM = available
+            }
+            switch wait.sample(available, selection: catalog.selectionID, eligible: waitEligible) {
+            case .wait: continue
+            case .cancel: return
+            case .launch:
+                route.memoryWait = nil
+                if catalog.optimized { metalAction("warmup") }
+                else { runtime.start(catalog, sendDraft: false) }
+                return
             }
         }
     }
@@ -688,12 +733,12 @@ struct ChatWindow: View {
             }
             if catalog.optimized {
                 if let snapshot = metal, let ram = snapshot.launchMemory {
-                    MiraiMemoryCard(available: ram.available, threshold: ram.required, context: snapshot.window ?? 131072)
+                    memoryCard(ram.available, required: ram.required, context: snapshot.window ?? 131072)
                 } else if let reason = metal?.guard {
                     Text(reason).foregroundStyle(.orange).font(.callout)
                 }
             } else if !external && catalog.mirai {
-                MiraiMemoryCard(available: launchMemory)
+                memoryCard(launchMemory)
             } else if !external && catalog.mlx {
                 if let info = catalog.inspection, let parts = info.weights.shards {
                     if expert {

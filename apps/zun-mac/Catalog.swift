@@ -158,10 +158,10 @@ final class Catalog: ObservableObject {
 
     // Populate the view without scanning a folder, inspecting weights or starting a server.
     @Published var previewFree: Int64?
-    func useWorkspaceFixture(server: Bool = false, miraiFree: Int64? = nil) {
+    func useWorkspaceFixture(server: Bool = false, miraiFree: Int64? = nil, fixtureRoot: URL? = nil) {
         previewFree = miraiFree
         workspaceEstimate = nil
-        root = nil
+        root = fixtureRoot
         let name = miraiFree == nil ? Runtime.models[0] : Mirai.standard
         models = [ModelFolder(name: name, missing: [], mlx: false)]
         selection = name
