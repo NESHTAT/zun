@@ -41,6 +41,8 @@ Recommendations are estimates. GGUF uses a 4,096-token context and a planning bu
 
 **Auto cache** chooses context first, then the largest cache that leaves at least 1 GiB of estimated headroom. It stays off if even 256 MiB would eat into that reserve. ZUN recalculates at launch and keeps the selected limit until the server stops.
 
+**Q8_0 KV cache (experimental, development build).** Stop the model and enable Expert controls in the profile. For Qwen3 GGUF files with 128-dimensional keys and values, this switch requests Q8_0 for both tensors and enables Flash Attention. It is off by default. The profile compares estimated tensor sizes, not total RAM. Launch checks and Auto still budget for FP16. Speed, memory use and answer quality have not been verified on hardware. If startup fails, disable the switch and retry.
+
 If the extra cache reduces Auto context or pushes a fixed window over the memory budget, the profile suggests the largest smaller cache that restores the window. Clicking the suggestion checks RAM again. The context setting stays unchanged.
 
 ## Terminal and other apps

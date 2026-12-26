@@ -1481,7 +1481,21 @@ struct ChatWindow: View {
                         .tint(required > free ? .orange : .green)
                         .accessibilityLabel(text("Available memory for launch", "Доступно памяти для запуска"))
                 }
-                if extra > 0 && !model.daily {
+                if model.supportsQ8KV, expert || options.q8KV,
+                   let full = model.kvPayload(context: tokens, q8: false),
+                   let compact = model.kvPayload(context: tokens, q8: true) {
+                    Toggle(text("Q8_0 KV cache · experimental", "KV-кеш Q8_0 · эксперимент"), isOn: Binding(
+                        get: { runtime.options(for: model).q8KV },
+                        set: { runtime.chooseQ8KV($0, for: model) }
+                    )).disabled(locked)
+                    Text("KV ≈ FP16 \(memory(full)) · Q8_0 \(memory(compact))")
+                        .font(.caption).monospacedDigit().foregroundStyle(.secondary)
+                    if options.q8KV {
+                        Text(text("May affect replies. Launch checks still use the FP16 budget.",
+                                  "Может влиять на ответы. Для запуска по-прежнему нужен запас как для FP16."))
+                            .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                    }
+                } else if extra > 0 && !model.daily {
                     Text("+\(memory(extra))" + text(" KV vs 4K", " для KV сверх 4K"))
                         .font(.caption).foregroundStyle(.secondary)
                         .frame(maxWidth: .infinity, alignment: .leading)

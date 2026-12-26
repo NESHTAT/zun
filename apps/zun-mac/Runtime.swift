@@ -480,6 +480,7 @@ final class Runtime: ObservableObject {
     @Published private var activeContext: (id: String, tokens: Int, cache: GGUFModel.Cache)?
     func options(for model: GGUFModel) -> GGUFModel.Options {
         var options = launchChoices[model.id] ?? .init()
+        if !model.supportsQ8KV { options.q8KV = false }
         if !model.contexts.contains(options.context ?? model.context) || model.contexts.count == 1 {
             options.context = model.context
         }
@@ -498,6 +499,12 @@ final class Runtime: ObservableObject {
     func chooseContext(_ tokens: Int?, for model: GGUFModel) {
         guard child == nil, !asking, model.contexts.contains(tokens ?? model.context) else { return }
         launchChoices[model.id, default: .init()].context = tokens
+        clearServerNote()
+    }
+
+    func chooseQ8KV(_ enabled: Bool, for model: GGUFModel) {
+        guard child == nil, !asking, model.supportsQ8KV else { return }
+        launchChoices[model.id, default: .init()].q8KV = enabled
         clearServerNote()
     }
 
@@ -973,7 +980,8 @@ final class Runtime: ObservableObject {
                     let resolved = power.resolved
                     activeMode = resolved
                     activeContext = (gguf.id, context, cache)
-                    p.arguments = gguf.arguments(alias: alias, mode: resolved, context: context, cache: cache)
+                    p.arguments = gguf.arguments(alias: alias, mode: resolved, context: context, cache: cache,
+                                                 q8KV: options.q8KV)
                     // llama.cpp reads the file to EOF. Keep the key out of argv and the environment.
                     let input = Pipe()
                     try input.fileHandleForWriting.write(contentsOf: Data((session.key + "\n").utf8))
