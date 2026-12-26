@@ -13,6 +13,8 @@ ZUN now uses macOS thermal status when direct sensor readings are unavailable fo
 
 ## Organize chats
 
+**Quick chat (development build).** Open **ZUN → Quick chat** or enable **⌥Space** in Settings. It shares the active conversation, model and draft. Paste text, choose Translate, Summarize, Proofread or Explain code, then review and press Enter. These buttons edit the draft only. Quick sends without web search. Esc hides the panel; the stop button cancels a running reply.
+
 Choose **Summarize**, **Brainstorm** or **Make a plan** to start a draft. Add your text before sending. Chats are temporary by default. To keep them after quitting, enable **Settings → Save chats on this Mac**. This stores unencrypted text locally.
 
 Use **…** beside a past chat to pin it, rename it or delete it. Pinned chats appear below the current conversation. **⌘K** searches both titles and messages. Clear the title to restore the first message as its label.

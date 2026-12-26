@@ -456,7 +456,7 @@ final class Runtime: ObservableObject {
     @Published var lookupMode = WebLookup.off
     @Published private(set) var lookupQuery = ""
     @Published var photo: ChatPhoto?
-    var dictating = false
+    @Published var dictating = false
     var hasUnfinishedChat: Bool {
         dictating || editing != nil || photo != nil || !draft.isEmpty || !interrupted.isEmpty ||
             !historyWarning.isEmpty || (!storesHistory && (!messages.isEmpty || !history.isEmpty))
@@ -1498,10 +1498,10 @@ final class Runtime: ObservableObject {
 
     // Both chat surfaces enter the same launch path. Keep the previous conversation
     // until the new server is ready; local sessions require an empty transcript.
-    func submitDraft(_ catalog: Catalog) {
+    func submitDraft(_ catalog: Catalog, localOnly: Bool = false) {
         guard canSubmit(catalog),
               !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
-        if catalog.optimized, lookupMode == .once,
+        if !localOnly, catalog.optimized, lookupMode == .once,
            lookupMode.query(draft.trimmingCharacters(in: .whitespacesAndNewlines), attached: importedText || photo != nil) == nil {
             problem = "Для поиска введите одну строку до 400 символов без вложений."
             return
@@ -1514,7 +1514,7 @@ final class Runtime: ObservableObject {
             self.editing = nil
             activate(Array(messages.prefix(i)), removing: nil)
         }
-        if catalog.optimized { send(workspace: WorkspaceChat.shared); return }
+        if catalog.optimized { send(workspace: WorkspaceChat.shared, localOnly: localOnly); return }
         if ready { send(); return }
         if catalog.serverMode { start(catalog, sendDraft: true); return }
         if child == nil && !messages.isEmpty {
@@ -1525,7 +1525,7 @@ final class Runtime: ObservableObject {
         sendLocal(catalog)
     }
 
-    func send(coldStart: ColdStart? = nil, workspace: WorkspaceChat? = nil) {
+    func send(coldStart: ColdStart? = nil, workspace: WorkspaceChat? = nil, localOnly: Bool = false) {
         let prompt = draft.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !asking, !prompt.isEmpty, let model = workspace?.modelID ?? status.model else { return }
         if workspace == nil {
@@ -1536,8 +1536,8 @@ final class Runtime: ObservableObject {
         let turns = messages + [Message(role: "user", content: prompt)]
         let family = retryFamily ?? UUID()
         let picture = photo
-        let query = workspace == nil ? nil : lookupMode.query(prompt, attached: importedText || picture != nil)
-        if lookupMode == .once { lookupMode = .off }
+        let query = workspace == nil || localOnly ? nil : lookupMode.query(prompt, attached: importedText || picture != nil)
+        if !localOnly && lookupMode == .once { lookupMode = .off }
         lookupQuery = query ?? ""
         turnMetrics = []
         liveReply.reset()
