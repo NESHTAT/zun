@@ -166,6 +166,10 @@ final class Studio: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDel
                 return text("Finish downloads, stop the model and close browser access first.",
                             "Дождитесь загрузки, остановите модель и отключите доступ из браузера.")
             }
+            guard !route.document.changed else {
+                return text("Save or discard the editor document before restarting.",
+                            "Перед перезапуском сохраните документ или сбросьте изменения в редакторе.")
+            }
             guard !runtime.hasUnfinishedChat, window.attachedSheet == nil else {
                 return text("Save your chats and finish editing before restarting.",
                             "Сохраните чаты и завершите редактирование перед перезапуском.")
@@ -384,7 +388,8 @@ final class Studio: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDel
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-        UpdateTransfer.shared.installing ? .terminateCancel : .terminateNow
+        guard !UpdateTransfer.shared.installing else { return .terminateCancel }
+        return route.document.confirmDiscard() ? .terminateNow : .terminateCancel
     }
     func windowDidChangeOcclusionState(_ notification: Notification) {
         guard notification.object as? NSWindow === window else { return }

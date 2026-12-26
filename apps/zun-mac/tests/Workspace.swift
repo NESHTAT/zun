@@ -481,6 +481,12 @@ enum WorkspaceSmoke {
             try capture("qwen4-memory-dark", expectedRoot: empty)
             catalog.useWorkspaceFixture()
             try capture("compact-dark")
+            route.document.append("Заметка для ZUN")
+            route.editorOpen = true
+            try capture("editor-compact-dark")
+            route.editorOpen = false
+            precondition(route.document.changed && runtime.draft.isEmpty)
+            try route.document.load(nil)
             catalog.useWorkspaceFixture(server: true)
             runtime.effort = "high"
             try capture("reasoning-dark")
@@ -535,6 +541,12 @@ enum WorkspaceSmoke {
             ]
             window.appearance = NSAppearance(named: .darkAqua)
             try capture("conversation-dark")
+            route.document.append(runtime.messages.last!.content)
+            route.editorOpen = true
+            try capture("editor-split-dark")
+            precondition(runtime.draft.isEmpty && route.document.content == runtime.messages.last!.content)
+            route.editorOpen = false
+            try route.document.load(nil)
         }
         #endif
         window.orderOut(nil)

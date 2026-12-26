@@ -17,10 +17,10 @@ enum ChatStorage {
         }
     }
 
-    static func readText(_ url: URL, limit: Int = 8192) throws -> String {
+    static func readText(_ url: URL, limit: Int = 8192, allowEmpty: Bool = false) throws -> String {
         try validateAttachment(url, extensions: ["txt", "md", "csv", "swift", "rs", "py"])
         let data = try readFile(url, limit: limit)
-        guard !data.isEmpty, !data.contains(0), let value = String(data: data, encoding: .utf8) else {
+        guard allowEmpty || !data.isEmpty, !data.contains(0), let value = String(data: data, encoding: .utf8) else {
             throw CocoaError(.fileReadCorruptFile)
         }
         return value

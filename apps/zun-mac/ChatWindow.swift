@@ -213,10 +213,12 @@ struct ChatWindow: View {
 
     private var conversation: some View {
         GeometryReader { geo in
-            let left = sidebar && (!inspector || geo.size.width >= 1050)
+            let split = route.editorOpen && geo.size.width >= 1020
+            let left = sidebar && (!inspector || geo.size.width >= 1050) && (!split || geo.size.width >= 1220)
             HStack(spacing: 0) {
                 let panelWidth: CGFloat = geo.size.width < 950 ? 206 : 224
                 navigation(expanded: left, width: panelWidth)
+                if !route.editorOpen || split {
                 VStack(spacing: 0) {
                     toolbar(left: left)
                     if choosing {
@@ -236,7 +238,20 @@ struct ChatWindow: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity).background(surface)
                 .clipShape(RoundedRectangle(cornerRadius: 16))
                 .padding(.vertical, 7).padding(.trailing, 7)
-                if inspector {
+                }
+                if route.editorOpen {
+                    LocalEditor(document: route.document, runtime: runtime, inserted: {
+                        archive = nil
+                        smartOpen = false
+                    }) {
+                        route.editorOpen = false
+                        focused = !runtime.asking && archive == nil && !choosing
+                    }
+                    .frame(width: split ? min(540, geo.size.width * 0.37) : nil)
+                    .frame(maxHeight: .infinity)
+                    .background(surface, in: RoundedRectangle(cornerRadius: 16))
+                    .padding(.vertical, 7).padding(.trailing, 7)
+                } else if inspector {
                     ScrollView { details }.frame(width: 268).background(panel).overlay(alignment: .leading) { Divider() }
                         .transition(.move(edge: .trailing).combined(with: .opacity))
                 }
@@ -307,7 +322,7 @@ struct ChatWindow: View {
         .onChange(of: catalog.serverMode) { runtime.clearServerNote() }
         .onChange(of: runtime.asking) {
             if runtime.asking { speech.stop(); voice.cancel() }
-            if showingChat && !runtime.asking && !searchingChats && archive == nil && !choosing { focused = true }
+            if showingChat && !route.editorOpen && !runtime.asking && !searchingChats && archive == nil && !choosing { focused = true }
         }
         .onChange(of: archive?.id) { speech.stop(); voice.cancel() }
         .onChange(of: runtime.messages.last?.id) { speech.stop(); voice.cancel() }
@@ -336,6 +351,7 @@ struct ChatWindow: View {
     }
 
     private func fresh() {
+        route.editorOpen = false
         catalog.libraryOpen = false
         voice.cancel()
         searchingChats = false
@@ -440,7 +456,10 @@ struct ChatWindow: View {
                                searching: !runtime.lookupQuery.isEmpty, changing: changingMetal)
                 }
             }
-            icon("slider.horizontal.3", text("Chat parameters", "Параметры чата")) { inspector.toggle() }
+            icon("slider.horizontal.3", text("Chat parameters", "Параметры чата")) {
+                route.editorOpen = false
+                inspector.toggle()
+            }
     }
 
     private func serverControl(expanded: Bool) -> some View {
@@ -489,6 +508,7 @@ struct ChatWindow: View {
             HStack(spacing: 7) {
                 Button {
                     if !expanded { inspector = false }
+                    if !expanded && sidebar && route.editorOpen { route.editorOpen = false }
                     sidebar = !expanded
                 } label: {
                     ZunFox(size: 26, mood: foxMood).frame(width: 36, height: 34)
@@ -539,10 +559,18 @@ struct ChatWindow: View {
                 }
                     .background(.primary.opacity(catalog.libraryOpen ? 0.07 : 0), in: RoundedRectangle(cornerRadius: 9))
                 shortcut(text("Downloads", "Загрузки"), "arrow.down.circle", expanded: expanded, action: findModels)
+                shortcut(text("Editor", "Редактор"), "square.and.pencil", expanded: expanded) {
+                    let open = catalog.libraryOpen || !route.editorOpen
+                    catalog.libraryOpen = false
+                    inspector = false
+                    route.editorOpen = open
+                }.keyboardShortcut("e", modifiers: [.command, .shift])
+                    .background(.primary.opacity(route.editorOpen && showingChat ? 0.07 : 0), in: RoundedRectangle(cornerRadius: 9))
                 if canChoose && !noModels && !catalog.busy {
                     shortcut(choosing ? text("Back to chat", "В чат") : text("Suggest for my Mac", "Подобрать для Mac"),
                              choosing ? "arrow.left" : "wand.and.stars", expanded: expanded) {
                         catalog.libraryOpen = false
+                        route.editorOpen = false
                         smartOpen.toggle()
                     }.disabled(catalog.progress != nil)
                 }
@@ -569,10 +597,10 @@ struct ChatWindow: View {
                             .font(.callout).foregroundStyle(.secondary).padding(.horizontal, 10)
                     }
                     if let title = runtime.messages.first?.content, matches(runtime.messages) {
-                        row(title, selected: archive == nil && !catalog.libraryOpen) { catalog.libraryOpen = false; archive = nil; focused = !runtime.asking }
+                        row(title, selected: archive == nil && !catalog.libraryOpen) { catalog.libraryOpen = false; route.editorOpen = false; archive = nil; focused = !runtime.asking }
                     }
                     ForEach(results) { item in
-                        row((item.isPinned ? "• " : "") + item.title, selected: archive?.id == item.id) { catalog.libraryOpen = false; archive = item }
+                        row((item.isPinned ? "• " : "") + item.title, selected: archive?.id == item.id) { catalog.libraryOpen = false; route.editorOpen = false; archive = item }
                             .contextMenu {
                                 Button(item.isPinned ? text("Unpin", "Открепить") : text("Pin", "Закрепить")) {
                                     if let i = runtime.history.firstIndex(where: { $0.id == item.id }) { runtime.history[i].togglePin() }
@@ -979,7 +1007,11 @@ struct ChatWindow: View {
                             SourceCards(sources: sources).id(message.id)
                         }
                         AnswerBar(message: message, live: archive == nil, runtime: runtime,
-                                  catalog: catalog, speech: speech) {
+                                  catalog: catalog, speech: speech, editDocument: {
+                            inspector = false
+                            route.document.append(message.content)
+                            route.editorOpen = true
+                        }) {
                             focused = !runtime.asking
                         }
                     } else { CopyButton(value: value, title: text("Copy reply", "Скопировать ответ")) }
@@ -1858,6 +1890,7 @@ private struct AnswerBar: View {
     @ObservedObject var runtime: Runtime
     @ObservedObject var catalog: Catalog
     @ObservedObject var speech: AnswerSpeech
+    let editDocument: () -> Void
     let focus: () -> Void
     @ViewState private var details = false
     @Environment(\.accessibilityReduceMotion) private var reduced
@@ -1891,6 +1924,7 @@ private struct AnswerBar: View {
                         .disabled(pos == ids.count - 1 || !runtime.canBranch)
                 }
                 CopyButton(value: message.content, title: text("Copy reply", "Скопировать ответ"))
+                tool("square.and.pencil", text("Append to editor", "Добавить в редактор"), action: editDocument)
                 tool(playing ? "stop.circle" : "speaker.wave.2", playing ? "Остановить озвучку" : "Озвучить ответ") {
                     speech.toggle(id: message.id, text: message.content)
                 }
