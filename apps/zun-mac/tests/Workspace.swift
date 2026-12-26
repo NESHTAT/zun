@@ -564,6 +564,26 @@ enum WorkspaceSmoke {
             ]
             window.appearance = NSAppearance(named: .darkAqua)
             try capture("conversation-dark")
+            precondition(!catalog.optimized)
+            let originalMessages = runtime.messages
+            runtime.messages = (0..<45).flatMap { i in
+                [Message(role: "user", content: "Demo"),
+                 Message(role: "assistant", content: "Demo", info: AnswerInfo(rate: 24 + 7 * sin(Double(i)), rateEstimated: true))]
+            }
+            route.monitorFixture = (0..<45).map { i in
+                let x = Double(i)
+                let cpu = 22 + 15 * cos(x * 0.6)
+                let gpu = 45 + 32 * sin(x * 0.3)
+                let available = Int64((20 + 2 * cos(x * 0.2)) * Double(gib))
+                return MonitorPoint(cpu: cpu, gpu: gpu, available: available, temperature: 48 + 8 * sin(x * 0.2))
+            }
+            route.page = .system
+            route.visible = true
+            try capture("monitor-dark")
+            route.visible = false
+            route.page = .chat
+            route.monitorFixture = nil
+            runtime.messages = originalMessages
             route.document.append(runtime.messages.last!.content)
             route.editorOpen = true
             try capture("editor-split-dark")

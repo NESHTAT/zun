@@ -600,6 +600,7 @@ struct ChatWindow: View {
                 }
             }
             shortcut(Page.insights.title, Page.insights.symbol, expanded: expanded) { show(.insights) }
+            shortcut(Page.system.title, Page.system.symbol, expanded: expanded) { show(.system) }
             if expanded {
             if !runtime.history.isEmpty || !runtime.messages.isEmpty {
                 Text(text("Sessions", "Сессии")).font(.caption).foregroundStyle(.secondary)

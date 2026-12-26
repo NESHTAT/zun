@@ -25,12 +25,12 @@ enum Page: String, CaseIterable {
     case status, server, network, performance, system, logs, appearance, chat, preferences, models, about, workspace
     var title: String {
         switch self {
-        case .status: text("Monitoring", "Мониторинг")
+        case .status: text("Overview", "Обзор")
         case .insights: text("Chat insights", "Аналитика чата")
         case .server: text("Server", "Сервер")
         case .network: text("Local API", "Локальный API")
         case .performance: text("Performance", "Производительность")
-        case .system: text("System", "Система")
+        case .system: text("Monitoring", "Мониторинг")
         case .logs: text("Logs", "Логи")
         case .appearance: text("Appearance", "Внешний вид")
         case .chat: text("Chat with ZUN", "Чат с ZUN")
@@ -60,6 +60,9 @@ enum Page: String, CaseIterable {
 }
 
 @MainActor final class Route: ObservableObject {
+    #if ZUN_WORKSPACE_TEST
+    var monitorFixture: [MonitorPoint]?
+    #endif
     let document = LocalDocument()
     @Published var projectsOpen = false
     var projectFile = URL.applicationSupportDirectory.appendingPathComponent("ZUN Studio/Projects/library.json")
@@ -375,7 +378,13 @@ struct SettingsWindow<Preferences: View>: View {
                           "Только для расчёта. Защита по температуре, памяти и swap действует независимо.")).foregroundStyle(.secondary)
             }.tile()
         case .system:
-            if route.visible { SystemStats().tile() }
+            if route.visible {
+                #if ZUN_WORKSPACE_TEST
+                LiveMonitor(catalog: catalog, runtime: runtime, fixture: route.monitorFixture)
+                #else
+                LiveMonitor(catalog: catalog, runtime: runtime)
+                #endif
+            }
         case .logs:
             Button(text("Clear events", "Очистить события")) { runtime.events = [] }
             eventList(80)

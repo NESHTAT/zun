@@ -4,6 +4,8 @@
 
 ## In development
 
+- Open Monitoring from the chat sidebar to compare Mac load, available memory, GPU temperature when reported, model state and reply speed.
+
 - Organize local document copies, instructions and archived chats in Projects (⇧⌘P). Search documents by name or text.
 
 - Preview Markdown locally and copy individual code blocks. Chat and preview highlight Swift, Rust and Python.

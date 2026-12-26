@@ -506,6 +506,13 @@ enum MLXBundleTests {
         readings.record(51)
         readings.record(44)
         precondition(readings.sessionPeak == 58 && readings.turnPeak == 51)
+        precondition(readings.recent() == 44 && readings.recent(at: .now.advanced(by: .seconds(6))) == nil)
+        readings.record(nil)
+        precondition(readings.recent() == nil && readings.sessionPeak == 58)
+        let point = MonitorPoint(cpu: 0, gpu: 100, available: 2 * gib, temperature: 47.5)
+        precondition(point.cpu == 0 && point.gpu == 100 && point.available == 2 && point.temperature == 47.5)
+        let missing = MonitorPoint(cpu: .nan, gpu: 101, available: -1, temperature: 0)
+        precondition(missing.cpu == nil && missing.gpu == nil && missing.available == nil && missing.temperature == nil)
         for delta: Int64 in [-1, 0, 1] {
             let plan = Mirai.launchPlan(model: Mirai.standard, free: 22 * gib + delta)
             precondition(plan.status == (delta < 0 ? "BLOCKED" : "PREFLIGHT_OK"))

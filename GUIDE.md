@@ -13,6 +13,8 @@ ZUN now uses macOS thermal status when direct sensor readings are unavailable fo
 
 ## Organize chats
 
+**Monitoring (development build).** Open **Monitoring → Live** for up to 45 system-wide Mac readings, about two seconds apart. Available memory is a launch estimate. GPU temperature requires a sensor reading from the runtime. Missing values appear as gaps or dashes. The separate speed graph covers up to 45 completed replies in the current chat, one point per reply; ≈ marks an estimate. Switch to **System details** for CPU clusters and memory categories. Live samples stay in memory while the panel is visible.
+
 **Projects (development build).** Open **⇧⌘P → New project**. Enter a name and optional instructions up to 8 KiB. **Add to draft** appends the instructions to the current draft and disables web lookup. Review before sending.
 
 Copy the editor contents or a local UTF-8 TXT, MD, CSV, Swift, Rust or Python file up to 1 MiB into Documents. Search within the project. **Append to editor** adds a copy to the end of the open document. Copies do not sync with originals. The library limit is 8 MiB including JSON overhead.

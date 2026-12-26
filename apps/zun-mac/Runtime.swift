@@ -111,7 +111,7 @@ struct AnswerInfo: Codable {
     private func duration(_ value: Double) -> String {
         value.formatted(.number.precision(.fractionLength(2))) + text(" s", " с")
     }
-    private func rateText(_ value: Double) -> String {
+    func rateText(_ value: Double) -> String {
         (rateEstimated == true ? "≈ " : "") + value.formatted(.number.precision(.fractionLength(1))) + text(" tok/s", " ток/с")
     }
     var rows: [(label: String, value: String)] {
@@ -495,6 +495,11 @@ final class Runtime: ObservableObject {
     private var monitor: Task<Void, Never>?
     private var watchdog: Task<Void, Never>?
     private var safety: ServerGuard?
+    func monitoredGPU() async -> Double? {
+        if let safety { return await safety.gpu.recent().map(Double.init) }
+        guard child?.isRunning == true else { return nil }
+        return status.telemetry?.gpu_c
+    }
     private var apiSession: (alias: String, key: String, muse: Bool, daily: Bool)?
     @Published private var launchChoices: [String: GGUFModel.Options] = [:]
     @Published private var activeContext: (id: String, tokens: Int, cache: GGUFModel.Cache)?
