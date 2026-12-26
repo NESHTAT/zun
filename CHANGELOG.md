@@ -4,6 +4,8 @@
 
 ## In development
 
+- Choose a model in the message field, start it from the sidebar, and compare the recommended first download with other options. Local GGUF cards include the selected context and prompt cache in memory estimates.
+
 - Search installed models from chat with ⇧⌘M. Compare engine, context and estimated launch memory where available.
 
 - GGUF Auto considers CPU load and estimated memory headroom at launch. Chat settings and the browser explain the choice.

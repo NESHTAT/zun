@@ -156,8 +156,10 @@ struct SettingsWindow<Preferences: View>: View {
                         }
                     }
                 }
-            }.padding(.horizontal, 12).padding(.top, 50).frame(width: 218).background(.bar)
-            Divider()
+            }.padding(.horizontal, 12).padding(.top, 34).frame(width: 218)
+                .background(.bar, in: RoundedRectangle(cornerRadius: 15))
+                .overlay(RoundedRectangle(cornerRadius: 15).strokeBorder(.primary.opacity(0.09)))
+                .padding(.vertical, 7).padding(.leading, 7)
             VStack(alignment: .leading, spacing: 0) {
                 Text(route.page.title).font(.chat(21, weight: .semibold)).padding(.horizontal, 22).frame(height: 66)
                     .accessibilityAddTraits(.isHeader)

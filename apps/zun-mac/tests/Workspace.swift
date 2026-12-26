@@ -498,7 +498,11 @@ enum WorkspaceSmoke {
             RunLoop.main.run(until: Date().addingTimeInterval(0.35))
             precondition(window.frame == frame && runtime.draft.isEmpty)
             window.setContentSize(NSSize(width: 1160, height: 760))
+            catalog.optimized = true
+            try capture("zun-desktop-dark")
             window.appearance = NSAppearance(named: .aqua)
+            try capture("zun-desktop-light")
+            catalog.optimized = false
             catalog.useEmptyLibrary(empty, available: 4 * gib)
             precondition(catalog.workspaceEstimate?.options.contains(where: \.fits) == false)
             try capture("low-memory-light", expectedRoot: empty)
@@ -514,6 +518,9 @@ enum WorkspaceSmoke {
             catalog.openSearch = true
             catalog.libraryOpen = true
             try capture("download-light")
+            catalog.openLocalModels = true
+            try capture("local-return-light")
+            precondition(!catalog.openLocalModels && runtime.draft.isEmpty)
             catalog.libraryOpen = false
             RunLoop.main.run(until: Date().addingTimeInterval(0.35))
             route.page = .preferences

@@ -37,7 +37,7 @@ One Apple Silicon download includes compact Mac and browser chat, the menu bar f
 
 ## Get started
 
-**In development · ZUN for Mac.** Click the model name below the fox or press **⇧⌘M**. Search installed models by name and engine, for example `qwen gguf`. The picker shows context and launch RAM estimates when available. The sidebar opens installed models, online search and recommendations for this Mac. Selecting a model does not send the draft.
+**In development · ZUN for Mac.** Click the model name in the message field or press **⇧⌘M**. Search installed models by name and engine, for example `qwen gguf`. The picker shows context and estimated launch RAM when available. Use the sidebar to browse models, get recommendations for this Mac or start a supported model without sending the draft. For image input, use **+** or the **Image** control shown in wide windows with compatible models.
 
 1. Unzip the download, move **ZUN.app** to Applications and open it.
 2. Choose **Find a verified model** or **Suggest for this Mac**. The library shows installed models. Search shows pinned builds with Hugging Face repository downloads and likes. A dash means no data.

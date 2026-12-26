@@ -210,8 +210,9 @@ final class Catalog: ObservableObject {
     var canAdapt: Bool { localModel == InklingSource.folder && hasAdapter && inspection != nil && !busy }
     @Published var libraryOpen = false
     @Published var completedDownload: String?
-    var openSearch = false
-    var openWorkshop = false
+    @Published var openSearch = false
+    @Published var openWorkshop = false
+    @Published var openLocalModels = false
     @Published private(set) var progress: Double?
     @Published private(set) var transferDetail = ""
     private var sample: (time: TimeInterval, bytes: Int64)?

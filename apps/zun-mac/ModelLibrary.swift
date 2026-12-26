@@ -144,7 +144,7 @@ struct ModelLibrary: View {
     @ViewState private var searchTask: Task<Void, Never>?
     @ViewState private var updateNote = ""
     @ViewState private var updateTask: Task<Void, Never>?
-    private var locked: Bool { runtime.child != nil || runtime.asking }
+    private var locked: Bool { runtime.child != nil || runtime.asking || runtime.pendingQuestion != nil }
     private var title: String { name.trimmingCharacters(in: .whitespacesAndNewlines) }
     private var valid: Bool {
         !title.isEmpty && title.count <= 40 && instruction.count <= 160 && (strength == 0 || catalog.canAdapt) &&
@@ -196,11 +196,13 @@ struct ModelLibrary: View {
         }
         .onChange(of: catalog.openSearch) { openRequestedTab() }
         .onChange(of: catalog.openWorkshop) { openRequestedTab() }
+        .onChange(of: catalog.openLocalModels) { openRequestedTab() }
         .onDisappear { searchTask?.cancel(); updateTask?.cancel() }
     }
 
     private func openRequestedTab() {
         guard catalog.libraryOpen else { return }
+        if catalog.openLocalModels { tab = 0; catalog.openLocalModels = false }
         if catalog.openSearch { tab = 1; catalog.openSearch = false }
         if catalog.openWorkshop { tab = 2; catalog.openWorkshop = false }
     }
@@ -790,22 +792,29 @@ struct ModelLibrary: View {
             } else {
                 actions()
             }
-        }.padding(12).buttonStyle(.plain)
-            .background(.primary.opacity(selected ? 0.055 : 0), in: RoundedRectangle(cornerRadius: 14))
+        }.padding(15).buttonStyle(.bordered).buttonBorderShape(.capsule)
+            .background(.primary.opacity(selected ? 0.065 : 0.034), in: RoundedRectangle(cornerRadius: 14))
+            .overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(selected ? Color.orange.opacity(0.42) : .primary.opacity(0.06)))
             .accessibilityAddTraits(selected ? .isSelected : [])
     }
 
     private struct GGUFMemoryLabel: View {
         let size: Int64
         let available: Int64?
+        var context = 4096
+        var required: Int64? = nil
 
         var body: some View {
-            let budget = GGUFModel.budget(size)
-            let caption = "GGUF · \(memory(size)) · RAM ≈ \(memory(budget))"
+            let budget = required ?? GGUFModel.budget(size)
+            let caption = "GGUF · \(memory(size)) · \(context / 1024)K · RAM ≈ \(memory(budget))"
             Group {
                 if let available, available < budget {
                     Text(caption + text(" · Short by ", " · Не хватает ") + memory(budget - available))
                         .foregroundStyle(.orange)
+                } else if available != nil {
+                    Text(caption).foregroundStyle(.secondary)
+                    Label(text("Fits in memory", "По памяти подходит"), systemImage: "checkmark")
+                        .foregroundStyle(.green).fontWeight(.medium)
                 } else {
                     Text(caption).foregroundStyle(.secondary)
                 }
@@ -816,8 +825,10 @@ struct ModelLibrary: View {
     private func localGGUFs(_ files: [GGUFModel], available: Int64?) -> some View {
         LazyVStack(spacing: 10) {
             ForEach(files) { model in
+                let plan = runtime.allocation(for: model, available: available)
                 modelRow(model.title, selected: !catalog.optimized && catalog.gguf?.id == model.id) {
-                    GGUFMemoryLabel(size: model.size, available: available)
+                    GGUFMemoryLabel(size: model.size, available: available, context: plan.tokens,
+                                    required: model.budget(context: plan.tokens) + plan.cache.bytes)
                     if let original = (SmartSelect.candidates + [GGUFModel.museRelease]).first(where: { $0.installed(in: [model]) != nil }) {
                         Button(text("Check revision", "Проверить версию")) { checkRevision(original) }
                             .buttonStyle(.link).font(.caption)
