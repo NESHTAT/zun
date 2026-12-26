@@ -13,7 +13,9 @@ ZUN now uses macOS thermal status when direct sensor readings are unavailable fo
 
 ## Organize chats
 
-**PDF excerpts (development build).** Drop a local PDF into chat or use **+**. Search the selectable text, choose one or more passages and edit the preview before inserting it. Only the reviewed excerpt with its page labels goes into the draft (8 KiB maximum). Web lookup is turned off. Sending remains a separate action. The PDF is not indexed or uploaded. Sent excerpts follow your normal chat history and browser settings. Limits: 32 MiB file, 500 pages and 4 MiB extracted text. Scans without a text layer, locked PDFs and copying restrictions are not supported.
+**Local sources (development build).** Drop up to eight documents into chat or select them with **+**. Combine PDFs with UTF-8 TXT, MD, CSV, Swift, Rust or Python files. Search all passages or filter by file, select matches and edit the excerpt before inserting it. A single short text file opens directly in the editor.
+
+The draft receives just the reviewed excerpt (up to 8 KiB per insertion). Source labels use file numbers with PDF pages or text passage numbers, not paths or file names. Web lookup turns off. Nothing is sent until you submit. No persistent index is created. Sent text follows your history and browser settings. Combined limits: 32 MiB of files, 500 PDF pages and 4 MiB of extracted text. Scans without a text layer, locked PDFs and copying restrictions are not supported.
 
 **Quick chat (development build).** Open **ZUN → Quick chat** or enable **⌥Space** in Settings. It shares the active conversation, model and draft. Paste text, choose Translate, Summarize, Proofread or Explain code, then review and press Enter. These buttons edit the draft only. Quick sends without web search. Esc hides the panel; the stop button cancels a running reply.
 
