@@ -454,6 +454,14 @@ final class Runtime: ObservableObject {
     private var resetAfterStop = false
     @Published var draft = "" { didSet { lastActivity = .now; if draft.isEmpty { importedText = false } } }
     var importedText = false
+    func insertExcerpt(_ value: String) -> Bool {
+        guard !asking, pendingQuestion == nil, !value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+              value.utf8.count <= DocumentExcerpts.draftLimit else { return false }
+        draft += (draft.isEmpty ? "" : "\n\n") + value
+        importedText = true
+        lookupMode = .off
+        return true
+    }
     @Published var lookupMode = WebLookup.off
     @Published private(set) var lookupQuery = ""
     @Published var photo: ChatPhoto?

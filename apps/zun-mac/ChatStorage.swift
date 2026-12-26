@@ -8,13 +8,17 @@ enum ChatStorage {
         URL.applicationSupportDirectory.appendingPathComponent("ZUN Studio/Chats", isDirectory: true)
     }
 
-    static func readText(_ url: URL, limit: Int = 8192) throws -> String {
+    static func validateAttachment(_ url: URL, extensions: [String]) throws {
         guard url.isFileURL, !url.lastPathComponent.hasPrefix("."),
-              ["txt", "md", "csv", "swift", "rs", "py"].contains(url.pathExtension.lowercased()),
+              extensions.contains(url.pathExtension.lowercased()),
               !url.standardizedFileURL.pathComponents.contains(where: { $0.hasPrefix(".") }),
               url.standardizedFileURL.path == url.resolvingSymlinksInPath().path else {
             throw CocoaError(.fileReadUnsupportedScheme)
         }
+    }
+
+    static func readText(_ url: URL, limit: Int = 8192) throws -> String {
+        try validateAttachment(url, extensions: ["txt", "md", "csv", "swift", "rs", "py"])
         let data = try readFile(url, limit: limit)
         guard !data.isEmpty, !data.contains(0), let value = String(data: data, encoding: .utf8) else {
             throw CocoaError(.fileReadCorruptFile)

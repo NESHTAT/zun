@@ -45,6 +45,7 @@ struct ChatWindow: View {
     @AppStorage("studioIdle") private var idle = 0
     @AppStorage("studioExpert") private var expert = false
     @ViewState private var attachment = ""
+    @ViewState private var pdfFile: URL?
     @ViewState private var attachmentError = ""
     @StateObject private var voice = ChatDictation()
     @StateObject private var speech = AnswerSpeech()
@@ -245,6 +246,9 @@ struct ChatWindow: View {
                     }
             }
         }
+        .sheet(isPresented: Binding(get: { pdfFile != nil }, set: { if !$0 { pdfFile = nil } })) {
+            if let pdfFile { DocumentReview(file: pdfFile, runtime: runtime) }
+        }
         .sheet(isPresented: Binding(get: { !attachment.isEmpty }, set: { if !$0 { attachment = "" } })) {
             VStack(alignment: .leading, spacing: 14) {
                 Text(text("Review before inserting", "Проверьте текст перед вставкой")).font(.headline)
@@ -255,12 +259,11 @@ struct ChatWindow: View {
                     Button(text("Cancel", "Отменить")) { attachment = "" }
                     Spacer()
                     Button(text("Insert in draft", "Вставить в черновик")) {
-                        runtime.draft += (runtime.draft.isEmpty ? "" : "\n\n") + attachment
-                        runtime.importedText = true
-                        runtime.lookupMode = .off
+                        guard runtime.insertExcerpt(attachment) else { return }
                         attachment = ""
                         focused = true
-                    }.disabled(runtime.asking || runtime.pendingQuestion != nil || attachment.utf8.count > 8192)
+                    }.disabled(runtime.asking || runtime.pendingQuestion != nil || attachment.utf8.count > DocumentExcerpts.draftLimit ||
+                               attachment.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 }
             }.padding(20).frame(width: 520, height: 380)
         }
@@ -1116,8 +1119,9 @@ struct ChatWindow: View {
     }
 
     private func attach(_ url: URL) {
-        guard !runtime.asking, runtime.pendingQuestion == nil, attachment.isEmpty else { return }
+        guard !runtime.asking, runtime.pendingQuestion == nil, attachment.isEmpty, pdfFile == nil else { return }
         attachmentError = ""
+        if url.pathExtension.lowercased() == "pdf" { pdfFile = url; return }
         if (catalog.optimized || catalog.gguf?.daily == true) && ["jpeg", "jpg", "png", "heic", "heif", "webp"].contains(url.pathExtension.lowercased()) {
             do {
                 runtime.photo = try ChatPhoto(url: url, selection: catalog.selectionID)
@@ -1217,8 +1221,8 @@ struct ChatWindow: View {
                     return .handled
                 }.padding(.horizontal, 4)
             HStack(spacing: 4) {
-                let attachTitle = catalog.optimized || catalog.gguf?.daily == true ? text("Attach photo or text", "Прикрепить фото или текст") :
-                     text("Insert text file", "Вставить текстовый файл")
+                let attachTitle = catalog.optimized || catalog.gguf?.daily == true ? text("Attach photo, PDF or text", "Прикрепить фото, PDF или текст") :
+                     text("Insert PDF or text", "Вставить PDF или текст")
                 Button {
                     let picker = NSOpenPanel()
                     if picker.runModal() == .OK, let url = picker.url { attach(url) }
