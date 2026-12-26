@@ -79,6 +79,8 @@ enum WorkspaceSmoke {
         let selection = UUID()
         let clock = ContinuousClock.now
         let threshold = Mirai.minimumAvailable
+        precondition((processFootprint(getpid()) ?? 0) > 0)
+        precondition(processFootprint(-1) == nil && processFootprint(pid_t.max) == nil)
         var wait = LaunchWait(selection: selection, required: threshold, now: clock)
         precondition(wait.sample(threshold, selection: selection, eligible: true) == .wait)
         precondition(wait.sample(threshold - 1, selection: selection, eligible: true) == .wait)

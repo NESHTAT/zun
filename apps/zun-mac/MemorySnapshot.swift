@@ -1,6 +1,18 @@
 import Darwin
 import Foundation
 
+// For the on-demand app list only. A process footprint is not reclaimable RAM.
+func processFootprint(_ pid: pid_t) -> Int64? {
+    guard pid > 0 else { return nil }
+    var usage = rusage_info_v2()
+    let status = withUnsafeMutablePointer(to: &usage) { pointer in
+        proc_pid_rusage(pid, RUSAGE_INFO_V2,
+                        UnsafeMutableRawPointer(pointer).assumingMemoryBound(to: rusage_info_t?.self))
+    }
+    guard status == 0, usage.ri_phys_footprint > 0 else { return nil }
+    return Int64(exactly: usage.ri_phys_footprint)
+}
+
 func estimatedFreeRAM() -> Int64? {
     guard let stats = vmStatistics() else { return nil }
     return availableRAM(stats, physical: Int64(ProcessInfo.processInfo.physicalMemory), pageSize: Int64(vm_kernel_page_size))

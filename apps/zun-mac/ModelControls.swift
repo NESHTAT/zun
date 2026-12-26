@@ -164,6 +164,65 @@ struct LaunchWait: Identifiable {
     }
 }
 
+private struct AppMemoryList: View {
+    struct Entry: Identifiable {
+        let app: NSRunningApplication
+        let name: String
+        let bytes: Int64
+        var id: pid_t { app.processIdentifier }
+    }
+
+    @ViewState private var entries: [Entry] = []
+    @ViewState private var failed = false
+
+    private func refresh() {
+        failed = false
+        let own = ProcessInfo.processInfo.processIdentifier
+        let apps = NSWorkspace.shared.runningApplications.compactMap { app -> Entry? in
+            guard app.activationPolicy == .regular, app.processIdentifier != own,
+                  !app.isTerminated, let name = app.localizedName,
+                  let bytes = processFootprint(app.processIdentifier) else { return nil }
+            return Entry(app: app, name: name, bytes: bytes)
+        }
+        entries = Array(apps.sorted { $0.bytes > $1.bytes }.prefix(5))
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Text(text("Other apps", "Другие приложения")).fontWeight(.medium)
+                Spacer()
+                Button(text("Refresh", "Обновить"), action: refresh).buttonStyle(.link)
+            }
+            ForEach(entries) { entry in
+                Button {
+                    if entry.app.isTerminated || !entry.app.activate(options: []) {
+                        refresh()
+                        failed = true
+                    }
+                } label: {
+                    HStack {
+                        Text(entry.name).lineLimit(1).truncationMode(.middle)
+                        Spacer()
+                        Text(memory(entry.bytes)).monospacedDigit().foregroundStyle(.secondary)
+                        Image(systemName: "arrow.up.forward").foregroundStyle(.secondary)
+                    }.contentShape(Rectangle())
+                }.buttonStyle(.plain)
+                    .help(text("Switch to ", "Перейти в ") + entry.name)
+            }
+            if failed {
+                Text(text("Could not switch to that app.", "Не удалось перейти в приложение."))
+                    .foregroundStyle(.orange)
+            }
+            Text(entries.isEmpty ?
+                 text("No readings available. Check Activity Monitor.", "Нет данных. Откройте «Мониторинг системы».") :
+                 text("Main processes only. Memory freed on quit may differ.",
+                      "Только основные процессы. При выходе может освободиться другой объём памяти."))
+                .font(.caption).foregroundStyle(.secondary)
+        }.onAppear(perform: refresh)
+    }
+}
+
 struct MiraiMemoryCard: View {
     let available: Int64?
     var threshold = Mirai.minimumAvailable
@@ -220,9 +279,8 @@ struct MiraiMemoryCard: View {
                                     Text(text("Memory for Qwen4", "Память для Qwen4")).font(.headline)
                                     Text(text("Save your work, then quit unused apps with ⌘Q. ZUN already counts an estimate of reclaimable file cache.",
                                               "Сохраните работу и закройте ненужные приложения через ⌘Q. ZUN уже учитывает часть файлового кеша, которую macOS может освободить."))
-                                    Text(text("The bar updates automatically. There is no need to clear the cache.",
-                                              "Шкала обновится автоматически. Очищать кеш вручную не нужно."))
-                                        .foregroundStyle(.secondary)
+                                    Divider()
+                                    AppMemoryList()
                                     if let monitor {
                                         Button(text("Open Activity Monitor", "Открыть «Мониторинг системы»")) {
                                             showHelp = false
