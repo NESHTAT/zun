@@ -37,6 +37,8 @@ One Apple Silicon download includes compact Mac and browser chat, the menu bar f
 
 ## Get started
 
+**In development · Mac model picker.** Click the model name in chat or press **⇧⌘M**. Search installed models by name and engine, for example `qwen gguf`. The picker shows context and launch RAM estimates when available. Choose **Find a model** to browse downloads. Selecting a model does not send the draft.
+
 1. Unzip the download, move **ZUN.app** to Applications and open it.
 2. Choose **Find a verified model** or **Suggest for this Mac**. The library shows installed models. Search shows pinned builds with Hugging Face repository downloads and likes. A dash means no data.
 3. Type your question and press **Enter**. Your first message starts the model.

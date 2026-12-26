@@ -79,6 +79,16 @@ enum WorkspaceSmoke {
         let selection = UUID()
         let clock = ContinuousClock.now
         let threshold = Mirai.minimumAvailable
+        let examples = [
+            LauncherModel(id: "a", name: "Qwen3 8B · Q4_K_M", engine: "GGUF · 16K", symbol: "cube",
+                          selected: true, required: 11 * gib + gib / 2) {},
+            LauncherModel(id: "b", name: "Qwen4 35B · A3B", engine: "Mirai · Metal · 128K", symbol: "cpu",
+                          selected: false, required: threshold) {},
+            LauncherModel(id: "c", name: "Qwen3 4B", engine: "MLX β · Safetensors", symbol: "cpu", selected: false) {}
+        ]
+        precondition(examples.filter { $0.matches("  gguf QWEN  ") }.map(\.id) == ["a"])
+        precondition(examples.filter { $0.matches("metal") }.map(\.id) == ["b"])
+        precondition(examples.filter { $0.matches("mlx gguf") }.isEmpty)
         precondition((processFootprint(getpid()) ?? 0) > 0)
         precondition(processFootprint(-1) == nil && processFootprint(pid_t.max) == nil)
         var wait = LaunchWait(selection: selection, required: threshold, now: clock)
@@ -382,6 +392,19 @@ enum WorkspaceSmoke {
             view.cacheDisplay(in: view.bounds, to: bitmap)
             guard let png = bitmap.representation(using: .png, properties: [:]) else { throw CocoaError(.fileWriteUnknown) }
             try png.write(to: folder.appendingPathComponent("quick-dark.png"))
+            let launcher = ModelLauncher(models: examples, available: 18 * gib, locked: false, close: {}, find: {}) {
+                Button(Page.models.title) {}.buttonStyle(.link)
+                Image(systemName: "ellipsis.circle")
+            }.background(Color(nsColor: .windowBackgroundColor))
+            let host = NSHostingController(rootView: launcher)
+            quick.contentViewController = host
+            quick.setContentSize(host.view.fittingSize)
+            host.view.layoutSubtreeIfNeeded()
+            let bounds = host.view.bounds
+            guard let shot = host.view.bitmapImageRepForCachingDisplay(in: bounds) else { throw CocoaError(.fileWriteUnknown) }
+            host.view.cacheDisplay(in: bounds, to: shot)
+            guard let previewData = shot.representation(using: .png, properties: [:]) else { throw CocoaError(.fileWriteUnknown) }
+            try previewData.write(to: folder.appendingPathComponent("launcher-dark.png"))
             quick.orderOut(nil)
             catalog.optimized = false
             for dark in [false, true] {

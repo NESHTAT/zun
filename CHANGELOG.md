@@ -4,6 +4,8 @@
 
 ## In development
 
+- Search installed models from chat with ⇧⌘M. Compare engine, context and estimated launch memory where available.
+
 - GGUF Auto considers CPU load and estimated memory headroom at launch. Chat settings and the browser explain the choice.
 
 - Inspect the largest app processes from the Qwen4 memory meter and switch to an app to save work before quitting it yourself.

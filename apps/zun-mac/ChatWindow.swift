@@ -26,6 +26,8 @@ struct ChatWindow: View {
     @AppStorage("appearance") private var theme = "system"
     @AppStorage("browserChatHistory") private var browserHistory = false
     @ViewState private var sidebar = true
+    @ViewState private var launcherOpen = false
+    @ViewState private var launcherRAM: Int64?
     @ViewState private var inspector = false
     @ViewState private var metrics = false
     @ViewState private var search = ""
@@ -329,39 +331,59 @@ struct ChatWindow: View {
         HStack(spacing: 8) {
             if !left { Color.clear.frame(width: 14, height: 1) }
             if !choosing, archive == nil {
-                Menu {
-                    Group { modelChoices }
-                        .disabled(runtime.child != nil || runtime.asking || catalog.busy || catalog.progress != nil)
+                Button {
+                    launcherRAM = estimatedFreeRAM()
+                    launcherOpen = true
+                } label: {
+                    HStack(spacing: 6) {
+                        Text(model).font(.chat(14, weight: .semibold)).lineLimit(1).truncationMode(.middle)
+                        Image(systemName: "chevron.down").font(.caption.bold()).accessibilityHidden(true)
+                    }.foregroundStyle(.primary)
+                }.buttonStyle(.plain).frame(maxWidth: 245, alignment: .leading)
+                    .help(model + " · ⇧⌘M").keyboardShortcut("m", modifiers: [.command, .shift])
+                    .popover(isPresented: $launcherOpen, arrowEdge: .bottom) {
+                        launcher
+                    }
+            }
+            toolbarStatus
+        }.padding(.horizontal, 18).frame(height: 60)
+    }
+
+    private var launcher: some View {
+        ModelLauncher(models: modelChoices, available: launcherRAM,
+                      locked: runtime.child != nil || runtime.asking || runtime.pendingQuestion != nil ||
+                        catalog.busy || catalog.progress != nil || changingMetal || (catalog.optimized && metal?.busy == true),
+                      sessionActive: runtime.child != nil || (catalog.optimized && metal?.ready == true),
+                      close: { launcherOpen = false },
+                      find: { catalog.openSearch = true; catalog.libraryOpen = true }) {
+            Button(Page.models.title) { launcherOpen = false; catalog.libraryOpen = true }.buttonStyle(.link)
+            Menu {
                     if !catalog.optimized && !catalog.serverMode && !runtime.personas.isEmpty {
                         Section(text("Profiles", "Профили")) {
-                            Button(text("Default", "По умолчанию")) { runtime.apply(nil) }
+                            Button(text("Default", "По умолчанию")) { launcherOpen = false; runtime.apply(nil) }
                             ForEach(runtime.personas) { profile in
-                                Button(profile.name) { runtime.apply(profile) }
+                                Button(profile.name) { launcherOpen = false; runtime.apply(profile) }
                                     .disabled(profile.lora != nil && !catalog.canAdapt)
                             }
                         }.disabled(runtime.child != nil || runtime.asking)
                     }
                     Divider()
                     if canChoose && !noModels {
-                        Button(text("Help me choose", "Подобрать модель")) { smartOpen = true }.disabled(catalog.busy)
+                        Button(text("Help me choose", "Подобрать модель")) { launcherOpen = false; smartOpen = true }.disabled(catalog.busy)
                     }
-                    Button(text("Models & profiles…", "Модели и профили…")) { catalog.libraryOpen = true }
-                    Button(text("Find and download…", "Найти и скачать…")) {
-                        catalog.openSearch = true
-                        catalog.libraryOpen = true
-                    }
+                    Button(text("Models & profiles…", "Модели и профили…")) { launcherOpen = false; catalog.libraryOpen = true }
                     if !catalog.optimized {
-                        Button(text("Model details…", "Сведения о моделях…")) { show(.models) }
-                        Button(text("External server…", "Внешний сервер…")) { show(.server) }
+                        Button(text("Model details…", "Сведения о моделях…")) { launcherOpen = false; show(.models) }
+                        Button(text("External server…", "Внешний сервер…")) { launcherOpen = false; show(.server) }
                     }
                 } label: {
-                    HStack(spacing: 6) {
-                        Text(model).font(.chat(14, weight: .semibold)).lineLimit(1).truncationMode(.middle)
-                        Image(systemName: "chevron.down").font(.caption.bold()).accessibilityHidden(true)
-                    }.foregroundStyle(.primary)
-                }.menuStyle(.borderlessButton).menuIndicator(.hidden).tint(.primary)
-                    .frame(maxWidth: 245, alignment: .leading).fixedSize().help(model)
-            }
+                    Image(systemName: "ellipsis.circle")
+                }.menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
+                    .accessibilityLabel(text("More options", "Другие действия"))
+        }
+    }
+
+    @ViewBuilder private var toolbarStatus: some View {
             Spacer(minLength: 0)
             if let progress = catalog.progress {
                 Button { catalog.libraryOpen = true } label: {
@@ -420,7 +442,6 @@ struct ChatWindow: View {
                     .disabled(runtime.status.state == "stopping")
             }
             icon("slider.horizontal.3", text("Chat parameters", "Параметры чата")) { inspector.toggle() }
-        }.padding(.horizontal, 18).frame(height: 60)
     }
 
     private func shortcut(_ title: String, _ symbol: String, expanded: Bool, action: @escaping () -> Void) -> some View {
@@ -1065,45 +1086,40 @@ struct ChatWindow: View {
         }
     }
 
-    @ViewBuilder private var modelChoices: some View {
+    private var modelChoices: [LauncherModel] {
+        var choices: [LauncherModel] = []
         if hasWorkspace {
-            Section("ZUN Metal") {
-                Button("Qwen4 35B · A3B") { WorkspaceChat.shared.open() }
-            }
+            choices.append(LauncherModel(id: "workspace", name: "Qwen4 35B · A3B", engine: "ZUN Metal · Workspace",
+                                         symbol: "cpu", selected: catalog.optimized, required: metal?.launchMemory?.required) {
+                WorkspaceChat.shared.open()
+            })
         }
-        if !catalog.indexed.isEmpty {
-            Section("Safetensors · MLX β") {
-                ForEach(catalog.indexed.filter { (!hasWorkspace || $0 != Runtime.models[1]) &&
-                    $0 != MLXChat.museQAD }, id: \.self) { name in
-                    Button(name) { catalog.select(name) }.disabled(runtime.child != nil || catalog.busy)
-                }
-            }
+        for file in catalog.ggufs {
+            let allocation = runtime.allocation(for: file, available: launcherRAM)
+            let required = file.budget(context: allocation.tokens) + allocation.cache.bytes
+            choices.append(LauncherModel(id: "gguf:" + file.id, name: file.title,
+                                         engine: "GGUF · \(allocation.tokens / 1024)K",
+                                         symbol: file.daily ? "photo" : "cube",
+                                         selected: !catalog.optimized && catalog.gguf?.id == file.id,
+                                         required: required) { catalog.selectGGUF(file) })
         }
-        if !catalog.ggufs.isEmpty {
-            Section("GGUF") {
-                ForEach(catalog.ggufs) { file in
-                    Button(file.title) { catalog.selectGGUF(file) }.disabled(runtime.child != nil || catalog.busy)
-                }
-            }
+        func add(_ name: String, _ title: String, _ engine: String, server: Bool, required: Int64? = nil) {
+            guard catalog.models.contains(where: { $0.name == name && $0.missing.isEmpty }) else { return }
+            let selected = !catalog.optimized && catalog.gguf == nil && catalog.selection == name && catalog.serverMode == server
+            choices.append(LauncherModel(id: engine + ":" + name, name: title, engine: engine, symbol: "cpu",
+                                         selected: selected, required: required) { catalog.select(name, server: server) })
         }
-        Section(text("Local server · ZUN 0.1", "Локальный сервер · ZUN 0.1")) {
-            ForEach(Mirai.names + [Runtime.models[0]], id: \.self) { name in
-                if (!hasWorkspace || name != Runtime.models[1]) && catalog.models.contains(where: { $0.name == name && $0.missing.isEmpty }) {
-                    Button(name == Runtime.models[1] ? "Qwen4 35B A3B · Uncensored" : Mirai.names.contains(name) ? name : "Inkling Mini · ZUN Q4") {
-                        catalog.select(name, server: true)
-                    }.disabled(runtime.child != nil || catalog.busy)
-                }
-            }
+        for name in Mirai.names where !hasWorkspace || name != Runtime.models[1] {
+            add(name, name == Runtime.models[1] ? "Qwen4 35B A3B · Uncensored" : name,
+                "Mirai · Metal · 128K", server: true, required: Mirai.minimumAvailable)
         }
-        Section(text("Built-in · Alpha", "Встроенное ядро · Альфа")) {
-            ForEach([Runtime.models[0], InklingSource.folder], id: \.self) { name in
-                if catalog.models.contains(where: { $0.name == name && $0.missing.isEmpty }) {
-                    Button(name == InklingSource.folder ? "Inkling Mini · M" : "Inkling Mini · ZUN Q4") {
-                        catalog.select(name)
-                    }.disabled(runtime.child != nil || catalog.busy)
-                }
-            }
+        for name in catalog.indexed where !Mirai.names.contains(name) && name != MLXChat.museQAD {
+            add(name, name, "MLX β · Safetensors", server: true)
         }
+        add(Runtime.models[0], "Inkling Mini · ZUN Q4", text("Local server", "Локальный сервер"), server: true)
+        add(Runtime.models[0], "Inkling Mini · ZUN Q4", text("Built-in · Alpha", "Встроенное ядро · Альфа"), server: false)
+        add(InklingSource.folder, "Inkling Mini · M", text("Built-in · Alpha", "Встроенное ядро · Альфа"), server: false)
+        return choices.filter(\.selected) + choices.filter { !$0.selected }
     }
 
     private func submit() {
