@@ -51,6 +51,12 @@ Recommendations are estimates. GGUF uses a 4,096-token context and a planning bu
 
 If the extra cache reduces Auto context or pushes a fixed window over the memory budget, the profile suggests the largest smaller cache that restores the window. Clicking the suggestion checks RAM again. The context setting stays unchanged.
 
+## Chat insights (development build)
+
+Open **Settings → Chat insights** for completed replies since opening ZUN. The optional seven-day chart stores daily counters on this Mac, without messages, file paths or model names. Select a bar for that date. Turning the option off deletes those counters. This is separate from saved chats and lifetime totals.
+
+The cache percentage divides reused tokens by input tokens only for replies with reported cache data. A dash means no sample. First text measures when text appears in ZUN, not raw server latency. Direct API client traffic is not included.
+
 ## Terminal and other apps
 
 Choose Qwen4 Mirai-M or a GGUF model, open **Local API**, start the server and click **Connect other apps**. Use **Copy** beside `curl` to run a sample request in Terminal. Copy the key separately when prompted. The prompt hides input.

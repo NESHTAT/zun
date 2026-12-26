@@ -302,7 +302,7 @@ enum WorkspaceSmoke {
         precondition(!quick.isVisible && quick.contentViewController == nil)
         check()
         print("Quick: open, dismiss and draft preservation passed")
-        for page in [Page.preferences, .status, .models, .chat] {
+        for page in [Page.preferences, .status, .insights, .models, .chat] {
             route.page = page
             check()
         }

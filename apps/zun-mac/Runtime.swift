@@ -304,6 +304,7 @@ final class Runtime: ObservableObject {
     @Published var problem = ""
     @Published var events: [String] = []
     @Published var session = Totals()
+    let insights = LocalInsights()
     @Published var lifetime = (try? JSONDecoder().decode(Totals.self,
         from: UserDefaults.standard.data(forKey: "Totals") ?? Data())) ?? Totals()
     @Published var messages: [Message] = [] { didSet { saveHistory() } }
@@ -1346,10 +1347,11 @@ final class Runtime: ObservableObject {
         } else {
             guard let answer = result.answer, let generated = result.generated_tokens,
                   let timing = result.timing_ms else { throw CocoaError(.fileReadCorruptFile) }
+            let info = AnswerInfo(input: prompt, output: generated, seconds: timing.request / 1000,
+                                  first: liveReply.firstTextSeconds)
             messages += [Message(role: "user", content: pending),
-                         Message(role: "assistant", content: answer, reasoning: liveReply.reasoning,
-                                 info: AnswerInfo(input: prompt, output: generated, seconds: timing.request / 1000,
-                                                  first: liveReply.firstTextSeconds))]
+                         Message(role: "assistant", content: answer, reasoning: liveReply.reasoning, info: info)]
+            insights.record(info)
             draft = ""
             record(prompt: prompt, generated: generated, cached: 0, seconds: timing.request / 1000)
             updateMetrics(timing: timing, waits: result.host_waits, scratch: result.visit_scratch,
@@ -1673,6 +1675,7 @@ final class Runtime: ObservableObject {
                 guard id == token, !Task.isCancelled else { return }
                 messages = turns + [Message(role: "assistant", content: liveReply.received,
                                             reasoning: liveReply.reasoning, info: info, family: family)]
+                insights.record(info)
                 photo = nil
                 updateMetrics(server: serverTimings, usage: usage, coldStart: coldStart)
                 sessionGPUPeak = gpu?.sessionPeak
