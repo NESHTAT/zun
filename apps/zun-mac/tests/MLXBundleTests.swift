@@ -192,12 +192,24 @@ enum MLXBundleTests {
             (32, 22, 16), (36, 21, 32), (48, 34, 20), (64, 40, 40),
             (96, 65, 38), (128, 90, 40), (64, 40, nil)
         ]
-        let auto = SmartSelect.Mode.auto
-        let ac = auto.resolve(lowPower: false, nominal: true, onBattery: false)
-        let battery = auto.resolve(lowPower: false, nominal: true, onBattery: true)
+        let choose = SmartSelect.Mode.autoChoice
+        let ac = choose(false, true, false, nil, nil).mode
+        let battery = choose(false, true, true, nil, nil).mode
         precondition(ac == .balance && battery == .eco)
-        precondition(auto.resolve(lowPower: true, nominal: true, onBattery: false) == .eco)
-        precondition(auto.resolve(lowPower: false, nominal: false, onBattery: false) == .eco)
+        precondition(choose(true, true, false, nil, nil) == .lowPower)
+        precondition(choose(false, false, false, nil, nil) == .warm)
+        let baseline = [Processor(active: 10, total: 20), Processor(active: 0, total: 10)]
+        let busy = [Processor(active: 30, total: 40), Processor(active: 10, total: 30)]
+        let load = Processor.utilization(from: baseline, to: busy)
+        precondition(load == 0.75 && choose(false, true, false, 1, load) == .cpu)
+        precondition(choose(false, true, false, 1, 0.749) == .balanced)
+        precondition(choose(false, true, false, 0.999, nil) == .memory)
+        precondition(Processor.utilization(from: baseline, to: baseline) == nil)
+        precondition(Processor.utilization(from: busy, to: baseline) == nil)
+        precondition(Processor.utilization(from: baseline, to: []) == nil)
+        for manual in [SmartSelect.Mode.balance, .eco, .performance] {
+            precondition(manual.launchChoice(marginGiB: 0, cpu: 1) == nil && manual.resolved == manual)
+        }
         var checked = 0
         for mac in machines {
             for goal in SmartSelect.Goal.allCases {

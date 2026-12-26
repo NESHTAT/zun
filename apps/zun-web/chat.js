@@ -581,6 +581,7 @@ $('#mode').onchange = async event => {
 function controls() {
   const idle = state?.ready && !sending && !submitted && !requestingMode;
   $('#performance').hidden = !state?.profile;
+  $('#performance').title = state?.profileReason ? `Авто при запуске: ${state.profileReason}` : '';
   put($('#modeHint'), state?.launchProfile
     ? (state.profileLocked ? 'Для смены режима остановите модель на Mac.' : 'Общий режим для всех окон. Применяется при запуске модели.')
     : 'Режим общий для всех окон. После смены модель загрузится заново при следующем вопросе.');
