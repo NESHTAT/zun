@@ -43,6 +43,10 @@ Names, pins and answer versions are included in JSON exports and saved across la
 
 ## Models and memory
 
+**Open in place (development build).** Stop the active model and finish any downloads. Under **Models**, click **Open model…** or drag one file or folder from Finder. Choose a standalone GGUF v2/v3 or a supported Qwen4, ZUN or indexed MLX Safetensors folder. Select the whole folder rather than an individual shard. Check runtime availability and estimated memory before selecting. If a library switch is shown, confirming changes the folder ZUN scans for this session. No weights are copied and no prompt is sent.
+
+GGUF import checks the tensor directory, alignment and file bounds. Split models, projectors, symlinks, unknown tensor encodings and directories beyond the first 32 MiB are not supported by this importer. Structural checks do not verify a publisher checksum or guarantee inference compatibility. Use the sliders on a GGUF card to adjust context and prompt cache; available choices depend on model metadata. Memory is rechecked at launch.
+
 **If Qwen4 needs more memory (development build):** choose **How?** below the meter, open Activity Monitor and check the Memory tab. Save your work and quit unused apps with ⌘Q. The estimate already includes part of the file cache that macOS can reclaim. Adding the full cache to the available figure would count some pages twice. ZUN checks memory again when you start the model.
 
 Choose **Start when memory is available** for a single launch attempt after two consecutive readings meet the threshold. This waits up to 15 minutes, even if another window covers the chat. Cancel in the card, leave the chat, switch models or close the window to stop waiting. Your draft is never submitted by the timer.

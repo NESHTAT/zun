@@ -37,6 +37,8 @@ One Apple Silicon download includes compact Mac and browser chat, the menu bar f
 
 ## Get started
 
+**Open a local model · in development.** Drop one GGUF file or a supported model folder into **Models**. Review the format, size and memory estimate, then confirm. ZUN uses the files in place. The sliders on GGUF cards open context and cache settings.
+
 **Monitoring · in development.** Open Monitoring in the sidebar for Mac CPU and GPU load, available memory, thermal state, model status and speed by completed reply.
 
 **Projects · in development.** Press **⇧⌘P** to organize local document copies, instructions and archived chats. Search by file name or text. Adding instructions to the draft is a separate action.

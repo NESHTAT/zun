@@ -158,6 +158,7 @@ final class Catalog: ObservableObject {
 
     // Populate the view without scanning a folder, inspecting weights or starting a server.
     @Published var previewFree: Int64?
+    func previewFiles(_ files: [GGUFModel]) { ggufs = files }
     func useWorkspaceFixture(server: Bool = false, miraiFree: Int64? = nil, fixtureRoot: URL? = nil) {
         previewFree = miraiFree
         workspaceEstimate = nil
@@ -506,8 +507,8 @@ final class Catalog: ObservableObject {
         }
     }
 
-    func refresh(directory: URL? = nil) {
-        if let directory, directory != root {
+    func refresh(directory: URL? = nil, opening: (item: ModelImport, runtime: Runtime)? = nil) {
+        if opening == nil, let directory, directory != root {
             installed = nil
             suspended = nil
             downloadError = ""
@@ -517,24 +518,28 @@ final class Catalog: ObservableObject {
         let previous = selection
         let previousFile = gguf?.id
         let server = serverMode
+        let priorSelection = selectionID
+        let requested = opening?.item
         revision += 1
         let id = revision
         busy = true
         message = nil
-        inspection = nil
-        models = []
-        gguf = nil
-        ggufs = []
-        indexed = []
-        hasAdapter = false
-        selectionID = UUID()
-        selection = nil
-        serverMode = false
+        if opening == nil {
+            inspection = nil
+            models = []
+            gguf = nil
+            ggufs = []
+            indexed = []
+            hasAdapter = false
+            selectionID = UUID()
+            selection = nil
+            serverMode = false
+        }
         Task {
             do {
                 let path = try await Task.detached(priority: .utility) { try cli.root() }.value
                 guard id == revision else { return }
-                root = path
+                if opening == nil { root = path }
                 let (entries, adapter, files, bundles) = try await Task.detached(priority: .utility) {
                     let dir = path.appendingPathComponent("Inkling-2-Mini-Uncensored-LoRA")
                     let found = ["adapter_model.safetensors", "adapter_config.json"].allSatisfy {
@@ -550,9 +555,37 @@ final class Catalog: ObservableObject {
                         entries = []
                     }
                     let bundles = entries.filter { $0.missing.isEmpty && $0.mlx == true }.map(\.name)
-                    return (entries, found, GGUFModel.scan(path), bundles)
+                    let files = GGUFModel.scan(path)
+                    if let requested {
+                        let current = try ModelImport.inspect(requested.url)
+                        guard current.size == requested.size, current.format == requested.format,
+                              current.gguf?.layout == requested.gguf?.layout,
+                              current.gguf?.museGlimmer == requested.gguf?.museGlimmer else {
+                            throw InklingSource.Failure.integrity
+                        }
+                        if let file = current.gguf {
+                            guard files.contains(where: { $0.id == file.id && $0.size == file.size && $0.layout == file.layout })
+                            else { throw InklingSource.Failure.integrity }
+                        } else {
+                            guard path.standardizedFileURL.path == current.url.deletingLastPathComponent().path,
+                                  entries.contains(where: { $0.name == current.url.lastPathComponent && $0.missing.isEmpty })
+                            else { throw InklingSource.Failure.integrity }
+                        }
+                    }
+                    return (entries, found, files, bundles)
                 }.value
                 guard id == revision else { return }
+                if let opening {
+                    let runtime = opening.runtime
+                    guard priorSelection == selectionID, runtime.child == nil, runtime.local == nil,
+                          !runtime.asking, runtime.pendingQuestion == nil, progress == nil, !hasPausedTransfer, pendingSource == nil else {
+                        busy = false
+                        message = text("Selection changed or session busy. Try again.", "Выбор изменился или сессия занята. Повторите попытку.")
+                        return
+                    }
+                    if root != path { installed = nil; downloadError = "" }
+                    root = path
+                }
                 hasAdapter = adapter
                 models = entries
                 ggufs = files
@@ -573,6 +606,11 @@ final class Catalog: ObservableObject {
                     downloadSize = variant.asset.size
                     suspended = SuspendedDownload(root: path, variant: variant, bundle: nil,
                                                   selection: selectionID, recommended: true, mirai: false)
+                }
+                if let requested {
+                    if let file = requested.gguf { selectGGUF(file) }
+                    else { select(requested.url.lastPathComponent) }
+                    return
                 }
                 if sameRoot, let previous = files.first(where: { $0.id == previousFile }) {
                     selectGGUF(previous, remember: false)
@@ -603,7 +641,9 @@ final class Catalog: ObservableObject {
                 }
             } catch {
                 guard id == revision else { return }
-                message = error.localizedDescription
+                message = opening == nil ? error.localizedDescription :
+                    text("Could not verify the model. The previous selection was kept.",
+                         "Не удалось проверить модель. Прежний выбор сохранён.")
                 busy = false
             }
         }

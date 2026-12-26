@@ -1,4 +1,5 @@
 import SwiftUI
+import UniformTypeIdentifiers
 
 struct ModelTransfer: View {
     @ObservedObject var catalog: Catalog
@@ -112,10 +113,107 @@ struct ModelLibrary: View {
     @ObservedObject var runtime: Runtime
     let windowVisible: Bool
     @ViewState private var previewRAM: Int64?
+    @ViewState private var reviewing: ModelImport?
+    @ViewState private var checking: Task<Void, Never>?
+    @ViewState private var importError = ""
+    @ViewState private var targeted = false
+    @ViewState private var reviewSelection: UUID?
+    @ViewState private var tune: GGUFModel?
+    private var canOpen: Bool {
+        !locked && runtime.local == nil && !catalog.busy && catalog.progress == nil &&
+        !catalog.hasPausedTransfer && catalog.pendingSource == nil
+    }
+
+    private func examine(_ urls: [URL]) -> Bool {
+        guard canOpen, checking == nil, reviewing == nil else { return false }
+        guard urls.count == 1, let url = urls.first, url.isFileURL else {
+            importError = text("Choose one local model.", "Выберите одну локальную модель.")
+            return false
+        }
+        importError = ""
+        let selection = catalog.selectionID
+        checking = Task {
+            let result = await Task.detached(priority: .userInitiated) { try? ModelImport.inspect(url) }.value
+            guard !Task.isCancelled else { return }
+            checking = nil
+            guard tab == 0, canOpen, catalog.selectionID == selection else { return }
+            guard let result else {
+                importError = text("Check the model: choose a complete standalone GGUF or a supported model folder, without symlinks.",
+                                   "Проверьте модель: нужен целый одиночный GGUF или поддерживаемая папка модели без символьных ссылок.")
+                return
+            }
+            reviewSelection = selection
+            reviewing = result
+        }
+        return true
+    }
+
+    private func pickModel() {
+        let panel = NSOpenPanel()
+        panel.canChooseDirectories = true
+        panel.canChooseFiles = true
+        panel.allowedContentTypes = [.folder, UTType(filenameExtension: "gguf") ?? .data]
+        panel.directoryURL = catalog.root
+        if panel.runModal() == .OK { _ = examine(panel.urls) }
+    }
+
+    private func review(_ item: ModelImport) -> some View {
+        let parent = item.url.deletingLastPathComponent()
+        let inspectionOnly = item.url.lastPathComponent == MLXChat.museQAD
+        let directory = item.gguf != nil && catalog.root?.path == parent.deletingLastPathComponent().path
+            ? parent.deletingLastPathComponent() : parent
+        return VStack(alignment: .leading, spacing: 14) {
+            Text(item.url.lastPathComponent).font(.title3.bold()).lineLimit(2).truncationMode(.middle)
+            Text(item.format + " · " + memory(item.size)).foregroundStyle(.secondary)
+            if let model = item.gguf {
+                LaunchControls(model: model, runtime: runtime, previewRAM: $previewRAM)
+            } else if let inspection = item.inspection {
+                let qwen = Mirai.names.contains(item.url.lastPathComponent)
+                let required = qwen ? Mirai.minimumAvailable : inspection.estimate?.totalBytes
+                if let required {
+                    Text(qwen ? "128K · RAM ≥ \(memory(required))" :
+                            "4K · RAM ≈ \(memory(required))").font(.headline)
+                    if let free = previewRAM {
+                        Text(free < required ? text("Short by ", "Не хватает ") + memory(required - free)
+                             : text("Estimated headroom: ", "Расчётный запас: ") + memory(free - required))
+                            .foregroundStyle(free < required ? Color.orange : .secondary)
+                    }
+                }
+                if inspectionOnly {
+                    Text(text("Inspection only. Choose the GGUF version for chat.",
+                              "Только проверка. Для чата выберите версию GGUF.")).foregroundStyle(.orange)
+                } else if inspection.weights.shards != nil && MLXChat.executable == nil {
+                    Text(text("MLX runtime unavailable.", "Движок MLX недоступен.")).foregroundStyle(.orange)
+                }
+                if qwen && Mirai.worker == nil {
+                    Text(text("Qwen4 runtime unavailable.", "Движок Qwen4 недоступен.")).foregroundStyle(.orange)
+                }
+            }
+            Divider()
+            if directory.path != catalog.root?.path {
+                Label(text("Switch model library to:", "Сменить каталог моделей на:"), systemImage: "folder")
+                Text(verbatim: directory.path).lineLimit(2).truncationMode(.middle).textSelection(.enabled)
+            }
+            Text(text("Open in place. No copying or automatic launch. Memory is checked again at launch.",
+                      "Файлы останутся на месте. Запуск вручную, с повторной проверкой памяти."))
+                .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            HStack {
+                Spacer()
+                Button(text("Cancel", "Отмена")) { reviewing = nil }.keyboardShortcut(.cancelAction)
+                Button(text("Select model", "Выбрать модель")) {
+                    guard canOpen, catalog.selectionID == reviewSelection else { return }
+                    reviewing = nil
+                    localQuery = ""
+                    installedOnly = true
+                    catalog.refresh(directory: directory, opening: (item, runtime))
+                }.keyboardShortcut(.defaultAction).disabled(inspectionOnly || !canOpen || catalog.selectionID != reviewSelection)
+            }
+        }.padding(22).frame(width: 440)
+    }
     private var needsMemoryPreview: Bool {
         guard windowVisible else { return false }
         switch tab {
-        case 0: return !installedOnly || (!locked && !catalog.ggufs.isEmpty)
+        case 0: return reviewing != nil || !installedOnly || (!locked && !catalog.ggufs.isEmpty)
         case 1: return !variants.isEmpty || pinned.contains { $0.variant != nil }
         default: return false
         }
@@ -197,7 +295,15 @@ struct ModelLibrary: View {
         .onChange(of: catalog.openSearch) { openRequestedTab() }
         .onChange(of: catalog.openWorkshop) { openRequestedTab() }
         .onChange(of: catalog.openLocalModels) { openRequestedTab() }
-        .onDisappear { searchTask?.cancel(); updateTask?.cancel() }
+        .sheet(item: $reviewing) { review($0) }
+        .sheet(item: $tune) { model in
+            VStack(alignment: .leading, spacing: 16) {
+                Text(model.title).font(.headline).lineLimit(2)
+                LaunchControls(model: model, runtime: runtime, previewRAM: $previewRAM)
+                Button(text("Done", "Готово")) { tune = nil }.keyboardShortcut(.defaultAction)
+            }.padding(22).frame(width: 420)
+        }
+        .onDisappear { checking?.cancel(); checking = nil; searchTask?.cancel(); updateTask?.cancel() }
     }
 
     private func openRequestedTab() {
@@ -650,6 +756,17 @@ struct ModelLibrary: View {
                 }.buttonStyle(ComposerCircle()).help(text("Refresh models", "Обновить список моделей"))
                     .disabled(locked || catalog.busy || catalog.progress != nil)
             }
+            HStack {
+                Button(action: pickModel) {
+                    Label(text("Open model…", "Открыть модель…"), systemImage: "plus.circle")
+                }.disabled(!canOpen || checking != nil)
+                if checking != nil { ProgressView().controlSize(.small) }
+                Text(checking != nil ? text("Checking files…", "Проверка файлов…") :
+                     text("Drop a GGUF file or model folder here", "Перетащите сюда GGUF или папку модели"))
+                    .font(.callout).foregroundStyle(.secondary)
+                Spacer()
+            }.padding(10).background(.primary.opacity(0.035), in: RoundedRectangle(cornerRadius: 12))
+            if !importError.isEmpty { Text(importError).font(.caption).foregroundStyle(.orange) }
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 4) {
                     if count == 0 {
@@ -696,7 +813,7 @@ struct ModelLibrary: View {
             Divider()
             HStack {
                 Button(text("Choose folder…", "Выбрать папку…")) { catalog.chooseDirectory() }
-                    .disabled(locked || catalog.progress != nil)
+                    .disabled(locked || catalog.busy || catalog.progress != nil)
                 if let root = catalog.root {
                     Button(text("Show in Finder", "Открыть в Finder")) { NSWorkspace.shared.open(root) }
                 }
@@ -706,7 +823,10 @@ struct ModelLibrary: View {
                         .font(.caption).foregroundStyle(.secondary)
                 }
             }.buttonStyle(.plain).foregroundStyle(.secondary).font(.chat(12))
-        }
+        }.contentShape(Rectangle())
+            .overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(Color.orange.opacity(targeted && canOpen ? 0.9 : 0), lineWidth: 2)
+                .allowsHitTesting(false))
+            .dropDestination(for: URL.self) { urls, _ in examine(urls) } isTargeted: { targeted = $0 }
     }
 
     private var emptyResults: some View {
@@ -836,6 +956,10 @@ struct ModelLibrary: View {
                             .disabled(locked || catalog.progress != nil)
                     }
                 } actions: {
+                    Button { tune = model } label: { Image(systemName: "slider.horizontal.3") }
+                        .disabled(locked || catalog.busy)
+                        .help(text("Launch settings", "Параметры запуска"))
+                        .accessibilityLabel(text("Launch settings", "Параметры запуска"))
                     Button(text("Use", "Выбрать")) { use(model) }.disabled(locked || catalog.busy)
                 }
             }

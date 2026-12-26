@@ -334,7 +334,56 @@ enum MLXBundleTests {
         catch InklingSource.Failure.integrity {}
         let retained = try Data(contentsOf: file)
         precondition(retained == data)
+        try checkModelImport(in: dir)
         print("Local selection: manual, managed, disk full, conflict, symlink and changed checksum passed")
+    }
+
+    private static func checkModelImport(in folder: URL) throws {
+        let url = folder.appendingPathComponent("example.gguf")
+        var fixture = Data("GGUF".utf8)
+        func number(_ value: UInt64, _ count: Int = 8) {
+            withUnsafeBytes(of: value.littleEndian) { fixture.append(contentsOf: $0.prefix(count)) }
+        }
+        func string(_ value: String) {
+            number(UInt64(value.utf8.count))
+            fixture.append(contentsOf: value.utf8)
+        }
+        number(3, 4)
+        number(1)
+        number(2)
+        string("general.architecture")
+        number(8, 4)
+        string("qwen3")
+        string("tokenizer.ggml.tokens")
+        number(9, 4)
+        number(8, 4)
+        number(2)
+        string("α")
+        string("β")
+        string("weight")
+        number(2, 4)
+        number(256)
+        let rows = fixture.count
+        number(2)
+        number(12, 4)
+        number(0)
+        fixture.append(Data(repeating: 0, count: (32 - fixture.count % 32) % 32 + 288))
+        try fixture.write(to: url)
+        let item = try ModelImport.inspect(url)
+        precondition(item.gguf?.id == url.path && item.size == fixture.count)
+        let link = folder.appendingPathComponent("alias.gguf")
+        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: url)
+        precondition((try? ModelImport.inspect(link)) == nil)
+        for name in ["mmproj-fake.gguf", "model-00001-of-00002.gguf", "model.gguf.part"] {
+            let invalid = folder.appendingPathComponent(name)
+            try fixture.write(to: invalid)
+            precondition((try? ModelImport.inspect(invalid)) == nil)
+        }
+        try fixture.dropLast().write(to: url)
+        precondition((try? ModelImport.inspect(url)) == nil)
+        fixture[rows + 7] = 255
+        try fixture.write(to: url)
+        precondition((try? ModelImport.inspect(url)) == nil)
     }
 
     static func checkSmartSelect() throws {

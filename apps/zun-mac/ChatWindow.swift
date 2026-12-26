@@ -1546,7 +1546,7 @@ struct ChatWindow: View {
                     } else if catalog.mlx {
                         Text(text("MLX · 4K · local process", "MLX · 4K · локальный процесс"))
                     } else if let file = catalog.gguf {
-                        contextControls(file)
+                        LaunchControls(model: file, runtime: runtime, previewRAM: $previewRAM)
                     } else {
                         Picker(text("Mode", "Режим"), selection: $runtime.profile) {
                             ForEach(Runtime.profiles, id: \.self) { Text($0.capitalized).tag($0) }
@@ -1656,9 +1656,17 @@ struct ChatWindow: View {
         }.toggleStyle(.switch).padding(.horizontal, 22).padding(.bottom, 28).frame(maxWidth: 590, alignment: .leading)
     }
 
-    private func contextControls(_ model: GGUFModel) -> some View {
+}
+
+struct LaunchControls: View {
+    let model: GGUFModel
+    @ObservedObject var runtime: Runtime
+    @Binding var previewRAM: Int64?
+    @AppStorage("studioExpert") private var expert = false
+
+    var body: some View {
         let options = runtime.options(for: model)
-        let locked = runtime.child != nil || runtime.asking
+        let locked = runtime.child != nil || runtime.asking || runtime.pendingQuestion != nil
         return VStack(alignment: .leading, spacing: 6) {
             if model.contexts.count > 1 {
                 Picker(text("Context", "Контекст"), selection: Binding(
@@ -1758,6 +1766,9 @@ struct ChatWindow: View {
         }
     }
 
+}
+
+extension ChatWindow {
     private func transfer(importing: Bool) {
         transferError = ""
         do {

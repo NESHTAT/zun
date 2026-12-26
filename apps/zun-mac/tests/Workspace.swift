@@ -542,6 +542,14 @@ enum WorkspaceSmoke {
             catalog.useWorkspaceFixture()
             catalog.libraryOpen = true
             try capture("library-light")
+            catalog.previewFiles([
+                GGUFModel(file: empty.appendingPathComponent("Qwen3-8B-Q4_K_M.gguf"), size: 5_030_000_000,
+                          museGlimmer: false, layout: .init(maximum: 32768, bytesPerToken: 147456, q8Compatible: true)),
+                GGUFModel(file: empty.appendingPathComponent("Qwen3-32B-Q4_K_M.gguf"), size: 19_760_000_000,
+                          museGlimmer: false, layout: .init(maximum: 32768, bytesPerToken: 262144, q8Compatible: true))
+            ])
+            try capture("model-import-light")
+            catalog.previewFiles([])
             catalog.libraryOpen = false
             RunLoop.main.run(until: Date().addingTimeInterval(0.35))
             catalog.openSearch = true

@@ -4,6 +4,8 @@
 
 ## In development
 
+- Open local models from Finder without copying weights. Preview memory, validate GGUF tensor ranges and adjust launch settings from model cards.
+
 - Open Monitoring from the chat sidebar to compare Mac load, available memory, GPU temperature when reported, model state and reply speed.
 
 - Organize local document copies, instructions and archived chats in Projects (⇧⌘P). Search documents by name or text.
