@@ -23,6 +23,8 @@ Names, pins and answer versions are included in JSON exports and saved across la
 
 ## Models and memory
 
+**If Qwen4 needs more memory (development build):** choose **How?** below the meter, open Activity Monitor and check the Memory tab. Save your work and quit unused apps with ⌘Q. The estimate already includes part of the file cache that macOS can reclaim. Adding the full cache to the available figure would count some pages twice. ZUN checks memory again when you start the model.
+
 **[Qwen4 Mirai-M](MIRAI.md)** · Search for Qwen4 in **Find a verified model**. The meter shows the current estimate against the 22 GiB launch threshold. The download is 31.54 GB; allow 34 GB on disk. A paused download can resume after restarting ZUN. The built-in Metal engine needs macOS 27+, at least 32 GiB of unified memory and 22 GiB available to start. Balanced adjusts speed as the GPU warms. The 128K context includes both input and output.
 
 **On this Mac** lists local files. **Download** searches Hugging Face. Choose a compatible single-file GGUF. ZUN checks the model and opens chat. The GGUF runtime is included, so existing compatible files also work offline. Press Enter to send your first question and start the model. If you select another model during the download, ZUN keeps that selection. MLX and external engines have separate runtime requirements. The built-in Rust/Metal engine supports experimental Inkling generation.

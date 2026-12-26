@@ -71,6 +71,11 @@ enum WorkspaceSmoke {
         }
         let idle = try snapshot("\"ready\":false")
         let blocked = try snapshot("\"ready\":false,\"guard\":\"Защита памяти\"")
+        let launch = #""launch_memory":{"available":23622320127,"required":23622320128}"#
+        let almost = try snapshot("\"ready\":false,\"guard\":\"1 MiB\"," + launch)
+        let loaded = try snapshot("\"ready\":true," + launch)
+        precondition(almost.launchMemory?.available == 22 * gib - 1 && almost.launchMemory?.required == 22 * gib)
+        precondition(!almost.canLoad && loaded.launchMemory == nil && idle.launchMemory == nil)
         let waiting = try snapshot("\"ready\":true,\"waiting\":1")
         let ready = try snapshot("\"ready\":true,\"window\":262144")
         let measured = try snapshot(#""ready":true,"session":{"requests":2,"prompt":20,"completion":52,"measured":2}"#)

@@ -687,7 +687,11 @@ struct ChatWindow: View {
                     .accessibilityHidden(!showSuggestions).animation(motion, value: showSuggestions)
             }
             if catalog.optimized {
-                if let reason = metal?.guard { Text(reason).foregroundStyle(.orange).font(.callout) }
+                if let snapshot = metal, let ram = snapshot.launchMemory {
+                    MiraiMemoryCard(available: ram.available, threshold: ram.required, context: snapshot.window ?? 131072)
+                } else if let reason = metal?.guard {
+                    Text(reason).foregroundStyle(.orange).font(.callout)
+                }
             } else if !external && catalog.mirai {
                 MiraiMemoryCard(available: launchMemory)
             } else if !external && catalog.mlx {

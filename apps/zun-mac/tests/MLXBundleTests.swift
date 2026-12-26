@@ -452,14 +452,20 @@ enum MLXBundleTests {
             let args = Mirai.arguments(folder: URL(fileURLWithPath: "/fixture"), mode: mode)
             precondition(args[args.firstIndex(of: "--q4-lab")! + 1] == expected)
         }
-        var stats = vm_statistics64_data_t()
-        stats.wire_count = 3
-        stats.active_count = 4
-        stats.compressor_page_count = 2
-        stats.free_count = 1
         for page: Int64 in [4096, 16384] {
-            precondition(availableRAM(stats, physical: 12 * page, pageSize: page) == 3 * page)
-            precondition(availableRAM(stats, physical: 8 * page, pageSize: page) == 0)
+            var stats = vm_statistics64_data_t()
+            stats.free_count = 5
+            stats.speculative_count = 2
+            stats.inactive_count = 8
+            stats.external_page_count = 4
+            precondition(availableRAM(stats, physical: 32 * page, pageSize: page) == 7 * page)
+            stats.external_page_count = 15
+            precondition(availableRAM(stats, physical: 32 * page, pageSize: page) == 13 * page)
+            precondition(availableRAM(stats, physical: 12 * page, pageSize: page) == 0)
+            stats.external_page_count = 0
+            precondition(availableRAM(stats, physical: 32 * page, pageSize: page) == 3 * page)
+            stats.speculative_count = 6
+            precondition(availableRAM(stats, physical: 32 * page, pageSize: page) == 0)
         }
         var sample = InferenceGuard.ThermalSample()
         for value: Float? in [nil, .nan, .infinity, -1, 0, 125] { sample.record(value) }

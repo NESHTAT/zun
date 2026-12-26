@@ -7,14 +7,22 @@ func estimatedFreeRAM() -> Int64? {
 }
 
 func availableRAM(_ stats: vm_statistics64_data_t, physical: Int64, pageSize: Int64) -> Int64 {
-    let occupied = Int64(stats.wire_count) + Int64(stats.active_count) + Int64(stats.compressor_page_count)
-    return max(0, physical - occupied * pageSize)
+    // Match Workspace's vm_stat estimate. Mach includes speculative pages
+    // in free_count, while vm_stat reports them separately.
+    let speculative = Int64(stats.speculative_count)
+    let free = Int64(stats.free_count) - speculative
+    let inactive = Int64(stats.inactive_count) + speculative
+    let pages = free + min(inactive, Int64(stats.external_page_count))
+    guard free >= 0, pageSize > 0, pages <= physical / pageSize else { return 0 }
+    return pages * pageSize
 }
 
 func memorySnapshot() -> [Int64] {
     guard let stats = vmStatistics() else { return [] }
-    return [stats.wire_count, stats.active_count, stats.compressor_page_count, stats.free_count]
-        .map { Int64($0) * Int64(vm_kernel_page_size) }
+    let page = Int64(vm_kernel_page_size)
+    let available = availableRAM(stats, physical: Int64(ProcessInfo.processInfo.physicalMemory), pageSize: page)
+    return [Int64(stats.wire_count) * page, Int64(stats.active_count) * page,
+            Int64(stats.compressor_page_count) * page, available]
 }
 
 private func vmStatistics() -> vm_statistics64_data_t? {
