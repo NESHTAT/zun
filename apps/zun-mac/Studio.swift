@@ -84,6 +84,7 @@ final class Studio: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDel
         button.setAccessibilityLabel(state.label)
     }
     private var window: NSWindow!
+    private var quick: QuickPanel?
     private var updateWindow: NSPanel?
     private var updates: Task<Void, Never>?
     private var checksEnabled: Bool { !UserDefaults.standard.bool(forKey: "disableReleaseChecks") }
@@ -120,6 +121,7 @@ final class Studio: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDel
             list.autoenablesItems = false
         }
         installCommands()
+        QuickShortcut.shared.install { [weak self] in self?.toggleQuick() }
         if UserDefaults.standard.bool(forKey: "saveLocalChats") { runtime.storeHistory(true) }
         catalog.refresh()
         indicator = runtime.$status.combineLatest(runtime.$asking)
@@ -321,10 +323,46 @@ final class Studio: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDel
         }
     }
 
+    @objc private func toggleQuick() {
+        if let quick, quick.isVisible { quick.orderOut(nil); return }
+        guard window.attachedSheet == nil, !UpdateTransfer.shared.installing else { return }
+        panel.close()
+        let popup = quick ?? QuickPanel(contentRect: NSRect(x: 0, y: 0, width: 580, height: 340),
+                                        styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+        quick = popup
+        popup.isReleasedWhenClosed = false
+        popup.isFloatingPanel = true
+        popup.level = .floating
+        popup.collectionBehavior = [.moveToActiveSpace, .fullScreenAuxiliary]
+        popup.backgroundColor = .clear
+        popup.isOpaque = false
+        popup.hasShadow = true
+        let view = QuickChat(catalog: catalog, runtime: runtime, expand: { [weak self] in
+            self?.show(.chat)
+        }, close: { [weak popup] in popup?.orderOut(nil) }, resize: { [weak popup] expanded in
+            guard let popup, let area = popup.screen?.visibleFrame else { return }
+            var frame = popup.frame
+            let top = frame.maxY
+            frame.size.height = min(expanded ? 364 : 188, area.height)
+            frame.origin.y = max(area.minY, top - frame.height)
+            popup.setFrame(frame, display: true)
+        })
+        let host = NSHostingController(rootView: view)
+        host.sizingOptions = []
+        popup.contentViewController = host
+        if let area = (NSScreen.screens.first { $0.frame.contains(NSEvent.mouseLocation) } ?? NSScreen.main)?.visibleFrame {
+            let size = NSSize(width: min(580, area.width), height: min(340, area.height))
+            popup.setFrame(NSRect(x: area.midX - size.width / 2, y: area.midY - size.height / 2,
+                                  width: size.width, height: size.height), display: false)
+        }
+        popup.makeKeyAndOrderFront(nil)
+    }
+
     private func installCommands() {
         let main = NSMenu()
         let app = NSMenu()
         main.addItem(withTitle: "ZUN", action: nil, keyEquivalent: "").submenu = app
+        app.addItem(withTitle: text("Quick chat", "Быстрый чат"), action: #selector(toggleQuick), keyEquivalent: "").target = self
         app.addItem(withTitle: text("Settings…", "Настройки…"), action: #selector(settings), keyEquivalent: ",").target = self
         app.addItem(withTitle: text("Close", "Закрыть"), action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
         app.addItem(withTitle: text("Quit ZUN", "Выйти из ZUN"), action: #selector(quit), keyEquivalent: "q").target = self
@@ -362,9 +400,13 @@ final class Studio: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDel
         route.visible = false
         if runtime.local != nil { runtime.stop() }
     }
-    func applicationWillTerminate(_ notification: Notification) { workspaceChat.stop(); web.stop(); runtime.stop() }
+    func applicationWillTerminate(_ notification: Notification) {
+        QuickShortcut.shared.release()
+        workspaceChat.stop(); web.stop(); runtime.stop()
+    }
 
     private func show(_ page: Page) {
+        quick?.orderOut(nil)
         panel.close()
         catalog.libraryOpen = false
         route.search = ""

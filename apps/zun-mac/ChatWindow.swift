@@ -1432,6 +1432,7 @@ struct ChatWindow: View {
                 Text(text("Light", "Светлая")).tag("light")
                 Text(text("Dark", "Тёмная")).tag("dark")
             }.pickerStyle(.segmented)
+            QuickPreference()
             Divider()
             Toggle(text("Show chat history in the browser", "Показывать историю чатов в браузере"), isOn: $browserHistory)
             Text(text("Connected ZUN tabs can list and reopen chats, including imports.",

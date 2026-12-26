@@ -286,6 +286,22 @@ enum WorkspaceSmoke {
             precondition(catalog.progress == nil && window.attachedSheet == nil)
         }
         check()
+        for action in QuickAction.allCases {
+            let result = action.prepare(draft)
+            precondition(result.hasSuffix("\n" + draft) && result != draft)
+        }
+        let quick = QuickPanel(contentRect: NSRect(x: 0, y: 0, width: 580, height: 188),
+                               styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+        quick.isReleasedWhenClosed = false
+        let quickView = QuickChat(catalog: catalog, runtime: runtime, expand: {}, close: {}, resize: { _ in })
+        quick.contentViewController = NSHostingController(rootView: quickView)
+        quick.orderFront(nil)
+        check()
+        precondition(quick.canBecomeKey && !quick.canBecomeMain && quick.isVisible)
+        quick.cancelOperation(nil)
+        precondition(!quick.isVisible && quick.contentViewController == nil)
+        check()
+        print("Quick: open, dismiss and draft preservation passed")
         for page in [Page.preferences, .status, .models, .chat] {
             route.page = page
             check()
@@ -349,6 +365,23 @@ enum WorkspaceSmoke {
             try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
             let sample = AnswerInfo(input: 128, output: 96, cached: 72, verificationPasses: 32,
                                     gpuPeak: 51.2, seconds: 3.8, first: 0.6, rate: 29.7, rateEstimated: true)
+            catalog.optimized = true
+            let compact = NSHostingController(rootView: quickView)
+            compact.sizingOptions = []
+            quick.contentViewController = compact
+            quick.appearance = NSAppearance(named: .darkAqua)
+            quick.setContentSize(NSSize(width: 580, height: 188))
+            quick.orderFront(nil)
+            check()
+            let view = compact.view
+            view.layoutSubtreeIfNeeded()
+            guard let bitmap = view.bitmapImageRepForCachingDisplay(in: view.bounds)
+            else { throw CocoaError(.fileWriteUnknown) }
+            view.cacheDisplay(in: view.bounds, to: bitmap)
+            guard let png = bitmap.representation(using: .png, properties: [:]) else { throw CocoaError(.fileWriteUnknown) }
+            try png.write(to: folder.appendingPathComponent("quick-dark.png"))
+            quick.orderOut(nil)
+            catalog.optimized = false
             for dark in [false, true] {
                 let preview = AnswerMetrics(info: sample).padding()
                     .background(dark ? Color.black : Color.white)
