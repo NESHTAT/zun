@@ -82,7 +82,8 @@ function initPlanner(series, showResults) {
     });
   }
   options("context", [0, 4, 8, 16, 32], 0, [t("Auto", "Авто"), "4K", "8K", "16K", "32K"]);
-  options("prompt-cache", [0, 256, 512, 1024], 0, [t("Off", "Выкл"), 256, 512, 1024]);
+  options("prompt-cache", [0, "auto", 256, 512, 1024], 0, [t("Off", "Выкл"), t("Auto", "Авто"), 256, 512, 1024]);
+  options("kv-format", ["fp16", "q8"], "fp16", ["FP16", "Q8_0 · β"]);
 
   function breakdown(parts) {
     const bar = document.querySelector(".distribution");
@@ -112,15 +113,20 @@ function initPlanner(series, showResults) {
   const inkling = "Inkling 2 Mini";
   const mirai = "Qwen4 35B A3B";
   function plans(budget) {
-    const cache = Number(form.elements["prompt-cache"].value) / 1024;
+    const choice = form.elements["prompt-cache"].value;
+    const fixedCache = choice === "auto" ? 0 : Number(choice) / 1024;
+    // Choose context before allocating optional prompt state, as in GGUFModel.allocation.
+    const cacheFor = base => choice === "auto" ?
+      [1, 0.5, 0.25].find(limit => base + limit + 1 <= budget) || 0 : fixedCache;
     const fixed = Number(form.elements.context.value);
     const rows = files.map(([scale, bytes, layers], i) => {
       const weights = bytes / gib;
       const perK = 1024 * layers * 8 * 256 * 2 / gib;
-      const need = k => weights + 5 + (k - 4) * perK + cache;
-      const k = fixed || [32, 16, 8].find(n => need(n) + 1 <= budget) || 4;
+      const need = k => weights + 5 + (k - 4) * perK;
+      const k = fixed || [32, 16, 8].find(n => need(n) + fixedCache + 1 <= budget) || 4;
+      const cache = cacheFor(need(k));
       return {name: `Qwen3 ${scale}B`, scale: Number(scale), type: i < 2 ? "Q8_0" : "Q4_K_M",
-        weights, k, cache, kv: k * perK, required: need(k), reserve: 5 - 4 * perK};
+        weights, k, cache, kv: k * perK, required: need(k) + cache, reserve: 5 - 4 * perK};
     });
     rows.push({name: mirai, scale: 35, type: "Mirai-M · Preview", k: 128, required: 22,
       blocked: total < 32, note: t("Requires macOS 27+ and 34 GB of disk space. The cache grows with the conversation, so a full 128K chat may need more memory.",
@@ -137,8 +143,9 @@ function initPlanner(series, showResults) {
       ["Qwen3 Coder 480B", 480, 290058826208, 62, 8, "unsloth/Qwen3-Coder-480B-A35B-Instruct-GGUF"],
     ]) {
       const weights = bytes / gib, perK = layers * heads * 512 * 1024 / gib;
-      const k = fixed || [32, 16, 8].find(n => weights + n * perK + cache + 6 <= budget) || 4;
+      const k = fixed || [32, 16, 8].find(n => weights + n * perK + fixedCache + 6 <= budget) || 4;
       const kv = k * perK;
+      const cache = cacheFor(weights + kv + 5);
       rows.push({name, scale, repo, type: t("Estimate", "Расчёт") + " · Q4_K_M", weights, kv, k, cache,
         reserve: 5, required: weights + kv + cache + 5,
         note: t("Estimate only: weights + full FP16 KV + prompt cache + 5 GiB reserve. Runtime support unverified.",
@@ -214,12 +221,15 @@ function initPlanner(series, showResults) {
     get("fit-count").textContent = t(`Compare all models · ${count} of ${visible.length} fit in memory`, `Сравнить все модели · по памяти подходят ${count} из ${visible.length}`);
     const status = row => row.blocked ? t("32 GiB RAM min.", "От 32 ГиБ ОЗУ") : row.fits ?
       t("Fits", "Подходит") : `+${size(Math.ceil((row.required - budget) * 100) / 100)}`;
+    const compact = !current.note && form.elements["kv-format"].value === "q8";
+    // Each block of 32 values needs 32 bytes plus one FP16 scale.
+    const tensorSize = row => compact && !row.note ? row.kv * 34 / 64 : row.kv;
     rows.forEach((row, i) => {
       const b = buttons[i];
       b.hidden = !visible.includes(row);
       b.setAttribute("aria-pressed", row === current);
       b.classList.toggle("fits", row.fits);
-      const values = [row.name, `${row.k}K`, row.kv ? size(row.kv) : t("Dynamic", "Динамич."), size(row.required), status(row)];
+      const values = [row.name, `${row.k}K`, row.kv ? size(tensorSize(row)) : t("Dynamic", "Динамич."), size(row.required), status(row)];
       values.forEach((v, j) => { b.children[j].textContent = v; });
       b.firstChild.append(element("small", row.type));
       b.setAttribute("aria-label", values.map((v, j) => `${headings[j]}: ${v}`).join(", "));
@@ -250,20 +260,32 @@ function initPlanner(series, showResults) {
     }));
     get("estimate").textContent = t(`${tokens(k)} tokens for messages, history and reply`,
       `${tokens(k)} токенов на вопрос, историю и ответ`);
+    const automatic = form.elements["prompt-cache"].value === "auto";
+    get("cache-policy").hidden = !automatic;
+    get("cache-policy").textContent = automatic && cache !== undefined ?
+      t(`Auto: ${cache * 1024} MiB. Context comes first; enabling cache requires 1 GiB left over.`,
+        `Авто: ${cache * 1024} МиБ. Сначала контекст, затем кеш с запасом 1 ГиБ.`) : "";
+    get("kv-preview").hidden = !!note;
+    const payload = tensorSize(current);
+    get("kv-policy").textContent = compact ?
+      t(`KV only: ${size(kv)} → ${size(payload)}. Experimental. Launch and ranking still use FP16.`,
+        `Только KV: ${size(kv)} → ${size(payload)}. Эксперимент. Запуск и подбор по-прежнему рассчитаны для FP16.`) :
+      !note ? t(`Estimated KV tensors: ${size(kv)}.`, `Оценка размера KV: ${size(kv)}.`) : "";
     const parts = weights ? [
-      [t("Weights", "Веса"), weights, "#282a26"], ["KV", kv, "#ed6026"],
+      [t("Weights", "Веса"), weights, "#282a26"], [compact ? "KV Q8_0" : "KV", payload, "#ed6026"],
       [t("Overhead & reserve", "Служебная память и резерв"), reserve, "#959b8e"],
     ] : [[t("Launch threshold", "Порог запуска"), required, "#282a26"]];
+    if (compact) parts.push([t("FP16 safety margin", "Запас до FP16"), kv - payload, "#818ab1"]);
     if (cache) parts.push([t("Prompt cache", "Кеш запросов"), cache, "#b78543"]);
     if (margin > 0) parts.push([t("Remaining", "Остаток"), margin, "#dee0d8"]);
     breakdown(parts);
-    get("reference").textContent = note || t(`Download: ${size(weights)} · ${type}. KV cache for this conversation: ${size(kv)}.`,
-      `Скачать: ${size(weights)} · ${type}. Кеш диалога (KV): ${size(kv)}.`);
+    get("reference").textContent = note || t(`Download: ${size(weights)} · ${type}. KV cache for this conversation: ${size(payload)}.`,
+      `Скачать: ${size(weights)} · ${type}. Кеш диалога (KV): ${size(payload)}.`);
     if (comparison) {
       get("reference").replaceChildren(...[
         t("Before → after", "До → после"),
         `${t("Tokens", "Токены")}: ${tokens(comparison.k)} → ${tokens(k)}`,
-        `KV: ${size(comparison.kv)} → ${size(kv)}`,
+        `KV: ${size(tensorSize(comparison))} → ${size(payload)}`,
         `${t("Prompt cache", "Кеш запросов")}: ${size(comparison.cache)} → ${size(cache)}`,
         `${t("Total", "Всего")}: ${size(comparison.required)} → ${size(required)}`,
       ].map(line => element("span", line)));
