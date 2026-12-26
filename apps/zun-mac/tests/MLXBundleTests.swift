@@ -1,5 +1,6 @@
 import AppKit
 import CryptoKit
+import CoreText
 
 // The app build compiles the window and menu views separately.
 @main
@@ -45,6 +46,7 @@ enum MLXBundleTests {
         let record = ChatRecord(messages: [Message(role: "user", content: "пример"),
                                             Message(role: "assistant", content: "ok", reasoning: "not stored", info: metrics)])
         try ChatStorage.save([record], in: folder)
+        try checkDocumentReview(in: folder)
         let restored = try ChatStorage.load(in: folder)
         precondition(restored.first?.messages.last?.content == "ok" && restored.first?.messages.last?.reasoning == "")
         let measured = restored.first?.messages.last?.info
@@ -762,6 +764,35 @@ enum MLXBundleTests {
         precondition(!GGUFModel.portAvailable(port))
         close(listener)
         precondition(GGUFModel.portAvailable(port))
+    }
+
+    @MainActor static func checkDocumentReview(in folder: URL) throws {
+        let url = folder.appendingPathComponent("fixture.pdf")
+        var box = CGRect(x: 0, y: 0, width: 400, height: 300)
+        guard let context = CGContext(url as CFURL, mediaBox: &box, nil) else { throw CocoaError(.fileWriteUnknown) }
+        for line in ["Private first page", "Review the invoice"] {
+            context.beginPDFPage(nil)
+            context.textPosition = CGPoint(x: 20, y: 140)
+            CTLineDraw(CTLineCreateWithAttributedString(NSAttributedString(string: line,
+                attributes: [.font: NSFont.systemFont(ofSize: 14)])), context)
+            context.endPDFPage()
+        }
+        context.closePDF()
+        let doc = try DocumentExcerpts.read(url)
+        let results = doc.matching("INVOICE")
+        precondition(doc.pageCount == 2 && results.count == 1 && results[0].page == 2)
+        let chat = Runtime()
+        chat.lookupMode = .once
+        chat.draft = "Summarize"
+        precondition(!chat.insertExcerpt(String(repeating: "я", count: 4097)))
+        precondition(chat.draft == "Summarize" && !chat.importedText)
+        precondition(chat.insertExcerpt(results[0].excerpt))
+        precondition(chat.importedText && chat.lookupMode == .off && !chat.asking && chat.messages.isEmpty)
+        precondition(chat.draft.hasPrefix("Summarize\n\n[PDF") && chat.draft.contains("invoice"))
+        precondition(!chat.draft.contains("Private") && !chat.draft.contains(url.lastPathComponent))
+        let link = folder.appendingPathComponent("linked.pdf")
+        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: url)
+        precondition((try? DocumentExcerpts.read(link)) == nil)
     }
 
     @MainActor static func checkGGUF(_ tmp: URL, officialName: String) throws {
