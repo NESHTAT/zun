@@ -4,6 +4,9 @@
 
 ## In development
 
+- Inspect the largest app processes from the Qwen4 memory meter and switch to an app to save work before quitting it yourself.
+- Review passages from up to eight local PDFs, text files and code sources. Optional seven-day chat insights keep daily counters on this Mac.
+
 - Qwen4 shows how much memory to free and can wait up to 15 minutes for one guarded launch without sending the draft.
 - Compatible Qwen3 GGUF files gain an automatic prompt cache and experimental Q8_0 KV storage. FP16 admission budgets remain in force.
 - Open the current chat in Quick with an optional ⌥Space shortcut. Workspace replies show how many earlier pairs were omitted.
