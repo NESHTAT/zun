@@ -897,6 +897,25 @@ enum MLXBundleTests {
         let document = LocalDocument()
         try document.load(notes)
         let original = document.content
+        let projectSource = DocumentReview.Source.project([
+            .init(name: "private.md", content: original),
+            .init(name: "empty.txt", content: "  \n"),
+            .init(name: "private.md", content: "Invoice N99")
+        ])
+        let passages = try projectSource.read()
+        let found = passages.matching("INVOICE")
+        precondition(found.map(\.fileIndex) == [0, 2] && found[0].part > 1)
+        precondition(passages.matching("n72", file: 2).isEmpty)
+        precondition(found[1].excerpt.contains("#3") && !found[1].excerpt.contains("private.md"))
+        let draftSession = Runtime()
+        draftSession.draft = "Compare"
+        draftSession.lookupMode = .once
+        draftSession.dictating = true
+        precondition(!draftSession.insertExcerpt(found[1].excerpt) && draftSession.draft == "Compare")
+        draftSession.dictating = false
+        precondition(draftSession.insertExcerpt(found[1].excerpt))
+        precondition(draftSession.draft == "Compare\n\n" + found[1].excerpt && draftSession.lookupMode == .off)
+        precondition(!draftSession.asking && draftSession.messages.isEmpty)
         precondition(!document.changed && original.contains("N72"))
         document.append("Текст ответа")
         precondition(document.changed && document.content == original + "\n\nТекст ответа")
