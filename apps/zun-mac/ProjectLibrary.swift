@@ -2,7 +2,7 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 struct LocalProject: Identifiable, Codable {
-    struct Note: Identifiable, Codable {
+    struct Note: Identifiable, Codable, Sendable {
         var id = UUID()
         let name, content: String
     }
@@ -43,6 +43,7 @@ struct ProjectLibrary: View {
     @ViewState private var projects: [LocalProject] = []
     @ViewState private var selected: UUID?
     @ViewState private var editing: LocalProject?
+    @ViewState private var reviewing: LocalProject?
     @ViewState private var query = ""
     @ViewState private var error = ""
     @ViewState private var loaded = false
@@ -162,6 +163,8 @@ struct ProjectLibrary: View {
             } catch {
                 self.error = text("Cannot open the library. Your file was not changed.", "Не удалось открыть библиотеку. Файл не изменён.")
             }
+        }.sheet(item: $reviewing) { project in
+            DocumentReview(source: .project(project.notes), runtime: runtime, inserted: { finish(.chat(nil)) }, query: query)
         }.sheet(item: $editing) { initial in
             ProjectForm(item: initial) { item in
                 var copy = projects
@@ -184,7 +187,12 @@ struct ProjectLibrary: View {
                 Button(text("Copy file…", "Копия файла…"), action: addFile)
             }
             if !project.notes.isEmpty {
-                TextField(text("Search names and text", "Поиск по названию и тексту"), text: $query).textFieldStyle(.roundedBorder)
+                HStack {
+                    TextField(text("Search names and text", "Поиск по названию и тексту"), text: $query).textFieldStyle(.roundedBorder)
+                    Button { reviewing = project } label: {
+                        Label(text("Find passages", "Найти фрагменты"), systemImage: "doc.text.magnifyingglass")
+                    }.keyboardShortcut("f", modifiers: [.command, .shift])
+                }
             }
             ForEach(project.notes.filter { query.isEmpty || $0.name.localizedCaseInsensitiveContains(query) ||
                 $0.content.localizedCaseInsensitiveContains(query) }) { note in

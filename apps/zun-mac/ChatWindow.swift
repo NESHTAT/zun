@@ -294,7 +294,7 @@ struct ChatWindow: View {
             }
         }
         .sheet(isPresented: Binding(get: { !reviewFiles.isEmpty }, set: { if !$0 { reviewFiles = [] } })) {
-            DocumentReview(files: reviewFiles, runtime: runtime)
+            DocumentReview(source: .files(reviewFiles), runtime: runtime)
         }
         .sheet(isPresented: Binding(get: { !attachment.isEmpty }, set: { if !$0 { attachment = "" } })) {
             VStack(alignment: .leading, spacing: 14) {

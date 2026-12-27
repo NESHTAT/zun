@@ -24,6 +24,32 @@ struct DocumentExcerpts: Sendable {
     let passages: [Passage]
     let pageCount: Int
 
+    static func project(_ notes: [LocalProject.Note]) throws -> Self {
+        var passages: [Passage] = []
+        for (index, note) in notes.enumerated() {
+            try split(note.content, file: index, page: nil, into: &passages)
+        }
+        return Self(passages: passages, pageCount: 0)
+    }
+
+    private static func split(_ content: String, file: Int, page: Int?, into passages: inout [Passage]) throws {
+        try Task.checkCancellation()
+        var remaining = content[...].drop(while: \.isWhitespace)
+        var partNumber = 0
+        while !remaining.isEmpty {
+            try Task.checkCancellation()
+            let part = remaining.prefix(1200)
+            let end = part.endIndex == remaining.endIndex ? part.endIndex :
+                (part.suffix(300).lastIndex(where: \.isWhitespace) ?? part.endIndex)
+            let body = remaining[..<end].trimmingCharacters(in: .whitespacesAndNewlines)
+            if !body.isEmpty {
+                partNumber += 1
+                passages.append(Passage(id: passages.count, fileIndex: file, page: page, part: partNumber, body: body))
+            }
+            remaining = remaining[end...].drop(while: \.isWhitespace)
+        }
+    }
+
     static func read(_ files: [URL]) throws -> Self {
         guard (1...fileLimit).contains(files.count), Set(files).count == files.count else {
             throw CocoaError(.fileReadUnsupportedScheme)
@@ -35,21 +61,7 @@ struct DocumentExcerpts: Sendable {
         func append(_ content: String, file: Int, page: Int?) throws {
             textLeft -= content.utf8.count
             guard textLeft >= 0 else { throw CocoaError(.fileReadTooLarge) }
-            let trimmed = content.trimmingCharacters(in: .whitespacesAndNewlines)
-            var remaining = trimmed[...]
-            var partNumber = 0
-            while !remaining.isEmpty {
-                try Task.checkCancellation()
-                let part = remaining.prefix(1200)
-                let end = part.endIndex == remaining.endIndex ? part.endIndex :
-                    (part.suffix(300).lastIndex(where: \.isWhitespace) ?? part.endIndex)
-                let body = remaining[..<end].trimmingCharacters(in: .whitespacesAndNewlines)
-                if !body.isEmpty {
-                    partNumber += 1
-                    passages.append(Passage(id: passages.count, fileIndex: file, page: page, part: partNumber, body: body))
-                }
-                remaining = remaining[end...].drop(while: \.isWhitespace)
-            }
+            try split(content, file: file, page: page, into: &passages)
         }
         for (file, url) in files.enumerated() {
             try Task.checkCancellation()
@@ -92,13 +104,31 @@ struct DocumentReview: View {
         let file: Int?
     }
 
-    let files: [URL]
+    enum Source: Sendable {
+        case files([URL]), project([LocalProject.Note])
+
+        var names: [String] {
+            switch self {
+            case .files(let urls): urls.map(\.lastPathComponent)
+            case .project(let notes): notes.map(\.name)
+            }
+        }
+
+        func read() throws -> DocumentExcerpts {
+            switch self {
+            case .files(let urls): try DocumentExcerpts.read(urls)
+            case .project(let notes): try DocumentExcerpts.project(notes)
+            }
+        }
+    }
+    let source: Source
     @ViewState private var fileFilter: Int?
     @ObservedObject var runtime: Runtime
+    var inserted: () -> Void = {}
     @Environment(\.dismiss) private var dismiss
     @ViewState private var document: DocumentExcerpts?
     @ViewState private var failure = ""
-    @ViewState private var query = ""
+    @ViewState var query = ""
     @ViewState private var matches: [DocumentExcerpts.Passage] = []
     @ViewState private var completed: Search?
     @ViewState private var excerpt = ""
@@ -107,6 +137,7 @@ struct DocumentReview: View {
     }
 
     var body: some View {
+        let files = source.names
         VStack(alignment: .leading, spacing: 12) {
             HStack {
                 Label(text("Local sources", "Локальные источники"), systemImage: "doc.text.magnifyingglass").font(.headline)
@@ -115,11 +146,11 @@ struct DocumentReview: View {
                     Picker(text("Source", "Источник"), selection: $fileFilter) {
                         Text(text("All files", "Все файлы") + " · \(files.count)").tag(nil as Int?)
                         ForEach(files.indices, id: \.self) { i in
-                            Text("#\(i + 1) · \(files[i].lastPathComponent)").tag(Optional(i))
+                            Text("#\(i + 1) · \(files[i])").tag(Optional(i))
                         }
                     }.labelsHidden().frame(maxWidth: 280)
                 } else if let file = files.first {
-                    Text(file.lastPathComponent).lineLimit(1).truncationMode(.middle).foregroundStyle(.secondary)
+                    Text(verbatim: file).lineLimit(1).truncationMode(.middle).foregroundStyle(.secondary)
                 }
             }
             if let document {
@@ -143,7 +174,7 @@ struct DocumentReview: View {
                             HStack {
                                 Label(passage.source, systemImage: "plus.circle").foregroundStyle(.orange)
                                 if files.count > 1 {
-                                    Text(files[passage.fileIndex].lastPathComponent).foregroundStyle(.secondary)
+                                    Text(verbatim: files[passage.fileIndex]).foregroundStyle(.secondary)
                                         .lineLimit(1).truncationMode(.middle)
                                 }
                             }
@@ -176,21 +207,22 @@ struct DocumentReview: View {
                 Text("\(bytes) / \(DocumentExcerpts.draftLimit) B").font(.caption.monospacedDigit())
                     .foregroundStyle(bytes > DocumentExcerpts.draftLimit ? Color.orange : .secondary)
                 Button(text("Insert in draft", "Вставить в черновик")) {
-                    if runtime.insertExcerpt(excerpt) { dismiss() }
+                    if runtime.insertExcerpt(excerpt) { dismiss(); inserted() }
                 }.buttonStyle(.borderedProminent)
                     .disabled(bytes > DocumentExcerpts.draftLimit || excerpt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ||
-                              runtime.asking || runtime.pendingQuestion != nil)
+                               runtime.asking || runtime.pendingQuestion != nil || runtime.dictating)
             }
         }.padding(20).frame(width: 580, height: 480)
             .task {
-                let urls = files
-                let read = Task.detached(priority: .userInitiated) { try DocumentExcerpts.read(urls) }
+                let read = Task.detached(priority: .userInitiated) { [source] in try source.read() }
                 do {
                     let result = try await withTaskCancellationHandler(operation: { try await read.value }, onCancel: { read.cancel() })
                     guard !Task.isCancelled else { return }
                     document = result
-                    matches = result.matching(search.query, file: search.file)
-                    completed = search
+                    if search.query.isEmpty && search.file == nil {
+                        matches = result.passages
+                        completed = search
+                    }
                 } catch CocoaError.fileReadTooLarge {
                     failure = text("Select fewer documents: up to 32 MiB, 500 PDF pages and 4 MiB of text in total.",
                                    "Выберите меньше документов: суммарно до 32 МиБ, 500 страниц PDF и 4 МиБ текста.")
@@ -201,7 +233,7 @@ struct DocumentReview: View {
                     }
                 }
             }
-            .task(id: search) {
+            .task(id: document == nil ? nil : search) {
                 guard let document, completed != search else { return }
                 let request = search
                 do { try await Task.sleep(for: .milliseconds(180)) } catch { return }

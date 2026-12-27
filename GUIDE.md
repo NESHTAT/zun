@@ -19,6 +19,8 @@ ZUN now uses macOS thermal status when direct sensor readings are unavailable fo
 
 **Projects (development build).** Open **⇧⌘P → New project**. Enter a name and optional instructions up to 8 KiB. **Add to draft** appends the instructions to the current draft and disables web lookup. Review before sending.
 
+Choose **Find passages** (⇧⌘F) to search the text of the current project's saved copies. The search starts with your existing filter. Clear it to browse all passages or select one file. Click passages in the order you want, edit the selection (up to 8 KiB), then choose **Insert in draft**. ZUN adds numbered references without file names or paths, disables web search and waits for you to send.
+
 Copy the editor contents or a local UTF-8 TXT, MD, CSV, Swift, Rust or Python file up to 1 MiB into Documents. Search within the project. **Append to editor** adds a copy to the end of the open document. Copies do not sync with originals. The library limit is 8 MiB including JSON overhead.
 
 Link an archived chat. To move it, unlink it from the previous project first. Links are stored with local history and excluded from exports. With history off, new links last until quit. Projects persist separately. Deleting a project removes its copies and instructions but keeps original files and chats.

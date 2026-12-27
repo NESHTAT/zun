@@ -4,6 +4,8 @@
 
 ## In development
 
+- Search passages across a project's local copies (⇧⌘F) and edit a selection before appending it to the draft.
+
 - Inspect the current request stage, source links and per-reply measurements in the Mac chat sidebar with ⇧⌘I.
 
 - Browse reply versions and their continuations in a branch tree on Mac. JSON archives now retain shared prefixes even when the common reply has no alternate version.

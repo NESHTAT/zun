@@ -498,7 +498,7 @@ final class Runtime: ObservableObject {
     @Published var draft = "" { didSet { lastActivity = .now; if draft.isEmpty { importedText = false } } }
     var importedText = false
     func insertExcerpt(_ value: String) -> Bool {
-        guard !asking, pendingQuestion == nil, !value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+        guard !asking, !dictating, pendingQuestion == nil, !value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
               value.utf8.count <= DocumentExcerpts.draftLimit else { return false }
         draft += (draft.isEmpty ? "" : "\n\n") + value
         importedText = true
