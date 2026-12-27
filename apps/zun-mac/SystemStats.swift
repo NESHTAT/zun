@@ -233,26 +233,31 @@ private struct MonitorGraph: View {
     let ceiling: Double
     let color: Color
 
+    private func draw(_ context: inout GraphicsContext, _ size: CGSize) {
+        var previous: CGPoint?
+        for (i, sample) in samples.enumerated() {
+            guard let sample else { previous = nil; continue }
+            let x = CGFloat(45 - samples.count + i) / 44
+            let y = 1 - CGFloat(min(1, max(0, sample / ceiling)))
+            let point = CGPoint(x: 2 + (size.width - 4) * x, y: 2 + (size.height - 4) * y)
+            if let previous {
+                var line = Path()
+                line.move(to: previous)
+                line.addLine(to: point)
+                context.stroke(line, with: .color(color), lineWidth: 1.8)
+            }
+            let dot = CGRect(x: point.x - 1.7, y: point.y - 1.7, width: 3.4, height: 3.4)
+            context.fill(Path(ellipseIn: dot), with: .color(color))
+            previous = point
+        }
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             Text(title).font(.callout).foregroundStyle(.secondary)
             Text(value).font(.title2.weight(.semibold)).monospacedDigit()
-            Canvas { context, size in
-                var previous: CGPoint?
-                for (i, sample) in samples.enumerated() {
-                    guard let sample else { previous = nil; continue }
-                    let point = CGPoint(x: 2 + (size.width - 4) * CGFloat(45 - samples.count + i) / 44,
-                                        y: 2 + (size.height - 4) * (1 - min(1, max(0, sample / ceiling))))
-                    if let previous {
-                        var line = Path()
-                        line.move(to: previous)
-                        line.addLine(to: point)
-                        context.stroke(line, with: .color(color), lineWidth: 1.8)
-                    }
-                    context.fill(Path(ellipseIn: CGRect(x: point.x - 1.7, y: point.y - 1.7, width: 3.4, height: 3.4)), with: .color(color))
-                    previous = point
-                }
-            }.frame(height: 32).background(color.opacity(0.055), in: RoundedRectangle(cornerRadius: 6))
+            Canvas { context, size in draw(&context, size) }
+                .frame(height: 32).background(color.opacity(0.055), in: RoundedRectangle(cornerRadius: 6))
         }.tile().accessibilityElement(children: .combine)
     }
 }
