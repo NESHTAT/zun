@@ -36,6 +36,8 @@ struct CopyButton: View {
 
 struct ChatMarkup: View {
     let source: String
+    var codeLanguage: String? = nil
+    @Environment(\.colorScheme) private var scheme
     enum Block { case line(String), code(String, String), table([[String]]) }
 
     var body: some View {
@@ -54,7 +56,8 @@ struct ChatMarkup: View {
                         }.padding(.leading, 15).padding(.trailing, 7).padding(.vertical, 3)
                             .background(.primary.opacity(0.035))
                         ScrollView(.horizontal) {
-                            Text(verbatim: code).font(.system(size: 14, design: .monospaced))
+                            Text(CodePreview.render(code, language: language, dark: scheme == .dark))
+                                .font(.system(size: 14, design: .monospaced))
                                 .lineSpacing(5).fixedSize().padding(15)
                         }.frame(maxWidth: .infinity, alignment: .leading)
                     }.background(.primary.opacity(0.035))
@@ -128,6 +131,7 @@ struct ChatMarkup: View {
     }
 
     func blocks() -> [Block] {
+        if let codeLanguage { return [.code(codeLanguage, source)] }
         guard source.utf8.count <= 32768 else { return [.line(source)] }
         let lines = source.replacingOccurrences(of: "\r\n", with: "\n").components(separatedBy: "\n")
         guard lines.count <= 256 else { return [.line(source)] }

@@ -13,6 +13,22 @@ ZUN now uses macOS thermal status when direct sensor readings are unavailable fo
 
 ## Organize chats
 
+**Reply activity (development build).** In a conversation, use **⇧⌘I** or the list button next to chat settings. The **Reply** tab shows the current stage, such as web search, context preparation or receiving text. Once a reply finishes, use the reply selector to inspect earlier answers. An archived chat shows only its own saved data. Missing metrics are omitted; ≈ marks estimated speed. Live stages are not saved in chat history.
+
+**Monitoring (development build).** Open **Monitoring → Live** for up to 45 system-wide Mac readings, about two seconds apart. Available memory is a launch estimate. GPU temperature requires a sensor reading from the runtime. Missing values appear as gaps or dashes. The separate speed graph covers up to 45 completed replies in the current chat, one point per reply; ≈ marks an estimate. Switch to **System details** for CPU clusters and memory categories. Live samples stay in memory while the panel is visible.
+
+**Projects (development build).** Open **⇧⌘P → New project**. Enter a name and optional instructions up to 8 KiB. **Add to draft** appends the instructions to the current draft and disables web lookup. Review before sending.
+
+Copy the editor contents or a local UTF-8 TXT, MD, CSV, Swift, Rust or Python file up to 1 MiB into Documents. Search within the project. **Append to editor** adds a copy to the end of the open document. Copies do not sync with originals. The library limit is 8 MiB including JSON overhead.
+
+Link an archived chat. To move it, unlink it from the previous project first. Links are stored with local history and excluded from exports. With history off, new links last until quit. Projects persist separately. Deleting a project removes its copies and instructions but keeps original files and chats.
+
+**Editor (development build).** Press **⇧⌘E** to edit a document beside the chat. Narrow windows switch between the two views. The pencil below a reply appends its text to the open document. Open local UTF-8 TXT, MD, CSV, Swift, Rust or Python files up to 1 MiB. **⌘S** opens Save As. Hiding the editor retains the document in memory, even across chats. Save before quitting.
+
+The editor is separate from chat history. **Add to draft** appends up to 8 KiB to the current chat, disables web lookup and leaves sending to you.
+
+Switch to **Preview** for Markdown headings, lists, quotes, tables and fenced code. Use `swift`, `rust` or `python` after the opening fence for basic highlighting. The copy button copies the code without formatting. External images stay as text. Preview accepts up to 32 KiB and 256 Markdown lines. Swift, Rust and Python files use code view with the same byte limit. Larger files remain editable.
+
 **Local sources (development build).** Drop up to eight documents into chat or select them with **+**. Combine PDFs with UTF-8 TXT, MD, CSV, Swift, Rust or Python files. Search all passages or filter by file, select matches and edit the excerpt before inserting it. A single short text file opens directly in the editor.
 
 The draft receives just the reviewed excerpt (up to 8 KiB per insertion). Source labels use file numbers with PDF pages or text passage numbers, not paths or file names. Web lookup turns off. Nothing is sent until you submit. No persistent index is created. Sent text follows your history and browser settings. Combined limits: 32 MiB of files, 500 PDF pages and 4 MiB of extracted text. Scans without a text layer, locked PDFs and copying restrictions are not supported.
@@ -25,9 +41,17 @@ Use **…** beside a past chat to pin it, rename it or delete it. Pinned chats a
 
 Names, pins and answer versions are included in JSON exports and saved across launches when local history is enabled. Use the arrows below an answer to switch branches. Each import is independent. Older archives without version links still open as separate chats. Deleting a chat while history is off only removes the in-memory copy.
 
+**Branch navigator · development build.** Click the version counter (for example **1/3**) or **Branches** below a reply in the active Mac chat. The checkmark marks the current path. Choose a continuation by its question and reply preview. The previous path moves to history. You can browse with an unsent draft, but switching requires an empty composer and an idle chat. The navigator uses saved links, not text similarity.
+
 **Workspace (development build).** If older question–answer pairs are left out of a request, the Mac and browser show the count below that reply. The messages remain in the chat. Repeat any important details from earlier in the conversation.
 
 ## Models and memory
+
+**Navigation (development build).** Open **Settings → Models** to browse the catalog without leaving settings. In the compact Qwen4 menu, the model name opens the catalog. The power button controls the server; play and stop load and unload the model. Click the context size to change it. Use **…** for updates and Quit.
+
+**Open in place (development build).** Stop the active model and finish any downloads. Under **Models**, click **Open model…** or drag one file or folder from Finder. Choose a standalone GGUF v2/v3 or a supported Qwen4, ZUN or indexed MLX Safetensors folder. Select the whole folder rather than an individual shard. Check runtime availability and estimated memory before selecting. If a library switch is shown, confirming changes the folder ZUN scans for this session. No weights are copied and no prompt is sent.
+
+GGUF import checks the tensor directory, alignment and file bounds. Split models, projectors, symlinks, unknown tensor encodings and directories beyond the first 32 MiB are not supported by this importer. Structural checks do not verify a publisher checksum or guarantee inference compatibility. Use the sliders on a GGUF card to adjust context and prompt cache; available choices depend on model metadata. Memory is rechecked at launch.
 
 **If Qwen4 needs more memory (development build):** choose **How?** below the meter, open Activity Monitor and check the Memory tab. Save your work and quit unused apps with ⌘Q. The estimate already includes part of the file cache that macOS can reclaim. Adding the full cache to the available figure would count some pages twice. ZUN checks memory again when you start the model.
 

@@ -45,9 +45,30 @@ enum MLXBundleTests {
         precondition(LocalInsights(defaults: defaults).days.isEmpty)
         let record = ChatRecord(messages: [Message(role: "user", content: "пример"),
                                             Message(role: "assistant", content: "ok", reasoning: "not stored", info: metrics)])
-        try ChatStorage.save([record], in: folder)
+        let projectFile = folder.appendingPathComponent("Projects/library.json")
+        let project = LocalProject(title: "Research", instructions: "Review", notes: [.init(name: "a.md", content: "private")])
+        try LocalProject.save([project], to: projectFile)
+        let loaded = try LocalProject.read(projectFile)
+        precondition(loaded.first?.notes.first?.content == "private" && loaded.first?.id == project.id)
+        do { try LocalProject.save([project, project], to: projectFile); fatalError("duplicate project") } catch {}
+        let intact = try LocalProject.read(projectFile)
+        precondition(intact.count == 1)
+        var linked = record
+        linked.projectID = project.id
+        let portable = try ChatStorage.export([linked])
+        precondition(!String(decoding: portable, as: UTF8.self).contains("projectID"))
+        let imported = try ChatStorage.decode(ChatStorage.encode([linked]))
+        precondition(imported.first?.projectID == nil)
+        try ChatStorage.save([linked], in: folder)
         try checkDocumentReview(in: folder)
         let restored = try ChatStorage.load(in: folder)
+        precondition(restored.first?.projectID == project.id)
+        let session = Runtime()
+        session.history = restored
+        session.resumeChat(restored[0])
+        precondition(session.exportable.first?.projectID == project.id)
+        session.unlinkProject(project.id)
+        precondition(session.exportable.first?.projectID == nil && !session.messages.isEmpty)
         precondition(restored.first?.messages.last?.content == "ok" && restored.first?.messages.last?.reasoning == "")
         let measured = restored.first?.messages.last?.info
         precondition(measured?.omittedPairs == 1 && measured?.contextNote != nil)
@@ -86,6 +107,15 @@ enum MLXBundleTests {
         let blocks = ChatMarkup(source: "```swift\nlet n = 1\n```\nA | B\n---|---\n1|2").blocks()
         guard blocks.count == 2, case .code("swift", "let n = 1") = blocks[0],
               case .table(let rows) = blocks[1], rows.count == 2 else { fatalError("Markdown") }
+        for (language, sample) in [("Python", "def f(): return '#🍏' # note\r\n"),
+                                   ("rs", "fn main() { let n = 42; }"),
+                                   ("Swift", "let s = \"// текст\" // comment")] {
+            let styled = CodePreview.render(sample, language: language, dark: true)
+            precondition(String(styled.characters).utf8.elementsEqual(sample.utf8))
+            precondition(styled.runs.first?.foregroundColor == .pink)
+            let raw = ChatMarkup(source: sample, codeLanguage: language).blocks()
+            guard case .code(_, let value) = raw.first, value == sample else { fatalError("raw code") }
+        }
         for goal in SmartSelect.Goal.allCases {
             for mode in SmartSelect.Mode.allCases {
                 let choices = SmartSelect.rank(ram: 36*gib, available: 20*gib, disk: 25*gib, cores: 32, goal: goal, mode: mode)
@@ -304,7 +334,56 @@ enum MLXBundleTests {
         catch InklingSource.Failure.integrity {}
         let retained = try Data(contentsOf: file)
         precondition(retained == data)
+        try checkModelImport(in: dir)
         print("Local selection: manual, managed, disk full, conflict, symlink and changed checksum passed")
+    }
+
+    private static func checkModelImport(in folder: URL) throws {
+        let url = folder.appendingPathComponent("example.gguf")
+        var fixture = Data("GGUF".utf8)
+        func number(_ value: UInt64, _ count: Int = 8) {
+            withUnsafeBytes(of: value.littleEndian) { fixture.append(contentsOf: $0.prefix(count)) }
+        }
+        func string(_ value: String) {
+            number(UInt64(value.utf8.count))
+            fixture.append(contentsOf: value.utf8)
+        }
+        number(3, 4)
+        number(1)
+        number(2)
+        string("general.architecture")
+        number(8, 4)
+        string("qwen3")
+        string("tokenizer.ggml.tokens")
+        number(9, 4)
+        number(8, 4)
+        number(2)
+        string("α")
+        string("β")
+        string("weight")
+        number(2, 4)
+        number(256)
+        let rows = fixture.count
+        number(2)
+        number(12, 4)
+        number(0)
+        fixture.append(Data(repeating: 0, count: (32 - fixture.count % 32) % 32 + 288))
+        try fixture.write(to: url)
+        let item = try ModelImport.inspect(url)
+        precondition(item.gguf?.id == url.path && item.size == fixture.count)
+        let link = folder.appendingPathComponent("alias.gguf")
+        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: url)
+        precondition((try? ModelImport.inspect(link)) == nil)
+        for name in ["mmproj-fake.gguf", "model-00001-of-00002.gguf", "model.gguf.part"] {
+            let invalid = folder.appendingPathComponent(name)
+            try fixture.write(to: invalid)
+            precondition((try? ModelImport.inspect(invalid)) == nil)
+        }
+        try fixture.dropLast().write(to: url)
+        precondition((try? ModelImport.inspect(url)) == nil)
+        fixture[rows + 7] = 255
+        try fixture.write(to: url)
+        precondition((try? ModelImport.inspect(url)) == nil)
     }
 
     static func checkSmartSelect() throws {
@@ -476,6 +555,13 @@ enum MLXBundleTests {
         readings.record(51)
         readings.record(44)
         precondition(readings.sessionPeak == 58 && readings.turnPeak == 51)
+        precondition(readings.recent() == 44 && readings.recent(at: .now.advanced(by: .seconds(6))) == nil)
+        readings.record(nil)
+        precondition(readings.recent() == nil && readings.sessionPeak == 58)
+        let point = MonitorPoint(cpu: 0, gpu: 100, available: 2 * gib, temperature: 47.5)
+        precondition(point.cpu == 0 && point.gpu == 100 && point.available == 2 && point.temperature == 47.5)
+        let missing = MonitorPoint(cpu: .nan, gpu: 101, available: -1, temperature: 0)
+        precondition(missing.cpu == nil && missing.gpu == nil && missing.available == nil && missing.temperature == nil)
         for delta: Int64 in [-1, 0, 1] {
             let plan = Mirai.launchPlan(model: Mirai.standard, free: 22 * gib + delta)
             precondition(plan.status == (delta < 0 ? "BLOCKED" : "PREFLIGHT_OK"))
@@ -808,6 +894,28 @@ enum MLXBundleTests {
         let notes = folder.appendingPathComponent("private-name.md")
         try Data((String(repeating: "Проект ", count: 1000) + "invoice N72").utf8).write(to: notes)
         let combined = try DocumentExcerpts.read([url, notes])
+        let document = LocalDocument()
+        try document.load(notes)
+        let original = document.content
+        precondition(!document.changed && original.contains("N72"))
+        document.append("Текст ответа")
+        precondition(document.changed && document.content == original + "\n\nТекст ответа")
+        do { try document.load(link); fatalError("unexpected editor import") } catch {}
+        precondition(document.changed && document.content.hasSuffix("Текст ответа"))
+        do { try document.export(to: folder); fatalError("unexpected editor save") } catch {}
+        precondition(document.changed && document.name == notes.lastPathComponent)
+        let copy = folder.appendingPathComponent("edited.md")
+        try document.export(to: copy)
+        let untouched = try ChatStorage.readText(notes, limit: LocalDocument.maxInput)
+        let saved = try ChatStorage.readText(copy, limit: LocalDocument.maxInput)
+        precondition(!document.changed && untouched == original && saved == document.content)
+        try document.load(nil)
+        precondition(document.content.isEmpty && !document.changed)
+        let blank = folder.appendingPathComponent("blank.txt")
+        try Data().write(to: blank)
+        try document.load(blank)
+        precondition(document.content.isEmpty && document.name == "blank.txt" && !document.changed)
+        precondition((try? ChatStorage.readText(blank)) == nil)
         let hits = combined.matching("INVOICE")
         precondition(hits.map(\.fileIndex) == [0, 1] && hits[0].page == 2 && hits[1].page == nil)
         precondition(hits[1].preview("invoice").contains("N72"))

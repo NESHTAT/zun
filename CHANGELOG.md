@@ -4,6 +4,26 @@
 
 ## In development
 
+- Inspect the current request stage, source links and per-reply measurements in the Mac chat sidebar with ⇧⌘I.
+
+- Browse reply versions and their continuations in a branch tree on Mac. JSON archives now retain shared prefixes even when the common reply has no alternate version.
+
+- Settings → Models now keeps the settings sidebar in place. The compact Qwen4 menu shows a single memory warning, with context, profile and model controls close at hand. Updates and Quit are under **…**.
+
+- Open local models from Finder without copying weights. Preview memory, validate GGUF tensor ranges and adjust launch settings from model cards.
+
+- Open Monitoring from the chat sidebar to compare Mac load, available memory, GPU temperature when reported, model state and reply speed.
+
+- Organize local document copies, instructions and archived chats in Projects (⇧⌘P). Search documents by name or text.
+
+- Preview Markdown locally and copy individual code blocks. Chat and preview highlight Swift, Rust and Python.
+
+- Open the local editor with ⇧⌘E, append replies, edit text beside chat and save a copy with ⌘S. Unsaved changes block update restarts.
+
+- Choose a model in the message field, start it from the sidebar, and compare the recommended first download with other options. Local GGUF cards include the selected context and prompt cache in memory estimates.
+
+- Search installed models from chat with ⇧⌘M. Compare engine, context and estimated launch memory where available.
+
 - GGUF Auto considers CPU load and estimated memory headroom at launch. Chat settings and the browser explain the choice.
 
 - Inspect the largest app processes from the Qwen4 memory meter and switch to an app to save work before quitting it yourself.

@@ -21,21 +21,22 @@ struct QwenProfilePicker: View {
 typealias ViewState<Value> = SwiftUI.State<Value>
 
 enum Page: String, CaseIterable {
-    case insights
+    case insights, modelDetails
     case status, server, network, performance, system, logs, appearance, chat, preferences, models, about, workspace
     var title: String {
         switch self {
-        case .status: text("Monitoring", "Мониторинг")
+        case .status: text("Overview", "Обзор")
         case .insights: text("Chat insights", "Аналитика чата")
         case .server: text("Server", "Сервер")
         case .network: text("Local API", "Локальный API")
         case .performance: text("Performance", "Производительность")
-        case .system: text("System", "Система")
+        case .system: text("Monitoring", "Мониторинг")
         case .logs: text("Logs", "Логи")
         case .appearance: text("Appearance", "Внешний вид")
         case .chat: text("Chat with ZUN", "Чат с ZUN")
         case .preferences: text("Chat settings", "Настройки чата")
         case .models: text("Models", "Модели")
+        case .modelDetails: text("Model details", "Сведения о моделях")
         case .about: text("About & updates", "О ZUN и обновления")
         case .workspace: text("Control Center", "Центр управления")
         }
@@ -52,7 +53,7 @@ enum Page: String, CaseIterable {
         case .appearance: "paintbrush"
         case .chat: "bubble.left.and.bubble.right"
         case .preferences: "slider.horizontal.3"
-        case .models: "cube"
+        case .models, .modelDetails: "cube"
         case .about: "info.circle"
         case .workspace: "gauge.with.dots.needle.67percent"
         }
@@ -60,6 +61,13 @@ enum Page: String, CaseIterable {
 }
 
 @MainActor final class Route: ObservableObject {
+    #if ZUN_WORKSPACE_TEST
+    var monitorFixture: [MonitorPoint]?
+    #endif
+    let document = LocalDocument()
+    @Published var projectsOpen = false
+    var projectFile = URL.applicationSupportDirectory.appendingPathComponent("ZUN Studio/Projects/library.json")
+    @Published var editorOpen = false
     @Published var memoryWait: LaunchWait?
     @Published var visible = false
     @Published var page = Page.chat
@@ -156,14 +164,18 @@ struct SettingsWindow<Preferences: View>: View {
                         }
                     }
                 }
-            }.padding(.horizontal, 12).padding(.top, 50).frame(width: 218).background(.bar)
-            Divider()
+            }.padding(.horizontal, 12).padding(.top, 34).frame(width: 218)
+                .background(.bar, in: RoundedRectangle(cornerRadius: 15))
+                .overlay(RoundedRectangle(cornerRadius: 15).strokeBorder(.primary.opacity(0.09)))
+                .padding(.vertical, 7).padding(.leading, 7)
             VStack(alignment: .leading, spacing: 0) {
                 Text(route.page.title).font(.chat(21, weight: .semibold)).padding(.horizontal, 22).frame(height: 66)
                     .accessibilityAddTraits(.isHeader)
                 if route.page == .preferences {
                     ScrollView { preferences().frame(maxWidth: .infinity, alignment: .leading) }
                 } else if route.page == .models {
+                    ModelLibrary(catalog: catalog, runtime: runtime, windowVisible: route.visible, openChat: openChat)
+                } else if route.page == .modelDetails {
                     LibraryView(catalog: catalog, runtime: runtime, windowVisible: route.visible)
                 } else {
                     ScrollView {
@@ -194,8 +206,7 @@ struct SettingsWindow<Preferences: View>: View {
             Text(name).font(.caption.bold()).foregroundStyle(.secondary).padding(.leading, 7).padding(.top, 12)
             ForEach(matches, id: \.self) { page in
                 Button {
-                    if page == .models { catalog.libraryOpen = true }
-                    else { route.page = page }
+                    route.page = page
                 } label: {
                     HStack(spacing: 9) {
                         Image(systemName: page.symbol).frame(width: 18)
@@ -369,7 +380,13 @@ struct SettingsWindow<Preferences: View>: View {
                           "Только для расчёта. Защита по температуре, памяти и swap действует независимо.")).foregroundStyle(.secondary)
             }.tile()
         case .system:
-            if route.visible { SystemStats().tile() }
+            if route.visible {
+                #if ZUN_WORKSPACE_TEST
+                LiveMonitor(catalog: catalog, runtime: runtime, fixture: route.monitorFixture)
+                #else
+                LiveMonitor(catalog: catalog, runtime: runtime)
+                #endif
+            }
         case .logs:
             Button(text("Clear events", "Очистить события")) { runtime.events = [] }
             eventList(80)
@@ -382,7 +399,7 @@ struct SettingsWindow<Preferences: View>: View {
         case .about: AboutZUN()
         case .workspace:
             if route.visible { WorkspaceDashboard() }
-        case .chat, .preferences, .models: EmptyView()
+        case .chat, .preferences, .models, .modelDetails: EmptyView()
         }
     }
 
@@ -431,7 +448,7 @@ struct SettingsWindow<Preferences: View>: View {
         } else {
             Text(text("Select a GGUF model and start it here or send a chat message.",
                       "Выберите модель GGUF и запустите её здесь или отправьте сообщение в чате."))
-            Button(Page.models.title) { catalog.libraryOpen = true }
+            Button(Page.models.title) { route.page = .models }
         }
     }
 

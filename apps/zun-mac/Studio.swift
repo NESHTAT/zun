@@ -166,6 +166,10 @@ final class Studio: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDel
                 return text("Finish downloads, stop the model and close browser access first.",
                             "Дождитесь загрузки, остановите модель и отключите доступ из браузера.")
             }
+            guard !route.document.changed else {
+                return text("Save or discard the editor document before restarting.",
+                            "Перед перезапуском сохраните документ или сбросьте изменения в редакторе.")
+            }
             guard !runtime.hasUnfinishedChat, window.attachedSheet == nil else {
                 return text("Save your chats and finish editing before restarting.",
                             "Сохраните чаты и завершите редактирование перед перезапуском.")
@@ -384,7 +388,8 @@ final class Studio: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDel
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-        UpdateTransfer.shared.installing ? .terminateCancel : .terminateNow
+        guard !UpdateTransfer.shared.installing else { return .terminateCancel }
+        return route.document.confirmDiscard() ? .terminateNow : .terminateCancel
     }
     func windowDidChangeOcclusionState(_ notification: Notification) {
         guard notification.object as? NSWindow === window else { return }
@@ -406,6 +411,7 @@ final class Studio: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDel
     }
 
     private func show(_ page: Page) {
+        route.projectsOpen = false
         quick?.orderOut(nil)
         panel.close()
         catalog.libraryOpen = false
@@ -429,6 +435,10 @@ final class Studio: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDel
             add(text("Models", "Модели"), #selector(library), icon: "cube")
             add(text("Settings…", "Настройки…"), #selector(settings), ",", icon: "gearshape")
             menu.addItem(.separator())
+            if let release = UpdateTransfer.shared.release {
+                add(text("Update ZUN…", "Обновить ZUN…"), #selector(openUpdate), icon: "arrow.down.circle")
+                    .toolTip = release.version
+            }
             add(text("Check for updates daily", "Проверять обновления ежедневно"),
                 #selector(toggleUpdates), icon: "arrow.clockwise").state = checksEnabled ? .on : .off
             add(text("About ZUN", "О приложении ZUN"), #selector(about), icon: "info.circle")
@@ -537,6 +547,9 @@ final class Studio: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDel
               let file = catalog.ggufs.first(where: { $0.id == id }) else { return }
         catalog.selectGGUF(file)
         chat()
+    }
+    @objc private func openUpdate() {
+        if let release = UpdateTransfer.shared.release { showUpdate(release) }
     }
     @objc private func settings() { show(.preferences) }
     @objc private func workspace() { workspaceChat.open() }

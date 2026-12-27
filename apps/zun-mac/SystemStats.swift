@@ -214,3 +214,165 @@ struct SystemStats: View {
         }
     }
 }
+
+struct MonitorPoint {
+    let cpu, gpu, available, temperature: Double?
+
+    init(cpu: Double?, gpu: Double?, available: Int64?, temperature: Double?) {
+        self.cpu = cpu.flatMap { (0...100).contains($0) ? $0 : nil }
+        self.gpu = gpu.flatMap { (0...100).contains($0) ? $0 : nil }
+        self.available = available.flatMap { $0 >= 0 ? Double($0) / Double(gib) : nil }
+        self.temperature = temperature.flatMap { $0 > 0 && $0 < 125 ? $0 : nil }
+    }
+}
+
+private struct MonitorGraph: View {
+    let title: String
+    let value: String
+    let samples: [Double?]
+    let ceiling: Double
+    let color: Color
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(title).font(.callout).foregroundStyle(.secondary)
+            Text(value).font(.title2.weight(.semibold)).monospacedDigit()
+            Canvas { context, size in
+                var previous: CGPoint?
+                for (i, sample) in samples.enumerated() {
+                    guard let sample else { previous = nil; continue }
+                    let point = CGPoint(x: 2 + (size.width - 4) * CGFloat(45 - samples.count + i) / 44,
+                                        y: 2 + (size.height - 4) * (1 - min(1, max(0, sample / ceiling))))
+                    if let previous {
+                        var line = Path()
+                        line.move(to: previous)
+                        line.addLine(to: point)
+                        context.stroke(line, with: .color(color), lineWidth: 1.8)
+                    }
+                    context.fill(Path(ellipseIn: CGRect(x: point.x - 1.7, y: point.y - 1.7, width: 3.4, height: 3.4)), with: .color(color))
+                    previous = point
+                }
+            }.frame(height: 32).background(color.opacity(0.055), in: RoundedRectangle(cornerRadius: 6))
+        }.tile().accessibilityElement(children: .combine)
+    }
+}
+
+struct LiveMonitor: View {
+    @ObservedObject var catalog: Catalog
+    @ObservedObject var runtime: Runtime
+    #if ZUN_WORKSPACE_TEST
+    let fixture: [MonitorPoint]?
+    #endif
+    @ViewState private var points: [MonitorPoint] = []
+    @ViewState private var workspace: WorkspaceMenu.Snapshot?
+    @ViewState private var received: ContinuousClock.Instant?
+    @ViewState private var details = false
+    @ViewState private var thermal = ProcessInfo.ThermalState.nominal
+
+    private var state: String {
+        if catalog.optimized {
+            guard let workspace, let received, received.duration(to: .now) < .seconds(5) else { return text("No connection", "Нет связи") }
+            if workspace.busy { return text("Busy", "Занята") }
+            return workspace.ready ? text("Ready", "Готова") : text("Not loaded", "Не загружена")
+        }
+        return runtime.asking ? text("Busy", "Занята") : runtime.label
+    }
+
+    private var model: String {
+        if catalog.optimized { return "Qwen4 35B · A3B" }
+        if catalog.serverMode { return catalog.serverTitle }
+        return runtime.status.model ?? catalog.selection ?? text("No model selected", "Модель не выбрана")
+    }
+
+    private var heat: String {
+        switch thermal {
+        case .nominal: text("Normal", "Нормальное")
+        case .fair: text("Fair", "Умеренное")
+        case .serious: text("Serious", "Высокое")
+        case .critical: text("Critical", "Критическое")
+        @unknown default: "—"
+        }
+    }
+
+    private func graph(_ title: String, _ key: KeyPath<MonitorPoint, Double?>, _ unit: String,
+                       _ maxValue: Double, _ color: Color) -> some View {
+        let value = points.last?[keyPath: key]
+        return MonitorGraph(title: title, value: value.map { $0.formatted(.number.precision(.fractionLength(1))) + unit } ?? "—",
+                            samples: points.map { $0[keyPath: key] }, ceiling: maxValue, color: color)
+    }
+
+    private var speed: some View {
+        let replies = Array(runtime.messages.reversed().lazy.filter { $0.role == "assistant" }.prefix(45)).reversed()
+        let rates = replies.map { message -> Double? in
+            guard let rate = message.info?.rate, rate.isFinite, rate > 0 else { return nil }
+            return rate
+        }
+        let value = (rates.last ?? nil).flatMap { replies.last?.info?.rateText($0) }
+        return MonitorGraph(title: text("Current chat · speed per reply", "Текущий чат · скорость по ответам"),
+                            value: value ?? "—", samples: rates, ceiling: max(1, rates.compactMap { $0 }.max() ?? 1), color: .purple)
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Picker(text("View", "Вид"), selection: $details) {
+                Text(text("Live", "Сейчас")).tag(false)
+                Text(text("System details", "Подробно о Mac")).tag(true)
+            }.pickerStyle(.segmented).labelsHidden().frame(maxWidth: 320)
+            if details {
+                SystemStats().tile()
+            } else {
+                VStack(spacing: 10) {
+                    StatRow(model, value: state).font(.headline)
+                    StatRow(text("Thermal state", "Термосостояние"), value: heat)
+                }.tile()
+                HStack {
+                    graph("CPU", \.cpu, "%", 100, .orange)
+                    graph("GPU", \.gpu, "%", 100, .green)
+                }
+                HStack {
+                    graph(text("Available to ZUN", "Доступно ZUN"), \.available, text(" GiB", " ГиБ"),
+                          Double(ProcessInfo.processInfo.physicalMemory) / Double(gib), .blue)
+                    graph(text("GPU temperature", "Температура GPU"), \.temperature, " °C", 125, .pink)
+                }
+                speed
+                Text(text("Up to 45 Mac readings, about 2 seconds apart. Speed is shown for completed replies. ≈ estimated · — unavailable.",
+                          "До 45 замеров Mac с интервалом около 2 с. Скорость — по завершённым ответам. ≈ оценка · — нет данных."))
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+        }.task(id: catalog.optimized && !details) {
+            workspace = nil
+            received = nil
+            guard catalog.optimized && !details else { return }
+            while !Task.isCancelled {
+                let live = try? await WorkspaceChat.shared.snapshot()
+                guard !Task.isCancelled else { return }
+                workspace = live
+                received = .now
+                try? await Task.sleep(for: .seconds(2))
+            }
+        }.task(id: details) {
+            guard !details else { return }
+            #if ZUN_WORKSPACE_TEST
+            if let fixture { points = fixture; return }
+            #endif
+            points = []
+            var previous: [Processor] = []
+            while !Task.isCancelled {
+                let now = Processor.sample()
+                let cpu = Processor.utilization(from: previous, to: now).map { $0 * 100 }
+                previous = now
+                let temp: Double?
+                if catalog.optimized {
+                    temp = (received?.duration(to: .now) ?? .seconds(5)) < .seconds(5) ? workspace?.gpu : nil
+                } else {
+                    temp = await runtime.monitoredGPU()
+                }
+                guard !Task.isCancelled else { return }
+                thermal = ProcessInfo.processInfo.thermalState
+                points.append(MonitorPoint(cpu: cpu, gpu: Snapshot.gpu().0, available: estimatedFreeRAM(), temperature: temp))
+                if points.count > 45 { points.removeFirst() }
+                try? await Task.sleep(for: .seconds(2))
+            }
+        }
+    }
+}

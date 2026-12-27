@@ -37,6 +37,20 @@ One Apple Silicon download includes compact Mac and browser chat, the menu bar f
 
 ## Get started
 
+**Reply activity · in development.** Use **⇧⌘I** in a Mac chat to see the current request stage, then select a completed reply to review its sources and measurements.
+
+**Chat branches · in development.** Click the version counter under a reply to preview its continuations and switch to a different path.
+
+**Open a local model · in development.** Drop one GGUF file or a supported model folder into **Models**. Review the format, size and memory estimate, then confirm. ZUN uses the files in place. The sliders on GGUF cards open context and cache settings.
+
+**Monitoring · in development.** Open Monitoring in the sidebar for Mac CPU and GPU load, available memory, thermal state, model status and speed by completed reply.
+
+**Projects · in development.** Press **⇧⌘P** to organize local document copies, instructions and archived chats. Search by file name or text. Adding instructions to the draft is a separate action.
+
+**Editor · in development.** Use **⇧⌘E** to write alongside the chat. The pencil under a reply appends it to your document. Preview Markdown and highlighted Swift, Rust or Python locally. Save a copy with **⌘S**.
+
+**In development · ZUN for Mac.** Click the model name in the message field or press **⇧⌘M**. Search installed models by name and engine, for example `qwen gguf`. The picker shows context and estimated launch RAM when available. Use the sidebar to browse models, get recommendations for this Mac or start a supported model without sending the draft. For image input, use **+** or the **Image** control shown in wide windows with compatible models.
+
 1. Unzip the download, move **ZUN.app** to Applications and open it.
 2. Choose **Find a verified model** or **Suggest for this Mac**. The library shows installed models. Search shows pinned builds with Hugging Face repository downloads and likes. A dash means no data.
 3. Type your question and press **Enter**. Your first message starts the model.

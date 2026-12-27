@@ -74,11 +74,22 @@ enum WorkspaceSmoke {
         let launch = #""launch_memory":{"available":23622320127,"required":23622320128}"#
         let almost = try snapshot("\"ready\":false,\"guard\":\"1 MiB\"," + launch)
         let loaded = try snapshot("\"ready\":true," + launch)
+        precondition(almost.shortNotice != nil && blocked.shortNotice == "Защита памяти" && loaded.shortNotice == nil)
         precondition(almost.launchMemory?.available == 22 * gib - 1 && almost.launchMemory?.required == 22 * gib)
         precondition(!almost.canLoad && loaded.launchMemory == nil && idle.launchMemory == nil)
         let selection = UUID()
         let clock = ContinuousClock.now
         let threshold = Mirai.minimumAvailable
+        let examples = [
+            LauncherModel(id: "a", name: "Qwen3 8B · Q4_K_M", engine: "GGUF · 16K", symbol: "cube",
+                          selected: true, required: 11 * gib + gib / 2) {},
+            LauncherModel(id: "b", name: "Qwen4 35B · A3B", engine: "ZUN Metal · 128K", symbol: "cpu",
+                          selected: false, required: threshold) {},
+            LauncherModel(id: "c", name: "Qwen3 4B", engine: "MLX β · Safetensors", symbol: "cpu", selected: false) {}
+        ]
+        precondition(examples.filter { $0.matches("  gguf QWEN  ") }.map(\.id) == ["a"])
+        precondition(examples.filter { $0.matches("metal") }.map(\.id) == ["b"])
+        precondition(examples.filter { $0.matches("mlx gguf") }.isEmpty)
         precondition((processFootprint(getpid()) ?? 0) > 0)
         precondition(processFootprint(-1) == nil && processFootprint(pid_t.max) == nil)
         var wait = LaunchWait(selection: selection, required: threshold, now: clock)
@@ -144,6 +155,18 @@ enum WorkspaceSmoke {
             session.messages = restored[0].messages
             session.history = Array(restored.dropFirst()) + imported
             let current = session.messages[1]
+            let tree = BranchTree(answerID: current.id, messages: session.messages, history: session.history)
+            precondition(tree.rows.filter(\.current).count == 1)
+            precondition(tree.rows.compactMap(\.version) == [1, 2])
+            precondition(Set(tree.rows.compactMap(\.record)) == Set(restored.dropFirst().map(\.id)))
+            precondition(!session.selectContinuation(imported[1].id, from: current.id, catalog: model))
+            session.draft = "keep me"
+            precondition(!session.selectContinuation(restored[2].id, from: current.id, catalog: model))
+            precondition(session.draft == "keep me" && session.messages[1].id == current.id)
+            session.draft = ""
+            session.dictating = true
+            precondition(!session.selectContinuation(restored[2].id, from: current.id, catalog: model))
+            session.dictating = false
             precondition(session.versions(of: current) == [restored[1].messages[1].id, current.id])
             precondition(!session.answerAction("previous", id: current.id, catalog: model, allowHistory: false))
             precondition(session.messages[1].id == current.id)
@@ -151,6 +174,26 @@ enum WorkspaceSmoke {
             precondition(session.messages.last?.content == "c")
             precondition(session.answerAction("next", id: session.messages[1].id, catalog: model))
             precondition(session.messages[1].id == current.id)
+            precondition(session.selectContinuation(restored[2].id, from: current.id, catalog: model))
+            precondition(session.messages.count == 2 && session.messages.last?.content == "a")
+            precondition(!session.selectContinuation(restored[2].id, from: current.id, catalog: model))
+            let roundTrip = try ChatStorage.decode(ChatStorage.encode(session.exportable))
+            let reopened = BranchTree(answerID: roundTrip[0].messages[1].id, messages: roundTrip[0].messages,
+                                      history: Array(roundTrip.dropFirst()))
+            precondition(reopened.rows.filter(\.selectable).count == 3 && reopened.rows.contains { $0.reply == "c" })
+            let fork = Message(role: "assistant", content: "d", family: followUp.family)
+            let paths = try ChatStorage.decode(ChatStorage.encode([
+                ChatRecord(messages: [question, first, question, followUp]),
+                ChatRecord(messages: [question, first, question, fork])
+            ]))
+            precondition(paths[0].messages[1].id == paths[1].messages[1].id)
+            precondition(paths[0].messages[3].id != paths[1].messages[3].id)
+            session.messages = paths[0].messages
+            session.history = [paths[1]]
+            let prefix = session.branchSummary(of: session.messages[1])
+            precondition(prefix.versions.count == 1 && prefix.fork)
+            precondition(session.selectContinuation(paths[1].id, from: session.messages[1].id, catalog: model))
+            precondition(session.messages.last?.content == "d" && session.history.first?.messages.last?.content == "c")
             let request = String(decoding: try JSONEncoder().encode(session.messages), as: UTF8.self)
             precondition(!request.contains("rank") && !request.contains("family") && !request.contains("versions"))
             let corrupt = Data(#"[{"messages":[{"role":"user","content":"q"}],"versions":{"0":{"group":0,"rank":0}}}]"#.utf8)
@@ -382,6 +425,57 @@ enum WorkspaceSmoke {
             view.cacheDisplay(in: view.bounds, to: bitmap)
             guard let png = bitmap.representation(using: .png, properties: [:]) else { throw CocoaError(.fileWriteUnknown) }
             try png.write(to: folder.appendingPathComponent("quick-dark.png"))
+            let launcher = ModelLauncher(models: examples, available: 18 * gib, locked: false, close: {}, find: {}) {
+                Button(Page.models.title) {}.buttonStyle(.link)
+                Image(systemName: "ellipsis.circle")
+            }.background(Color(nsColor: .windowBackgroundColor))
+            let launcherHost = NSHostingController(rootView: launcher)
+            quick.contentViewController = launcherHost
+            quick.setContentSize(launcherHost.view.fittingSize)
+            check()
+            launcherHost.view.layoutSubtreeIfNeeded()
+            let bounds = launcherHost.view.bounds
+            guard let shot = launcherHost.view.bitmapImageRepForCachingDisplay(in: bounds) else { throw CocoaError(.fileWriteUnknown) }
+            launcherHost.view.cacheDisplay(in: bounds, to: shot)
+            guard let previewData = shot.representation(using: .png, properties: [:]) else { throw CocoaError(.fileWriteUnknown) }
+            try previewData.write(to: folder.appendingPathComponent("launcher-dark.png"))
+            let branchSession = Runtime()
+            let prompt = Message(role: "user", content: "Как уменьшить расход памяти?")
+            let answer = Message(role: "assistant", content: "Начните с контекста 4K. Оставьте дополнительный кеш выключенным.")
+            let alternative = Message(role: "assistant", content: "Выберите модель меньшего размера.", family: answer.family)
+            let nextQuestion = Message(role: "user", content: "А если нужен большой контекст?")
+            branchSession.messages = [prompt, answer, nextQuestion, Message(role: "assistant", content: "Попробуйте 16K и проверьте запас памяти.")]
+            branchSession.history = [
+                ChatRecord(messages: [prompt, answer, Message(role: "user", content: "Как включить автокеш?"),
+                                      Message(role: "assistant", content: "Откройте настройки запуска модели.")]),
+                ChatRecord(messages: [prompt, alternative])
+            ]
+            let branchesHost = NSHostingController(rootView: BranchNavigator(answerID: answer.id, runtime: branchSession,
+                choose: { _ in }, close: {}).background(Color(nsColor: .windowBackgroundColor)))
+            quick.contentViewController = branchesHost
+            quick.setContentSize(NSSize(width: 374, height: 378))
+            check()
+            branchesHost.view.layoutSubtreeIfNeeded()
+            let branchBounds = branchesHost.view.bounds
+            let branchesShot = branchesHost.view.bitmapImageRepForCachingDisplay(in: branchBounds)!
+            branchesHost.view.cacheDisplay(in: branchBounds, to: branchesShot)
+            try branchesShot.representation(using: .png, properties: [:])!.write(to: folder.appendingPathComponent("branches-dark.png"))
+            let low = try snapshot(#""ready":false,"window":131072,"guard":"Qwen4: доступно 16,20 из 22 ГиБ.","launch_memory":{"available":17394617549,"required":23622320128}"#)
+            let ready = try snapshot(#""ready":true,"window":131072,"speed":30.5,"gpu":42"#)
+            for (name, state) in [("menu-compact", low), ("menu-ready", ready)] {
+                let menuHost = NSHostingController(rootView: WorkspaceMenu(chat: .shared, fixture: state) { _ in }
+                    .background(Color(nsColor: .windowBackgroundColor)))
+                quick.contentViewController = menuHost
+                quick.setContentSize(menuHost.view.fittingSize)
+                check()
+                quick.setContentSize(menuHost.view.fittingSize)
+                menuHost.view.layoutSubtreeIfNeeded()
+                let bounds = menuHost.view.bounds
+                precondition(bounds.width == 304 && bounds.height < 270 && bounds.height > 150)
+                let bitmap = menuHost.view.bitmapImageRepForCachingDisplay(in: bounds)!
+                menuHost.view.cacheDisplay(in: bounds, to: bitmap)
+                try bitmap.representation(using: .png, properties: [:])!.write(to: folder.appendingPathComponent(name + ".png"))
+            }
             quick.orderOut(nil)
             catalog.optimized = false
             for dark in [false, true] {
@@ -412,6 +506,7 @@ enum WorkspaceSmoke {
                 precondition(runtime.child == nil && !runtime.asking && !runtime.storesHistory && catalog.root == expectedRoot)
                 precondition(catalog.progress == nil && !catalog.busy)
                 let view = host.view
+                precondition(view.window === window && view.bounds.width >= 820)
                 view.layoutSubtreeIfNeeded()
                 let bitmap = view.bitmapImageRepForCachingDisplay(in: view.bounds)!
                 view.cacheDisplay(in: view.bounds, to: bitmap)
@@ -456,6 +551,50 @@ enum WorkspaceSmoke {
             try capture("qwen4-memory-dark", expectedRoot: empty)
             catalog.useWorkspaceFixture()
             try capture("compact-dark")
+            let visible = Set(NSApp.windows.filter(\.isVisible).map(\.windowNumber))
+            route.page = .preferences
+            try capture("settings-compact-dark")
+            // Press the third settings row in the fixed 820 × 540 fixture.
+            let point = NSPoint(x: 86, y: host.view.bounds.height - 246)
+            for kind in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+                let event = NSEvent.mouseEvent(with: kind, location: point, modifierFlags: [],
+                    timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+                    context: nil, eventNumber: 1, clickCount: 1, pressure: 1)!
+                window.sendEvent(event)
+            }
+            try capture("settings-models-dark")
+            precondition(!catalog.libraryOpen && route.page == .models && window.attachedSheet == nil)
+            precondition(visible == Set(NSApp.windows.filter(\.isVisible).map(\.windowNumber)))
+            route.page = .chat
+            let projectRoot = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+            defer { try? FileManager.default.removeItem(at: projectRoot) }
+            route.projectFile = projectRoot.appendingPathComponent("library.json")
+            let project = LocalProject(title: "Заметки о Mac", instructions: "Сравни варианты в таблице. Отделяй расчёты от измерений.",
+                                       notes: [.init(name: "Контекст.md", content: "Сравнить память при 4K и 16K.")])
+            try LocalProject.save([project, LocalProject(title: "Разработка")], to: route.projectFile)
+            var linked = ChatRecord(messages: [Message(role: "user", content: "Как выбрать размер контекста?")])
+            linked.projectID = project.id
+            let savedHistory = runtime.history
+            runtime.history = [linked]
+            route.projectsOpen = true
+            try capture("projects-dark")
+            route.projectsOpen = false
+            runtime.history = savedHistory
+            precondition(runtime.draft.isEmpty && route.document.content.isEmpty)
+            route.document.append("Заметка для ZUN")
+            route.editorOpen = true
+            try capture("editor-compact-dark")
+            route.document.append("# Заметки\n- **Проверить** данные\n\n```python\ndef total(items):\n    return sum(items) # сумма\n```")
+            let originalText = route.document.content
+            route.document.preview = true
+            try capture("editor-preview-dark")
+            route.document.preview = false
+            precondition(route.document.content == originalText && route.document.changed)
+            route.document.append(String(repeating: "\n", count: 256))
+            precondition(!route.document.supportsPreview)
+            route.editorOpen = false
+            precondition(route.document.changed && runtime.draft.isEmpty)
+            try route.document.load(nil)
             catalog.useWorkspaceFixture(server: true)
             runtime.effort = "high"
             try capture("reasoning-dark")
@@ -473,7 +612,11 @@ enum WorkspaceSmoke {
             RunLoop.main.run(until: Date().addingTimeInterval(0.35))
             precondition(window.frame == frame && runtime.draft.isEmpty)
             window.setContentSize(NSSize(width: 1160, height: 760))
+            catalog.optimized = true
+            try capture("zun-desktop-dark")
             window.appearance = NSAppearance(named: .aqua)
+            try capture("zun-desktop-light")
+            catalog.optimized = false
             catalog.useEmptyLibrary(empty, available: 4 * gib)
             precondition(catalog.workspaceEstimate?.options.contains(where: \.fits) == false)
             try capture("low-memory-light", expectedRoot: empty)
@@ -484,11 +627,22 @@ enum WorkspaceSmoke {
             catalog.useWorkspaceFixture()
             catalog.libraryOpen = true
             try capture("library-light")
+            catalog.previewFiles([
+                GGUFModel(file: empty.appendingPathComponent("Qwen3-8B-Q4_K_M.gguf"), size: 5_030_000_000,
+                          museGlimmer: false, layout: .init(maximum: 32768, bytesPerToken: 147456, q8Compatible: true)),
+                GGUFModel(file: empty.appendingPathComponent("Qwen3-32B-Q4_K_M.gguf"), size: 19_760_000_000,
+                          museGlimmer: false, layout: .init(maximum: 32768, bytesPerToken: 262144, q8Compatible: true))
+            ])
+            try capture("model-import-light")
+            catalog.previewFiles([])
             catalog.libraryOpen = false
             RunLoop.main.run(until: Date().addingTimeInterval(0.35))
             catalog.openSearch = true
             catalog.libraryOpen = true
             try capture("download-light")
+            catalog.openLocalModels = true
+            try capture("local-return-light")
+            precondition(!catalog.openLocalModels && runtime.draft.isEmpty)
             catalog.libraryOpen = false
             RunLoop.main.run(until: Date().addingTimeInterval(0.35))
             route.page = .preferences
@@ -503,6 +657,66 @@ enum WorkspaceSmoke {
             ]
             window.appearance = NSAppearance(named: .darkAqua)
             try capture("conversation-dark")
+            precondition(!catalog.optimized)
+            let originalMessages = runtime.messages
+            runtime.messages = (0..<45).flatMap { i in
+                [Message(role: "user", content: "Demo"),
+                 Message(role: "assistant", content: "Demo", info: AnswerInfo(rate: 24 + 7 * sin(Double(i)), rateEstimated: true))]
+            }
+            route.monitorFixture = (0..<45).map { i in
+                let x = Double(i)
+                let cpu = 22 + 15 * cos(x * 0.6)
+                let gpu = 45 + 32 * sin(x * 0.3)
+                let available = Int64((20 + 2 * cos(x * 0.2)) * Double(gib))
+                return MonitorPoint(cpu: cpu, gpu: gpu, available: available, temperature: 48 + 8 * sin(x * 0.2))
+            }
+            route.page = .system
+            route.visible = true
+            try capture("monitor-dark")
+            route.visible = false
+            route.page = .chat
+            route.monitorFixture = nil
+            runtime.messages = originalMessages
+            route.document.append(runtime.messages.last!.content)
+            route.editorOpen = true
+            try capture("editor-split-dark")
+            precondition(runtime.draft.isEmpty && route.document.content == runtime.messages.last!.content)
+            route.editorOpen = false
+            try route.document.load(nil)
+            let sources = [
+                LookupSource(address: "https://docs.swift.org/swift-book/", title: "Язык Swift"),
+                LookupSource(address: "https://developer.apple.com/documentation/swift/print(_:separator:terminator:)", title: "Функция print")
+            ]
+            var activity = TurnActivity(phase: .context, sources: sources)
+            activity.cancel()
+            precondition(activity.phase == .stopped && activity.sources.isEmpty)
+            activity = TurnActivity(phase: .waiting, sources: sources)
+            activity.cancel(failed: true)
+            activity.cancel()
+            precondition(activity.phase == .failed && activity.sources.isEmpty)
+            var measuredReply = sample
+            measuredReply.sources = sources
+            runtime.messages[1].info = measuredReply
+            runtime.draft = "Черновик"
+            RunLoop.main.run(until: Date().addingTimeInterval(0.5))
+            let activityPoint = NSPoint(x: host.view.bounds.width - 78, y: host.view.bounds.height - 37)
+            for kind in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+                let event = NSEvent.mouseEvent(with: kind, location: activityPoint, modifierFlags: [],
+                    timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+                    context: nil, eventNumber: 1, clickCount: 1, pressure: 1)!
+                window.sendEvent(event)
+            }
+            try capture("reply-activity-dark")
+            precondition(runtime.draft == "Черновик" && runtime.messages[1].info?.sources?.count == 2)
+            runtime.messages += [Message(role: "user", content: "А как вывести число?"),
+                                 Message(role: "assistant", content: "`print(42)`", info: AnswerInfo(input: 14, output: 5))]
+            try capture("reply-switcher-dark")
+            runtime.asking = true
+            runtime.cancelAnswer()
+            precondition(runtime.turnActivity.phase == .stopped && runtime.draft == "Черновик")
+            runtime.newChat()
+            precondition(runtime.turnActivity.phase == .idle && runtime.history.first?.messages.count == 4)
+            runtime.draft = ""
         }
         #endif
         window.orderOut(nil)

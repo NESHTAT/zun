@@ -52,12 +52,18 @@ final class InferenceGuard {
     private var requests: [[UInt8]] = []
     private var gpuIndex: Int?
     struct GPUReadings {
+        private var latest: (Float, ContinuousClock.Instant)?
+        func recent(at now: ContinuousClock.Instant = .now) -> Float? {
+            guard let (value, date) = latest, now >= date, date.duration(to: now) <= .seconds(5) else { return nil }
+            return value
+        }
         private(set) var sessionPeak: Float?
         private(set) var turnPeak: Float?
 
         mutating func beginTurn() { turnPeak = nil }
         mutating func record(_ temperature: Float?) {
-            guard let temperature, temperature > 0, temperature < 125 else { return }
+            guard let temperature, temperature > 0, temperature < 125 else { latest = nil; return }
+            latest = (temperature, .now)
             sessionPeak = max(sessionPeak ?? temperature, temperature)
             turnPeak = max(turnPeak ?? temperature, temperature)
         }
