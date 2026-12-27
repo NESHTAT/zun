@@ -4,6 +4,8 @@
 
 ## In development
 
+- Inspect the current request stage, source links and per-reply measurements in the Mac chat sidebar with ⇧⌘I.
+
 - Browse reply versions and their continuations in a branch tree on Mac. JSON archives now retain shared prefixes even when the common reply has no alternate version.
 
 - Settings → Models now keeps the settings sidebar in place. The compact Qwen4 menu shows a single memory warning, with context, profile and model controls close at hand. Updates and Quit are under **…**.

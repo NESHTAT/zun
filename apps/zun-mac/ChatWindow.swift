@@ -30,7 +30,8 @@ struct ChatWindow: View {
     @ViewState private var launcherRAM: Int64?
     @ViewState private var composerWidth: CGFloat = 0
     @ViewState private var inspector = false
-    @ViewState private var metrics = false
+    private enum InspectorTab { case profile, activity, session }
+    @ViewState private var inspectorTab = InspectorTab.profile
     @ViewState private var search = ""
     @ViewState private var archive: ChatRecord?
     @ViewState private var renaming: UUID?
@@ -103,7 +104,7 @@ struct ChatWindow: View {
     private var needsMemoryPreview: Bool {
         guard route.visible, showingChat, route.memoryWait == nil, !catalog.optimized, !external, !choosing else { return false }
         return (empty && (catalog.mirai || catalog.mlx || catalog.gguf != nil)) ||
-            (inspector && !metrics && catalog.gguf != nil)
+            (inspector && inspectorTab == .profile && catalog.gguf != nil)
     }
 
     var body: some View {
@@ -468,9 +469,17 @@ struct ChatWindow: View {
                                searching: !runtime.lookupQuery.isEmpty, changing: changingMetal)
                 }
             }
+            if !choosing && (!empty || runtime.pendingQuestion != nil || runtime.turnActivity.phase.ended) {
+                icon("list.bullet.rectangle", text("Reply activity", "Активность ответа")) {
+                    route.editorOpen = false
+                    inspector = !inspector || inspectorTab != .activity
+                    inspectorTab = .activity
+                }.keyboardShortcut("i", modifiers: [.command, .shift])
+            }
             icon("slider.horizontal.3", text("Chat parameters", "Параметры чата")) {
                 route.editorOpen = false
-                inspector.toggle()
+                inspector = !inspector || inspectorTab != .profile
+                inspectorTab = .profile
             }
     }
 
@@ -1117,7 +1126,7 @@ struct ChatWindow: View {
             }
             Spacer()
             if !runtime.localNote.isEmpty || !runtime.turnMetrics.isEmpty {
-                Button(text("Details", "Подробности")) { metrics = true; inspector = true }
+                Button(text("Details", "Подробности")) { inspectorTab = .session; inspector = true }
             }
         }.font(.caption).foregroundStyle(.secondary).padding(.horizontal, 8)
     }
@@ -1406,7 +1415,7 @@ struct ChatWindow: View {
                 modelControl
                 if expert && !catalog.optimized && !catalog.serverMode && !external && runtime.local == nil && !ended {
                     icon("checkmark.shield", text("Check without GPU", "Проверить без GPU")) {
-                        metrics = true
+                        inspectorTab = .session
                         inspector = true
                         runtime.sendLocal(catalog, check: true)
                     }.disabled(!canSend)
@@ -1487,14 +1496,17 @@ struct ChatWindow: View {
     private var details: some View {
         VStack(alignment: .leading, spacing: 14) {
             HStack {
-                Picker("", selection: $metrics) {
-                    Text(text("Profile", "Профиль")).tag(false)
-                    Text(text("Chat", "Чат")).tag(true)
-                }.labelsHidden().pickerStyle(.segmented)
+                Picker(text("Chat panel", "Панель чата"), selection: $inspectorTab) {
+                    Text(text("Profile", "Профиль")).tag(InspectorTab.profile)
+                    Text(text("Reply", "Ответ")).tag(InspectorTab.activity)
+                    Text(text("Chat", "Чат")).tag(InspectorTab.session)
+                }.labelsHidden().pickerStyle(.segmented).controlSize(.small)
                 icon("sidebar.right", text("Hide", "Скрыть")) { inspector = false }
             }
             Divider()
-            if metrics {
+            if inspectorTab == .activity {
+                ChatActivity(runtime: runtime, archive: archive)
+            } else if inspectorTab == .session {
                 Text(text("Current session", "Текущая сессия")).font(.headline)
                 LabeledContent(text("Requests", "Запросы"), value: "\(runtime.session.requests)")
                 LabeledContent(text("Input tokens", "Входные токены"), value: "\(runtime.session.prompt)")
@@ -1587,7 +1599,7 @@ struct ChatWindow: View {
                               "До выхода из ZUN. До 512 МиБ после пяти стабильных замеров. Любой рост остановит генерацию."))
                         .font(.caption).foregroundStyle(.secondary)
                     Button(text("Check without GPU", "Проверить без GPU")) {
-                        metrics = true
+                        inspectorTab = .session
                         runtime.sendLocal(catalog, check: true)
                     }.disabled(!canSend || ended || runtime.local != nil || archive != nil)
                 }
@@ -1867,7 +1879,7 @@ private struct ChatStatus: View {
     }
 }
 
-private struct SourceCards: View {
+struct SourceCards: View {
     let sources: [LookupSource]
     @ViewState private var expanded = false
     @Environment(\.accessibilityReduceMotion) private var reduced

@@ -37,6 +37,8 @@ One Apple Silicon download includes compact Mac and browser chat, the menu bar f
 
 ## Get started
 
+**Reply activity · in development.** Use **⇧⌘I** in a Mac chat to see the current request stage, then select a completed reply to review its sources and measurements.
+
 **Chat branches · in development.** Click the version counter under a reply to preview its continuations and switch to a different path.
 
 **Open a local model · in development.** Drop one GGUF file or a supported model folder into **Models**. Review the format, size and memory estimate, then confirm. ZUN uses the files in place. The sliders on GGUF cards open context and cache settings.

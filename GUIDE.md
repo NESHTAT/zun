@@ -13,6 +13,8 @@ ZUN now uses macOS thermal status when direct sensor readings are unavailable fo
 
 ## Organize chats
 
+**Reply activity (development build).** In a conversation, use **⇧⌘I** or the list button next to chat settings. The **Reply** tab shows the current stage, such as web search, context preparation or receiving text. Once a reply finishes, use the reply selector to inspect earlier answers. An archived chat shows only its own saved data. Missing metrics are omitted; ≈ marks estimated speed. Live stages are not saved in chat history.
+
 **Monitoring (development build).** Open **Monitoring → Live** for up to 45 system-wide Mac readings, about two seconds apart. Available memory is a launch estimate. GPU temperature requires a sensor reading from the runtime. Missing values appear as gaps or dashes. The separate speed graph covers up to 45 completed replies in the current chat, one point per reply; ≈ marks an estimate. Switch to **System details** for CPU clusters and memory categories. Live samples stay in memory while the panel is visible.
 
 **Projects (development build).** Open **⇧⌘P → New project**. Enter a name and optional instructions up to 8 KiB. **Add to draft** appends the instructions to the current draft and disables web lookup. Review before sending.

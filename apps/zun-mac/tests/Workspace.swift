@@ -683,6 +683,40 @@ enum WorkspaceSmoke {
             precondition(runtime.draft.isEmpty && route.document.content == runtime.messages.last!.content)
             route.editorOpen = false
             try route.document.load(nil)
+            let sources = [
+                LookupSource(address: "https://docs.swift.org/swift-book/", title: "Язык Swift"),
+                LookupSource(address: "https://developer.apple.com/documentation/swift/print(_:separator:terminator:)", title: "Функция print")
+            ]
+            var activity = TurnActivity(phase: .context, sources: sources)
+            activity.cancel()
+            precondition(activity.phase == .stopped && activity.sources.isEmpty)
+            activity = TurnActivity(phase: .waiting, sources: sources)
+            activity.cancel(failed: true)
+            activity.cancel()
+            precondition(activity.phase == .failed && activity.sources.isEmpty)
+            var measuredReply = sample
+            measuredReply.sources = sources
+            runtime.messages[1].info = measuredReply
+            runtime.draft = "Черновик"
+            RunLoop.main.run(until: Date().addingTimeInterval(0.5))
+            let activityPoint = NSPoint(x: host.view.bounds.width - 78, y: host.view.bounds.height - 37)
+            for kind in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+                let event = NSEvent.mouseEvent(with: kind, location: activityPoint, modifierFlags: [],
+                    timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+                    context: nil, eventNumber: 1, clickCount: 1, pressure: 1)!
+                window.sendEvent(event)
+            }
+            try capture("reply-activity-dark")
+            precondition(runtime.draft == "Черновик" && runtime.messages[1].info?.sources?.count == 2)
+            runtime.messages += [Message(role: "user", content: "А как вывести число?"),
+                                 Message(role: "assistant", content: "`print(42)`", info: AnswerInfo(input: 14, output: 5))]
+            try capture("reply-switcher-dark")
+            runtime.asking = true
+            runtime.cancelAnswer()
+            precondition(runtime.turnActivity.phase == .stopped && runtime.draft == "Черновик")
+            runtime.newChat()
+            precondition(runtime.turnActivity.phase == .idle && runtime.history.first?.messages.count == 4)
+            runtime.draft = ""
         }
         #endif
         window.orderOut(nil)
