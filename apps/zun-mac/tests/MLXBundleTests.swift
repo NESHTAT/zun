@@ -69,6 +69,21 @@ enum MLXBundleTests {
         precondition(session.exportable.first?.projectID == project.id)
         session.unlinkProject(project.id)
         precondition(session.exportable.first?.projectID == nil && !session.messages.isEmpty)
+        let first = session.messages[0].id
+        session.draft = "Unsent"
+        session.asking = true
+        precondition(!session.linkActiveChat(first: first, from: nil, to: project.id))
+        session.asking = false
+        precondition(!session.linkActiveChat(first: UUID(), from: nil, to: project.id))
+        precondition(session.linkActiveChat(first: first, from: nil, to: project.id))
+        precondition(!session.linkActiveChat(first: first, from: nil, to: UUID()))
+        precondition(session.draft == "Unsent" && session.messages.count == 2 && session.history.isEmpty)
+        session.draft = ""
+        session.newChat()
+        precondition(session.activeProject == nil && session.history.first?.projectID == project.id)
+        session.resumeChat(session.history[0])
+        precondition(session.linkActiveChat(first: first, from: project.id, to: nil))
+        precondition(session.activeProject == nil && session.activeTitle == "пример")
         precondition(restored.first?.messages.last?.content == "ok" && restored.first?.messages.last?.reasoning == "")
         let measured = restored.first?.messages.last?.info
         precondition(measured?.omittedPairs == 1 && measured?.contextNote != nil)

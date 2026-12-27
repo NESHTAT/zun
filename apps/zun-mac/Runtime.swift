@@ -340,7 +340,21 @@ final class Runtime: ObservableObject {
         saveHistory()
     }
 
-    private var activeLabel: (title: String, pinned: Bool, project: UUID?)?
+    @Published private var activeLabel: (title: String, pinned: Bool, project: UUID?)?
+    var activeProject: UUID? { activeLabel?.project }
+    var activeTitle: String {
+        let title = activeLabel?.title ?? ""
+        return title.isEmpty ? String((messages.first?.content ?? "").prefix(120)) : title
+    }
+
+    @discardableResult
+    func linkActiveChat(first: UUID, from previous: UUID?, to project: UUID?) -> Bool {
+        guard messages.first?.id == first, activeProject == previous, !asking,
+              pendingQuestion == nil, !dictating, editing == nil else { return false }
+        activeLabel = (activeLabel?.title ?? "", activeLabel?.pinned ?? false, project)
+        saveHistory()
+        return true
+    }
     func unlinkProject(_ id: UUID) {
         if activeLabel?.project == id { activeLabel?.project = nil }
         history = history.map { record in

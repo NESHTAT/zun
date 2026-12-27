@@ -578,6 +578,14 @@ enum WorkspaceSmoke {
             runtime.history = [linked]
             route.projectsOpen = true
             try capture("projects-dark")
+            let beforeLink = runtime.messages
+            runtime.messages = [Message(role: "user", content: "Сколько памяти нужно для модели?"),
+                                Message(role: "assistant", content: "Уточните размер модели и контекст.")]
+            precondition(route.selectedProject == project.id)
+            precondition(runtime.linkActiveChat(first: runtime.messages[0].id, from: nil, to: project.id))
+            try capture("project-current-dark")
+            precondition(runtime.linkActiveChat(first: runtime.messages[0].id, from: project.id, to: nil))
+            runtime.messages = beforeLink
             route.projectsOpen = false
             runtime.history = savedHistory
             precondition(runtime.draft.isEmpty && route.document.content.isEmpty)

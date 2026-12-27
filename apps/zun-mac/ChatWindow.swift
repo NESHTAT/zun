@@ -126,7 +126,8 @@ struct ChatWindow: View {
                     }.background(surface)
                 }
             } else if route.page == .chat && route.projectsOpen {
-                ProjectLibrary(file: route.projectFile, document: route.document, runtime: runtime) { destination in
+                ProjectLibrary(file: route.projectFile, document: route.document, runtime: runtime,
+                               selected: $route.selectedProject) { destination in
                     route.projectsOpen = false
                     switch destination {
                     case .back: break
@@ -582,6 +583,13 @@ struct ChatWindow: View {
                 shortcut(text("Downloads", "Загрузки"), "arrow.down.circle", expanded: expanded, action: findModels)
                 shortcut(text("Projects", "Проекты"), "folder", expanded: expanded) {
                     catalog.libraryOpen = false
+                    if let id = archive?.id {
+                        if let project = runtime.history.first(where: { $0.id == id })?.projectID {
+                            route.selectedProject = project
+                        }
+                    } else if let project = runtime.activeProject {
+                        route.selectedProject = project
+                    }
                     route.projectsOpen = true
                 }.keyboardShortcut("p", modifiers: [.command, .shift])
                 shortcut(text("Editor", "Редактор"), "square.and.pencil", expanded: expanded) {
