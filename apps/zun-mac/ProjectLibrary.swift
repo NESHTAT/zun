@@ -39,9 +39,9 @@ struct ProjectLibrary: View {
     let file: URL
     @ObservedObject var document: LocalDocument
     @ObservedObject var runtime: Runtime
+    @Binding var selected: UUID?
     let finish: (Destination) -> Void
     @ViewState private var projects: [LocalProject] = []
-    @ViewState private var selected: UUID?
     @ViewState private var editing: LocalProject?
     @ViewState private var reviewing: LocalProject?
     @ViewState private var query = ""
@@ -158,7 +158,7 @@ struct ProjectLibrary: View {
         }.onAppear {
             do {
                 projects = try LocalProject.read(file)
-                selected = projects.first?.id
+                if !projects.contains(where: { $0.id == selected }) { selected = projects.first?.id }
                 loaded = true
             } catch {
                 self.error = text("Cannot open the library. Your file was not changed.", "Не удалось открыть библиотеку. Файл не изменён.")
@@ -219,17 +219,41 @@ struct ProjectLibrary: View {
     private func chats(_ project: LocalProject) -> some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack {
-                Label(text("Archived chats", "Архивные чаты"), systemImage: "bubble.left").font(.headline)
+                Label(text("Chats", "Чаты"), systemImage: "bubble.left").font(.headline)
                 Spacer()
                 let ids = Set(projects.map(\.id))
                 let available = runtime.history.filter { $0.projectID.map(ids.contains) != true }
-                Menu(text("Link chat", "Привязать чат")) {
+                Menu(text("Link archive", "Из архива")) {
                     ForEach(available) { record in
                         Button(record.title) {
                             if let i = runtime.history.firstIndex(where: { $0.id == record.id }) { runtime.history[i].projectID = project.id }
                         }
                     }
                 }.fixedSize().disabled(available.isEmpty)
+            }
+            if let first = runtime.messages.first?.id {
+                let previous = runtime.activeProject
+                let linked = previous == project.id
+                let owner = projects.first { $0.id == previous }
+                HStack {
+                    VStack(alignment: .leading, spacing: 3) {
+                        Label(text("Current chat", "Текущий чат"), systemImage: "bubble.left.fill")
+                            .font(.caption).foregroundStyle(linked ? Color.orange : .secondary)
+                        Button { finish(.chat(nil)) } label: {
+                            Text(verbatim: runtime.activeTitle).lineLimit(1)
+                        }.buttonStyle(.plain)
+                    }
+                    Spacer()
+                    if !linked, let owner {
+                        Button { selected = owner.id; query = "" } label: {
+                            Label(owner.title, systemImage: "folder").lineLimit(1)
+                        }.help(text("Open linked project", "Открыть связанный проект"))
+                    } else {
+                        Button(linked ? text("Unlink", "Отвязать") : text("Link current chat", "Привязать текущий чат")) {
+                            runtime.linkActiveChat(first: first, from: previous, to: linked ? nil : project.id)
+                        }.disabled(runtime.asking || runtime.pendingQuestion != nil || runtime.dictating || runtime.editing != nil)
+                    }
+                }
             }
             if !runtime.storesHistory {
                 Text(text("Chat links last until quit while history is off.", "История выключена. Привязки чатов действуют до выхода."))

@@ -4,6 +4,8 @@
 
 ## In development
 
+- Link the current conversation without archiving it. Use ⇧⌘P to reopen the project of a linked chat.
+
 - Search passages across a project's local copies (⇧⌘F) and edit a selection before appending it to the draft.
 
 - Inspect the current request stage, source links and per-reply measurements in the Mac chat sidebar with ⇧⌘I.

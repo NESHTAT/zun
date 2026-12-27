@@ -66,6 +66,7 @@ enum Page: String, CaseIterable {
     #endif
     let document = LocalDocument()
     @Published var projectsOpen = false
+    @Published var selectedProject: UUID?
     var projectFile = URL.applicationSupportDirectory.appendingPathComponent("ZUN Studio/Projects/library.json")
     @Published var editorOpen = false
     @Published var memoryWait: LaunchWait?
