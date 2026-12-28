@@ -176,7 +176,7 @@ struct ModelLibrary: View {
                 let qwen = Mirai.names.contains(item.url.lastPathComponent)
                 let required = qwen ? Mirai.minimumAvailable : inspection.estimate?.totalBytes
                 if let required {
-                    Text(qwen ? "128K · RAM ≥ \(memory(required))" :
+                    Text(qwen ? "\(Mirai.Window.selected.title) · RAM ≥ \(memory(required))" :
                             "4K · RAM ≈ \(memory(required))").font(.headline)
                     if let free = previewRAM {
                         Text(free < required ? text("Short by ", "Не хватает ") + memory(required - free)
@@ -640,7 +640,7 @@ struct ModelLibrary: View {
                     Label(stats?.likes?.formatted() ?? "—", systemImage: "heart")
                 }.font(.caption.monospacedDigit()).foregroundStyle(.secondary)
                 if item.mirai {
-                    Text("macOS 27+ · Metal · 32 GiB RAM · 34 GB SSD · 128K").font(.caption)
+                    Text("macOS 27+ · Metal · 32 GiB RAM · 34 GB SSD · 128K / 256K β").font(.caption)
                 } else if let variant = item.variant {
                     GGUFMemoryLabel(size: variant.asset.size, available: previewRAM)
                 }

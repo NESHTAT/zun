@@ -4,6 +4,16 @@
 
 One Mac app, one local session. The chat window, Quick, menu bar, browser and API must agree on which model is active. The milestones below are engineering targets, not a list of features in the current download. Each change ships only after its release checks.
 
+## Delivery order
+
+1. **Engine stability.** Compare Metal builds on identical weights and prompts, verify token accounting, all four reasoning levels, 128K and 256K. Gate the unified ZIP on real generation and switching.
+2. **Apple Silicon performance.** Measure memory residency, DFlash, heat and long replies before changing defaults.
+3. **Standalone installation.** Integrate model management and local services; verify signing and a clean install.
+4. **Memory and documents.** Add opt-in recall, local indexing and answers with sources.
+5. **Assistant.** Build project actions, automation, scheduling and voice on that foundation.
+
+## Release checks
+
 | Target | User outcome | Acceptance check |
 | --- | --- | --- |
 | Alpha.16 · unified build | Install one archive, choose a verified model and chat without a terminal. | Validate the actual ZIP on a fresh account, run both engines, cancel, switch models, stop, update and roll back. Verify the public checksum before changing the site. |

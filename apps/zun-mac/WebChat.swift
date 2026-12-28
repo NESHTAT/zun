@@ -271,6 +271,12 @@ final class WebChat: ObservableObject {
             UserDefaults.standard.set(value, forKey: "appearance")
         case "settings": navigate?(.preferences)
         case "control" where catalog.optimized: navigate?(.workspace)
+        case "effort" where !catalog.optimized && catalog.mirai:
+            guard !busy, !catalog.busy, catalog.progress == nil,
+                  command["selection"] == catalog.selectionID.uuidString,
+                  let value = command["value"], WorkspaceEngine.efforts.contains(value)
+            else { reply(id, "409 Conflict"); return }
+            runtime.miraiEffort = value
         case "engine", "effort":
             guard catalog.optimized, !busy, !changingProfile, !profileLocked,
                   command["selection"] == catalog.selectionID.uuidString, let value = command["value"]
@@ -473,7 +479,7 @@ final class WebChat: ObservableObject {
             "startable": !catalog.optimized && catalog.serverMode && runtime.canStart(catalog),
             "vision": catalog.optimized,
             "engine": catalog.optimized ? WorkspaceEngine.preference : "",
-            "effort": catalog.optimized ? WorkspaceEngine.effort : "",
+            "effort": catalog.optimized ? WorkspaceEngine.effort : catalog.mirai ? runtime.miraiEffort : "",
             "hasOMLX": catalog.optimized && hasOMLX,
             "profile": catalog.hasPowerMode ? (runtime.activeMode ?? SmartSelect.Mode.selected).wireName : catalog.optimized ? profile : "",
             "launchProfile": catalog.hasPowerMode,

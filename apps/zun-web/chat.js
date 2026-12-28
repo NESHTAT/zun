@@ -565,9 +565,14 @@ $('#lookup select').onchange = async event => {
 };
 
 let requestingMode = false;
+function canChangeQwen(key) {
+  if (!state?.[key] || requestingMode || state.busy || sending) return false;
+  // The built-in engine locks its power profile at launch, not its next reply's effort.
+  return !state.profileLocked || (key === 'effort' && !state.engine);
+}
 for (const key of ['engine', 'effort']) {
   $('#' + key).onchange = async event => {
-    if (!state?.engine || requestingMode || state.profileLocked || state.busy || sending) return;
+    if (!canChangeQwen(key)) return;
     const value = event.target.value;
     requestingMode = true;
     controls();
@@ -591,11 +596,12 @@ $('#mode').onchange = async event => {
 };
 function controls() {
   const idle = state?.ready && !sending && !submitted && !requestingMode;
-  $('#qwenEngine').hidden = !state?.engine;
+  $('#qwenEngine').hidden = !state?.engine && !state?.effort;
+  $('#engineChoice').hidden = !state?.engine;
   $('#omlx').disabled = !state?.hasOMLX;
   for (const key of ['engine', 'effort']) {
     const select = $('#' + key);
-    select.disabled = !state?.engine || state.profileLocked || state.busy || requestingMode || sending;
+    select.disabled = !canChangeQwen(key);
     if (!requestingMode) select.value = state?.[key] || '';
   }
   $('#performance').hidden = !state?.profile || state.engine === 'omlx';

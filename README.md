@@ -44,6 +44,8 @@ These Mac app previews use sample data. See [benchmarks](#benchmarks) for measur
 <details>
 <summary>Coming in Alpha.16</summary>
 
+**Qwen4 Metal · development build.** Select 128K (default) or 256K (beta) before starting the built-in engine. Reply details separate engine time to first token from time to visible text. Estimates carry an ≈ sign.
+
 Development build: turn off **Show ZUN in the Dock** in Chat settings to keep only the menu bar fox. Right-click the fox to reopen Settings.
 
 **Qwen4 engines · in development.** With a compatible local server, choose Auto, ZUN Metal (DFlash) or oMLX (MTP) in chat. Auto reuses a loaded Qwen4. The optional oMLX engine and its weights are separate installations.

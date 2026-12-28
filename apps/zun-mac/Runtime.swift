@@ -98,6 +98,7 @@ struct AnswerInfo: Codable {
     var gpuPeak: Float?
     var seconds, first, rate: Double?
     var rateEstimated: Bool?
+    var engineFirst, prefillRate: Double?
     var image = false
     var sources: [LookupSource]?
 
@@ -120,6 +121,8 @@ struct AnswerInfo: Codable {
         if let cached { result.append((text("Reused tokens", "Из кеша"), "\(cached)")) }
         if let output { result.append((text("Output tokens", "Токенов в ответе"), "\(output)")) }
         if let first { result.append((text("First text", "До первого текста"), duration(first))) }
+        if let engineFirst { result.append((text("First engine token", "Первый токен ядра"), duration(engineFirst))) }
+        if let prefillRate { result.append((text("Prompt processing", "Обработка ввода"), prefillRate.formatted(.number.precision(.fractionLength(1))) + text(" tok/s", " ток/с"))) }
         if let seconds { result.append((text("Total time", "Всего"), duration(seconds))) }
         if let rate { result.append((text("Generation", "Генерация"), rateText(rate))) }
         if let verificationPasses { result.append((text("DFlash checks", "Проверок DFlash"), "\(verificationPasses)")) }
@@ -188,7 +191,29 @@ struct Completion: Decodable {
         let finish_reason: String?
     }
     struct Usage: Decodable {
-        struct Details: Decodable { let cached_tokens: Int? }
+        struct Details: Decodable {
+            let cached_tokens: Int?
+            let zun: EngineStats?
+            enum CodingKeys: CodingKey { case cached_tokens, zun }
+            init(from decoder: Decoder) throws {
+                let values = try decoder.container(keyedBy: CodingKeys.self)
+                cached_tokens = try values.decodeIfPresent(Int.self, forKey: .cached_tokens)
+                // Optional worker diagnostics must not invalidate an otherwise complete reply.
+                zun = try? values.decode(EngineStats.self, forKey: .zun)
+            }
+        }
+        struct EngineStats: Decodable {
+            private let decode_tps, prefill_tps, ttft_s: Double?
+            private func positive(_ value: Double?) -> Double? {
+                guard let value, value.isFinite, value > 0, value < 1e9 else { return nil }
+                return value
+            }
+            var rate: Double? { positive(decode_tps) }
+            var prefill: Double? { positive(prefill_tps) }
+            var first: Double? { positive(ttft_s) }
+        }
+        var engine: EngineStats? { prompt_tokens_details?.zun }
+        var decodeRate: Double? { completion_tokens > 1 ? engine?.rate : nil }
         let prompt_tokens: Int
         let completion_tokens: Int
         let prompt_tokens_details: Details?
@@ -284,6 +309,10 @@ final class Runtime: ObservableObject {
     @Published var location = UserDefaults.standard.string(forKey: "RuntimePath") ?? ""
     @Published var profile = "eco"
     @Published var effort = "default"
+    var miraiEffort: String {
+        get { WorkspaceEngine.efforts.contains(effort) ? effort : "low" }
+        set { if WorkspaceEngine.efforts.contains(newValue) { effort = newValue } }
+    }
     @Published var museEffort = "low"
     @Published var limit = 256
     @Published var stableSwap = false
@@ -630,6 +659,13 @@ final class Runtime: ObservableObject {
     }
     private var mlxSession: MLXChat?
     private var miraiPipe: Pipe?
+    @Published private(set) var miraiWindow = Mirai.Window.selected
+    func selectMiraiWindow(_ window: Mirai.Window) {
+        guard child == nil, !asking else { return }
+        miraiWindow = window
+        UserDefaults.standard.set(window.rawValue, forKey: Mirai.Window.key)
+        clearServerNote()
+    }
     @Published private(set) var activeMode: SmartSelect.Mode?
     @Published private(set) var launchChoice: SmartSelect.Mode.AutoChoice?
     @Published private(set) var sessionGPUPeak: Float?
@@ -887,7 +923,7 @@ final class Runtime: ObservableObject {
             let data: [Item]
         }
         guard (response as? HTTPURLResponse)?.statusCode == 200,
-              try JSONDecoder().decode(Models.self, from: data).data.contains(where: { $0.id == session.alias && (miraiPipe == nil || $0.context_length == 131072) })
+              try JSONDecoder().decode(Models.self, from: data).data.contains(where: { $0.id == session.alias && (miraiPipe == nil || $0.context_length == miraiWindow.rawValue) })
         else { throw URLError(.badServerResponse) }
         return RuntimeStatus(state: "ready", model: model, port: 8003, profile: miraiPipe == nil ? "GGUF" : "Metal")
     }
@@ -949,7 +985,7 @@ final class Runtime: ObservableObject {
                     try await WorkspaceChat.shared.yieldToLocalModel()
                     guard child === p, !Task.isCancelled else { return }
                 }
-                if mirai { plan = try Mirai.currentPlan(model: model) }
+                if mirai { plan = try Mirai.currentPlan(model: model, window: miraiWindow) }
                 else if mlx != nil { plan = try await MLXChat.plan(root: root, name: model) }
                 else if let gguf { plan = try gguf.preflight(options).plan }
                 else if let target { plan = try await Self.preflight(url, root: root, target: target) }
@@ -1025,7 +1061,7 @@ final class Runtime: ObservableObject {
                 var marginGiB: Double?
                 if mirai || gguf != nil || mlx != nil {
                     let current: ServerPlan
-                    if mirai { current = try Mirai.plan(folder) }
+                    if mirai { current = try Mirai.plan(folder, window: miraiWindow) }
                     else if let gguf {
                         (context, cache, current) = try gguf.preflight(options)
                         marginGiB = current.memory_estimate?.scenarios.first?.margin_gib
@@ -1048,7 +1084,7 @@ final class Runtime: ObservableObject {
                 // Power source and thermal state may change during the cold-start wait.
                 let power = SmartSelect.Mode.selected
                 if mirai, let session = apiSession {
-                    p.arguments = Mirai.arguments(folder: folder, mode: power)
+                    p.arguments = Mirai.arguments(folder: folder, mode: power, window: miraiWindow)
                     activeMode = power
                     let input = Pipe()
                     try input.fileHandleForWriting.write(contentsOf: Data((session.key + "\n").utf8))
@@ -1481,7 +1517,7 @@ final class Runtime: ObservableObject {
         if let ms = server?.prompt_ms, ms.isFinite, ms >= 0 {
             add(text("Prompt processing", "Обработка ввода"), ms / 1000)
         }
-        if let rate = server?.decodeRate {
+        if let rate = usage?.decodeRate ?? server?.decodeRate {
             let value = rate.formatted(.number.precision(.fractionLength(1)))
             rows.append(Metric(label: text("Generation", "Генерация"), value: value + text(" tok/s", " ток/с")))
         }
@@ -1732,7 +1768,7 @@ final class Runtime: ObservableObject {
                     }
                     let muse = apiSession?.muse == true
                     req.httpBody = try JSONEncoder().encode(Body(model: apiSession?.alias ?? model, messages: input,
-                                                                reasoning_effort: workspace != nil ? workspaceEffort : muse ? museEffort : miraiPipe != nil ? (effort == "default" ? "low" : effort) : metalSession?.reasoning_effort,
+                                                                reasoning_effort: workspace != nil ? workspaceEffort : muse ? museEffort : miraiPipe != nil ? miraiEffort : metalSession?.reasoning_effort,
                                                                 temperature: workspace != nil || miraiPipe != nil ? 0 : muse ? 1.0 : apiSession?.daily == true ? 0.2 : nil, top_p: muse ? 0.95 : nil,
                                                                 top_k: muse ? 64 : nil,
                                                                 max_tokens: outputLimit,
@@ -1762,26 +1798,28 @@ final class Runtime: ObservableObject {
                     guard id == token, !Task.isCancelled else { return }
                     try stream.validate(hasAnswer: liveReply.hasAnswerText, hasReasoning: !liveReply.reasoning.isEmpty, limit: outputLimit)
                     usage = stream.usage
-                    if apiSession != nil { serverTimings = stream.timings }
+                    serverTimings = stream.timings
                 }
                 guard id == token, liveReply.hasAnswerText else { throw URLError(.badServerResponse) }
                 let seconds = ContinuousClock.now.seconds(since: start)
                 let elapsed = liveReply.elapsedSeconds
                 let first = liveReply.firstTextSeconds
-                var rate = serverTimings?.decodeRate
-                if rate == nil, let first, let n = usage?.completion_tokens, n > 1, elapsed - first > 0.01 {
+                let measured = usage?.decodeRate ?? serverTimings?.decodeRate
+                var rate = measured
+                if rate == nil, liveReply.reasoning.isEmpty, let first, let n = usage?.completion_tokens, n > 1, elapsed - first > 0.01 {
                     rate = Double(n - 1) / (elapsed - first)
                 }
                 let gpu = workspace == nil ? await safety?.gpu : nil
                 guard token == id, !Task.isCancelled else { return }
-                let passes = miraiPipe == nil ? nil : usage?.spec_verify_ct.map(Int.init)
+                let passes = usage?.spec_verify_ct.map(Int.init)
                 let omitted = (turns.count - input.count) / 2
                 let info = AnswerInfo(input: usage?.prompt_tokens, output: usage?.completion_tokens,
                                       omittedPairs: omitted > 0 ? omitted : nil,
                                       cached: usage?.prompt_tokens_details?.cached_tokens,
                                       verificationPasses: passes, gpuPeak: gpu?.turnPeak,
                                       seconds: elapsed, first: first, rate: rate,
-                                      rateEstimated: rate != nil && serverTimings?.decodeRate == nil,
+                                      rateEstimated: rate != nil && measured == nil,
+                                      engineFirst: usage?.engine?.first, prefillRate: usage?.engine?.prefill,
                                       image: picture != nil, sources: sources)
                 await liveReply.finish()
                 guard id == token, !Task.isCancelled else { return }

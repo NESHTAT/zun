@@ -669,7 +669,7 @@ struct StudioPanel: View {
                 if catalog.hasPowerMode {
                     HStack {
                         let tokens = catalog.gguf.map { runtime.context(for: $0, available: estimatedFreeRAM()) }
-                        Text(tokens.map { "GGUF · \($0 / 1024)K" } ?? "Metal · 128K")
+                        Text(tokens.map { "GGUF · \($0 / 1024)K" } ?? "Metal · \(runtime.miraiWindow.title)")
                             .font(.caption).foregroundStyle(.secondary)
                         Spacer()
                         PowerModeMenu(runtime: runtime, catalog: catalog)

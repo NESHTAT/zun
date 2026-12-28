@@ -517,7 +517,7 @@ enum MLXBundleTests {
             #"data: {"choices":[{"delta":{"reasoning_content":"private"}}]}"#,
             #"data: {"choices":[{"delta":{"content":"Привет!\n```swift\nprint(\"👩"}}]}"#,
             #"data: {"choices":[{"delta":{"content":"\u200d💻\")\n```"},"finish_reason":"stop"}]}"#,
-            #"data: {"choices":[],"usage":{"prompt_tokens":12,"completion_tokens":8,"prompt_tokens_details":{"cached_tokens":7},"spec_verify_ct":3}}"#
+            #"data: {"choices":[],"usage":{"prompt_tokens":12,"completion_tokens":8,"prompt_tokens_details":{"cached_tokens":7,"zun":{"ttft_s":0.115,"prefill_tps":1240,"decode_tps":73.625}},"spec_verify_ct":3}}"#
         ]
         for line in frames {
             if let delta = try stream.consume(line) {
@@ -527,6 +527,13 @@ enum MLXBundleTests {
         }
         precondition(reply.interruptedText == expected && reply.reasoning == "private")
         precondition(stream.usage?.completion_tokens == 8)
+        precondition(stream.usage?.decodeRate == 73.625 && stream.usage?.engine?.first == 0.115)
+        precondition(stream.usage?.engine?.prefill == 1240)
+        for stats in [#"{"decode_tps":-1}"#, #"{"decode_tps":"unknown"}"#, "null"] {
+            var fallback = Completion.Stream()
+            _ = try fallback.consume("data: {\"usage\":{\"prompt_tokens\":12,\"completion_tokens\":8,\"prompt_tokens_details\":{\"cached_tokens\":7,\"zun\":\(stats)}}}")
+            precondition(fallback.usage?.decodeRate == nil && fallback.usage?.prompt_tokens_details?.cached_tokens == 7)
+        }
         precondition(stream.usage?.spec_verify_ct == 3 && stream.usage?.prompt_tokens_details?.cached_tokens == 7)
         func mustFail(_ action: () throws -> Void) {
             do { try action(); preconditionFailure("Accepted an invalid stream") } catch {}
@@ -592,10 +599,15 @@ enum MLXBundleTests {
             let plan = Mirai.launchPlan(model: Mirai.standard, free: 22 * gib + delta)
             precondition(plan.status == (delta < 0 ? "BLOCKED" : "PREFLIGHT_OK"))
             precondition(plan.memory_estimate?.scenarios.first?.context == 131072)
+            let extended = Mirai.launchPlan(model: Mirai.standard, free: 22 * gib + delta, window: .extended)
+            precondition(extended.status == plan.status && extended.memory_estimate?.scenarios.first?.context == 262144)
         }
         for (mode, expected) in [(SmartSelect.Mode.auto, "auto"), (.eco, "quiet"), (.balance, "balanced"), (.performance, "max")] {
             let args = Mirai.arguments(folder: URL(fileURLWithPath: "/fixture"), mode: mode)
             precondition(args[args.firstIndex(of: "--q4-lab")! + 1] == expected)
+            let extended = Mirai.arguments(folder: URL(fileURLWithPath: "/fixture"), mode: mode, window: .extended)
+            precondition(extended == args + ["--desktop-context", "262144"])
+            precondition(extended.contains("--desktop-session") && extended.contains("--zun-session-key"))
         }
         for page: Int64 in [4096, 16384] {
             var stats = vm_statistics64_data_t()
