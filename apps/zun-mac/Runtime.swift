@@ -338,6 +338,38 @@ struct Totals: Codable {
     var cached = 0
     var generated = 0
     var seconds = 0.0
+
+    // Older totals include prompts with unknown reuse. Keep their counts, but
+    // start the rate from the first report with a known numerator and denominator.
+    private struct CacheSample: Codable {
+        var input = 0
+        var reused = 0
+    }
+    private var measuredCache: CacheSample? = nil
+
+    init(requests: Int = 0, generated: Int = 0) {
+        self.requests = requests
+        self.generated = generated
+    }
+
+    var reportedCache: Int? { measuredCache != nil || cached > 0 ? cached : nil }
+    var cacheRate: Double? {
+        guard let sample = measuredCache, sample.input > 0 else { return nil }
+        return Double(sample.reused) / Double(sample.input)
+    }
+
+    mutating func record(prompt: Int, generated: Int, cached: Int?, seconds: Double) {
+        requests += 1
+        self.seconds += seconds
+        self.prompt += prompt
+        self.generated += generated
+        guard let cached, cached >= 0, cached <= prompt else { return }
+        self.cached += cached
+        var sample = measuredCache ?? CacheSample()
+        sample.input += prompt
+        sample.reused += cached
+        measuredCache = sample
+    }
 }
 
 // Optional, separately installed ZUN 0.1 runtime. The inspector remains independent.
@@ -1513,7 +1545,7 @@ final class Runtime: ObservableObject {
                          Message(role: "assistant", content: answer, reasoning: liveReply.reasoning, info: info)]
             insights.record(info)
             draft = ""
-            record(prompt: prompt, generated: generated, cached: 0, seconds: timing.request / 1000)
+            record(prompt: prompt, generated: generated, cached: nil, seconds: timing.request / 1000)
             updateMetrics(timing: timing, waits: result.host_waits, scratch: result.visit_scratch,
                           thermal: result.thermal)
             if !chat.thinking && chat.submitted < LocalChat.turns { status.state = "waiting" }
@@ -1637,15 +1669,11 @@ final class Runtime: ObservableObject {
         }
     }
 
-    private func record(prompt: Int, generated: Int, cached: Int, seconds: Double) {
+    private func record(prompt: Int, generated: Int, cached: Int?, seconds: Double) {
         for target in [\Runtime.session, \Runtime.lifetime] {
             // Publish one consistent snapshot per counter, including to the menu.
             var totals = self[keyPath: target]
-            totals.requests += 1
-            totals.seconds += seconds
-            totals.prompt += prompt
-            totals.cached += cached
-            totals.generated += generated
+            totals.record(prompt: prompt, generated: generated, cached: cached, seconds: seconds)
             self[keyPath: target] = totals
         }
         UserDefaults.standard.set(try? JSONEncoder().encode(lifetime), forKey: "Totals")
@@ -1885,7 +1913,7 @@ final class Runtime: ObservableObject {
                 draft = ""
                 if let usage {
                     record(prompt: usage.prompt_tokens, generated: usage.completion_tokens,
-                           cached: usage.prompt_tokens_details?.cached_tokens ?? 0,
+                           cached: usage.prompt_tokens_details?.cached_tokens,
                            seconds: seconds)
                 }
                 log(text("Chat response received", "Ответ получен"))
