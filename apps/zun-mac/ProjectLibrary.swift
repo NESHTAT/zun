@@ -68,6 +68,7 @@ struct ProjectLibrary: View {
     @ViewState private var projects: [LocalProject] = []
     @ViewState private var editing: LocalProject?
     @ViewState private var reviewing: LocalProject?
+    @ViewState private var noteEdit: ProjectNoteEdit?
     @ViewState private var query = ""
     @ViewState private var error = ""
     @ViewState private var loaded = false
@@ -187,6 +188,14 @@ struct ProjectLibrary: View {
             } catch {
                 self.error = text("Cannot open the library. Your file was not changed.", "Не удалось открыть библиотеку. Файл не изменён.")
             }
+        }.sheet(item: $noteEdit) { edit in
+            ProjectNoteEditor(edit: edit, file: file) { updated in
+                projects = updated
+                selected = edit.project
+                query = ""
+                error = ""
+                noteEdit = nil
+            }
         }.sheet(item: $reviewing) { project in
             DocumentReview(source: .project(project.notes), runtime: runtime, inserted: { finish(.chat(nil)) }, query: query)
         }.sheet(item: $editing) { initial in
@@ -205,6 +214,9 @@ struct ProjectLibrary: View {
             HStack {
                 Label(text("Documents", "Документы"), systemImage: "doc.on.doc").font(.headline)
                 Spacer()
+                Button { noteEdit = ProjectNoteEdit(project: project.id) } label: {
+                    Image(systemName: "square.and.pencil")
+                }.help(text("New note", "Новая заметка")).accessibilityLabel(text("New note", "Новая заметка"))
                 Button(text("Copy from editor", "Копия из редактора")) {
                     revise { $0.notes.insert(.init(name: document.name, content: document.content), at: 0) }
                 }.disabled(document.content.isEmpty || document.content.utf8.count > LocalDocument.maxInput)
@@ -221,10 +233,12 @@ struct ProjectLibrary: View {
             ForEach(project.notes.filter { query.isEmpty || $0.name.localizedCaseInsensitiveContains(query) ||
                 $0.content.localizedCaseInsensitiveContains(query) }) { note in
                 HStack {
-                    VStack(alignment: .leading) {
-                        Text(verbatim: note.name).lineLimit(1)
-                        Text(verbatim: String(note.content.prefix(110))).lineLimit(1).font(.caption).foregroundStyle(.secondary)
-                    }
+                    Button { noteEdit = ProjectNoteEdit(project: project.id, original: note) } label: {
+                        VStack(alignment: .leading) {
+                            Text(verbatim: note.name).lineLimit(1)
+                            Text(verbatim: String(note.content.prefix(110))).lineLimit(1).font(.caption).foregroundStyle(.secondary)
+                        }.contentShape(Rectangle())
+                    }.buttonStyle(.plain).help(text("Edit project copy", "Изменить копию в проекте"))
                     Spacer()
                     Button(text("Append to editor", "Добавить в редактор")) {
                         document.append(note.content)
