@@ -14,6 +14,14 @@ extension Font {
 }
 
 // The native and browser chats share a single vector mascot.
+struct RibbonFox: View {
+    @Environment(\.colorScheme) private var scheme
+    var body: some View {
+        let mark = Image(nsImage: ribbonFox).renderingMode(.original).resizable().scaledToFit()
+        if scheme == .dark { mark } else { mark.colorInvert().saturation(0) }
+    }
+}
+
 struct ZunFox: View {
     enum Mood { case idle, working, cooling, attention, ready }
     let size: CGFloat
@@ -33,8 +41,7 @@ struct ZunFox: View {
     }
 
     var body: some View {
-        Image(nsImage: fox).renderingMode(.template).resizable().scaledToFit()
-        .foregroundStyle(Color.primary)
+        RibbonFox()
         .frame(width: size, height: size)
         .rotationEffect(.degrees(tilt))
         .animation(reduced ? nil : .easeInOut(duration: 0.18), value: tilt)

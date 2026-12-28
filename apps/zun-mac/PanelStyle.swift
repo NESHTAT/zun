@@ -20,7 +20,7 @@ enum PanelStyle {
 
 struct PanelFox: View {
     var body: some View {
-        Image(nsImage: MenuFox.offline).resizable().frame(width: 26, height: 26)
+        RibbonFox().frame(width: 26, height: 26)
             .accessibilityHidden(true)
     }
 }

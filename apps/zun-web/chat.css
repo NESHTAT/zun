@@ -9,7 +9,7 @@
   color-scheme:dark; --paper:#101010; --ink:#f5f5f5; --muted:#aaa; --line:#343434;
   --panel:#1b1b1b; --soft:#282828; --disabled:#2e2e2e; --sidebar:#050505;
 }
-.dark img[src="/mark.svg"] { filter:invert(1) }
+:root:not(.dark) img[src="/mark.svg"] { filter:invert(1) grayscale(1) }
 * { box-sizing:border-box }
 [hidden],.symbols { display:none!important }
 body { --rail:248px; margin:0; height:100dvh; display:grid; grid-template-columns:minmax(0,1fr); grid-template-rows:auto minmax(0,1fr) auto;

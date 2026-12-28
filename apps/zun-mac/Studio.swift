@@ -2,9 +2,14 @@ import SwiftUI
 import Combine
 
 @MainActor
+let ribbonFox = Bundle.main.url(forResource: "mark", withExtension: "svg", subdirectory: "Web")
+    .flatMap { NSImage(contentsOf: $0) } ?? NSImage(systemSymbolName: "cube", accessibilityDescription: nil)!
+
+// The status bar uses a cut-out crossing so the two ribbons stay distinct at 20 pt.
+@MainActor
 let fox: NSImage = {
-    let image = Bundle.main.url(forResource: "mark", withExtension: "svg", subdirectory: "Web")
-        .flatMap { NSImage(contentsOf: $0) } ?? NSImage(systemSymbolName: "cube", accessibilityDescription: nil)!
+    let image = Bundle.main.url(forResource: "Fox", withExtension: "png")
+        .flatMap { NSImage(contentsOf: $0) } ?? (ribbonFox.copy() as! NSImage)
     image.size = NSSize(width: 20, height: 20)
     image.isTemplate = true
     return image

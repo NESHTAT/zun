@@ -1,5 +1,32 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="48" height="48" viewBox="0 0 24 24">
-  <path fill="none" stroke="#111" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"
-        d="M2 3 8.5 7H15.5L22 3 20.5 12 22 14 12 21 2 14 3.5 12Z
-           M7 12C9 12.6 10 14.6 10.3 16.5M17 12C15 12.6 14 14.6 13.7 16.5M11 18H13"/>
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 512 512">
+  <title>ZUN · Ribbon Fox</title>
+  <defs>
+    <linearGradient id="ear-l" gradientUnits="userSpaceOnUse" x1="20" y1="173" x2="95" y2="158">
+      <stop stop-color="#dfdcd6"/><stop offset=".34" stop-color="#aca9a4"/><stop offset=".77" stop-color="#696764"/><stop offset="1" stop-color="#3d3b39"/>
+    </linearGradient>
+    <linearGradient id="ear-r" gradientUnits="userSpaceOnUse" x1="492" y1="173" x2="417" y2="158">
+      <stop stop-color="#dfdcd6"/><stop offset=".34" stop-color="#aca9a4"/><stop offset=".77" stop-color="#696764"/><stop offset="1" stop-color="#3d3b39"/>
+    </linearGradient>
+    <linearGradient id="fold" gradientUnits="userSpaceOnUse" x1="80" y1="36" x2="434" y2="349">
+      <stop stop-color="#fffcf6"/><stop offset=".23" stop-color="#eae7e2"/><stop offset=".37" stop-color="#b5b2ae"/>
+      <stop offset=".5" stop-color="#53514e"/><stop offset=".58" stop-color="#44423f"/>
+      <stop offset=".77" stop-color="#bbb8b3"/><stop offset=".94" stop-color="#f6f3ed"/><stop offset="1" stop-color="#fffdf8"/>
+    </linearGradient>
+    <linearGradient id="cheek-l" gradientUnits="userSpaceOnUse" x1="110" y1="274" x2="164" y2="435">
+      <stop stop-color="#4f4d4a"/><stop offset=".24" stop-color="#a8a5a0"/><stop offset=".55" stop-color="#e7e4df"/><stop offset="1" stop-color="#fbf8f2"/>
+    </linearGradient>
+    <linearGradient id="cheek-r" gradientUnits="userSpaceOnUse" x1="402" y1="274" x2="348" y2="435">
+      <stop stop-color="#4f4d4a"/><stop offset=".24" stop-color="#a8a5a0"/><stop offset=".55" stop-color="#e7e4df"/><stop offset="1" stop-color="#fbf8f2"/>
+    </linearGradient>
+    <linearGradient id="silk" gradientUnits="userSpaceOnUse" x1="63" y1="377" x2="448" y2="26">
+      <stop stop-color="#e2dfda"/><stop offset=".23" stop-color="#faf7f1"/><stop offset=".53" stop-color="#fffdf8"/>
+      <stop offset=".84" stop-color="#f0ede7"/><stop offset="1" stop-color="#fffdf9"/>
+    </linearGradient>
+  </defs>
+  <path fill="url(#ear-l)" d="M49 274C24 230 13 175 19 123C24 78 53 60 113 105C77 133 63 187 72 249Z"/>
+  <path fill="url(#ear-r)" d="M463 274C488 230 499 175 493 123C488 78 459 60 399 105C435 133 449 187 440 249Z"/>
+  <path fill="url(#cheek-l)" d="M38 369C12 335 57 294 103 285C173 304 220 355 247 427C231 428 218 432 221 440C224 448 248 464 256 464V488C241 488 224 473 202 455C149 412 108 401 63 387Q46 382 38 369Z"/>
+  <path fill="url(#cheek-r)" d="M474 369C500 335 455 294 409 285C339 304 292 355 265 427C281 428 294 432 291 440C288 448 264 464 256 464V488C271 488 288 473 310 455C363 412 404 401 449 387Q466 382 474 369Z"/>
+  <path fill="url(#fold)" d="M19 123C21 88 34 31 51 25C73 17 130 60 175 98C227 142 254 166 321 187C396 210 475 220 496 307C505 345 486 372 455 385C478 365 461 334 422 313C380 291 327 284 277 266C212 242 172 186 117 137C72 97 34 77 19 123Z"/>
+  <path fill="url(#silk)" d="M493 123C491 88 478 31 461 25C439 17 382 60 337 98C285 142 258 166 191 187C116 210 37 220 16 307C7 345 26 372 57 385C34 365 51 334 90 313C132 291 185 284 235 266C300 242 340 186 395 137C440 97 478 77 493 123Z"/>
 </svg>
