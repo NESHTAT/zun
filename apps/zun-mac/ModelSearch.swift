@@ -90,7 +90,6 @@ enum ModelSearch {
             let id: String
             let downloadsAllTime, downloads, likes: Int?
         }
-        var stats: Stats?
     }
 
     static func verified(_ query: String, ggufOnly: Bool) -> [Verified] {
