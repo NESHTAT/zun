@@ -4,6 +4,8 @@
 
 ## In development
 
+- Show oMLX generation speed, prefill speed and first-token time from streamed usage when provided, including replies with reasoning.
+
 - Add a 256K beta window for built-in Qwen4 and verify the actual window before accepting a session. Read engine decode and prefill speeds, first-token time and DFlash checks from streamed usage when available.
 
 - Start with a guided first chat. The Qwen4 library card, chat, menu bar and browser share engine and reasoning settings, including Extra high, with a compatible local server.

@@ -529,6 +529,13 @@ enum MLXBundleTests {
         precondition(stream.usage?.completion_tokens == 8)
         precondition(stream.usage?.decodeRate == 73.625 && stream.usage?.engine?.first == 0.115)
         precondition(stream.usage?.engine?.prefill == 1240)
+        var mlxStream = Completion.Stream()
+        _ = try mlxStream.consume(#"data: {"choices":[],"usage":{"prompt_tokens":50,"completion_tokens":12,"time_to_first_token":0.31,"time_to_first_visible_token":0.48,"prompt_tokens_per_second":715.2,"generation_tokens_per_second":58.4}}"#)
+        precondition(mlxStream.usage?.decodeRate == 58.4 && mlxStream.usage?.engineFirst == 0.31)
+        precondition(mlxStream.usage?.prefillRate == 715.2)
+        var mixed = Completion.Stream()
+        _ = try mixed.consume(#"data: {"usage":{"prompt_tokens":50,"completion_tokens":12,"prompt_tokens_details":{"zun":{"decode_tps":71,"ttft_s":"unknown"}},"time_to_first_token":0.4,"prompt_tokens_per_second":"n/a","generation_tokens_per_second":58.4}}"#)
+        precondition(mixed.usage?.decodeRate == 71 && mixed.usage?.engineFirst == 0.4 && mixed.usage?.prefillRate == nil)
         for stats in [#"{"decode_tps":-1}"#, #"{"decode_tps":"unknown"}"#, "null"] {
             var fallback = Completion.Stream()
             _ = try fallback.consume("data: {\"usage\":{\"prompt_tokens\":12,\"completion_tokens\":8,\"prompt_tokens_details\":{\"cached_tokens\":7,\"zun\":\(stats)}}}")
