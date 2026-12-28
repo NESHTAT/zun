@@ -85,10 +85,11 @@ test('Qwen4 engine changes preserve the draft and hide Metal modes for oMLX', as
   const change = f.element('#engine').onchange({target:{value:'omlx'}});
   assert.equal(f.commands[0].action, 'engine');
   assert.equal(f.commands[0].value, 'omlx');
-  f.watch({engine:'omlx', effort:'high', hasOMLX:true, profile:'quiet', profileLocked:true});
+  f.watch({engine:'omlx', effort:'high', hasOMLX:true, hasMetal:false, profile:'quiet', profileLocked:true});
   f.commands[0].resolve({ok:true});
   await change;
   assert.equal(f.element('#engine').value, 'omlx');
+  assert.equal(f.element('#metal').disabled, true);
   assert.equal(f.element('#effort').value, 'high');
   assert.equal(f.element('#performance').hidden, true);
   assert.equal(f.element('#engine').disabled, true);

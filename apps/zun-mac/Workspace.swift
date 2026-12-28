@@ -147,10 +147,15 @@ final class WorkspaceChat {
         struct Entry: Decodable {
             let id: String
             let loaded: Bool?
+            var context_length: Int? = nil
         }
         let data: [Entry]
         func resolve(_ preference: String) -> WorkspaceEngine? {
-            let ids = Set(data.map(\.id))
+            let ids = Set(data.compactMap { row -> String? in
+                guard let engine = WorkspaceEngine.allCases.first(where: { $0.modelID == row.id }),
+                      !engine.windows(upTo: row.context_length ?? engine.maxTokens).isEmpty else { return nil }
+                return row.id
+            })
             let loaded = WorkspaceEngine.allCases.first { engine in
                 data.contains { $0.id == engine.modelID && $0.loaded == true }
             }
@@ -337,28 +342,30 @@ struct WorkspaceMenu: View {
         var loadedEngine: WorkspaceEngine? {
             ready ? WorkspaceEngine.allCases.first { $0.modelID == model } : nil
         }
-        func supports(_ engine: WorkspaceEngine) -> Bool {
-            guard let limits else { return engine == .metal }
-            return (limits[engine.modelID] ?? 0) >= engine.maxTokens
+        func windows(for engine: WorkspaceEngine) -> [Int] {
+            guard let limits else { return engine == .metal ? engine.windows : [] }
+            return engine.windows(upTo: limits[engine.modelID] ?? 0)
         }
+        func supports(_ engine: WorkspaceEngine) -> Bool { !windows(for: engine).isEmpty }
         func engine(for preference: String) -> WorkspaceEngine {
             WorkspaceEngine.resolve(preference, loaded: loadedEngine, metal: supports(.metal), omlx: supports(.omlx))
         }
         var selected: WorkspaceEngine { engine(for: WorkspaceEngine.preference) }
         func context(for engine: WorkspaceEngine) -> Int {
-            min(window ?? 131072, engine.maxTokens)
+            let options = windows(for: engine)
+            return (options.last(where: { $0 * 1024 <= (window ?? 131072) }) ?? options.first ?? 0) * 1024
         }
         struct LaunchMemory: Decodable {
             let available, required: Int64
         }
         let launch_memory: LaunchMemory?
         var launchMemory: LaunchMemory? {
-            guard !ready, !busy, (waiting ?? 0) == 0, let launch_memory,
+            guard supports(selected), !ready, !busy, (waiting ?? 0) == 0, let launch_memory,
                   launch_memory.available >= 0, launch_memory.required > 0 else { return nil }
             return launch_memory
         }
         let `guard`: String?
-        var canLoad: Bool { !ready && !busy && (waiting ?? 0) == 0 && self.guard == nil }
+        var canLoad: Bool { supports(selected) && !ready && !busy && (waiting ?? 0) == 0 && self.guard == nil }
         var canUnload: Bool { ready && !busy && (waiting ?? 0) == 0 }
         var shortNotice: String? {
             guard let reason = self.guard else { return nil }
@@ -369,11 +376,13 @@ struct WorkspaceMenu: View {
         }
         var contextLabel: String {
             let tokens = context(for: selected)
+            guard tokens > 0 else { return text("Engine unavailable", "Движок недоступен") }
             let context = tokens == 1048576 ? "1M" : "\(tokens / 1024)K"
             return "Контекст \(context) · ответ до 4096 токенов"
         }
         var status: String {
             if busy { return ready ? "Генерация" : "Загрузка модели…" }
+            if !supports(selected) { return selected.title + text(" unavailable", " недоступен") }
             if !ready && self.guard != nil { return "Запуск приостановлен" }
             if ready, let loadedEngine {
                 return "В памяти · " + loadedEngine.title + (loadedEngine == selected ? "" : " → " + selected.title)

@@ -599,6 +599,7 @@ function controls() {
   $('#qwenEngine').hidden = !state?.engine && !state?.effort;
   $('#engineChoice').hidden = !state?.engine;
   $('#omlx').disabled = !state?.hasOMLX;
+  $('#metal').disabled = state?.hasMetal === false;
   for (const key of ['engine', 'effort']) {
     const select = $('#' + key);
     select.disabled = !canChangeQwen(key);

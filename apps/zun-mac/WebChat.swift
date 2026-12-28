@@ -43,6 +43,7 @@ final class WebChat: ObservableObject {
     var navigate: ((Page) -> Void)?
     private var profile = ""
     private var hasOMLX = false
+    private var hasMetal = false
     private var activeEngine = WorkspaceEngine.metal
     private var engineSignature = ""
     private var profileLocked = true
@@ -56,12 +57,14 @@ final class WebChat: ObservableObject {
         let value = try? await WorkspaceChat.shared.snapshot()
         guard revision == profileRevision, catalog.optimized, !streams.isEmpty else { return }
         activeEngine = value?.selected ?? WorkspaceEngine(rawValue: WorkspaceEngine.preference) ?? .metal
-        let next = activeEngine == .metal && value?.loadedEngine != .omlx ? value?.mode ?? "" : ""
+        let metal = value?.supports(.metal) == true
+        let next = metal && activeEngine == .metal && value?.loadedEngine != .omlx ? value?.mode ?? "" : ""
         let supported = value?.supports(.omlx) == true
         let signature = WorkspaceEngine.preference + ":" + WorkspaceEngine.effort + ":" + activeEngine.rawValue
         let locked = value?.busy != false || (value?.waiting ?? 0) > 0
         let status = value?.status ?? "Нет связи"
-        if next != profile || locked != profileLocked || status != modelStatus || supported != hasOMLX || signature != engineSignature {
+        if next != profile || locked != profileLocked || status != modelStatus || supported != hasOMLX || metal != hasMetal || signature != engineSignature {
+            hasMetal = metal
             hasOMLX = supported
             engineSignature = signature
             modelStatus = status
@@ -184,6 +187,7 @@ final class WebChat: ObservableObject {
             profileRevision = UUID()
             profile = ""
             hasOMLX = false
+            hasMetal = false
             engineSignature = ""
             profileLocked = true
             modelStatus = ""
@@ -282,7 +286,7 @@ final class WebChat: ObservableObject {
                   command["selection"] == catalog.selectionID.uuidString, let value = command["value"]
             else { reply(id, "409 Conflict"); return }
             if command["action"] == "engine" {
-                guard value == "auto" || value == "metal" || (value == "omlx" && hasOMLX) else {
+                guard value == "auto" || (value == "metal" && hasMetal) || (value == "omlx" && hasOMLX) else {
                     reply(id, "409 Conflict"); return
                 }
                 UserDefaults.standard.set(value, forKey: WorkspaceEngine.key)
@@ -481,6 +485,7 @@ final class WebChat: ObservableObject {
             "engine": catalog.optimized ? WorkspaceEngine.preference : "",
             "effort": catalog.optimized ? WorkspaceEngine.effort : catalog.mirai ? runtime.miraiEffort : "",
             "hasOMLX": catalog.optimized && hasOMLX,
+            "hasMetal": catalog.optimized && hasMetal,
             "profile": catalog.hasPowerMode ? (runtime.activeMode ?? SmartSelect.Mode.selected).wireName : catalog.optimized ? profile : "",
             "launchProfile": catalog.hasPowerMode,
             "modelStatus": catalog.optimized ? modelStatus : "",
