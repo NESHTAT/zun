@@ -1,26 +1,26 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
   <title>ZUN · Ribbon Fox</title>
   <defs>
-    <linearGradient id="leftEar" x1="0" y1="0" x2="1" y2=".35">
-      <stop stop-color="#f0ede7"/><stop offset=".25" stop-color="#c1beb9"/><stop offset=".55" stop-color="#8f8c87"/><stop offset=".82" stop-color="#575551"/><stop offset="1" stop-color="#353432"/>
+    <linearGradient id="leftEar" gradientUnits="userSpaceOnUse" x1="511" y1="383" x2="592" y2="406">
+      <stop offset="0%" stop-color="#efece6"/><stop offset="14%" stop-color="#dad7d1"/><stop offset="36%" stop-color="#b9b6b1"/><stop offset="56%" stop-color="#918e8a"/><stop offset="77%" stop-color="#615f5d"/><stop offset="100%" stop-color="#393839"/>
     </linearGradient>
-    <linearGradient id="rightEar" x1="0" y1=".4" x2="1" y2="0">
-      <stop stop-color="#343331"/><stop offset=".22" stop-color="#575551"/><stop offset=".54" stop-color="#96938e"/><stop offset=".8" stop-color="#c9c6c0"/><stop offset="1" stop-color="#f3f0e9"/>
+    <linearGradient id="rightEar" gradientUnits="userSpaceOnUse" x1="1025" y1="383" x2="944" y2="406">
+      <stop offset="0%" stop-color="#efece6"/><stop offset="14%" stop-color="#dad7d1"/><stop offset="36%" stop-color="#b9b6b1"/><stop offset="56%" stop-color="#918e8a"/><stop offset="77%" stop-color="#615f5d"/><stop offset="100%" stop-color="#393839"/>
     </linearGradient>
-    <linearGradient id="back" x1=".12" y1=".1" x2=".8" y2="1">
-      <stop stop-color="#fcf9f3"/><stop offset=".35" stop-color="#eeebe5"/><stop offset=".56" stop-color="#dedbd5"/><stop offset=".75" stop-color="#a8a59f"/><stop offset=".91" stop-color="#686661"/><stop offset="1" stop-color="#464441"/>
+    <linearGradient id="back" gradientUnits="userSpaceOnUse" x1="588" y1="256" x2="692" y2="451">
+      <stop offset="0%" stop-color="#f7f4ee"/><stop offset="18%" stop-color="#fffefa"/><stop offset="42%" stop-color="#f6f4f0"/><stop offset="59%" stop-color="#e8e5e0"/><stop offset="74%" stop-color="#ccc9c5"/><stop offset="87%" stop-color="#999692"/><stop offset="100%" stop-color="#595756"/>
     </linearGradient>
-    <linearGradient id="cross" x1="0" y1=".35" x2="1" y2=".65">
-      <stop stop-color="#242321"/><stop offset=".15" stop-color="#464441"/><stop offset=".35" stop-color="#8b8883"/><stop offset=".62" stop-color="#d0cdc7"/><stop offset=".84" stop-color="#f1eee8"/><stop offset="1" stop-color="#fffcf6"/>
+    <linearGradient id="cross" gradientUnits="userSpaceOnUse" x1="830" y1="467" x2="993" y2="625">
+      <stop offset="0%" stop-color="#414040"/><stop offset="10%" stop-color="#6e6c6a"/><stop offset="24%" stop-color="#a8a6a2"/><stop offset="42%" stop-color="#d9d6d1"/><stop offset="66%" stop-color="#f9f7f2"/><stop offset="80%" stop-color="#fffefa"/><stop offset="100%" stop-color="#dedbd6"/>
     </linearGradient>
-    <linearGradient id="cheekL" x1=".3" y1="0" x2=".7" y2=".85">
-      <stop stop-color="#66635f"/><stop offset=".16" stop-color="#a6a39d"/><stop offset=".38" stop-color="#dad7d1"/><stop offset=".64" stop-color="#f3f0ea"/><stop offset=".91" stop-color="#faf7f1"/>
+    <linearGradient id="cheekL" gradientUnits="userSpaceOnUse" x1="573" y1="532" x2="648" y2="677">
+      <stop offset="0%" stop-color="#565452"/><stop offset="12%" stop-color="#898681"/><stop offset="27%" stop-color="#bebbb6"/><stop offset="46%" stop-color="#e7e4df"/><stop offset="64%" stop-color="#f8f6f2"/><stop offset="79%" stop-color="#fffdf9"/><stop offset="100%" stop-color="#f2efe9"/>
     </linearGradient>
-    <linearGradient id="cheekR" x1=".75" y1="0" x2=".25" y2=".85">
-      <stop stop-color="#66635f"/><stop offset=".18" stop-color="#a6a39d"/><stop offset=".42" stop-color="#dad7d1"/><stop offset=".68" stop-color="#f3f0ea"/><stop offset=".91" stop-color="#faf7f1"/>
+    <linearGradient id="cheekR" gradientUnits="userSpaceOnUse" x1="963" y1="532" x2="888" y2="677">
+      <stop offset="0%" stop-color="#565452"/><stop offset="12%" stop-color="#898681"/><stop offset="27%" stop-color="#bebbb6"/><stop offset="46%" stop-color="#e7e4df"/><stop offset="64%" stop-color="#f8f6f2"/><stop offset="79%" stop-color="#fffdf9"/><stop offset="100%" stop-color="#f2efe9"/>
     </linearGradient>
-    <linearGradient id="front" x1="0" y1="1" x2=".9" y2="0">
-      <stop stop-color="#eae7e1"/><stop offset=".24" stop-color="#f8f5ef"/><stop offset=".52" stop-color="#fffdf8"/><stop offset=".83" stop-color="#f1eee8"/><stop offset="1" stop-color="#f7f4ed"/>
+    <linearGradient id="front" gradientUnits="userSpaceOnUse" x1="525" y1="600" x2="993" y2="261">
+      <stop offset="0%" stop-color="#d4d1cc"/><stop offset="12%" stop-color="#f6f4ef"/><stop offset="27%" stop-color="#fffefb"/><stop offset="43%" stop-color="#f6f4f0"/><stop offset="60%" stop-color="#fffefa"/><stop offset="76%" stop-color="#e9e6e1"/><stop offset="90%" stop-color="#f7f5ef"/><stop offset="100%" stop-color="#fffefb"/>
     </linearGradient>
     <linearGradient id="graphite" x1="0" y1="0" x2=".35" y2="1">
       <stop stop-color="#292929"/><stop offset=".56" stop-color="#111111"/><stop offset="1" stop-color="#070707"/>
@@ -30,10 +30,10 @@
   <g transform="translate(512 512) scale(1.62) translate(-767.5 -492.5)">
   <path fill="url(#leftEar)" d="M542 499 C513 452 506 391 517 326 C522 298 535 302 554 316 L608 346 C576 374 558 428 567 476Z"/>
   <path fill="url(#rightEar)" d="M993 501 C1020 454 1031 385 1017 323 C1011 299 994 305 978 320 L933 350 C965 379 976 432 969 478Z"/>
-  <path fill="url(#back)" d="M513 361 C516 315 524 257 545 251 C569 242 620 277 660 309 C705 345 735 384 768 390 L817 405 L728 457 C684 430 638 373 599 344 C561 315 524 310 513 361Z"/>
-  <path fill="url(#cheekL)" d="M534 610C521 588 553 546 598 529C670.8576 546.9649 729.7698 593.8168 757.8358 669.5557C742.2712 671.2554 728.3549 676.7745 730 685C731 693 751 705 761 710Q768 713 775 709C775.4066 708.7629 775.8211 708.52 776.2427 708.2717L768 733C751.8261 733.8513 736.3769 720.2098 719.1849 705.0294C716.1808 702.3769 713.1236 699.6774 710 697C658 653 612 637 558 623Q541 618 534 610Z"/>
-  <path fill="url(#cheekR)" d="M1000 609Q993 618 978 623C924 637 878 653 826 697C822.8764 699.6774 819.8192 702.3769 816.8151 705.0294C799.6231 720.2098 784.1739 733.8513 768 733L760.1984 709.595C760.472 709.7346 760.7394 709.8697 761 710Q768 713 775 709C787 702 806 690 807 683C807.8223 676.4212 793.7669 671.1949 778.1807 669.5457C803.1974 606.774 844.1684 559.9447 914 537C980 550 1014 585 1000 609Z"/>
+  <path fill="url(#back)" d="M513 361 C516 315 524 257 545 251 C569 242 620 277 660 309 C705 345 740 390 781 392 L817 405 L728 457 C684 430 638 373 599 344 C561 315 524 310 513 361Z"/>
+  <path fill="url(#cheekL)" d="M534 610C513 575 555 542 594 528C670.8576 546.9649 729.7698 593.8168 757.8358 669.5557C742.2712 671.2554 728.3549 676.7745 730 685C731 693 751 705 761 710Q768 714 775 709C775.4066 708.7629 775.8211 708.52 776.2427 708.2717L768 733C751.8261 733 736.3769 720.2098 719.1849 705.0294C716.1808 702.3769 713.1236 699.6774 710 697C658 653 612 637 558 623Q541 618 534 610Z"/>
+  <path fill="url(#cheekR)" d="M992 618Q986 621 978 623C924 637 878 653 826 697C822.8764 699.6774 819.8192 702.3769 816.8151 705.0294C799.6231 720.2098 784.1739 733 768 733L760.1984 709.595C760.472 709.7346 760.7394 709.8697 761 710Q768 714 775 709C787 702 806 690 807 683C807.8223 676.4212 793.7669 671.1949 778.1807 669.5457C803.1974 606.774 844.1684 559.9447 914 537C980 550 1021 587 992 618Z"/>
   <path fill="url(#cross)" d="M805 420 C870 429 937 448 978 486 C1009 513 1028 546 1025 573 C1023 595 1012 607 992 618 C1009 595 986 570 953 554 C913 534 861 525 820 507 C793 495 775 480 760 466Z"/>
-  <path fill="url(#front)" d="M534 610 C511 598 504 574 513 548 C528 496 576 464 631 446 C678 430 727 424 766 400 C826 364 875 307 928 274 C952 258 979 245 991 253 C1008 263 1020 316 1023 359 C1015 331 1001 319 981 328 C944 342 901 394 863 430 C821 471 785 488 731 497 C667 507 604 518 562 550 C540 567 524 591 534 610Z"/>
+  <path fill="url(#front)" d="M534 610 C511 598 504 574 513 548 C528 496 576 464 631 446 C678 430 727 424 766 400 C826 364 875 307 928 274 C952 258 979 245 991 253 C1008 263 1020 316 1022 355 C1014 331 1001 319 981 328 C944 342 901 394 863 430 C821 471 785 488 731 497 C667 507 604 518 562 550 C540 567 524 591 534 610Z"/>
   </g>
 </svg>
