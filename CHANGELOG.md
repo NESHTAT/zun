@@ -4,6 +4,8 @@
 
 ## In development
 
+- The Mac chat now waits for the full final stream event before saving a reply. If the connection drops mid-event, the draft and received answer text remain available for retry.
+
 - Session and lifetime cache hit rates now use only prompts with measured reuse. Earlier token totals are preserved; an unavailable rate appears as a dash.
 
 - Keep valid streamed replies when the engine reports malformed optional timing, cache or DFlash statistics.

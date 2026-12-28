@@ -523,6 +523,23 @@ enum MLXBundleTests {
     }
 
     @MainActor private static func checkStream() async throws {
+        for separator in ["\n", "\r\n", "\r"] {
+            var framing = Completion.EventFrames()
+            var parsed = Completion.Stream()
+            var answer = ""
+            let wire = [": ping", "", "data: {\"choices\":", "data: [{\"delta\":{\"content\":\"🦊\"}}]}",
+                        "", "data: [DONE]", ""].joined(separator: separator)
+            for byte in wire.utf8 {
+                if let event = try framing.push(byte) {
+                    answer += try parsed.consume(event)?.content ?? ""
+                }
+            }
+            precondition(answer == "🦊" && !parsed.done)
+            for byte in separator.utf8 {
+                if let event = try framing.push(byte) { _ = try parsed.consume(event) }
+            }
+            try parsed.validate(hasAnswer: true, hasReasoning: false, limit: 64)
+        }
         let reply = LiveReply()
         var stream = Completion.Stream()
         let code = "```swift\nprint(\"👩‍💻\")\n```"
