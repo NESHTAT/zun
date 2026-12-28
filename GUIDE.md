@@ -6,6 +6,8 @@
 
 1. On Apple Silicon with macOS 14+, download `ZUN-0.1.0-alpha.15-macos-arm64.zip`. The Studio archive is identical and supports older updaters. The app is ad-hoc signed, not notarized by Apple.
 2. Unzip, move **ZUN.app** to Applications and open it. Use the fox in the menu bar to return to chat.
+
+   In the development build, **Settings → Chat settings → Show ZUN in the Dock** also controls whether ZUN appears in ⌘Tab. Right-click the menu bar fox → **Settings** to restore it. Changing this setting does not stop the server.
 3. Choose **Find a verified model** or **Suggest for this Mac**. The library shows installed models. Search shows pinned builds with Hugging Face repository downloads and likes. A dash means no data.
 
 ZUN now uses macOS thermal status when direct sensor readings are unavailable for Qwen. Memory and overheating checks stay active.

@@ -54,6 +54,24 @@ enum MenuFox {
     }
 }
 
+@MainActor
+enum DockVisibility {
+    static let key = "showZUNInDock"
+
+    @discardableResult
+    static func apply(_ visible: Bool) -> Bool {
+        let policy: NSApplication.ActivationPolicy = visible ? .regular : .accessory
+        if NSApp.activationPolicy() == policy { return true }
+        let window = NSApp.keyWindow
+        guard NSApp.setActivationPolicy(policy) else { return false }
+        if let window, window.isVisible {
+            window.makeKeyAndOrderFront(nil)
+            NSApp.activate(ignoringOtherApps: true)
+        }
+        return true
+    }
+}
+
 #if !ZUN_WORKSPACE_TEST
 @main
 #endif
@@ -113,6 +131,10 @@ final class Studio: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDel
         item.button?.target = self
         item.button?.action = #selector(statusClick(_:))
         item.button?.sendAction(on: [.leftMouseUp, .rightMouseUp])
+        if UserDefaults.standard.object(forKey: DockVisibility.key) as? Bool == false,
+           item.button == nil || !DockVisibility.apply(false) {
+            UserDefaults.standard.removeObject(forKey: DockVisibility.key)
+        }
         panel.behavior = .transient
         panel.animates = false
         menu.minimumWidth = 264

@@ -24,6 +24,7 @@ struct ChatWindow: View {
     @Environment(\.colorScheme) private var scheme
     @Environment(\.accessibilityReduceMotion) private var reducedMotion
     @AppStorage("appearance") private var theme = "system"
+    @AppStorage(DockVisibility.key) private var showInDock = true
     @AppStorage("browserChatHistory") private var browserHistory = false
     @ViewState private var sidebar = true
     @ViewState private var launcherOpen = false
@@ -1667,6 +1668,14 @@ struct ChatWindow: View {
                 Text(text("Light", "Светлая")).tag("light")
                 Text(text("Dark", "Тёмная")).tag("dark")
             }.pickerStyle(.segmented)
+            Toggle(text("Show ZUN in the Dock", "Показывать ZUN в Dock"),
+                   isOn: Binding(get: { showInDock }, set: { visible in
+                       if DockVisibility.apply(visible) { showInDock = visible }
+                       else { NSSound.beep() }
+                   }))
+            Text(text("When hidden, open ZUN from the menu bar fox. ZUN also disappears from ⌘Tab.",
+                      "Если скрыть значок, ZUN исчезнет и из ⌘Tab. Открыть чат можно через лисёнка в строке меню."))
+                .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             QuickPreference()
             Divider()
             Toggle(text("Show chat history in the browser", "Показывать историю чатов в браузере"), isOn: $browserHistory)
