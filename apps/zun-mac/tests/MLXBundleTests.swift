@@ -558,6 +558,23 @@ enum MLXBundleTests {
         reply.append("\nПродолжение")
         reply.stop()
         precondition(reply.interruptedText == burst + "\nПродолжение")
+        // Stop before the next display frame: keep all received text, never reasoning.
+        let cancelled = Runtime()
+        cancelled.draft = "Fixture"
+        cancelled.asking = true
+        cancelled.liveReply.reasoning = "private"
+        cancelled.liveReply.append(burst)
+        cancelled.liveReply.append("\nПоследняя строка 🦊")
+        cancelled.cancelAnswer()
+        precondition(cancelled.interrupted == burst + "\nПоследняя строка 🦊")
+        precondition(cancelled.interruptedPrompt == "Fixture" && cancelled.draft == "Fixture")
+        precondition(!cancelled.asking && cancelled.messages.isEmpty && cancelled.session.requests == 0)
+        cancelled.liveReply.reset()
+        cancelled.asking = true
+        cancelled.liveReply.reasoning = "private"
+        cancelled.liveReply.append(" \n\t")
+        cancelled.cancelAnswer()
+        precondition(cancelled.interrupted.isEmpty && cancelled.interruptedPrompt.isEmpty)
         reply.reset()
         reply.append("Следующий ответ")
         await reply.finish()
