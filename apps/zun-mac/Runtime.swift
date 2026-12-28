@@ -257,6 +257,41 @@ struct Completion: Decodable {
         timings = try? fields.decodeIfPresent(Timings.self, forKey: .timings)
     }
 
+    // AsyncBytes.lines drops blank lines. SSE dispatches only on a blank line,
+    // never on EOF, including when the last data field contains [DONE].
+    struct EventFrames {
+        private var line = [UInt8]()
+        private var data = [UInt8]()
+        private var afterCR = false
+        private var remaining = 8 * 1024 * 1024
+
+        mutating func push(_ byte: UInt8) throws -> String? {
+            guard remaining > 0 else { throw URLError(.dataLengthExceedsMaximum) }
+            remaining -= 1
+            let skipLF = afterCR && byte == 10
+            afterCR = byte == 13
+            if skipLF { return nil }
+            if !afterCR && byte != 10 {
+                guard line.count + data.count < 1024 * 1024 else { throw URLError(.dataLengthExceedsMaximum) }
+                line.append(byte)
+                return nil
+            }
+            if !line.isEmpty {
+                defer { line.removeAll(keepingCapacity: true) }
+                guard line.starts(with: "data:".utf8) else { return nil }
+                if data.isEmpty { data.append(contentsOf: "data:".utf8) }
+                else { data.append(10) }
+                let field = line.dropFirst(5)
+                data.append(contentsOf: field.dropFirst(field.first == 32 ? 1 : 0))
+                return nil
+            }
+            guard !data.isEmpty else { return nil }
+            defer { data.removeAll(keepingCapacity: true) }
+            guard let event = String(bytes: data, encoding: .utf8) else { throw URLError(.cannotDecodeContentData) }
+            return event
+        }
+    }
+
     // One instance per request. A finish chunk may still be followed by accounting.
     struct Stream {
         private let decoder = JSONDecoder()
@@ -1869,7 +1904,9 @@ final class Runtime: ObservableObject {
                         throw Completion.failure(status: status, data: data)
                     }
                     var stream = Completion.Stream()
-                    for try await line in bytes.lines {
+                    var frames = Completion.EventFrames()
+                    for try await byte in bytes {
+                        guard let line = try frames.push(byte) else { continue }
                         guard id == token, !Task.isCancelled else { return }
                         if let delta = try stream.consume(line) {
                             if let reasoning = delta.reasoning_content { liveReply.reasoning += reasoning }
