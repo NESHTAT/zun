@@ -42,6 +42,9 @@ final class WebChat: ObservableObject {
     private var preferences: AnyCancellable?
     var navigate: ((Page) -> Void)?
     private var profile = ""
+    private var hasOMLX = false
+    private var activeEngine = WorkspaceEngine.metal
+    private var engineSignature = ""
     private var profileLocked = true
     private var modelStatus = ""
     private var changingProfile = false
@@ -52,10 +55,15 @@ final class WebChat: ObservableObject {
         let revision = profileRevision
         let value = try? await WorkspaceChat.shared.snapshot()
         guard revision == profileRevision, catalog.optimized, !streams.isEmpty else { return }
-        let next = value?.mode ?? ""
+        activeEngine = value?.selected ?? WorkspaceEngine(rawValue: WorkspaceEngine.preference) ?? .metal
+        let next = activeEngine == .metal && value?.loadedEngine != .omlx ? value?.mode ?? "" : ""
+        let supported = value?.supports(.omlx) == true
+        let signature = WorkspaceEngine.preference + ":" + WorkspaceEngine.effort + ":" + activeEngine.rawValue
         let locked = value?.busy != false || (value?.waiting ?? 0) > 0
         let status = value?.status ?? "Нет связи"
-        if next != profile || locked != profileLocked || status != modelStatus {
+        if next != profile || locked != profileLocked || status != modelStatus || supported != hasOMLX || signature != engineSignature {
+            hasOMLX = supported
+            engineSignature = signature
             modelStatus = status
             profile = next
             profileLocked = locked
@@ -175,6 +183,8 @@ final class WebChat: ObservableObject {
         if streams.isEmpty {
             profileRevision = UUID()
             profile = ""
+            hasOMLX = false
+            engineSignature = ""
             profileLocked = true
             modelStatus = ""
         }
@@ -261,6 +271,20 @@ final class WebChat: ObservableObject {
             UserDefaults.standard.set(value, forKey: "appearance")
         case "settings": navigate?(.preferences)
         case "control" where catalog.optimized: navigate?(.workspace)
+        case "engine", "effort":
+            guard catalog.optimized, !busy, !changingProfile, !profileLocked,
+                  command["selection"] == catalog.selectionID.uuidString, let value = command["value"]
+            else { reply(id, "409 Conflict"); return }
+            if command["action"] == "engine" {
+                guard value == "auto" || value == "metal" || (value == "omlx" && hasOMLX) else {
+                    reply(id, "409 Conflict"); return
+                }
+                UserDefaults.standard.set(value, forKey: WorkspaceEngine.key)
+            } else {
+                guard ["disabled","low","high"].contains(value) else { reply(id, "409 Conflict"); return }
+                UserDefaults.standard.set(value, forKey: WorkspaceEngine.effortKey)
+            }
+            Task { [weak self] in await self?.refreshProfile() }
         case "mode" where catalog.hasPowerMode:
             guard !busy, runtime.child == nil, !catalog.busy, catalog.progress == nil,
                   command["selection"] == catalog.selectionID.uuidString,
@@ -268,7 +292,7 @@ final class WebChat: ObservableObject {
             else { reply(id, "409 Conflict"); return }
             SmartSelect.Mode.selected = mode
         case "mode":
-            guard catalog.optimized, !busy, !changingProfile, !profileLocked,
+            guard catalog.optimized, activeEngine == .metal, WorkspaceEngine.preference != "omlx", !profile.isEmpty, !busy, !changingProfile, !profileLocked,
                   command["selection"] == catalog.selectionID.uuidString,
                   let mode = command["value"], ["auto","quiet","balanced","max"].contains(mode),
                   mode != profile
@@ -448,6 +472,9 @@ final class WebChat: ObservableObject {
             "busy": busy, "checking": checking, "ready": available, "starting": starting,
             "startable": !catalog.optimized && catalog.serverMode && runtime.canStart(catalog),
             "vision": catalog.optimized,
+            "engine": catalog.optimized ? WorkspaceEngine.preference : "",
+            "effort": catalog.optimized ? WorkspaceEngine.effort : "",
+            "hasOMLX": catalog.optimized && hasOMLX,
             "profile": catalog.hasPowerMode ? (runtime.activeMode ?? SmartSelect.Mode.selected).wireName : catalog.optimized ? profile : "",
             "launchProfile": catalog.hasPowerMode,
             "modelStatus": catalog.optimized ? modelStatus : "",
@@ -458,7 +485,7 @@ final class WebChat: ObservableObject {
             "draft": !busy && (runtime.editing != nil || !runtime.draft.isEmpty || runtime.photo != nil),
             "prompt": active ? runtime.draft : runtime.interruptedPrompt, "partial": runtime.interrupted,
             "answer": active ? runtime.liveReply.visible : "", "reasoning": active ? runtime.liveReply.reasoning : "",
-            "model": catalog.optimized ? "Qwen4 35B · A3B" : external ? (runtime.status.model ?? catalog.serverTitle) :
+            "model": catalog.optimized ? "Qwen4 35B · " + activeEngine.title : external ? (runtime.status.model ?? catalog.serverTitle) :
                 (catalog.localModel != nil ? runtime.persona?.name ?? catalog.localTitle : ""),
             "limit": catalog.optimized ? 4096 : external ? (runtime.metalTarget(catalog)?.max_tokens ?? runtime.effectiveLimit) : runtime.replyBudget, "external": external,
             "thinking": !external && runtime.localThinking,

@@ -1624,7 +1624,10 @@ final class Runtime: ObservableObject {
 
     func send(coldStart: ColdStart? = nil, workspace: WorkspaceChat? = nil, localOnly: Bool = false) {
         let prompt = draft.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !asking, !prompt.isEmpty, let model = workspace?.modelID ?? status.model else { return }
+        guard !asking, !prompt.isEmpty, workspace != nil || status.model != nil else { return }
+        let preference = WorkspaceEngine.preference
+        let effortSetting = WorkspaceEngine.effort
+        let localModel = status.model
         if workspace == nil {
             guard ready, child?.executableURL != nil, safety != nil else { return }
         } else if child != nil { return }
@@ -1657,6 +1660,9 @@ final class Runtime: ObservableObject {
             do {
                 var input = turns
                 var sources: [LookupSource]?
+                let engine = try await workspace?.resolveEngine(preference)
+                guard token == id, !Task.isCancelled, let model = engine?.modelID ?? localModel else { return }
+                let workspaceEffort = engine?.wireEffort(effortSetting)
                 if let workspace {
                     if let query {
                         let found: (context: String, sources: [LookupSource])
@@ -1673,7 +1679,7 @@ final class Runtime: ObservableObject {
                         Вопрос пользователя: \(prompt)
                         """)
                     }
-                    input = try await workspace.context(input, photo: picture)
+                    input = try await workspace.context(input, model: model, photo: picture)
                     guard token == id, !Task.isCancelled else { return }
                 } else {
                 guard let url = child?.executableURL, let safety else { return }
@@ -1726,11 +1732,11 @@ final class Runtime: ObservableObject {
                     }
                     let muse = apiSession?.muse == true
                     req.httpBody = try JSONEncoder().encode(Body(model: apiSession?.alias ?? model, messages: input,
-                                                                reasoning_effort: workspace != nil ? "disabled" : muse ? museEffort : miraiPipe != nil ? (effort == "default" ? "low" : effort) : metalSession?.reasoning_effort,
+                                                                reasoning_effort: workspace != nil ? workspaceEffort : muse ? museEffort : miraiPipe != nil ? (effort == "default" ? "low" : effort) : metalSession?.reasoning_effort,
                                                                 temperature: workspace != nil || miraiPipe != nil ? 0 : muse ? 1.0 : apiSession?.daily == true ? 0.2 : nil, top_p: muse ? 0.95 : nil,
                                                                 top_k: muse ? 64 : nil,
                                                                 max_tokens: outputLimit,
-                                                                stream_options: apiSession != nil ? ["include_usage": true] : nil))
+                                                                stream_options: apiSession != nil || (workspace != nil && model == WorkspaceEngine.omlx.modelID) ? ["include_usage": true] : nil))
                     if let picture {
                         guard workspace != nil || apiSession?.daily == true, let body = req.httpBody else { throw ChatPhoto.Failure.invalid }
                         req.httpBody = try picture.attach(to: body)

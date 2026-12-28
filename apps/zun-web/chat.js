@@ -565,6 +565,17 @@ $('#lookup select').onchange = async event => {
 };
 
 let requestingMode = false;
+for (const key of ['engine', 'effort']) {
+  $('#' + key).onchange = async event => {
+    if (!state?.engine || requestingMode || state.profileLocked || state.busy || sending) return;
+    const value = event.target.value;
+    requestingMode = true;
+    controls();
+    try { await post(key, '', value); }
+    catch { put($('#notice'), 'Не удалось изменить параметры Qwen4. Проверьте состояние сервера.'); }
+    finally { requestingMode = false; controls(); }
+  };
+}
 $('#mode').onchange = async event => {
   const mode = event.target.value;
   if (!state?.profile || requestingMode || state.profileLocked || state.busy || sending) return;
@@ -580,7 +591,14 @@ $('#mode').onchange = async event => {
 };
 function controls() {
   const idle = state?.ready && !sending && !submitted && !requestingMode;
-  $('#performance').hidden = !state?.profile;
+  $('#qwenEngine').hidden = !state?.engine;
+  $('#omlx').disabled = !state?.hasOMLX;
+  for (const key of ['engine', 'effort']) {
+    const select = $('#' + key);
+    select.disabled = !state?.engine || state.profileLocked || state.busy || requestingMode || sending;
+    if (!requestingMode) select.value = state?.[key] || '';
+  }
+  $('#performance').hidden = !state?.profile || state.engine === 'omlx';
   $('#performance').title = state?.profileReason ? `Авто при запуске: ${state.profileReason}` : '';
   put($('#modeHint'), state?.launchProfile
     ? (state.profileLocked ? 'Для смены режима остановите модель на Mac.' : 'Общий режим для всех окон. Применяется при запуске модели.')

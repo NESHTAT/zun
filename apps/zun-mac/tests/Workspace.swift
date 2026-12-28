@@ -108,9 +108,28 @@ enum WorkspaceSmoke {
         let measured = try snapshot(#""ready":true,"session":{"requests":2,"prompt":20,"completion":52,"measured":2}"#)
         let partial = try snapshot(#""ready":true,"session":{"requests":2,"prompt":20,"completion":10,"measured":1}"#)
         precondition(measured.session?.menuTotals?.generated == 52 && partial.session?.menuTotals == nil)
-        precondition(idle.canLoad && !idle.canUnload && idle.limits.contains("128K"))
+        precondition(idle.canLoad && !idle.canUnload && idle.contextLabel.contains("128K"))
         precondition(!blocked.canLoad && blocked.guard == "Защита памяти")
-        precondition(!waiting.canUnload && ready.canUnload && ready.limits.contains("256K"))
+        precondition(!waiting.canUnload && ready.canUnload && ready.contextLabel.contains("256K"))
+        let mlxID = WorkspaceEngine.omlx.modelID
+        let both = WorkspaceChat.ModelList(data: [
+            .init(id: WorkspaceEngine.metal.modelID, loaded: false), .init(id: mlxID, loaded: true)
+        ])
+        precondition(both.resolve("auto") == .omlx && both.resolve("metal") == .metal)
+        let metalOnly = WorkspaceChat.ModelList(data: [.init(id: WorkspaceEngine.metal.modelID, loaded: nil)])
+        precondition(metalOnly.resolve("omlx") == nil && metalOnly.resolve("auto") == .metal)
+        precondition(WorkspaceEngine.resolve("auto", loaded: nil, metal: true, omlx: true) == .metal)
+        precondition(WorkspaceEngine.resolve("auto", loaded: nil, metal: false, omlx: true) == .omlx)
+        precondition(WorkspaceEngine.omlx.wireEffort("disabled") == "off")
+        precondition(WorkspaceEngine.omlx.wireEffort("high") == "high")
+        precondition(WorkspaceEngine.metal.wireEffort("disabled") == "disabled")
+        let mlxState = try snapshot("\"ready\":true,\"window\":1048576,\"model\":\"\(mlxID)\",\"limits\":{\"\(mlxID)\":262144}")
+        precondition(mlxState.supports(.omlx) && mlxState.loadedEngine == .omlx && !idle.supports(.omlx))
+        precondition(mlxState.engine(for: "auto") == .omlx && mlxState.engine(for: "metal") == .metal)
+        precondition(mlxState.context(for: .omlx) == 262144 && mlxState.context(for: .metal) == 1048576)
+        let budget = WorkspaceChat.Budget(model: mlxID, messages: [Message(role: "user", content: "Demo")])
+        let wire = try JSONSerialization.jsonObject(with: JSONEncoder().encode(budget)) as! [String:Any]
+        precondition(wire["model"] as? String == mlxID)
         app.setActivationPolicy(.accessory)
         app.finishLaunching()
         let runtime = Runtime()
@@ -462,7 +481,7 @@ enum WorkspaceSmoke {
             try branchesShot.representation(using: .png, properties: [:])!.write(to: folder.appendingPathComponent("branches-dark.png"))
             let low = try snapshot(#""ready":false,"window":131072,"guard":"Qwen4: доступно 16,20 из 22 ГиБ.","launch_memory":{"available":17394617549,"required":23622320128}"#)
             let ready = try snapshot(#""ready":true,"window":131072,"speed":30.5,"gpu":42"#)
-            for (name, state) in [("menu-compact", low), ("menu-ready", ready)] {
+            for (name, state) in [("menu-compact", low), ("menu-ready", ready), ("menu-omlx", mlxState)] {
                 let menuHost = NSHostingController(rootView: WorkspaceMenu(chat: .shared, fixture: state) { _ in }
                     .background(Color(nsColor: .windowBackgroundColor)))
                 quick.contentViewController = menuHost

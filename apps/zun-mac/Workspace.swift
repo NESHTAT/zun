@@ -69,7 +69,6 @@ final class WorkspaceChat {
     #else
     private let endpoint = URL(string: "http://127.0.0.1:8001")!
     #endif
-    let modelID = "Qwen4-35B-A3B-Uncensored-Mirai-M"
     var completionURL: URL { endpoint.appendingPathComponent("v1/chat/completions") }
     let http: URLSession = {
         let config = URLSessionConfiguration.ephemeral
@@ -144,13 +143,29 @@ final class WorkspaceChat {
         open(serverOnly: true)
     }
 
-    private func available() async -> Bool {
+    struct ModelList: Decodable {
+        struct Entry: Decodable {
+            let id: String
+            let loaded: Bool?
+        }
+        let data: [Entry]
+        func resolve(_ preference: String) -> WorkspaceEngine? {
+            let ids = Set(data.map(\.id))
+            let loaded = WorkspaceEngine.allCases.first { engine in
+                data.contains { $0.id == engine.modelID && $0.loaded == true }
+            }
+            let engine = WorkspaceEngine.resolve(preference, loaded: loaded,
+                metal: ids.contains(WorkspaceEngine.metal.modelID), omlx: ids.contains(WorkspaceEngine.omlx.modelID))
+            return ids.contains(engine.modelID) ? engine : nil
+        }
+    }
+    private func availableEngine(_ preference: String = "auto") async -> WorkspaceEngine? {
         let url = endpoint.appendingPathComponent("v1/models")
         guard let (data, response) = try? await http.data(for:
             URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 1)),
-              response.url == url, let result = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-              let models = result["data"] as? [[String: Any]] else { return false }
-        return models.first?["id"] as? String == modelID
+              response.url == url, (response as? HTTPURLResponse)?.statusCode == 200,
+              let models = try? JSONDecoder().decode(ModelList.self, from: data) else { return nil }
+        return models.resolve(preference)
     }
 
     func lookup(_ query: String) async throws -> (context: String, sources: [LookupSource]) {
@@ -170,15 +185,26 @@ final class WorkspaceChat {
         return (excerpts.joined(separator: "\n"), sources)
     }
 
-    func context(_ messages: [Message], photo: ChatPhoto? = nil) async throws -> [Message] {
-        guard await available(), await health() != nil else {
+    struct Budget: Encodable {
+        let model: String
+        let messages: [Message]
+    }
+    func resolveEngine(_ preference: String) async throws -> WorkspaceEngine {
+        guard await health() != nil else {
             throw ModelCLI.Failure(error: "Сервер ZUN недоступен. Нажмите «Запустить».")
         }
+        guard let engine = await availableEngine(preference) else {
+            throw ModelCLI.Failure(error: text("The selected Qwen4 engine is unavailable. Check the model and engine.",
+                                               "Выбранный движок Qwen4 недоступен. Проверьте модель и движок."))
+        }
+        return engine
+    }
+    func context(_ messages: [Message], model: String, photo: ChatPhoto? = nil) async throws -> [Message] {
         try Task.checkCancellation()
         var request = URLRequest(url: endpoint.appendingPathComponent("ui/budget"), timeoutInterval: 60)
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        let body = try JSONEncoder().encode(["messages": messages])
+        let body = try JSONEncoder().encode(Budget(model: model, messages: messages))
         request.httpBody = try photo?.attach(to: body) ?? body
         let (data, response) = try await http.data(for: request)
         if (response as? HTTPURLResponse)?.statusCode == 400 {
@@ -227,10 +253,10 @@ final class WorkspaceChat {
                     recoverChild = false
                     for _ in 0..<50 {
                         try await Task.sleep(for: .milliseconds(120))
-                        if await available() { break }
+                        if await availableEngine() != nil { break }
                         if !process.isRunning { break }
                     }
-                    guard await health() != nil, await available() else { throw URLError(.cannotConnectToHost) }
+                    guard await health() != nil, await availableEngine() != nil else { throw URLError(.cannotConnectToHost) }
                     recoverChild = process.isRunning
                 } catch {
                     let alert = NSAlert()
@@ -264,7 +290,12 @@ final class WorkspaceChat {
     }
 
     func control(_ op: String, parameters: [String:Any] = [:]) async throws -> Data {
-        var request = URLRequest(url: endpoint.appendingPathComponent("ui/" + op), timeoutInterval: op == "warmup" ? 185 : op == "search" ? 25 : 12)
+        var parameters = parameters
+        if op == "warmup" {
+            let engine = try await resolveEngine(WorkspaceEngine.preference)
+            parameters["model"] = engine.modelID
+        }
+        var request = URLRequest(url: endpoint.appendingPathComponent("ui/" + op), timeoutInterval: op == "warmup" ? 270 : op == "search" ? 25 : 12)
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.httpBody = try JSONSerialization.data(withJSONObject: parameters)
@@ -301,6 +332,22 @@ struct WorkspaceMenu: View {
         let waiting: Int?
         let free: Double
         let window: Int?
+        let model: String?
+        let limits: [String:Int]?
+        var loadedEngine: WorkspaceEngine? {
+            ready ? WorkspaceEngine.allCases.first { $0.modelID == model } : nil
+        }
+        func supports(_ engine: WorkspaceEngine) -> Bool {
+            guard let limits else { return engine == .metal }
+            return (limits[engine.modelID] ?? 0) >= engine.maxTokens
+        }
+        func engine(for preference: String) -> WorkspaceEngine {
+            WorkspaceEngine.resolve(preference, loaded: loadedEngine, metal: supports(.metal), omlx: supports(.omlx))
+        }
+        var selected: WorkspaceEngine { engine(for: WorkspaceEngine.preference) }
+        func context(for engine: WorkspaceEngine) -> Int {
+            min(window ?? 131072, engine.maxTokens)
+        }
         struct LaunchMemory: Decodable {
             let available, required: Int64
         }
@@ -320,18 +367,22 @@ struct WorkspaceMenu: View {
             let amount = (ceil(missing * 100) / 100).formatted(.number.precision(.fractionLength(2)))
             return text("Free up \(amount) GiB to start", "Для запуска освободите \(amount) ГиБ")
         }
-        var limits: String {
-            let tokens = window ?? 131072
+        var contextLabel: String {
+            let tokens = context(for: selected)
             let context = tokens == 1048576 ? "1M" : "\(tokens / 1024)K"
             return "Контекст \(context) · ответ до 4096 токенов"
         }
         var status: String {
             if busy { return ready ? "Генерация" : "Загрузка модели…" }
             if !ready && self.guard != nil { return "Запуск приостановлен" }
+            if ready, let loadedEngine {
+                return "В памяти · " + loadedEngine.title + (loadedEngine == selected ? "" : " → " + selected.title)
+            }
             return ready ? "В памяти" : "Запуск по запросу"
         }
     }
     let chat: WorkspaceChat
+    @AppStorage(WorkspaceEngine.key) private var preference = "auto"
     #if ZUN_WORKSPACE_TEST
     var fixture: Snapshot?
     #endif
@@ -442,18 +493,7 @@ struct WorkspaceMenu: View {
                 }.buttonStyle(.plain).help("Модели").accessibilityLabel("Модели · Qwen4 35B A3B")
                 Spacer(minLength: 0)
                 if let live {
-                    if let window = live.window {
-                        Menu {
-                            Picker("Контекст чата", selection: Binding(get: { window }, set: { run("window", ["window": $0]) })) {
-                                ForEach([32,64,128,256,512,1024], id: \.self) { k in
-                                    Text(k == 1024 ? "1M · эксперимент" : "\(k)K").tag(k * 1024)
-                                }
-                            }
-                        } label: {
-                            Text(window == 1048576 ? "1M" : "\(window / 1024)K").font(.caption.monospacedDigit())
-                        }.menuStyle(.borderlessButton).fixedSize().help("Контекст чата")
-                            .disabled(changing || switching || live.busy)
-                    }
+                    WorkspaceEngineMenu(state: live, action: run).disabled(changing || switching)
                     icon(live.ready ? "stop.fill" : "play.fill", live.ready ? "Выгрузить модель" : "Загрузить модель") {
                         run(live.ready ? "stop" : "warmup")
                     }.disabled(switching || changing || !(live.canLoad || live.canUnload))
@@ -476,6 +516,7 @@ struct WorkspaceMenu: View {
                         }.monospacedDigit().foregroundStyle(.secondary)
                     }
                     if let waiting = live.waiting, waiting > 0 { Text("В очереди: \(waiting)") }
+                    if live.engine(for: preference) == .metal && live.loadedEngine != .omlx {
                     HStack(spacing: 2) {
                         ForEach(SmartSelect.Mode.allCases, id: \.self) { mode in
                             let selected = live.mode == mode.wireName
@@ -491,6 +532,9 @@ struct WorkspaceMenu: View {
                         }
                     }.padding(3).background(.primary.opacity(0.055), in: Capsule())
                         .disabled(changing || live.busy)
+                    } else {
+                        Text(live.contextLabel).foregroundStyle(.secondary)
+                    }
                 }.font(.caption).controlSize(.small).disabled(switching)
             }
             HStack(spacing: 8) {

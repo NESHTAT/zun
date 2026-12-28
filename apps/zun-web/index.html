@@ -100,6 +100,16 @@
       </div>
     </form>
     <aside id="settings" popover>
+      <div id="qwenEngine" hidden>
+        <label>Движок<select id="engine">
+          <option value="auto">Авто · загруженная Qwen4</option>
+          <option value="metal">ZUN Metal · DFlash</option><option id="omlx" value="omlx">oMLX · MTP</option>
+        </select></label>
+        <label>Рассуждения<select id="effort">
+          <option value="disabled">Выкл.</option><option value="low">Низкий</option><option value="high">Высокий</option>
+        </select></label>
+        <p>Выбор общий с Mac. Смена движка — при следующем сообщении.</p>
+      </div>
       <div id="performance" hidden>
         <label>Режим<select id="mode">
           <option value="auto">Авто</option><option value="quiet">Тихий</option>

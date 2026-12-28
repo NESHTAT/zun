@@ -76,6 +76,25 @@ test('a running model shows the actual mode and locks browser changes', () => {
   assert.equal(f.element('#performance').hidden, true);
 });
 
+test('Qwen4 engine changes preserve the draft and hide Metal modes for oMLX', async () => {
+  const f = fixture();
+  assert.equal(f.element('#qwenEngine').hidden, true);
+  f.watch({engine:'metal', effort:'low', hasOMLX:false, profile:'quiet'});
+  assert.equal(f.element('#omlx').disabled, true);
+  f.watch({engine:'metal', effort:'high', hasOMLX:true, selection:'s'});
+  const change = f.element('#engine').onchange({target:{value:'omlx'}});
+  assert.equal(f.commands[0].action, 'engine');
+  assert.equal(f.commands[0].value, 'omlx');
+  f.watch({engine:'omlx', effort:'high', hasOMLX:true, profile:'quiet', profileLocked:true});
+  f.commands[0].resolve({ok:true});
+  await change;
+  assert.equal(f.element('#engine').value, 'omlx');
+  assert.equal(f.element('#effort').value, 'high');
+  assert.equal(f.element('#performance').hidden, true);
+  assert.equal(f.element('#engine').disabled, true);
+  assert.equal(f.input.value, 'hello');
+});
+
 test('revoking history removes titles even when an update contains cached entries', () => {
   const f = fixture();
   const chats = [{id:'old', title:'private'}];

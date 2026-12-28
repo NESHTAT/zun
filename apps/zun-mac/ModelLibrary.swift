@@ -867,13 +867,13 @@ struct ModelLibrary: View {
                     .frame(width: 26)
                 VStack(alignment: .leading, spacing: 5) {
                     Text("Qwen4 35B · A3B").font(.chat(14, weight: .semibold))
-                        .help("ZUN Metal · DFlash · Adaptive Weaver")
+                        .help(live?.selected.detail ?? "Qwen4")
                     if let live {
                         HStack {
                             Text(live.status)
                             if let ram = live.ram { Text("· \(ram, specifier: "%.1f") ГиБ") }
                             if let speed = live.speed { Text("· \(speed, specifier: "%.1f") ток/с") }
-                        }.monospacedDigit().foregroundStyle(.secondary).help(live.limits)
+                        }.monospacedDigit().foregroundStyle(.secondary).help(live.contextLabel)
                         if let reason = live.guard { Text(reason).foregroundStyle(.orange) }
                     } else {
                         Text(checked ? "Сервер остановлен" : "Проверка…").foregroundStyle(.secondary)

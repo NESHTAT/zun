@@ -35,7 +35,11 @@ These Mac app previews use sample data. See [benchmarks](#benchmarks) for measur
 
 One Apple Silicon download includes compact Mac and browser chat, the menu bar fox, GGUF and Qwen4 Mirai-M. Models and optional service settings stay on your Mac.
 
+Development build: turn off **Show ZUN in the Dock** in Chat settings to keep only the menu bar fox. Right-click the fox to reopen Settings.
+
 ## Get started
+
+**Qwen4 engines · in development.** With a compatible local Workspace, choose Auto, ZUN Metal (DFlash) or oMLX (MTP) in chat. Auto reuses a loaded Qwen4. The optional oMLX engine and its weights are separate installations.
 
 **Project notes · in development.** Use the folder button below a reply to save it as Markdown. In a project, use the pencil to create a note or click a document name to edit its local copy.
 

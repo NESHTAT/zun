@@ -24,6 +24,7 @@ struct ChatWindow: View {
     @Environment(\.colorScheme) private var scheme
     @Environment(\.accessibilityReduceMotion) private var reducedMotion
     @AppStorage("appearance") private var theme = "system"
+    @AppStorage(DockVisibility.key) private var showInDock = true
     @AppStorage("browserChatHistory") private var browserHistory = false
     @ViewState private var sidebar = true
     @ViewState private var launcherOpen = false
@@ -77,6 +78,10 @@ struct ChatWindow: View {
     private var messages: [Message] { archive?.messages ?? runtime.messages }
     private var external: Bool { runtime.child != nil && runtime.local == nil }
     @ViewState private var metal: WorkspaceMenu.Snapshot?
+    @AppStorage(WorkspaceEngine.key) private var workspacePreference = "auto"
+    private var workspaceEngine: WorkspaceEngine {
+        metal?.engine(for: workspacePreference) ?? WorkspaceEngine(rawValue: workspacePreference) ?? .metal
+    }
     @ViewState private var changingMetal = false
     private var ended: Bool { !catalog.optimized && runtime.child == nil && !runtime.messages.isEmpty }
     private var model: String {
@@ -172,6 +177,7 @@ struct ChatWindow: View {
         }
         .onChange(of: waitEligible) { if !waitEligible { route.memoryWait = nil } }
         .onChange(of: catalog.selectionID) { route.memoryWait = nil }
+        .onChange(of: workspacePreference) { route.memoryWait = nil }
         .task(id: route.memoryWait?.id) { await awaitMemory() }
         .task(id: catalog.optimized && showingChat && route.visible && route.memoryWait == nil) {
             guard catalog.optimized && showingChat && route.visible && route.memoryWait == nil else { return }
@@ -913,7 +919,7 @@ struct ChatWindow: View {
                 .font(.chat(29, weight: .medium)).tracking(-0.7).accessibilityAddTraits(.isHeader)
             if catalog.optimized {
                 if let snapshot = metal, let ram = snapshot.launchMemory {
-                    memoryCard(ram.available, required: ram.required, context: snapshot.window ?? 131072)
+                    memoryCard(ram.available, required: ram.required, context: snapshot.context(for: workspaceEngine))
                 } else if let reason = metal?.guard {
                     Text(reason).foregroundStyle(.orange).font(.callout)
                 }
@@ -1260,7 +1266,7 @@ struct ChatWindow: View {
     private var modelChoices: [LauncherModel] {
         var choices: [LauncherModel] = []
         if hasWorkspace {
-            choices.append(LauncherModel(id: "workspace", name: "Qwen4 35B · A3B", engine: "ZUN Metal",
+            choices.append(LauncherModel(id: "workspace", name: "Qwen4 35B · A3B", engine: workspaceEngine.detail,
                                          symbol: "cpu", selected: catalog.optimized, required: metal?.launchMemory?.required) {
                 WorkspaceChat.shared.open()
             })
@@ -1500,21 +1506,8 @@ struct ChatWindow: View {
                         .help("Поиск ZUN · " + runtime.lookupMode.title)
                         .accessibilityLabel("Поиск в интернете · " + runtime.lookupMode.title)
                     if let metal {
-                        Menu {
-                            Picker("Профиль", selection: Binding(get: { metal.mode }, set: { metalAction("mode", ["mode": $0]) })) {
-                                Text("Авто").tag("auto")
-                                Text("Тихий").tag("quiet")
-                                Text("Баланс").tag("balanced")
-                                Text("Макс.").tag("max")
-                            }.pickerStyle(.inline)
-                        } label: {
-                            HStack(spacing: 4) {
-                                ChatGlyph(.gauge)
-                                Text(metal.mode == "quiet" ? "Тихий" : metal.mode == "balanced" ? "Баланс" : metal.mode == "max" ? "Макс." : "Авто")
-                                    .font(.chat(12, weight: .medium))
-                            }.frame(width: 88, height: 38).background(.primary.opacity(0.045), in: Capsule())
-                        }.menuStyle(.borderlessButton).menuIndicator(.hidden).tint(.secondary).fixedSize().disabled(metal.busy || changingMetal || runtime.asking)
-                            .help("Смена профиля выгружает модель")
+                        WorkspaceEngineMenu(state: metal, action: metalAction)
+                            .disabled(changingMetal || runtime.asking || route.memoryWait != nil)
                     }
                 } else if catalog.hasPowerMode {
                     PowerModeMenu(runtime: runtime, catalog: catalog)
@@ -1589,7 +1582,7 @@ struct ChatWindow: View {
             } else {
                 Label(model, systemImage: "cube").font(.headline)
                 if catalog.optimized {
-                    Text("ZUN Metal").foregroundStyle(.secondary)
+                    Text(workspaceEngine.detail).foregroundStyle(.secondary)
                     DisclosureGroup("Возможности") {
                         VStack(alignment: .leading, spacing: 9) {
                             Label("Текст, код и перевод", systemImage: "text.alignleft")
@@ -1602,11 +1595,9 @@ struct ChatWindow: View {
                     if let metal {
                         Text(metal.status)
                         if let ram = metal.ram { Text("Память: \(ram, specifier: "%.1f") ГиБ") }
-                        Picker("Контекст", selection: Binding(get: { metal.window ?? 131072 }, set: { metalAction("window", ["window": $0]) })) {
-                            ForEach([32,64,128,256,512,1024], id: \.self) { k in
-                                Text(k > 256 ? "\(k)K · эксперимент" : "\(k)K").tag(k * 1024)
-                            }
-                        }.disabled(runtime.asking || changingMetal || metal.busy)
+                        WorkspaceEngineMenu(state: metal, action: metalAction)
+                            .disabled(runtime.asking || changingMetal || route.memoryWait != nil)
+                        Text(metal.contextLabel).font(.caption).foregroundStyle(.secondary)
                     }
                     Button("Центр управления") { show(.workspace) }
                 } else if external || catalog.serverMode {
@@ -1677,6 +1668,14 @@ struct ChatWindow: View {
                 Text(text("Light", "Светлая")).tag("light")
                 Text(text("Dark", "Тёмная")).tag("dark")
             }.pickerStyle(.segmented)
+            Toggle(text("Show ZUN in the Dock", "Показывать ZUN в Dock"),
+                   isOn: Binding(get: { showInDock }, set: { visible in
+                       if DockVisibility.apply(visible) { showInDock = visible }
+                       else { NSSound.beep() }
+                   }))
+            Text(text("When hidden, open ZUN from the menu bar fox. ZUN also disappears from ⌘Tab.",
+                      "Если скрыть значок, ZUN исчезнет и из ⌘Tab. Открыть чат можно через лисёнка в строке меню."))
+                .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             QuickPreference()
             Divider()
             Toggle(text("Show chat history in the browser", "Показывать историю чатов в браузере"), isOn: $browserHistory)
