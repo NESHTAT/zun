@@ -4,7 +4,7 @@ cd "$(dirname "$0")/.."
 : "${ZUN_QWEN4_WORKER:?Set the path to the signed worker and Notices directory}"
 worker="$ZUN_QWEN4_WORKER/zun-qwen4"
 codesign --verify --strict "$worker"
-expected=2ff53d87713f1e8005f5a8bad728f423d94b170ad3863d2371640308780c528d
+expected=$(cat scripts/qwen4-worker.sha256)
 test "$(shasum -a 256 "$worker" | cut -d ' ' -f1)" = "$expected" || {
     echo "Unexpected Qwen4 worker; review the new build before updating its digest" >&2
     exit 1

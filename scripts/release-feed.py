@@ -1,4 +1,5 @@
 """Generate the website catalog from the exact artifacts staged for publication."""
+import filecmp
 import hashlib
 import json
 import pathlib
@@ -12,20 +13,27 @@ version = info["CFBundleGetInfoString"].removeprefix("ZUN ")
 folder, notes = map(pathlib.Path, sys.argv[1:])
 filename = f"ZUN-{version}-macos-arm64.zip"
 legacy = f"ZUN-Studio-{version}-macos-arm64.zip"
-if (folder / legacy).read_bytes() != (folder / filename).read_bytes():
+if not filecmp.cmp(folder / legacy, folder / filename, shallow=False):
     raise SystemExit("Both updater names must point to byte-identical packages")
 with zipfile.ZipFile(folder / filename) as archive:
+    if len(archive.namelist()) != len(set(archive.namelist())):
+        raise SystemExit("Duplicate ZIP entries in release")
     if (plistlib.loads(archive.read("ZUN.app/Contents/Info.plist")) != info
-            or "ZUNPersonalBuild" in info or info.get("ZUNWorkspaceProtocol") != 1
-            or not archive.getinfo("ZUN.app/Contents/Helpers/zun-qwen4").file_size):
+            or "ZUNPersonalBuild" in info or info.get("ZUNWorkspaceProtocol") != 1):
         raise SystemExit("Expected the common ZUN release with Qwen4")
+    worker = hashlib.sha256()
+    with archive.open("ZUN.app/Contents/Helpers/zun-qwen4") as stream:
+        for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+            worker.update(chunk)
+    if worker.hexdigest() != (root / "scripts/qwen4-worker.sha256").read_text().strip():
+        raise SystemExit("Release ZIP contains an unexpected Qwen4 worker")
 checksums = (folder / "SHA256SUMS.txt").read_text().splitlines()
 assets = []
 for name in (filename, "SHA256SUMS.txt"):
     data = (folder / name).read_bytes()
     digest = hashlib.sha256(data).hexdigest()
-    if name == filename and f"{digest}  {name}" not in checksums:
-        raise SystemExit("Package does not match SHA256SUMS.txt")
+    if name == filename and sorted(checksums) != sorted(f"{digest}  {zip_name}" for zip_name in (filename, legacy)):
+        raise SystemExit("SHA256SUMS.txt must match both updater names exactly")
     assets.append(dict(name=name, size=len(data), digest="sha256:" + digest, state="uploaded"))
 
 preview = "-alpha." in version

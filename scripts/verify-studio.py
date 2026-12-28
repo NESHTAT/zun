@@ -71,6 +71,8 @@ def verify(app):
             raise ValueError("unexpected file in application")
         required.discard(rel)
         actual = scan(file)
+        if rel == "Helpers/zun-qwen4" and actual.hex() != (ROOT / "scripts/qwen4-worker.sha256").read_text().strip():
+            raise ValueError("unexpected packaged Qwen4 worker")
         if rel == "Resources/llama-b13521-bin-macos-arm64.tar.gz" and actual.hex() != "a39493159cef2d01ed895a337104afaa774d7f57fc2d93097a0f0469fa2aa506":
             raise ValueError("incorrect bundled GGUF runtime")
         if rel == "Resources/Notices/llama.cpp.txt" and actual.hex() != "94f29bbed6a22c35b992c5c6ebf0e7c92f13b836b90f36f461c9cf2f0f1d010d":
