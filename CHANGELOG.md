@@ -4,6 +4,8 @@
 
 ## In development
 
+- Quick and both menu bar panels use a compact dark layout. Quick grows with the draft. The Mac and browser chats share an outline fox and monochrome send controls. The menu bar fox still turns orange when the server is online.
+
 - The Mac chat now waits for the full final stream event before saving a reply. If the connection drops mid-event, the draft and received answer text remain available for retry.
 
 - Session and lifetime cache hit rates now use only prompts with measured reuse. Earlier token totals are preserved; an unavailable rate appears as a dash.

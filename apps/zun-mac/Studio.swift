@@ -3,7 +3,7 @@ import Combine
 
 @MainActor
 let fox: NSImage = {
-    let image = Bundle.main.url(forResource: "Fox", withExtension: "png")
+    let image = Bundle.main.url(forResource: "mark", withExtension: "svg", subdirectory: "Web")
         .flatMap { NSImage(contentsOf: $0) } ?? NSImage(systemSymbolName: "cube", accessibilityDescription: nil)!
     image.size = NSSize(width: 20, height: 20)
     image.isTemplate = true
@@ -12,8 +12,8 @@ let fox: NSImage = {
 
 @MainActor
 enum MenuFox {
-    static let offline = colored(.white)
-    static let online = colored(NSColor(srgbRed: 1, green: 90.0 / 255, blue: 0, alpha: 1))
+    static let offline = PanelStyle.foxImage(.white)
+    static let online = PanelStyle.foxImage(NSColor(srgbRed: 1, green: 90.0 / 255, blue: 0, alpha: 1))
 
     struct Indicator: Equatable {
         let port: Int?
@@ -40,18 +40,6 @@ enum MenuFox {
         return Indicator(port: nil, detail: ready ? "MLX · " + (asking ? generating : loaded) : fallback)
     }
 
-    // Draw the silhouette into a non-template image; NSStatusBarButton can
-    // override contentTintColor when the menu bar changes appearance.
-    private static func colored(_ color: NSColor) -> NSImage {
-        let source = fox.copy() as! NSImage
-        source.isTemplate = false
-        return NSImage(size: source.size, flipped: false) { rect in
-            source.draw(in: rect, from: .zero, operation: .copy, fraction: 1)
-            color.setFill()
-            rect.fill(using: .sourceAtop)
-            return true
-        }
-    }
 }
 
 @MainActor
@@ -137,6 +125,7 @@ final class Studio: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDel
             UserDefaults.standard.removeObject(forKey: DockVisibility.key)
         }
         panel.behavior = .transient
+        panel.appearance = NSAppearance(named: .darkAqua)
         panel.animates = false
         menu.minimumWidth = 264
         for list in [menu, system, service] {
@@ -352,7 +341,7 @@ final class Studio: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDel
         if let quick, quick.isVisible { quick.orderOut(nil); return }
         guard window.attachedSheet == nil, !UpdateTransfer.shared.installing else { return }
         panel.close()
-        let popup = quick ?? QuickPanel(contentRect: NSRect(x: 0, y: 0, width: 580, height: 340),
+        let popup = quick ?? QuickPanel(contentRect: NSRect(x: 0, y: 0, width: 580, height: QuickPanel.compactHeight),
                                         styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
         quick = popup
         popup.isReleasedWhenClosed = false
@@ -364,22 +353,22 @@ final class Studio: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDel
         popup.hasShadow = true
         let view = QuickChat(catalog: catalog, runtime: runtime, expand: { [weak self] in
             self?.show(.chat)
-        }, close: { [weak popup] in popup?.orderOut(nil) }, resize: { [weak popup] expanded in
+        }, close: { [weak popup] in popup?.orderOut(nil) }, resize: { [weak popup] height in
             guard let popup, let area = popup.screen?.visibleFrame else { return }
             var frame = popup.frame
             let top = frame.maxY
-            frame.size.height = min(expanded ? 364 : 188, area.height)
+            frame.size.height = min(height, area.height)
             frame.origin.y = max(area.minY, top - frame.height)
             popup.setFrame(frame, display: true)
         })
         let host = NSHostingController(rootView: view)
         host.sizingOptions = []
-        popup.contentViewController = host
         if let area = (NSScreen.screens.first { $0.frame.contains(NSEvent.mouseLocation) } ?? NSScreen.main)?.visibleFrame {
-            let size = NSSize(width: min(580, area.width), height: min(340, area.height))
+            let size = NSSize(width: min(580, area.width), height: min(QuickPanel.compactHeight, area.height))
             popup.setFrame(NSRect(x: area.midX - size.width / 2, y: area.midY - size.height / 2,
                                   width: size.width, height: size.height), display: false)
         }
+        popup.contentViewController = host
         popup.makeKeyAndOrderFront(nil)
     }
 
@@ -631,36 +620,19 @@ struct StudioPanel: View {
     }
 
     var body: some View {
-        VStack(spacing: 13) {
+        VStack(spacing: 11) {
             HStack(spacing: 10) {
-                ZunFox(size: 34, mood: runtime.cooling ? .cooling : issue != nil ? .attention :
-                        runtime.asking || catalog.progress != nil ? .working : runtime.ready ? .ready : .idle)
-                    .foregroundStyle(.orange)
-                    .opacity(running || catalog.completedDownload != nil ? 1 : 0.7)
-                    .overlay(alignment: .topTrailing) {
-                        if issue != nil || runtime.cooling {
-                            Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
-                        } else if transfer.release != nil {
-                            Circle().fill(.orange).frame(width: 8, height: 8)
-                        }
-                    }
-                VStack(alignment: .leading, spacing: 3) {
-                    Text("ZUN").font(.system(size: 16, weight: .semibold))
-                    HStack(spacing: 5) {
-                        Circle().fill(runtime.asking || runtime.cooling ? Color.orange :
-                                      runtime.ready ? .green : .secondary)
-                            .frame(width: 7, height: 7).accessibilityHidden(true)
-                        Text(status).font(.caption).foregroundStyle(.secondary)
-                    }
-                }
+                PanelFox()
+                Text("ZUN").font(.chat(14, weight: .semibold))
+                Text(status).font(.chat(12)).foregroundStyle(PanelStyle.muted).lineLimit(1)
                 Spacer(minLength: 0)
-                icon("gearshape", text("Settings", "Настройки"), .settings)
-                icon("ellipsis.circle", text("All commands", "Все команды"), .more)
+                icon("ellipsis", text("All commands", "Все команды"), .more)
             }
+            Divider()
             VStack(alignment: .leading, spacing: 10) {
                 Button { action(.library) } label: {
                     HStack(spacing: 8) {
-                        Image(systemName: "cube").foregroundStyle(.orange)
+                        Image(systemName: "cube").foregroundStyle(PanelStyle.muted)
                         Text(verbatim: model).fontWeight(.medium).lineLimit(1).truncationMode(.middle)
                         Spacer(minLength: 0)
                         Image(systemName: "chevron.right").font(.caption).foregroundStyle(.secondary)
@@ -696,36 +668,29 @@ struct StudioPanel: View {
                          text("Select a model in the library", "Выберите модель в библиотеке"))
                         .font(.caption).foregroundStyle(.secondary).lineLimit(2)
                 }
-            }.padding(12).background(.thinMaterial, in: RoundedRectangle(cornerRadius: 12))
-            UpdateRow()
-            command(text("Open chat", "Открыть чат"), "bubble.left.fill", .chat)
-                .buttonStyle(.borderedProminent).tint(.orange).controlSize(.large)
-            HStack(spacing: 12) {
-                Button { action(.library) } label: {
-                    Label(text("Models", "Модели"), systemImage: "square.stack.3d.up")
-                }
-                Button { action(.browser) } label: {
-                    Label(text("Browser chat", "Чат в браузере"), systemImage: "safari")
-                }
-                Spacer(minLength: 0)
+            }.buttonStyle(PanelButton())
+            if transfer.release != nil || transfer.percent != nil { UpdateRow() }
+            HStack(spacing: 6) {
+                command(text("Open chat", "Открыть чат"), "bubble.left", .chat)
+                    .buttonStyle(PanelButton(primary: true)).keyboardShortcut("o")
+                icon("globe", text("Browser chat", "Чат в браузере"), .browser)
+                icon("gearshape", text("Settings", "Настройки"), .settings)
                 if web.running {
                     icon("network.slash", text("Disable web access", "Отключить веб-доступ"), .disableWeb)
                 }
-                icon("power", text("Quit ZUN", "Выйти из ZUN"), .quit)
-            }.buttonStyle(.borderless).font(.callout)
-        }.padding(15).frame(width: 332).fixedSize(horizontal: false, vertical: true)
-            .background(.ultraThinMaterial)
+            }
+        }.menuSurface()
     }
 
     private func command(_ title: String, _ symbol: String, _ command: Action) -> some View {
         Button { action(command) } label: {
-            Label(title, systemImage: symbol).frame(maxWidth: .infinity)
+            Label(title, systemImage: symbol).frame(maxWidth: .infinity, minHeight: 34)
         }
     }
 
     private func icon(_ symbol: String, _ title: String, _ command: Action) -> some View {
-        Button { action(command) } label: { Image(systemName: symbol).frame(width: 20, height: 20) }
-            .buttonStyle(.borderless).help(title).accessibilityLabel(title)
+        Button { action(command) } label: { Image(systemName: symbol).frame(width: 30, height: 30) }
+            .buttonStyle(PanelButton()).help(title).accessibilityLabel(title)
     }
 }
 
@@ -735,12 +700,10 @@ struct MenuIdentity: View {
 
     var body: some View {
         HStack(spacing: 11) {
-            Image(nsImage: fox).resizable().frame(width: 32, height: 32)
+            Image(nsImage: fox).resizable().frame(width: 26, height: 26)
             VStack(alignment: .leading, spacing: 3) {
                 Text("ZUN").font(.system(size: 14, weight: .semibold))
                 HStack(spacing: 6) {
-                    Circle().fill(runtime.asking ? Color.orange : runtime.ready ? .green : .secondary)
-                        .frame(width: 6, height: 6)
                     Text(runtime.asking ? text("Working", "В работе") :
                          runtime.child == nil ? text("Idle", "В покое") : runtime.label)
                     if catalog.localModel != nil { Text("·  Inkling Mini") }

@@ -64,6 +64,7 @@ struct QuickPreference: View {
 }
 
 final class QuickPanel: NSPanel {
+    static let compactHeight: CGFloat = 110
     override var canBecomeKey: Bool { true }
     override var canBecomeMain: Bool { false }
     override func cancelOperation(_ sender: Any?) { orderOut(nil) }
@@ -104,8 +105,9 @@ struct QuickChat: View {
     @ObservedObject var runtime: Runtime
     let expand: () -> Void
     let close: () -> Void
-    let resize: (Bool) -> Void
+    let resize: (CGFloat) -> Void
     @FocusState private var focused: Bool
+    @ViewState private var inputHeight: CGFloat = 34
 
     private var locked: Bool {
         runtime.asking || runtime.pendingQuestion != nil || runtime.dictating ||
@@ -117,8 +119,9 @@ struct QuickChat: View {
     private var hasAnswer: Bool {
         runtime.asking || !runtime.interrupted.isEmpty || runtime.messages.last?.role == "assistant"
     }
-    private var expanded: Bool {
-        hasAnswer || !runtime.problem.isEmpty || runtime.draft.contains("\n") || runtime.draft.utf8.count > 46
+    private var panelHeight: CGFloat {
+        if hasAnswer { return 364 }
+        return QuickPanel.compactHeight + max(0, inputHeight - 34) + (runtime.problem.isEmpty ? 0 : 66)
     }
     private func send() {
         guard canSend else { return }
@@ -127,23 +130,12 @@ struct QuickChat: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            HStack(spacing: 10) {
-                ZunFox(size: 28, mood: runtime.asking ? .working : .idle)
-                Text("ZUN").font(.headline)
-                Text(text("Current chat · Web search off", "Текущий чат · Без веб-поиска")).foregroundStyle(.secondary)
-                Spacer()
-                if !runtime.asking, runtime.interrupted.isEmpty, let last = runtime.messages.last, last.role == "assistant" {
-                    CopyButton(value: last.content, title: text("Copy reply", "Скопировать ответ"))
-                }
-                Button(action: expand) { Image(systemName: "arrow.up.left.and.arrow.down.right") }
-                    .help(text("Open full chat", "Открыть чат"))
-                Button(action: close) { Image(systemName: "xmark.circle.fill") }.keyboardShortcut(.cancelAction)
-                    .help(text("Hide", "Скрыть"))
-            }.buttonStyle(.plain)
-            HStack(alignment: .bottom, spacing: 10) {
-                TextField(text("Ask or paste text…", "Спросите или вставьте текст…"), text: $runtime.draft, axis: .vertical)
-                    .lineLimit(1...4).textFieldStyle(.plain).font(.system(size: 18)).focused($focused)
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 14) {
+                PanelFox()
+                TextField(text("Ask ZUN or paste text", "Спросите ZUN или вставьте текст"), text: $runtime.draft, axis: .vertical)
+                    .lineLimit(1...4).textFieldStyle(.plain).font(.chat(17)).focused($focused)
+                    .help(text("Current chat · Web search off", "Текущий чат · Без веб-поиска"))
                     .disabled(locked).onSubmit(send)
                     .onKeyPress(.return, phases: .down) { key in
                         guard !key.modifiers.contains(.shift) else { return .ignored }
@@ -152,28 +144,48 @@ struct QuickChat: View {
                     }
                 Button { if runtime.asking { runtime.cancelAnswer() } else { send() } } label: {
                     Image(systemName: runtime.asking ? "stop.fill" : "arrow.up")
-                        .font(.system(size: 15, weight: .semibold)).foregroundStyle(.white)
-                        .frame(width: 32, height: 32).background(Color.orange, in: Circle())
+                        .font(.system(size: 16, weight: .semibold))
+                        .foregroundStyle(runtime.asking || canSend ? Color.black : PanelStyle.muted)
+                        .frame(width: 34, height: 34)
+                        .background(runtime.asking || canSend ? Color.white : PanelStyle.raised, in: Circle())
                 }.buttonStyle(.plain).disabled(!runtime.asking && !canSend)
                     .accessibilityLabel(runtime.asking ? text("Stop", "Остановить") : text("Send", "Отправить"))
-            }.padding(12).background(.primary.opacity(0.055), in: RoundedRectangle(cornerRadius: 16))
-            if runtime.pendingQuestion != nil {
-                ProgressView(text("Loading model…", "Загрузка модели…")).controlSize(.small)
-            } else if !runtime.asking && (locked || !runtime.canSubmit(catalog)) {
-                Button(text("Continue in the main chat", "Продолжить в основном чате"), action: expand)
-            } else if !runtime.asking {
-                HStack {
+            }.padding(.horizontal, 6).fixedSize(horizontal: false, vertical: true)
+            .background {
+                GeometryReader { area in
+                    Color.clear.onChange(of: area.size.height, initial: true) { inputHeight = ceil(area.size.height) }
+                }
+            }
+            HStack(spacing: 2) {
+                if runtime.pendingQuestion != nil {
+                    ProgressView(text("Loading model…", "Загрузка модели…")).controlSize(.small)
+                } else if !runtime.asking && (locked || !runtime.canSubmit(catalog)) {
+                    Button(action: expand) {
+                        Text(text("Continue in the main chat", "Продолжить в основном чате")).padding(7)
+                    }
+                } else if !runtime.asking {
                     ForEach(QuickAction.allCases, id: \.self) { action in
-                        Button(action.label) {
+                        Button {
                             guard !locked else { return }
                             runtime.draft = action.prepare(runtime.draft)
                             focused = true
+                        } label: {
+                            Text(action.label).lineLimit(1).padding(.horizontal, 8).frame(height: 30)
                         }
                     }
-                }.controlSize(.small)
-            }
+                }
+                Spacer(minLength: 0)
+                if !runtime.asking, runtime.interrupted.isEmpty, let last = runtime.messages.last, last.role == "assistant" {
+                    CopyButton(value: last.content, title: text("Copy reply", "Скопировать ответ"))
+                }
+                Button(action: expand) {
+                    Image(systemName: "arrow.up.left.and.arrow.down.right").frame(width: 30, height: 30)
+                }.help(text("Open full chat", "Открыть чат")).accessibilityLabel(text("Open full chat", "Открыть чат"))
+                Button(action: close) { Image(systemName: "xmark").frame(width: 30, height: 30) }
+                    .keyboardShortcut(.cancelAction).help(text("Hide", "Скрыть")).accessibilityLabel(text("Hide", "Скрыть"))
+            }.buttonStyle(PanelButton())
             if !runtime.problem.isEmpty {
-                Text(runtime.problem).foregroundStyle(.orange).lineLimit(3).textSelection(.enabled)
+                Label(runtime.problem, systemImage: "exclamationmark.circle").lineLimit(3).textSelection(.enabled)
             }
             if hasAnswer {
                 Divider()
@@ -188,11 +200,13 @@ struct QuickChat: View {
                     }.frame(maxWidth: .infinity, alignment: .leading).textSelection(.enabled)
                 }.defaultScrollAnchor(.bottom)
             }
-            Spacer(minLength: 0)
-        }.padding(20).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-            .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 22))
+        }.padding(.horizontal, 14).padding(.top, 18).padding(.bottom, 10)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            .background(PanelStyle.surface, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).strokeBorder(.white.opacity(0.14)))
+            .tint(.white).environment(\.colorScheme, .dark)
             .onAppear { focused = true }
-            .onChange(of: expanded, initial: true) { resize(expanded) }
+            .onChange(of: panelHeight, initial: true) { resize(panelHeight) }
             .onChange(of: runtime.asking) { if !runtime.asking { focused = true } }
     }
 }

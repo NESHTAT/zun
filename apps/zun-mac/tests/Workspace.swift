@@ -370,14 +370,22 @@ enum WorkspaceSmoke {
             let result = action.prepare(draft)
             precondition(result.hasSuffix("\n" + draft) && result != draft)
         }
-        let quick = QuickPanel(contentRect: NSRect(x: 0, y: 0, width: 580, height: 188),
+        let quick = QuickPanel(contentRect: NSRect(x: 0, y: 0, width: 580, height: QuickPanel.compactHeight),
                                styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
         quick.isReleasedWhenClosed = false
-        let quickView = QuickChat(catalog: catalog, runtime: runtime, expand: {}, close: {}, resize: { _ in })
+        let quickView = QuickChat(catalog: catalog, runtime: runtime, expand: {}, close: {}) { [weak quick] height in
+            quick?.setContentSize(NSSize(width: 580, height: height))
+        }
         quick.contentViewController = NSHostingController(rootView: quickView)
         quick.orderFront(nil)
         check()
         precondition(quick.canBecomeKey && !quick.canBecomeMain && quick.isVisible)
+        runtime.draft = "One\nTwo\nThree\nFour"
+        RunLoop.main.run(until: Date().addingTimeInterval(0.35))
+        precondition(quick.frame.height > QuickPanel.compactHeight && quick.frame.height < 210)
+        runtime.draft = draft
+        check()
+        precondition(quick.frame.height == QuickPanel.compactHeight)
         quick.cancelOperation(nil)
         precondition(!quick.isVisible && quick.contentViewController == nil)
         check()
@@ -450,7 +458,7 @@ enum WorkspaceSmoke {
             compact.sizingOptions = []
             quick.contentViewController = compact
             quick.appearance = NSAppearance(named: .darkAqua)
-            quick.setContentSize(NSSize(width: 580, height: 188))
+            quick.setContentSize(NSSize(width: 580, height: QuickPanel.compactHeight))
             quick.orderFront(nil)
             check()
             let view = compact.view
@@ -460,6 +468,22 @@ enum WorkspaceSmoke {
             view.cacheDisplay(in: view.bounds, to: bitmap)
             guard let png = bitmap.representation(using: .png, properties: [:]) else { throw CocoaError(.fileWriteUnknown) }
             try png.write(to: folder.appendingPathComponent("quick-dark.png"))
+            runtime.draft = ""
+            RunLoop.main.run(until: Date().addingTimeInterval(0.35))
+            view.cacheDisplay(in: view.bounds, to: bitmap)
+            try bitmap.representation(using: .png, properties: [:])!.write(to: folder.appendingPathComponent("quick-empty.png"))
+            runtime.draft = draft
+            catalog.optimized = false
+            let standard = NSHostingController(rootView: StudioPanel(runtime: runtime, catalog: catalog,
+                web: WebChat(runtime: runtime, catalog: catalog)) { _ in })
+            quick.contentViewController = standard
+            quick.setContentSize(standard.view.fittingSize)
+            check()
+            standard.view.layoutSubtreeIfNeeded()
+            let standardImage = standard.view.bitmapImageRepForCachingDisplay(in: standard.view.bounds)!
+            standard.view.cacheDisplay(in: standard.view.bounds, to: standardImage)
+            try standardImage.representation(using: .png, properties: [:])!.write(to: folder.appendingPathComponent("menu-native.png"))
+            catalog.optimized = true
             let launcher = ModelLauncher(models: examples, available: 18 * gib, locked: false, close: {}, find: {}) {
                 Button(Page.models.title) {}.buttonStyle(.link)
                 Image(systemName: "ellipsis.circle")
