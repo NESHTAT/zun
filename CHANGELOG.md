@@ -4,6 +4,8 @@
 
 ## In development
 
+- Start with a guided first chat. The Qwen4 library card, chat, menu bar and browser share engine and reasoning settings, including Extra high, with a compatible local server.
+
 - Hide or restore ZUN in the Dock and ⌘Tab without restarting the server. The menu bar fox stays available.
 
 - Create, rename and edit project notes in place. Save a separate copy when the original note has changed.

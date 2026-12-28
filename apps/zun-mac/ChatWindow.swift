@@ -752,13 +752,18 @@ struct ChatWindow: View {
                 } else {
                 HStack {
                     ZunFox(size: 34, mood: foxMood).foregroundStyle(.orange)
-                    Text(text("Choose a model", "Подберём модель"))
+                    Text(noModels ? text("Your first chat", "Первый чат") : text("Choose a model", "Подберём модель"))
                         .font(.title2.weight(.semibold)).accessibilityAddTraits(.isHeader)
                     Spacer()
                     if snapshot?.options.contains(where: \.fits) == true {
                         icon("arrow.clockwise", text("Refresh estimate", "Обновить оценку")) { refreshSmartSelect() }
                     }
                     if !noModels { Button(text("Back to chat", "В чат")) { smartOpen = false }.keyboardShortcut(.cancelAction) }
+                }
+                if noModels {
+                    Text(text("Download the recommended model, then type a question and press Return. Your Mac runs the model locally.",
+                              "Скачайте рекомендованную модель, затем напишите вопрос и нажмите Enter. Модель работает на вашем Mac."))
+                        .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 }
                 HStack(spacing: 16) {
                     Picker(text("Task", "Задача"), selection: $goal) {
@@ -767,10 +772,11 @@ struct ChatWindow: View {
                     modePicker
                 }
                 if let info = snapshot {
-                    VStack(alignment: .leading, spacing: 3) {
+                    if !noModels {
                         Text(text("ZUN starts the downloaded model on this Mac with your first message.",
                                   "ZUN запустит скачанную модель на этом Mac с первого сообщения."))
-                    }.font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                            .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                    }
                     smartTransfer
                     VStack(spacing: 9) { smartChoices(info) }
                     smartResources(info)
@@ -814,7 +820,7 @@ struct ChatWindow: View {
 
     @ViewBuilder private func smartChoices(_ info: SmartSelect) -> some View {
         let best = info.options.first(where: \.fits)?.id
-        if let available = info.options.first?.available {
+        if (!noModels || best == nil || showAlternatives || expert), let available = info.options.first?.available {
             HStack {
                 Label(text("Available RAM", "Свободно RAM") + " · " + memory(available), systemImage: "memorychip")
                 Spacer()

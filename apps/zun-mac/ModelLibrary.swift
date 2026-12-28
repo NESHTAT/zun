@@ -739,7 +739,7 @@ struct ModelLibrary: View {
 
     private var models: some View {
         let optimized = hasWorkspace && (!installedOnly || catalog.models.contains { $0.name == Runtime.models[1] && $0.missing.isEmpty }) &&
-            localMatch("Qwen4 35B A3B ZUN Metal Uncensored")
+            localMatch("Qwen4 35B A3B ZUN Metal DFlash Mirai-M Uncensored oMLX MTP")
         let bundles = catalog.indexed.filter { (!hasWorkspace || $0 != Runtime.models[1]) && localMatch($0 + " MLX Safetensors") }
         let files = catalog.ggufs.filter { localMatch($0.title + " " + $0.file.lastPathComponent + " GGUF") }
         let folders = visibleFolders
@@ -859,6 +859,8 @@ struct ModelLibrary: View {
         let selected, locked, windowVisible: Bool
         @ViewState private var live: WorkspaceMenu.Snapshot?
         @ViewState private var checked = false
+        @ViewState private var catalogError = ""
+        @ViewState private var changing = false
 
         var body: some View {
             HStack(spacing: 12) {
@@ -880,12 +882,27 @@ struct ModelLibrary: View {
                     }
                 }.font(.chat(12))
                 Spacer()
+                if let live {
+                    WorkspaceEngineMenu(state: live) { op, parameters in
+                        changing = true
+                        Task {
+                            defer { changing = false }
+                            do { _ = try await WorkspaceChat.shared.control(op, parameters: parameters) }
+                            catch { catalogError = text("Could not change the model settings.", "Не удалось изменить настройки модели.") }
+                            self.live = try? await WorkspaceChat.shared.snapshot()
+                        }
+                    }.disabled(locked)
+                }
                 if live?.ready != true {
                     Button("Запустить") { WorkspaceChat.shared.open(warmup: true) }
                         .buttonStyle(.borderedProminent).buttonBorderShape(.capsule).tint(Color(red: 1, green: 0.35, blue: 0))
                         .disabled(locked || !checked || live?.canLoad == false)
                 }
                 Button("В чат") { WorkspaceChat.shared.open() }.buttonStyle(.plain).disabled(locked)
+            }
+            .disabled(changing)
+            .alert(catalogError, isPresented: Binding(get: { !catalogError.isEmpty }, set: { if !$0 { catalogError = "" } })) {
+                Button("OK") { catalogError = "" }
             }
             .padding(12)
             .background(.primary.opacity(selected ? 0.055 : 0), in: RoundedRectangle(cornerRadius: 14))

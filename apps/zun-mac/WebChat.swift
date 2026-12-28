@@ -281,7 +281,7 @@ final class WebChat: ObservableObject {
                 }
                 UserDefaults.standard.set(value, forKey: WorkspaceEngine.key)
             } else {
-                guard ["disabled","low","high"].contains(value) else { reply(id, "409 Conflict"); return }
+                guard WorkspaceEngine.efforts.contains(value) else { reply(id, "409 Conflict"); return }
                 UserDefaults.standard.set(value, forKey: WorkspaceEngine.effortKey)
             }
             Task { [weak self] in await self?.refreshProfile() }
