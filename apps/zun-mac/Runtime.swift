@@ -1371,7 +1371,7 @@ final class Runtime: ObservableObject {
         if local != nil { stop(); return }
         if mlxSession != nil && status.state != "stopping" && child != nil { stop(); return }
         cooling = false
-        interrupted = liveReply.visible
+        interrupted = liveReply.interruptedText
         liveReply.stop()
         token = UUID()
         request?.cancel()
