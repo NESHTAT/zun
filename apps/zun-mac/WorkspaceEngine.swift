@@ -29,6 +29,9 @@ enum WorkspaceEngine: String, CaseIterable {
     var detail: String { self == .metal ? "ZUN Metal · DFlash" : "oMLX · MTP" }
     var maxTokens: Int { self == .metal ? 1048576 : 262144 }
     var windows: [Int] { self == .metal ? [32,64,100,128,256,512,1024] : [32,64,100,128,256] }
+    func windows(upTo limit: Int) -> [Int] {
+        windows.filter { $0 * 1024 <= min(maxTokens, limit) }
+    }
 }
 
 struct WorkspaceEngineMenu: View {
@@ -53,14 +56,18 @@ struct WorkspaceEngineMenu: View {
                 Text(text("High", "Высокий")).tag("high")
                 Text(text("Extra high", "Предельный")).tag("xhigh")
             }
-            Picker(text("Context", "Контекст"), selection: Binding(
-                get: { state.context(for: engine) }, set: { action("window", ["window": $0]) }
-            )) {
-                ForEach(engine.windows, id: \.self) { k in
-                    Text(k > 256 ? "\(k)K · beta" : "\(k)K").tag(k * 1024)
+            if state.supports(engine) {
+                Picker(text("Context", "Контекст"), selection: Binding(
+                    get: { state.context(for: engine) }, set: { action("window", ["window": $0]) }
+                )) {
+                    ForEach(state.windows(for: engine), id: \.self) { k in
+                        Text(k > 256 ? "\(k)K · beta" : "\(k)K").tag(k * 1024)
+                    }
                 }
+            } else {
+                Text(text("Engine unavailable. Choose Auto.", "Движок недоступен. Выберите «Авто»."))
             }
-            if engine == .metal {
+            if engine == .metal && state.supports(engine) {
                 Picker(text("Power mode", "Профиль"), selection: Binding(
                     get: { state.mode }, set: { action("mode", ["mode": $0]) }
                 )) {
@@ -72,7 +79,7 @@ struct WorkspaceEngineMenu: View {
             if state.ready, let active = state.loadedEngine {
                 Divider()
                 Text(text("Loaded: ", "В памяти: ") + active.title)
-                if active != engine { Text(text("Switch on next message", "Смена при следующем сообщении")) }
+                if active != engine && state.supports(engine) { Text(text("Switch on next message", "Смена при следующем сообщении")) }
             }
         } label: {
             HStack(spacing: 5) {

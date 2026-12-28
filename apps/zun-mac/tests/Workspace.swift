@@ -126,7 +126,16 @@ enum WorkspaceSmoke {
         let mlxState = try snapshot("\"ready\":true,\"window\":1048576,\"model\":\"\(mlxID)\",\"limits\":{\"\(mlxID)\":262144}")
         precondition(mlxState.supports(.omlx) && mlxState.loadedEngine == .omlx && !idle.supports(.omlx))
         precondition(mlxState.engine(for: "auto") == .omlx && mlxState.engine(for: "metal") == .metal)
-        precondition(mlxState.context(for: .omlx) == 262144 && mlxState.context(for: .metal) == 1048576)
+        precondition(mlxState.context(for: .omlx) == 262144 && !mlxState.supports(.metal))
+        let bounded = try snapshot("\"ready\":false,\"window\":1048576,\"limits\":{\"\(WorkspaceEngine.metal.modelID)\":262144,\"\(mlxID)\":131072}")
+        precondition(bounded.engine(for: "auto") == .metal && bounded.supports(.metal))
+        precondition(bounded.windows(for: .metal).last == 256 && bounded.context(for: .metal) == 262144)
+        precondition(bounded.windows(for: .omlx).last == 128 && bounded.context(for: .omlx) == 131072)
+        let unavailable = WorkspaceChat.ModelList(data: [
+            .init(id: WorkspaceEngine.metal.modelID, loaded: false, context_length: 0),
+            .init(id: mlxID, loaded: false, context_length: 262144)
+        ])
+        precondition(unavailable.resolve("auto") == .omlx && unavailable.resolve("metal") == nil)
         let budget = WorkspaceChat.Budget(model: mlxID, messages: [Message(role: "user", content: "Demo")])
         let wire = try JSONSerialization.jsonObject(with: JSONEncoder().encode(budget)) as! [String:Any]
         precondition(wire["model"] as? String == mlxID)
@@ -307,6 +316,13 @@ enum WorkspaceSmoke {
             let deadline = Date().addingTimeInterval(45)
             while runtime.asking && Date() < deadline { RunLoop.main.run(until: Date().addingTimeInterval(0.05)) }
             precondition(runtime.messages.last?.content == "Привет" && runtime.photo == nil, "Native reply failed")
+            UserDefaults.standard.set(true, forKey: "browserChatHistory")
+            defer {
+                UserDefaults.standard.removeObject(forKey: "browserChatHistory")
+                UserDefaults.standard.removeObject(forKey: WorkspaceEngine.effortKey)
+            }
+            runtime.history = [ChatRecord(messages: [Message(role: "user", content: "Архив"),
+                                                     Message(role: "assistant", content: "Старый ответ")])]
             browser.open()
             while (runtime.session.requests < 5 || runtime.asking) && Date() < deadline {
                 RunLoop.main.run(until: Date().addingTimeInterval(0.05))
