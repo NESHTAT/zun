@@ -602,6 +602,15 @@ enum MLXBundleTests {
         precondition(point.cpu == 0 && point.gpu == 100 && point.available == 2 && point.temperature == 47.5)
         let missing = MonitorPoint(cpu: .nan, gpu: 101, available: -1, temperature: 0)
         precondition(missing.cpu == nil && missing.gpu == nil && missing.available == nil && missing.temperature == nil)
+        let idlePool = Data(#"{"status":"healthy","engine_pool":{"loaded_count":0}}"#.utf8)
+        precondition(Mirai.DesktopState.read(status: 200, data: idlePool) == .idle)
+        precondition(Mirai.DesktopState.read(status: 503, data: idlePool) == .unknown)
+        precondition(Mirai.DesktopState.read(status: 503, data: Data(#"{"status":"loading"}"#.utf8)) == .occupied)
+        precondition(Mirai.DesktopState.read(status: 200, data: Data(#"{"status":"healthy","engine_pool":{"loaded_count":1}}"#.utf8)) == .occupied)
+        for invalid in ["", "{}", #"{"status":"healthy","engine_pool":{"loaded_count":false}}"#,
+                        #"{"status":"healthy","engine_pool":{"loaded_count":-1}}"#] {
+            precondition(Mirai.DesktopState.read(status: 200, data: Data(invalid.utf8)) == .unknown)
+        }
         for delta: Int64 in [-1, 0, 1] {
             let plan = Mirai.launchPlan(model: Mirai.standard, free: 22 * gib + delta)
             precondition(plan.status == (delta < 0 ? "BLOCKED" : "PREFLIGHT_OK"))

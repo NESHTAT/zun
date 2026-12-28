@@ -991,6 +991,10 @@ final class Runtime: ObservableObject {
                 if mirai { try Mirai.validate(folder) }
                 if !checkOnly, WorkspaceChat.shared.ownsServer { try gguf?.validate() }
                 if !checkOnly, !catalog.optimized, WorkspaceChat.shared.ownsServer {
+                    if mirai {
+                        try await Mirai.checkDesktop()
+                        guard child === p, !Task.isCancelled else { return }
+                    }
                     try await WorkspaceChat.shared.yieldToLocalModel()
                     guard child === p, !Task.isCancelled else { return }
                 }
@@ -1046,6 +1050,15 @@ final class Runtime: ObservableObject {
                 let sampleStart = ContinuousClock.now
                 try await guardrail.awaitCold()
                 guard child === p, !Task.isCancelled else { return }
+                if mirai {
+                    try await Mirai.checkDesktop()
+                    guard child === p, !Task.isCancelled else { return }
+                    guard GGUFModel.portAvailable(18089) else {
+                        throw ModelCLI.Failure(error: text("Stop the ZUN worker on port 18089 first.",
+                                                           "Сначала остановите движок ZUN на порту 18089."))
+                    }
+                    guard try await guardrail.sample() else { throw InferenceGuard.Failure.cooldown }
+                }
                 // Inspecting MLX can take long enough to invalidate the cold window.
                 // Finish all asynchronous work before sampling free RAM and ports.
                 var inspected: Inspection?
