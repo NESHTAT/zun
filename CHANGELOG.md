@@ -4,6 +4,8 @@
 
 ## In development
 
+- Keep valid streamed replies when the engine reports malformed optional timing, cache or DFlash statistics.
+
 - Stopping a streamed reply now keeps all answer text already received, even when the last words have not yet appeared on screen.
 
 - Show oMLX generation speed, prefill speed and first-token time from streamed usage when provided, including replies with reasoning.
