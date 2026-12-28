@@ -46,6 +46,16 @@ enum MLXBundleTests {
         let record = ChatRecord(messages: [Message(role: "user", content: "пример"),
                                             Message(role: "assistant", content: "ok", reasoning: "not stored", info: metrics)])
         let projectFile = folder.appendingPathComponent("Projects/library.json")
+        let searchable = [
+            Message(role: "user", content: "Пример примера"),
+            Message(role: "assistant", content: String(repeating: "🌿", count: 300) + "пример\nответа"),
+            Message(role: "assistant", content: "Other", reasoning: "пример"),
+            Message(role: "system", content: "пример")
+        ]
+        let hits = ChatFind.matches(searchable, query: " ПРИМЕР ")
+        precondition(hits.map(\.id) == searchable.prefix(2).map(\.id))
+        precondition(hits[1].preview.contains("пример ответа") && hits[1].preview.hasPrefix("…"))
+        precondition(ChatFind.matches(searchable, query: " \n").isEmpty)
         let project = LocalProject(title: "Research", instructions: "Review", notes: [.init(name: "a.md", content: "private")])
         try LocalProject.save([project], to: projectFile)
         let loaded = try LocalProject.read(projectFile)

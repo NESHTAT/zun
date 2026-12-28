@@ -37,6 +37,8 @@ One Apple Silicon download includes compact Mac and browser chat, the menu bar f
 
 ## Get started
 
+**Find in chat · in development.** Press **⌘F** in an open conversation to search questions and completed replies. Use **⌘G** and **⇧⌘G** to move between matching messages.
+
 **Reply activity · in development.** Use **⇧⌘I** in a Mac chat to see the current request stage, then select a completed reply to review its sources and measurements.
 
 **Chat branches · in development.** Click the version counter under a reply to preview its continuations and switch to a different path.
