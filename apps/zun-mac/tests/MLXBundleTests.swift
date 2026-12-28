@@ -911,6 +911,30 @@ enum MLXBundleTests {
         }
         let after = try Data(contentsOf: file)
         precondition(after == data)
+        var edit = ProjectNoteEdit(project: created, original: items[0].notes[0])
+        precondition(!edit.changed)
+        var stale = edit
+        edit.name = "Renamed.md"
+        edit.content = "Пример 🌿\n\n```swift\nprint(42)\n```"
+        let updated = try edit.save(to: file)
+        precondition(updated[0].notes[0].id == items[0].notes[0].id && updated[0].notes[0].content == edit.content)
+        stale.content = "Second edit"
+        do {
+            _ = try stale.save(to: file)
+            fatalError("stale edit overwrote a newer note")
+        } catch is ProjectNoteEdit.Conflict {}
+        let copied = try stale.save(to: file, asCopy: true)
+        precondition(copied[0].notes.map(\.content) == [stale.content, edit.content])
+        precondition(copied[0].notes[0].id != copied[0].notes[1].id)
+        var fresh = ProjectNoteEdit(project: saved)
+        fresh.name = "Ideas"
+        fresh.content = "  \n"
+        precondition(!fresh.valid)
+        fresh.content = String(repeating: "я", count: LocalDocument.maxInput / 2 + 1)
+        precondition(!fresh.valid)
+        fresh.content = "New note"
+        let added = try fresh.save(to: file)
+        precondition(added[1].notes.first?.content == fresh.content && added[0].notes.count == 2)
     }
 
     @MainActor static func checkDocumentReview(in folder: URL) throws {

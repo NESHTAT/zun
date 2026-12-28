@@ -4,6 +4,8 @@
 
 ## In development
 
+- Create, rename and edit project notes in place. Save a separate copy when the original note has changed.
+
 - Choose the Qwen4 engine and reasoning level in compatible Workspace sessions. The Mac and browser chat share preferences. The selected model is used for context budgeting, warmup and chat.
 
 - Save an individual answer as a local Markdown note in a new or existing project directly from chat.
