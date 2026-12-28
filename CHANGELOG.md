@@ -4,6 +4,8 @@
 
 ## In development
 
+- Create, rename and edit project notes in place. Save a separate copy when the original note has changed.
+
 - Save an individual answer as a local Markdown note in a new or existing project directly from chat.
 
 - Search questions and completed replies within an open chat with ⌘F, including archived conversations.

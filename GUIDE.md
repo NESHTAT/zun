@@ -13,6 +13,8 @@ ZUN now uses macOS thermal status when direct sensor readings are unavailable fo
 
 ## Organize chats
 
+**Edit project notes (development build).** In **Projects → Documents**, click the pencil to create a note or click the name of an existing copy. Enter a name and up to 1 MiB of text, then press **⌘S**. Only the project copy changes. Cancel asks before discarding edits. If the note changed or was removed while you were editing, choose **Save a copy** to keep your version separately.
+
 **Save a reply to a project (development build).** Click the folder with a plus below a current or archived reply. Choose a project or create one, name the note, then click **Save**. ZUN copies only the reply body (up to 1 MiB) into the local project library. Each save adds a separate Markdown note. The note persists even with chat history off or after deleting the chat. Open **⇧⌘P** to browse projects and **⇧⌘F** inside a project to search the notes.
 
 **Find in chat (development build).** Open a current or archived chat, close the editor and press **⌘F**. Each matching message counts once. The bar shows a preview and highlights the selected message. Use **⌘G** for the next message and **⇧⌘G** for the previous one. Press **Esc** in the field to close. Search is local and excludes drafts, unfinished replies and reasoning.
