@@ -609,6 +609,16 @@ enum MLXBundleTests {
         try diagnostics.validate(hasAnswer: true, hasReasoning: false, limit: 64)
         precondition(diagnostics.usage?.completion_tokens == 4 && diagnostics.usage?.decodeRate == 54.25)
         precondition(diagnostics.usage?.spec_verify_ct == nil && diagnostics.usage?.prompt_tokens_details?.cached_tokens == nil)
+        for cached in [-1, 0, 12, 13] {
+            var sample = Completion.Stream()
+            _ = try sample.consume(#"data: {"usage":{"prompt_tokens":12,"completion_tokens":4,"prompt_tokens_details":{"cached_tokens":\#(cached),"zun":{"decode_tps":54.25}}},"timings":{"prompt_ms":"n/a","predicted_n":4,"predicted_per_second":49}}"#)
+            precondition(sample.usage?.prompt_tokens == 12 && sample.usage?.decodeRate == 54.25)
+            precondition(sample.usage?.prompt_tokens_details?.cached_tokens == ((0...12).contains(cached) ? cached : nil))
+            precondition(sample.timings?.prompt_ms == nil && sample.timings?.decodeRate == 49)
+        }
+        var promptOnly = Completion.Stream()
+        _ = try promptOnly.consume(#"data: {"choices":[],"timings":{"prompt_ms":125,"predicted_n":"n/a","predicted_per_second":49}}"#)
+        precondition(promptOnly.timings?.prompt_ms == 125 && promptOnly.timings?.decodeRate == nil)
         mustFail { _ = try broken.consume("data:" + String(repeating: " ", count: 1024 * 1024)) }
         print("Stream: Unicode, delayed frames, reset, interrupted replies and usage passed")
     }
