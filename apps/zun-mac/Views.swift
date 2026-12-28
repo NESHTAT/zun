@@ -18,7 +18,10 @@ struct RibbonFox: View {
     @Environment(\.colorScheme) private var scheme
     var body: some View {
         let mark = Image(nsImage: ribbonFox).renderingMode(.original).resizable().scaledToFit()
-        if scheme == .dark { mark } else { mark.colorInvert().saturation(0) }
+        if scheme == .dark { mark } else {
+            Image(nsImage: ribbonFox).renderingMode(.template).resizable().scaledToFit()
+                .foregroundStyle(Color(white: 0.12))
+        }
     }
 }
 

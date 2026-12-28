@@ -4,6 +4,8 @@
 
 ## In development
 
+- Mac chat makes more room for history. Find downloads, model suggestions, management, analytics and monitoring under More. Use + for photos and files.
+
 - The new ribbon fox appears in the Mac app icon, menu, Quick, browser chat and website. A cut-out version keeps the crossing visible in the menu bar.
 
 - Quick and both menu bar panels use a compact dark layout. Quick grows with the draft. The Mac and browser chats share monochrome send controls. The menu bar fox still turns orange when the server is online.
