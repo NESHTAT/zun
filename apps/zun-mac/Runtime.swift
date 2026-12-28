@@ -202,18 +202,27 @@ struct Completion: Decodable {
                 zun = try? values.decode(EngineStats.self, forKey: .zun)
             }
         }
-        struct EngineStats: Decodable {
-            private let decode_tps, prefill_tps, ttft_s: Double?
-            private func positive(_ value: Double?) -> Double? {
-                guard let value, value.isFinite, value > 0, value < 1e9 else { return nil }
-                return value
+        struct Measurement: Decodable {
+            let value: Double?
+            init(from decoder: Decoder) throws {
+                let raw = try? decoder.singleValueContainer().decode(Double.self)
+                value = raw.flatMap { $0.isFinite && $0 > 0 && $0 < 1e9 ? $0 : nil }
             }
-            var rate: Double? { positive(decode_tps) }
-            var prefill: Double? { positive(prefill_tps) }
-            var first: Double? { positive(ttft_s) }
+        }
+        struct EngineStats: Decodable {
+            private let decode_tps, prefill_tps, ttft_s: Measurement?
+            var rate: Double? { decode_tps?.value }
+            var prefill: Double? { prefill_tps?.value }
+            var first: Double? { ttft_s?.value }
         }
         var engine: EngineStats? { prompt_tokens_details?.zun }
-        var decodeRate: Double? { completion_tokens > 1 ? engine?.rate : nil }
+        // oMLX reports timings directly on usage, including in its final SSE chunk.
+        var generation_tokens_per_second, prompt_tokens_per_second, time_to_first_token: Measurement?
+        var decodeRate: Double? {
+            completion_tokens > 1 ? (engine?.rate ?? generation_tokens_per_second?.value) : nil
+        }
+        var engineFirst: Double? { engine?.first ?? time_to_first_token?.value }
+        var prefillRate: Double? { engine?.prefill ?? prompt_tokens_per_second?.value }
         let prompt_tokens: Int
         let completion_tokens: Int
         let prompt_tokens_details: Details?
@@ -1819,7 +1828,7 @@ final class Runtime: ObservableObject {
                                       verificationPasses: passes, gpuPeak: gpu?.turnPeak,
                                       seconds: elapsed, first: first, rate: rate,
                                       rateEstimated: rate != nil && measured == nil,
-                                      engineFirst: usage?.engine?.first, prefillRate: usage?.engine?.prefill,
+                                      engineFirst: usage?.engineFirst, prefillRate: usage?.prefillRate,
                                       image: picture != nil, sources: sources)
                 await liveReply.finish()
                 guard id == token, !Task.isCancelled else { return }
