@@ -119,6 +119,7 @@ final class Studio: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDel
         web.navigate = { [weak self] page in self?.show(page) }
         let view = ChatWindow(catalog: catalog, runtime: runtime, route: route) { [weak self] page in self?.show(page) }
         window = workspaceWindow(NSHostingController(rootView: view))
+        window.isRestorable = false
         window.delegate = self
         window.setContentSize(NSSize(width: 1160, height: 760))
         window.center()
@@ -156,7 +157,7 @@ final class Studio: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDel
             }
             workspaceChat.presentBrowser = { [weak self] in self?.web.open() }
             workspaceChat.presentDashboard = { [weak self] in self?.show(.workspace) }
-            workspaceChat.presentChat?()
+            catalog.optimized = true
             workspaceChat.open(serverOnly: true)
             Task { [weak self] in
                 var lastBrowserRequest: String?
@@ -174,8 +175,6 @@ final class Studio: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDel
                     try? await Task.sleep(for:.seconds(2))
                 }
             }
-        } else {
-            chat()
         }
         UpdateTransfer.shared.offer = { [weak self] in self?.showUpdate($0) }
         UpdateTransfer.shared.beforeRestart = { [weak self] in
@@ -402,9 +401,7 @@ final class Studio: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDel
     }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
-        if hasWorkspace && catalog.optimized { workspace() }
-        else if window.isVisible || window.isMiniaturized { presentWorkspace() }
-        else { chat() }
+        if window.isVisible || window.isMiniaturized { presentWorkspace() }
         return false
     }
 
@@ -574,7 +571,11 @@ final class Studio: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDel
         if let release = UpdateTransfer.shared.release { showUpdate(release) }
     }
     @objc private func settings() { show(.preferences) }
-    @objc private func workspace() { workspaceChat.open() }
+    @objc private func workspace() {
+        // A click during server startup must still open the chat immediately.
+        workspaceChat.presentChat?()
+        workspaceChat.open(serverOnly: true)
+    }
     @objc private func browser() {
         if catalog.optimized { workspaceChat.open(browser: true) } else { web.open() }
     }
