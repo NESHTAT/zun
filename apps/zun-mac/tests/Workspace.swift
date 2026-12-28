@@ -708,6 +708,23 @@ enum WorkspaceSmoke {
             runtime.draft = "Черновик"
             RunLoop.main.run(until: Date().addingTimeInterval(0.5))
             let activityPoint = NSPoint(x: host.view.bounds.width - 78, y: host.view.bounds.height - 37)
+            func toggleFind() {
+                let point = NSPoint(x: activityPoint.x - 38, y: activityPoint.y)
+                for kind in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+                    let event = NSEvent.mouseEvent(with: kind, location: point, modifierFlags: [],
+                        timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+                        context: nil, eventNumber: 1, clickCount: 1, pressure: 1)!
+                    window.sendEvent(event)
+                }
+                RunLoop.main.run(until: Date().addingTimeInterval(0.35))
+            }
+            toggleFind()
+            if let field = window.firstResponder as? NSTextView, field.isFieldEditor {
+                field.insertText("Swift", replacementRange: field.selectedRange())
+            }
+            try capture("find-in-chat-dark")
+            toggleFind()
+            precondition(runtime.draft == "Черновик")
             for kind in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
                 let event = NSEvent.mouseEvent(with: kind, location: activityPoint, modifierFlags: [],
                     timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,

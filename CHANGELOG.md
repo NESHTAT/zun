@@ -4,6 +4,8 @@
 
 ## In development
 
+- Search questions and completed replies within an open chat with ⌘F, including archived conversations.
+
 - Link the current conversation without archiving it. Use ⇧⌘P to reopen the project of a linked chat.
 
 - Search passages across a project's local copies (⇧⌘F) and edit a selection before appending it to the draft.

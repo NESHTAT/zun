@@ -57,6 +57,14 @@ struct ChatWindow: View {
     @ViewState private var confirmStorage = false
     @FocusState private var focused: Bool
     @FocusState private var searchingChats: Bool
+    @ViewState private var finding = false
+    @ViewState private var foundMessage: UUID?
+    private struct FindTarget: Hashable { let id: UUID }
+
+    private func closeFind() {
+        finding = false
+        foundMessage = nil
+    }
 
     private func neutral(_ dark: Double, _ light: Double) -> Color {
         Color(white: (scheme == .dark ? dark : light) / 255)
@@ -150,7 +158,7 @@ struct ChatWindow: View {
         .animation(motion, value: showingChat)
         .onChange(of: catalog.libraryOpen) { if catalog.libraryOpen { route.projectsOpen = false; route.page = .chat } }
         .onChange(of: showingChat) {
-            if !showingChat { launcherOpen = false; speech.stop(); voice.cancel(); searchingChats = false }
+            if !showingChat { closeFind(); launcherOpen = false; speech.stop(); voice.cancel(); searchingChats = false }
             focused = showingChat && archive == nil && !choosing && !runtime.asking
         }
         .onChange(of: theme) { applyTheme() }
@@ -241,7 +249,12 @@ struct ChatWindow: View {
                         if empty {
                             Spacer(minLength: 0)
                             welcome.padding(.horizontal, 24).padding(.bottom, geo.size.height > 620 ? 35 : 22).transition(lift)
-                        } else { feed.transition(lift) }
+                        } else {
+                            if finding {
+                                ChatFind(messages: messages, selected: $foundMessage, close: closeFind)
+                            }
+                            feed.transition(lift)
+                        }
                         footer.frame(maxWidth: empty ? 660 : 768).padding(.horizontal, 26)
                             .padding(.top, empty ? 0 : 8)
                             .padding(.bottom, empty && geo.size.height > 620 ? 70 : 14)
@@ -338,7 +351,9 @@ struct ChatWindow: View {
             if runtime.asking { speech.stop(); voice.cancel() }
             if showingChat && !route.editorOpen && !runtime.asking && !searchingChats && archive == nil && !choosing { focused = true }
         }
-        .onChange(of: archive?.id) { speech.stop(); voice.cancel() }
+        .onChange(of: archive?.id) { closeFind(); speech.stop(); voice.cancel() }
+        .onChange(of: messages.last?.id) { closeFind() }
+        .onChange(of: route.editorOpen) { closeFind() }
         .onChange(of: runtime.messages.last?.id) { speech.stop(); voice.cancel() }
         .onChange(of: catalog.selectionID) { voice.cancel() }
         .onChange(of: route.visible) { if !route.visible { voice.cancel() } }
@@ -469,6 +484,11 @@ struct ChatWindow: View {
                     ChatStatus(reply: runtime.liveReply, snapshot: metal, asking: runtime.asking,
                                searching: !runtime.lookupQuery.isEmpty, changing: changingMetal)
                 }
+            }
+            if !choosing && !messages.isEmpty && !route.editorOpen {
+                icon("magnifyingglass", text("Find in chat", "Найти в чате") + " · ⌘F") {
+                    if finding { closeFind() } else { finding = true }
+                }.keyboardShortcut("f", modifiers: .command)
             }
             if !choosing && (!empty || runtime.pendingQuestion != nil || runtime.turnActivity.phase.ended) {
                 icon("list.bullet.rectangle", text("Reply activity", "Активность ответа")) {
@@ -937,11 +957,11 @@ struct ChatWindow: View {
                 let latest = busy || partial ? messages.count : (messages.lastIndex { $0.role == "user" } ?? 0)
                 LazyVStack(alignment: .leading, spacing: 28) {
                     ForEach(messages.prefix(latest)) { message in
-                        turnMessage(message)
+                        searchableMessage(message)
                     }
                     VStack(alignment: .leading, spacing: 20) {
                         ForEach(messages.dropFirst(latest)) { message in
-                            turnMessage(message)
+                            searchableMessage(message)
                         }
                         if busy { bubble(runtime.draft) }
                         if partial && !runtime.interruptedPrompt.isEmpty { bubble(runtime.interruptedPrompt) }
@@ -968,6 +988,9 @@ struct ChatWindow: View {
             }
             .coordinateSpace(name: "chatFeed")
             .onAppear { reader.scrollTo("latest", anchor: .top) }
+            .onChange(of: foundMessage) {
+                if let foundMessage { reader.scrollTo(FindTarget(id: foundMessage), anchor: .top) }
+            }
             .onChange(of: archive?.id) { reader.scrollTo("latest", anchor: .top) }
             .onChange(of: busy) {
                 if busy { withAnimation(motion) { reader.scrollTo("latest", anchor: .top) } }
@@ -995,6 +1018,18 @@ struct ChatWindow: View {
             }
             }
         }
+    }
+
+    private func searchableMessage(_ message: Message) -> some View {
+        turnMessage(message)
+            .background {
+                if foundMessage == message.id {
+                    RoundedRectangle(cornerRadius: 12).fill(accent.opacity(0.1))
+                        .overlay(RoundedRectangle(cornerRadius: 12).stroke(accent.opacity(0.55)))
+                        .padding(.horizontal, -7)
+                }
+            }
+            .id(FindTarget(id: message.id))
     }
 
     @ViewBuilder private func turnMessage(_ message: Message) -> some View {
