@@ -64,7 +64,7 @@ jobs:
           (cd dist && shasum -a 256 *.zip > SHA256SUMS.txt && shasum -a 256 -c SHA256SUMS.txt)
           ditto -x -k "dist/$zip" target/unpacked
           python3 -I scripts/verify-studio.py target/unpacked/ZUN.app
-      - name: Check macOS app name on clean launch
+      - name: Check macOS app name, quiet launch and reopen
         run: |
           mkdir target/empty-models
           xcrun swift scripts/check-brand.swift
