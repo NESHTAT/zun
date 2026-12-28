@@ -13,6 +13,8 @@ ZUN now uses macOS thermal status when direct sensor readings are unavailable fo
 
 ## Organize chats
 
+**Save a reply to a project (development build).** Click the folder with a plus below a current or archived reply. Choose a project or create one, name the note, then click **Save**. ZUN copies only the reply body (up to 1 MiB) into the local project library. Each save adds a separate Markdown note. The note persists even with chat history off or after deleting the chat. Open **⇧⌘P** to browse projects and **⇧⌘F** inside a project to search the notes.
+
 **Find in chat (development build).** Open a current or archived chat, close the editor and press **⌘F**. Each matching message counts once. The bar shows a preview and highlights the selected message. Use **⌘G** for the next message and **⇧⌘G** for the previous one. Press **Esc** in the field to close. Search is local and excludes drafts, unfinished replies and reasoning.
 
 **Reply activity (development build).** In a conversation, use **⇧⌘I** or the list button next to chat settings. The **Reply** tab shows the current stage, such as web search, context preparation or receiving text. Once a reply finishes, use the reply selector to inspect earlier answers. An archived chat shows only its own saved data. Missing metrics are omitted; ≈ marks estimated speed. Live stages are not saved in chat history.

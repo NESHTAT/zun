@@ -63,6 +63,7 @@ enum MLXBundleTests {
         do { try LocalProject.save([project, project], to: projectFile); fatalError("duplicate project") } catch {}
         let intact = try LocalProject.read(projectFile)
         precondition(intact.count == 1)
+        try checkProjectReplies(file: projectFile, project: project, record: record)
         var linked = record
         linked.projectID = project.id
         let portable = try ChatStorage.export([linked])
@@ -887,6 +888,29 @@ enum MLXBundleTests {
         precondition(!GGUFModel.portAvailable(port))
         close(listener)
         precondition(GGUFModel.portAvailable(port))
+    }
+
+    @MainActor static func checkProjectReplies(file: URL, project: LocalProject, record: ChatRecord) throws {
+        let reply = record.messages[1]
+        let created = try LocalProject.saveReply(reply, named: "Summary", project: nil, newTitle: "Drafts", to: file)
+        let saved = try LocalProject.saveReply(reply, named: "Summary.md", project: project.id, newTitle: "", to: file)
+        let items = try LocalProject.read(file)
+        precondition(saved == project.id && items.map(\.id) == [created, saved])
+        precondition(items[0].notes.count == 1 && items[1].notes.count == 2)
+        precondition(items[1].notes.last?.content == "private")
+        precondition(items.allSatisfy { $0.notes.first?.name == "Summary.md" && $0.notes.first?.content == "ok" })
+        let data = try Data(contentsOf: file)
+        let json = String(decoding: data, as: UTF8.self)
+        precondition(!json.contains("not stored") && !json.contains("пример") && !json.contains("gpuPeak"))
+        for (message, id) in [(record.messages[0], saved), (reply, UUID()),
+                              (Message(role: "assistant", content: String(repeating: "x", count: LocalDocument.maxInput + 1)), saved)] {
+            do {
+                _ = try LocalProject.saveReply(message, named: "Test", project: id, newTitle: "", to: file)
+                fatalError("invalid project reply accepted")
+            } catch {}
+        }
+        let after = try Data(contentsOf: file)
+        precondition(after == data)
     }
 
     @MainActor static func checkDocumentReview(in folder: URL) throws {

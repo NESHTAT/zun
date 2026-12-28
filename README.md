@@ -37,6 +37,8 @@ One Apple Silicon download includes compact Mac and browser chat, the menu bar f
 
 ## Get started
 
+**Save a reply · in development.** Use the folder button below a reply to keep its text as a Markdown note in a new or existing local project.
+
 **Find in chat · in development.** Press **⌘F** in an open conversation to search questions and completed replies. Use **⌘G** and **⇧⌘G** to move between matching messages.
 
 **Reply activity · in development.** Use **⇧⌘I** in a Mac chat to see the current request stage, then select a completed reply to review its sources and measurements.
