@@ -197,7 +197,7 @@ struct Completion: Decodable {
             enum CodingKeys: CodingKey { case cached_tokens, zun }
             init(from decoder: Decoder) throws {
                 let values = try decoder.container(keyedBy: CodingKeys.self)
-                cached_tokens = try values.decodeIfPresent(Int.self, forKey: .cached_tokens)
+                cached_tokens = try? values.decode(Int.self, forKey: .cached_tokens)
                 // Optional worker diagnostics must not invalidate an otherwise complete reply.
                 zun = try? values.decode(EngineStats.self, forKey: .zun)
             }
@@ -228,6 +228,11 @@ struct Completion: Decodable {
         let prompt_tokens_details: Details?
         var spec_verify_ct: UInt32?
 
+        enum CodingKeys: CodingKey {
+            case prompt_tokens, completion_tokens, prompt_tokens_details, spec_verify_ct
+            case generation_tokens_per_second, prompt_tokens_per_second, time_to_first_token
+        }
+
         var valid: Bool {
             (0...Int(Int32.max)).contains(prompt_tokens) &&
             (0...Int(Int32.max)).contains(completion_tokens) &&
@@ -239,6 +244,17 @@ struct Completion: Decodable {
     struct ServiceError: Decodable {}
     let usage: Usage?
     let timings: Timings?
+
+    private let hasUsageField: Bool
+    enum CodingKeys: CodingKey { case choices, error, usage, timings }
+    init(from decoder: Decoder) throws {
+        let fields = try decoder.container(keyedBy: CodingKeys.self)
+        choices = try fields.decodeIfPresent([Choice].self, forKey: .choices)
+        error = try fields.decodeIfPresent(ServiceError.self, forKey: .error)
+        hasUsageField = fields.contains(.usage)
+        usage = try? fields.decodeIfPresent(Usage.self, forKey: .usage)
+        timings = try? fields.decodeIfPresent(Timings.self, forKey: .timings)
+    }
 
     // One instance per request. A finish chunk may still be followed by accounting.
     struct Stream {
@@ -260,7 +276,7 @@ struct Completion: Decodable {
             let data = Data(payload.utf8)
             guard let chunk = try? decoder.decode(Completion.self, from: data),
                   chunk.error == nil, (chunk.choices?.count ?? 0) <= 1,
-                  chunk.choices != nil || chunk.usage != nil else { throw URLError(.cannotDecodeContentData) }
+                  chunk.choices != nil || chunk.hasUsageField else { throw URLError(.cannotDecodeContentData) }
             if let stats = chunk.usage, stats.valid { usage = stats }
             if let timing = chunk.timings { timings = timing }
             guard let choice = chunk.choices?.first else { return nil }
@@ -289,6 +305,21 @@ struct Completion: Decodable {
                                                    "Модель не завершила ответ."))
             }
         }
+    }
+}
+
+extension Completion.Usage {
+    // Keep the memberwise initializer for in-process MLX. Network diagnostics
+    // can vary independently of the two token counts.
+    init(from decoder: Decoder) throws {
+        let fields = try decoder.container(keyedBy: CodingKeys.self)
+        prompt_tokens = try fields.decode(Int.self, forKey: .prompt_tokens)
+        completion_tokens = try fields.decode(Int.self, forKey: .completion_tokens)
+        prompt_tokens_details = try? fields.decode(Details.self, forKey: .prompt_tokens_details)
+        spec_verify_ct = try? fields.decode(UInt32.self, forKey: .spec_verify_ct)
+        generation_tokens_per_second = try? fields.decode(Measurement.self, forKey: .generation_tokens_per_second)
+        prompt_tokens_per_second = try? fields.decode(Measurement.self, forKey: .prompt_tokens_per_second)
+        time_to_first_token = try? fields.decode(Measurement.self, forKey: .time_to_first_token)
     }
 }
 
@@ -1384,7 +1415,7 @@ final class Runtime: ObservableObject {
         if local != nil { stop(); return }
         if mlxSession != nil && status.state != "stopping" && child != nil { stop(); return }
         cooling = false
-        interrupted = liveReply.visible
+        interrupted = liveReply.interruptedText
         liveReply.stop()
         token = UUID()
         request?.cancel()

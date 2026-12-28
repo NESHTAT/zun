@@ -558,6 +558,23 @@ enum MLXBundleTests {
         reply.append("\nПродолжение")
         reply.stop()
         precondition(reply.interruptedText == burst + "\nПродолжение")
+        // Stop before the next display frame: keep all received text, never reasoning.
+        let cancelled = Runtime()
+        cancelled.draft = "Fixture"
+        cancelled.asking = true
+        cancelled.liveReply.reasoning = "private"
+        cancelled.liveReply.append(burst)
+        cancelled.liveReply.append("\nПоследняя строка 🦊")
+        cancelled.cancelAnswer()
+        precondition(cancelled.interrupted == burst + "\nПоследняя строка 🦊")
+        precondition(cancelled.interruptedPrompt == "Fixture" && cancelled.draft == "Fixture")
+        precondition(!cancelled.asking && cancelled.messages.isEmpty && cancelled.session.requests == 0)
+        cancelled.liveReply.reset()
+        cancelled.asking = true
+        cancelled.liveReply.reasoning = "private"
+        cancelled.liveReply.append(" \n\t")
+        cancelled.cancelAnswer()
+        precondition(cancelled.interrupted.isEmpty && cancelled.interruptedPrompt.isEmpty)
         reply.reset()
         reply.append("Следующий ответ")
         await reply.finish()
@@ -580,6 +597,18 @@ enum MLXBundleTests {
         mustFail { try legacy.validate(hasAnswer: false, hasReasoning: false, limit: 64) }
         var broken = Completion.Stream()
         mustFail { _ = try broken.consume("data: {") }
+        mustFail { _ = try broken.consume(#"data: {"choices":"invalid","usage":{"prompt_tokens":4,"completion_tokens":2}}"#) }
+        mustFail { _ = try broken.consume(#"data: {"error":{"message":"failed"},"choices":[],"timings":"unknown"}"#) }
+        var diagnostics = Completion.Stream()
+        let content = try diagnostics.consume(#"data: {"choices":[{"delta":{"content":"OK"},"finish_reason":"stop"}],"usage":{"prompt_tokens":"missing"},"timings":"unknown"}"#)
+        precondition(content?.content == "OK" && diagnostics.usage == nil && diagnostics.timings == nil)
+        _ = try diagnostics.consume(#"data: {"usage":{"prompt_tokens":12,"completion_tokens":"n/a"}}"#)
+        precondition(diagnostics.usage == nil)
+        _ = try diagnostics.consume(#"data: {"choices":[],"usage":{"prompt_tokens":12,"completion_tokens":4,"spec_verify_ct":-1,"prompt_tokens_details":{"cached_tokens":"unknown","zun":{"decode_tps":54.25}}}}"#)
+        _ = try diagnostics.consume("data: [DONE]")
+        try diagnostics.validate(hasAnswer: true, hasReasoning: false, limit: 64)
+        precondition(diagnostics.usage?.completion_tokens == 4 && diagnostics.usage?.decodeRate == 54.25)
+        precondition(diagnostics.usage?.spec_verify_ct == nil && diagnostics.usage?.prompt_tokens_details?.cached_tokens == nil)
         mustFail { _ = try broken.consume("data:" + String(repeating: " ", count: 1024 * 1024)) }
         print("Stream: Unicode, delayed frames, reset, interrupted replies and usage passed")
     }
