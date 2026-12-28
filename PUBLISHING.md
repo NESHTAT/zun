@@ -30,6 +30,8 @@ Use a verified `main` commit on Apple Silicon. Match versions in `Cargo.toml`, `
 
 Build **one** package for all users. Point `ZUN_QWEN4_WORKER` at the reviewed signed worker directory with its Notices. The CI fixture does not include that worker and must never be published.
 
+The packager, unpacked app verifier and release feed generator share `scripts/qwen4-worker.sha256`. Change this pin only after reviewing a new worker. The feed generator rejects duplicate ZIP entries and requires exactly one matching line for each ZIP name in `SHA256SUMS.txt`.
+
 ```sh
 export ZUN_QWEN4_WORKER=/path/to/verified-worker-directory
 sh scripts/package-mirai.sh
