@@ -16,6 +16,16 @@ macOS 14+ · Apple Silicon · [Benchmarks](#benchmarks) · [Roadmap](ROADMAP.md)
 
 </div>
 
+## Get started
+
+1. Unzip the download, move **ZUN.app** to Applications and open it.
+2. Choose **Suggest for this Mac** and download the recommended model. Leave the mode on **Auto**.
+3. Type “Help me plan my day” and press **Enter**. The first message starts the model on your Mac.
+
+Use the menu bar fox to return to chat. Basic chat needs no Terminal, Python or separate server.
+
+[Guide](GUIDE.md) · [How ZUN works](#how-zun-works) · [Changes](CHANGELOG.md)
+
 | Qwen4 · local chat | Qwen4 · memory before launch |
 |:---:|:---:|
 | [![Qwen4 explaining context in the Mac app](.github/screens/metal-chat.png)](.github/screens/metal-chat.png) | [![Qwen4 comparing available memory with the launch threshold](.github/screens/qwen4-memory-light.png)](.github/screens/qwen4-memory-light.png) |
@@ -31,15 +41,14 @@ These Mac app previews use sample data. See [benchmarks](#benchmarks) for measur
 
 </details>
 
-**Available download: Alpha.15.** The features described below reflect the Alpha.16 source preview.
+<details>
+<summary>Coming in Alpha.16</summary>
 
-One Apple Silicon download includes compact Mac and browser chat, the menu bar fox, GGUF and Qwen4 Mirai-M. Models and optional service settings stay on your Mac.
+**Qwen4 Metal · development build.** Select 128K (default) or 256K (beta) before starting the built-in engine. Reply details separate engine time to first token from time to visible text. Estimates carry an ≈ sign.
 
 Development build: turn off **Show ZUN in the Dock** in Chat settings to keep only the menu bar fox. Right-click the fox to reopen Settings.
 
-## Get started
-
-**Qwen4 engines · in development.** With a compatible local Workspace, choose Auto, ZUN Metal (DFlash) or oMLX (MTP) in chat. Auto reuses a loaded Qwen4. The optional oMLX engine and its weights are separate installations.
+**Qwen4 engines · in development.** With a compatible local server, choose Auto, ZUN Metal (DFlash) or oMLX (MTP) in chat. Auto reuses a loaded Qwen4. The optional oMLX engine and its weights are separate installations.
 
 **Project notes · in development.** Use the folder button below a reply to save it as Markdown. In a project, use the pencil to create a note or click a document name to edit its local copy.
 
@@ -59,9 +68,7 @@ Development build: turn off **Show ZUN in the Dock** in Chat settings to keep on
 
 **In development · ZUN for Mac.** Click the model name in the message field or press **⇧⌘M**. Search installed models by name and engine, for example `qwen gguf`. The picker shows context and estimated launch RAM when available. Use the sidebar to browse models, get recommendations for this Mac or start a supported model without sending the draft. For image input, use **+** or the **Image** control shown in wide windows with compatible models.
 
-1. Unzip the download, move **ZUN.app** to Applications and open it.
-2. Choose **Find a verified model** or **Suggest for this Mac**. The library shows installed models. Search shows pinned builds with Hugging Face repository downloads and likes. A dash means no data.
-3. Type your question and press **Enter**. Your first message starts the model.
+</details>
 
 ZUN now uses macOS thermal status when direct sensor readings are unavailable for Qwen. Memory and overheating checks stay active.
 
@@ -100,6 +107,19 @@ From alpha.14 use **Update and restart** in the fox menu. For older versions, qu
 **Alpha:** ad-hoc signed, not notarized by Apple. Macs with 8 GiB may have insufficient memory.
 
 [User guide](GUIDE.md) · [Engine](ENGINE.md) · [Changelog](CHANGELOG.md) · [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md)
+
+## How ZUN works
+
+Chat, Quick and the menu bar fox live in one [Mac app](apps/zun-mac).
+The [browser tab](apps/zun-web) connects to that session. History access is opt-in.
+
+| Start here | Responsibility |
+|---|---|
+| [Studio](apps/zun-mac/Studio.swift) → [ChatWindow](apps/zun-mac/ChatWindow.swift) | Launch, menus and chat window |
+| [Catalog](apps/zun-mac/Catalog.swift) → [Runtime](apps/zun-mac/Runtime.swift) | Model selection, startup and replies |
+| [ChatStorage](apps/zun-mac/ChatStorage.swift) | Import and local chat storage |
+| [crates](crates) | Core, model formats, Metal and system resources |
+| [scripts](scripts) · [docs](docs) | Builds and checks · website and updates |
 
 ## Benchmarks
 

@@ -510,12 +510,13 @@ struct SettingsWindow<Preferences: View>: View {
     }
 
     private var reasoning: some View {
-        Picker(text("Reasoning", "Рассуждения"), selection: $runtime.effort) {
-            Text(text("Auto", "Авто")).tag("default")
+        Picker(text("Reasoning", "Рассуждения"), selection: catalog.mirai ? $runtime.miraiEffort : $runtime.effort) {
+            if !catalog.mirai { Text(text("Auto", "Авто")).tag("default") }
             Text(text("Off", "Выключены")).tag("disabled")
             Text(text("Low", "Низкий")).tag("low")
-            Text(text("Medium", "Средний")).tag("medium")
+            if !catalog.mirai { Text(text("Medium", "Средний")).tag("medium") }
             Text(text("High", "Высокий")).tag("high")
+            if catalog.mirai { Text(text("Extra high", "Предельный")).tag("xhigh") }
         }.disabled(runtime.asking)
     }
 

@@ -31,7 +31,7 @@
     <nav class="page">
       <a class="wordmark" href="#top">zun</a>
       <div class="sections">
-        <a href="#tools"><span lang="en">Tools</span><span lang="ru">Возможности</span></a>
+        <a href="#tools"><span lang="en">Get started</span><span lang="ru">Как начать</span></a>
         <a href="#models"><span lang="en">Models</span><span lang="ru">Модели</span></a>
         <a href="#benchmarks"><span lang="en">Benchmarks</span><span lang="ru">Замеры</span></a>
         <a href="#engine"><span lang="en">Core</span><span lang="ru">Ядро</span></a>
@@ -86,9 +86,31 @@
       </figure>
     </section>
     <section id="tools">
-      <div class="chapter"><span>01</span><span lang="en">Model analysis</span><span lang="ru">Анализ модели</span></div>
-      <h2 lang="en">Three checks in your terminal.</h2>
-      <h2 lang="ru">Три проверки в терминале.</h2>
+      <div class="chapter"><span>01</span><span lang="en">Get started</span><span lang="ru">Как начать</span></div>
+      <h2 lang="en">Your first chat on Mac.</h2>
+      <h2 lang="ru">Первый чат на Mac.</h2>
+      <div class="cards">
+        <article>
+          <code>01</code>
+          <h3 lang="en">Open ZUN</h3><h3 lang="ru">Откройте ZUN</h3>
+          <p lang="en">Unzip the <a href="#start">Mac download</a>, move ZUN.app to Applications and open it.</p>
+          <p lang="ru">Распакуйте <a href="#start">архив для Mac</a>, перенесите ZUN.app в «Программы» и откройте.</p>
+        </article>
+        <article>
+          <code>02</code>
+          <h3 lang="en">Download a model</h3><h3 lang="ru">Скачайте модель</h3>
+          <p lang="en">Choose “Suggest for this Mac”. Download the recommended model and leave the mode on Auto.</p>
+          <p lang="ru">Нажмите «Подобрать для этого Mac». Скачайте предложенную модель и оставьте режим «Авто».</p>
+        </article>
+        <article>
+          <code>03</code>
+          <h3 lang="en">Ask a question</h3><h3 lang="ru">Задайте вопрос</h3>
+          <p lang="en">Type “Help me plan my day” and press Enter. Use the menu bar fox to return to chat.</p>
+          <p lang="ru">Напишите «Помоги составить план на день» и нажмите Enter. Вернуться в чат можно через лисёнка в строке меню.</p>
+        </article>
+      </div>
+      <details>
+      <summary><span lang="en">For developers: three checks in Terminal</span><span lang="ru">Для разработчиков: три проверки в Терминале</span></summary>
       <div class="cards">
         <article>
           <code>zun ls</code>
@@ -194,6 +216,7 @@
             </div>
           </div>
         </div>
+      </details>
       </details>
     </section>
     <section id="models">
@@ -436,7 +459,8 @@
       <details id="roadmap">
         <summary><h3><span lang="ru">Планы разработки</span><span lang="en">Roadmap</span></h3></summary>
         <ol class="roadmap">
-        <li><b><span lang="ru">В разработке</span><span lang="en">In development</span></b><span lang="ru">Qwen4 в совместимом Workspace: общий выбор движка и уровня рассуждений на Mac и в браузере. «Авто» использует уже загруженную модель. В настройках можно скрыть ZUN из Dock и оставить лисёнка в строке меню.</span><span lang="en">Qwen4 on compatible Workspace servers: share engine and reasoning settings between Mac and browser. Auto reuses a loaded model. Hide ZUN from the Dock in Settings and keep the menu bar fox.</span></li>
+        <li><b><span lang="ru">В разработке</span><span lang="en">In development</span></b><span lang="ru">Qwen4 с совместимым локальным сервером: общий выбор движка и четырёх уровней рассуждений в каталоге, чате на Mac и браузере. «Авто» использует загруженную модель. В настройках можно скрыть ZUN из Dock и оставить лисёнка в строке меню.</span><span lang="en">Qwen4 with a compatible local server: share the engine and four reasoning levels across the library, Mac chat and browser. Auto reuses a loaded model. Hide ZUN from the Dock in Settings and keep the menu bar fox.</span></li>
+        <li><b><span lang="ru">В разработке</span><span lang="en">In development</span></b><span lang="ru">Встроенная Qwen4 Metal: 128K по умолчанию, 256K в бета-режиме. В статистике ответа раздельно показаны замеры движка и время до первого текста.</span><span lang="en">Built-in Qwen4 Metal: 128K by default, with a 256K beta option. Reply details distinguish engine metrics from time to visible text.</span></li>
         <li><b><span lang="ru">В разработке</span><span lang="en">In development</span></b><span lang="ru">Создавайте заметки в проекте или сохраняйте ответы как Markdown. Нажмите название заметки, чтобы изменить текст, и ⌘S, чтобы сохранить.</span><span lang="en">Create project notes or save replies as Markdown. Click a note’s name to edit it and press ⌘S to save.</span></li>
         <li><b><span lang="ru">В разработке</span><span lang="en">In development</span></b><span lang="ru">Поиск в чате: ⌘F находит вопросы и готовые ответы в открытом диалоге, ⌘G переходит к следующему сообщению.</span><span lang="en">Find in chat: ⌘F searches questions and completed replies in the open conversation. Use ⌘G for the next matching message.</span></li>
         <li><b><span lang="ru">В разработке</span><span lang="en">In development</span></b><span lang="ru">Активность ответа: этап текущего запроса, источники и статистика выбранного ответа в боковой панели.</span><span lang="en">Reply activity: see the current request stage, sources and per-reply statistics in the sidebar.</span></li>

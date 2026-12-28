@@ -195,7 +195,7 @@ struct ChatWindow: View {
             catalog.progress == nil && (catalog.optimized || (catalog.mirai && runtime.canStart(catalog)))
     }
 
-    private func memoryCard(_ available: Int64?, required: Int64 = Mirai.minimumAvailable, context: Int = 131072) -> some View {
+    private func memoryCard(_ available: Int64?, required: Int64 = Mirai.minimumAvailable, context: Int) -> some View {
         MiraiMemoryCard(available: available, threshold: required, context: context,
                         waiting: route.memoryWait != nil, toggleWait: waitEligible ? {
             route.memoryWait = route.memoryWait == nil ? LaunchWait(selection: catalog.selectionID, required: required) : nil
@@ -752,13 +752,18 @@ struct ChatWindow: View {
                 } else {
                 HStack {
                     ZunFox(size: 34, mood: foxMood).foregroundStyle(.orange)
-                    Text(text("Choose a model", "Подберём модель"))
+                    Text(noModels ? text("Your first chat", "Первый чат") : text("Choose a model", "Подберём модель"))
                         .font(.title2.weight(.semibold)).accessibilityAddTraits(.isHeader)
                     Spacer()
                     if snapshot?.options.contains(where: \.fits) == true {
                         icon("arrow.clockwise", text("Refresh estimate", "Обновить оценку")) { refreshSmartSelect() }
                     }
                     if !noModels { Button(text("Back to chat", "В чат")) { smartOpen = false }.keyboardShortcut(.cancelAction) }
+                }
+                if noModels {
+                    Text(text("Download the recommended model, then type a question and press Return. Your Mac runs the model locally.",
+                              "Скачайте рекомендованную модель, затем напишите вопрос и нажмите Enter. Модель работает на вашем Mac."))
+                        .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 }
                 HStack(spacing: 16) {
                     Picker(text("Task", "Задача"), selection: $goal) {
@@ -767,10 +772,11 @@ struct ChatWindow: View {
                     modePicker
                 }
                 if let info = snapshot {
-                    VStack(alignment: .leading, spacing: 3) {
+                    if !noModels {
                         Text(text("ZUN starts the downloaded model on this Mac with your first message.",
                                   "ZUN запустит скачанную модель на этом Mac с первого сообщения."))
-                    }.font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                            .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                    }
                     smartTransfer
                     VStack(spacing: 9) { smartChoices(info) }
                     smartResources(info)
@@ -814,7 +820,7 @@ struct ChatWindow: View {
 
     @ViewBuilder private func smartChoices(_ info: SmartSelect) -> some View {
         let best = info.options.first(where: \.fits)?.id
-        if let available = info.options.first?.available {
+        if (!noModels || best == nil || showAlternatives || expert), let available = info.options.first?.available {
             HStack {
                 Label(text("Available RAM", "Свободно RAM") + " · " + memory(available), systemImage: "memorychip")
                 Spacer()
@@ -924,7 +930,7 @@ struct ChatWindow: View {
                     Text(reason).foregroundStyle(.orange).font(.callout)
                 }
             } else if !external && catalog.mirai {
-                memoryCard(launchMemory)
+                memoryCard(launchMemory, context: runtime.miraiWindow.rawValue)
             } else if !external && catalog.mlx {
                 if let info = catalog.inspection, let parts = info.weights.shards {
                     if expert {
@@ -1210,7 +1216,7 @@ struct ChatWindow: View {
             HStack(spacing: 10) {
                 if external && !runtime.ready { ProgressView().controlSize(.small) }
                 else { Circle().fill(runtime.ready ? Color.green : .secondary).frame(width: 7, height: 7) }
-                Text(catalog.mirai ? "Metal · 128K" : catalog.gguf?.daily == true ? "Qwen3.5 · 8K · Vision" : runtime.metalTarget(catalog)?.supervised == true ? "ZUN · \(runtime.qwenMode.title)" :
+                Text(catalog.mirai ? "Metal · \(runtime.miraiWindow.title)" : catalog.gguf?.daily == true ? "Qwen3.5 · 8K · Vision" : runtime.metalTarget(catalog)?.supervised == true ? "ZUN · \(runtime.qwenMode.title)" :
                      catalog.mlx ? "MLX · β" : catalog.gguf == nil ? "ZUN 0.1 · \(runtime.metalTarget(catalog)?.profile.capitalized ?? runtime.profile.capitalized)" : "GGUF")
                     .fontWeight(.medium).lineLimit(1)
                 Spacer()
@@ -1288,7 +1294,7 @@ struct ChatWindow: View {
         }
         for name in Mirai.names where !hasWorkspace || name != Runtime.models[1] {
             add(name, name == Runtime.models[1] ? "Qwen4 35B A3B · Uncensored" : name,
-                "ZUN Metal · 128K", server: true, required: Mirai.minimumAvailable)
+                "ZUN Metal · \(runtime.miraiWindow.title)", server: true, required: Mirai.minimumAvailable)
         }
         for name in catalog.indexed where !Mirai.names.contains(name) && name != MLXChat.museQAD {
             add(name, name, "MLX β · Safetensors", server: true)
@@ -1344,14 +1350,18 @@ struct ChatWindow: View {
     }
 
     private func reasoningMenu(muse: Bool) -> some View {
-        let selection = muse ? $runtime.museEffort : $runtime.effort
+        let selection = muse ? $runtime.museEffort : catalog.mirai ? $runtime.miraiEffort : $runtime.effort
         let title = text("Reasoning", "Рассуждения")
         let levels: [(id: String, name: String)] = [
             ("default", text("Auto", "Авто")), ("disabled", text("Off", "Выкл.")),
             ("low", text("Low", "Низкий")), ("medium", text("Medium", "Средний")),
             ("high", text("High", "Высокий")), ("xhigh", text("Extra high", "Максимальный"))
         ]
-        let choices = muse ? levels.dropFirst(2) : levels.dropLast()
+        let choices = levels.filter { level in
+            if muse { return level.id != "disabled" && level.id != "default" }
+            if catalog.mirai { return WorkspaceEngine.efforts.contains(level.id) }
+            return level.id != "xhigh"
+        }
         let current = choices.first { $0.id == selection.wrappedValue }?.name ?? title
         return Menu {
             Picker(title, selection: selection) {
@@ -1606,7 +1616,16 @@ struct ChatWindow: View {
                         Button(text("Start without sending", "Запустить без отправки")) { runtime.start(catalog) }
                     }
                     if catalog.mirai {
-                        Label("Metal · 128K · DFlash", systemImage: "cpu")
+                        Label("Metal · DFlash", systemImage: "cpu")
+                        Picker(text("Context", "Контекст"), selection: Binding(
+                            get: { runtime.miraiWindow }, set: { runtime.selectMiraiWindow($0) }
+                        )) {
+                            Text("128K").tag(Mirai.Window.standard)
+                            Text("256K · beta").tag(Mirai.Window.extended)
+                        }.disabled(runtime.child != nil || runtime.asking || route.memoryWait != nil)
+                        Text(text("Choose before launch. Long prompts need more memory.",
+                                  "Выберите до запуска. Длинные запросы требуют больше памяти."))
+                            .font(.caption).foregroundStyle(.secondary)
                     } else if catalog.mlx {
                         Text(text("MLX · 4K · local process", "MLX · 4K · локальный процесс"))
                     } else if let file = catalog.gguf {

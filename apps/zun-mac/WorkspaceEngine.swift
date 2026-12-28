@@ -11,9 +11,10 @@ enum WorkspaceEngine: String, CaseIterable {
         if let loaded, loaded == .metal ? metal : omlx { return loaded }
         return !metal && omlx ? .omlx : .metal
     }
+    static let efforts = ["disabled", "low", "high", "xhigh"]
     static var effort: String {
         let value = UserDefaults.standard.string(forKey: effortKey) ?? ""
-        return ["disabled", "low", "high"].contains(value) ? value : "disabled"
+        return efforts.contains(value) ? value : "disabled"
     }
     func wireEffort(_ value: String) -> String {
         self == .omlx && value == "disabled" ? "off" : value
@@ -50,6 +51,7 @@ struct WorkspaceEngineMenu: View {
                 Text(text("Off", "Выкл.")).tag("disabled")
                 Text(text("Low", "Низкий")).tag("low")
                 Text(text("High", "Высокий")).tag("high")
+                Text(text("Extra high", "Предельный")).tag("xhigh")
             }
             Picker(text("Context", "Контекст"), selection: Binding(
                 get: { state.context(for: engine) }, set: { action("window", ["window": $0]) }

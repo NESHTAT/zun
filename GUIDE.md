@@ -4,6 +4,8 @@
 
 ## First chat
 
+**Built-in Qwen4 · development build.** Before starting Metal, open chat settings and choose **Context → 128K** (default) or **256K** (beta). Stop the model to change it. The window includes the reply. The 22 GiB launch check does not guarantee that a long document will fit. In reply details, engine time to first token can be shorter than time to visible text. An ≈ marks a client estimate; with reasoning enabled and no engine speed, the estimate is omitted.
+
 1. On Apple Silicon with macOS 14+, download `ZUN-0.1.0-alpha.15-macos-arm64.zip`. The Studio archive is identical and supports older updaters. The app is ad-hoc signed, not notarized by Apple.
 2. Unzip, move **ZUN.app** to Applications and open it. Use the fox in the menu bar to return to chat.
 
@@ -17,7 +19,7 @@ ZUN now uses macOS thermal status when direct sensor readings are unavailable fo
 
 **Edit project notes (development build).** In **Projects → Documents**, click the pencil to create a note or click the name of an existing copy. Enter a name and up to 1 MiB of text, then press **⌘S**. Only the project copy changes. Cancel asks before discarding edits. If the note changed or was removed while you were editing, choose **Save a copy** to keep your version separately.
 
-**Qwen4 engine (development build, optional Workspace).** In the chat composer or menu bar, open the CPU / Auto menu. Select ZUN Metal for Mirai-M or oMLX for MLX-oQ4e-MTP. The latter requires a local Workspace that advertises the installed model and a 256K context. The Mac app and its browser chat share the selection and reasoning level (Off, Low, High). Auto reuses a loaded Qwen4, otherwise preferring Metal when both are available. An explicit selection never silently switches to the other format. The next message uses the selected engine; switching releases the previous worker and its cache. Metal power profiles do not apply to oMLX. Avoid loading the same weights in the standalone server at the same time.
+**Qwen4 engine (development build, optional local server).** Open the engine menu in the model library, chat or menu bar. Select ZUN Metal for Mirai-M or oMLX for MLX-oQ4e-MTP. The latter requires a local server that advertises the installed model and a 256K context. The Mac app and its browser chat share the selection and reasoning level (Off, Low, High, Extra high). Auto reuses a loaded Qwen4, otherwise preferring Metal when both are available. An explicit selection never silently switches to the other format. The next message uses the selected engine; switching releases the previous worker and its cache. Metal power profiles do not apply to oMLX. Avoid loading the same weights in the standalone server at the same time.
 
 **Save a reply to a project (development build).** Click the folder with a plus below a current or archived reply. Choose a project or create one, name the note, then click **Save**. ZUN copies only the reply body (up to 1 MiB) into the local project library. Each save adds a separate Markdown note. The note persists even with chat history off or after deleting the chat. Open **⇧⌘P** to browse projects and **⇧⌘F** inside a project to search the notes.
 
@@ -57,7 +59,7 @@ Names, pins and answer versions are included in JSON exports and saved across la
 
 **Branch navigator · development build.** Click the version counter (for example **1/3**) or **Branches** below a reply in the active Mac chat. The checkmark marks the current path. Choose a continuation by its question and reply preview. The previous path moves to history. You can browse with an unsent draft, but switching requires an empty composer and an idle chat. The navigator uses saved links, not text similarity.
 
-**Workspace (development build).** If older question–answer pairs are left out of a request, the Mac and browser show the count below that reply. The messages remain in the chat. Repeat any important details from earlier in the conversation.
+**Chat context (development build, optional local server).** If older question–answer pairs are left out of a request, the Mac and browser show the count below that reply. The messages remain in the chat. Repeat any important details from earlier in the conversation.
 
 ## Models and memory
 

@@ -2,14 +2,20 @@ import Foundation
 import Metal
 
 enum Mirai {
+    enum Window: Int, CaseIterable {
+        case standard = 131072, extended = 262144
+        var title: String { "\(rawValue / 1024)K" }
+        static let key = "miraiDesktopWindow"
+        static var selected: Self { Self(rawValue: UserDefaults.standard.integer(forKey: key)) ?? .standard }
+    }
     static let minimumAvailable: Int64 = 22 * gib
-    static func launchPlan(model: String, free: Int64) -> ServerPlan {
+    static func launchPlan(model: String, free: Int64, window: Window = .standard) -> ServerPlan {
         let available = Double(free) / Double(gib)
         let required = Double(minimumAvailable) / Double(gib)
         return ServerPlan(status: free >= minimumAvailable ? "PREFLIGHT_OK" : "BLOCKED",
                           model: model, server: nil,
                           memory_estimate: .init(estimated_available_gib: available,
-                            scenarios: [.init(context: 131072, budget_gib: required, margin_gib: available - required)]),
+                            scenarios: [.init(context: window.rawValue, budget_gib: required, margin_gib: available - required)]),
                           problems: [])
     }
     static let standard = "Qwen4-35B-A3B-M"
@@ -33,9 +39,9 @@ enum Mirai {
         return FileManager.default.isExecutableFile(atPath: url.path) ? url : nil
     }()
 
-    static func plan(_ folder: URL) throws -> ServerPlan {
+    static func plan(_ folder: URL, window: Window = .standard) throws -> ServerPlan {
         try validate(folder)
-        return try currentPlan(model: folder.lastPathComponent)
+        return try currentPlan(model: folder.lastPathComponent, window: window)
     }
 
     static func validate(_ folder: URL) throws {
@@ -56,13 +62,15 @@ enum Mirai {
         }
     }
 
-    static func currentPlan(model: String) throws -> ServerPlan {
+    static func currentPlan(model: String, window: Window = .standard) throws -> ServerPlan {
         guard let free = estimatedFreeRAM() else { throw InferenceGuard.Failure.memory }
-        return launchPlan(model: model, free: free)
+        return launchPlan(model: model, free: free, window: window)
     }
 
-    static func arguments(folder: URL, mode: SmartSelect.Mode) -> [String] {
-        return ["server", "--host", "127.0.0.1", "--port", "8003", "--model", folder.path,
+    static func arguments(folder: URL, mode: SmartSelect.Mode, window: Window = .standard) -> [String] {
+        var args = ["server", "--host", "127.0.0.1", "--port", "8003", "--model", folder.path,
                 "--prefix-cache", "--q4-lab", mode.wireName, "--desktop-session", "--zun-session-key"]
+        if window == .extended { args += ["--desktop-context", String(window.rawValue)] }
+        return args
     }
 }
