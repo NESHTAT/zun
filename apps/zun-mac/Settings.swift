@@ -108,6 +108,8 @@ struct ServiceSummary: View {
 }
 
 struct SettingsWindow<Preferences: View>: View {
+    @Environment(\.colorScheme) private var scheme
+    @FocusState private var searching: Bool
     @ObservedObject var catalog: Catalog
     @ObservedObject var runtime: Runtime
     @ObservedObject var route: Route
@@ -142,18 +144,20 @@ struct SettingsWindow<Preferences: View>: View {
                     openChat()
                 } label: {
                     Label(text("Back to chat", "Назад в чат"), systemImage: "chevron.left")
-                        .font(.chat(14, weight: .semibold)).frame(maxWidth: .infinity, alignment: .leading).padding(7)
-                }.buttonStyle(.borderless).keyboardShortcut(.cancelAction)
+                        .font(.chat(14, weight: .medium)).frame(maxWidth: .infinity, alignment: .leading).padding(7)
+                        .contentShape(Rectangle())
+                }.buttonStyle(ChatIconStyle(compact: true)).keyboardShortcut(.cancelAction)
                 HStack {
                     Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
                     TextField(text("Search settings", "Поиск настроек"), text: $route.search)
-                        .textFieldStyle(.plain)
+                        .textFieldStyle(.plain).focused($searching)
                     if !route.search.isEmpty {
                         Button { route.search = "" } label: { Image(systemName: "xmark.circle.fill") }.buttonStyle(.plain)
                             .accessibilityLabel(text("Clear search", "Очистить поиск"))
                     }
                 }.font(.chat(13)).padding(.horizontal, 12).frame(height: 34)
-                    .background(.primary.opacity(0.055), in: Capsule())
+                    .background(.primary.opacity(0.055), in: RoundedRectangle(cornerRadius: 10))
+                    .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(.primary.opacity(searching ? 0.35 : 0)).allowsHitTesting(false))
                 ScrollView {
                     VStack(alignment: .leading, spacing: 3) {
                         let visible = sections
@@ -166,11 +170,9 @@ struct SettingsWindow<Preferences: View>: View {
                     }
                 }
             }.padding(.horizontal, 12).padding(.top, 34).frame(width: 218)
-                .background(.bar, in: RoundedRectangle(cornerRadius: 15))
-                .overlay(RoundedRectangle(cornerRadius: 15).strokeBorder(.primary.opacity(0.09)))
                 .padding(.vertical, 7).padding(.leading, 7)
             VStack(alignment: .leading, spacing: 0) {
-                Text(route.page.title).font(.chat(21, weight: .semibold)).padding(.horizontal, 22).frame(height: 66)
+                Text(route.page.title).font(.chat(20, weight: .semibold)).padding(.horizontal, 22).frame(height: 58)
                     .accessibilityAddTraits(.isHeader)
                 if route.page == .preferences {
                     ScrollView { preferences().frame(maxWidth: .infinity, alignment: .leading) }
@@ -190,9 +192,12 @@ struct SettingsWindow<Preferences: View>: View {
                     }.id(route.page)
                 }
             }.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                .background(Color(white: scheme == .dark ? 15/255 : 251/255), in: RoundedRectangle(cornerRadius: 16))
+                .clipShape(RoundedRectangle(cornerRadius: 16))
+                .padding(.vertical, 7).padding(.trailing, 7)
         }
         .frame(minWidth: 820, minHeight: 540)
-        .background(Color(nsColor: .windowBackgroundColor))
+        .background(Color(white: scheme == .dark ? 3/255 : 240/255))
         .ignoresSafeArea()
         .onAppear { applyTheme() }
         .onChange(of: theme) { applyTheme() }
@@ -204,26 +209,26 @@ struct SettingsWindow<Preferences: View>: View {
 
     @ViewBuilder private func group(_ name: String, _ matches: [Page]) -> some View {
         Group {
-            Text(name).font(.caption.bold()).foregroundStyle(.secondary).padding(.leading, 7).padding(.top, 12)
+            Text(name).font(.chat(11, weight: .medium)).foregroundStyle(.secondary).padding(.leading, 7).padding(.top, 12)
             ForEach(matches, id: \.self) { page in
                 Button {
                     route.page = page
                 } label: {
                     HStack(spacing: 9) {
                         Image(systemName: page.symbol).frame(width: 18)
-                            .foregroundStyle(route.page == page ? Color.orange : .secondary)
+                            .foregroundStyle(route.page == page ? Color.primary : .secondary)
                         Text(page.title).font(.chat(13, weight: route.page == page ? .medium : .regular))
                             .lineLimit(1).minimumScaleFactor(0.85)
                         if page == .about, updates.release != nil {
                             Spacer(minLength: 0)
-                            Circle().fill(.orange).frame(width: 7, height: 7)
+                            Circle().fill(.primary).frame(width: 7, height: 7)
                                 .accessibilityLabel(text("Update available", "Доступно обновление"))
                         }
                     }
                     .frame(maxWidth: .infinity, alignment: .leading).padding(8)
-                    .background(.primary.opacity(route.page == page ? 0.075 : 0), in: RoundedRectangle(cornerRadius: 11))
-                    .contentShape(RoundedRectangle(cornerRadius: 11))
-                }.buttonStyle(.plain)
+                    .background(.primary.opacity(route.page == page ? 0.1 : 0), in: RoundedRectangle(cornerRadius: 9))
+                    .contentShape(Rectangle())
+                }.buttonStyle(ChatIconStyle(compact: true))
                     .accessibilityAddTraits(route.page == page ? .isSelected : [])
             }
         }
@@ -231,12 +236,12 @@ struct SettingsWindow<Preferences: View>: View {
 
     private var banner: some View {
         HStack(spacing: 12) {
-            Image(nsImage: fox).resizable().frame(width: 40, height: 40)
+            RibbonFox().frame(width: 36, height: 36).accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 5) {
                 HStack {
                     Text("ZUN").font(.title2.bold())
                     Text(runtime.label).font(.caption.bold()).padding(.horizontal, 9).padding(.vertical, 4)
-                        .background((runtime.ready ? Color.green : Color.secondary).opacity(0.2), in: Capsule())
+                        .background(.primary.opacity(0.08), in: Capsule())
                 }
                 Text(runtime.status.model ?? catalog.selection ?? text("Select a model", "Выберите модель"))
                     .lineLimit(1).truncationMode(.middle).foregroundStyle(.secondary)
@@ -406,8 +411,8 @@ struct SettingsWindow<Preferences: View>: View {
 
     @ViewBuilder private var apiPanel: some View {
         HStack(spacing: 14) {
-            Image(systemName: "terminal").font(.title2).foregroundStyle(.orange)
-                .frame(width: 46, height: 46).background(.orange.opacity(0.13), in: RoundedRectangle(cornerRadius: 12))
+            Image(systemName: "terminal").font(.title2)
+                .frame(width: 40, height: 40).background(.primary.opacity(0.07), in: RoundedRectangle(cornerRadius: 12))
             VStack(alignment: .leading, spacing: 5) {
                 Text("OpenAI · Chat Completions").font(.headline)
                 Text(text("Chat and apps share one model on this Mac.",
@@ -441,7 +446,7 @@ struct SettingsWindow<Preferences: View>: View {
                     Button(text("Connect other apps", "Подключить другие приложения")) {
                         copied = ""
                         runtime.keepForClients()
-                    }.buttonStyle(.borderedProminent).tint(.orange)
+                    }.buttonStyle(.borderedProminent)
                     Text(text("Keeps the model loaded until the server stops.",
                               "Отключает выгрузку при простое до остановки сервера.")).foregroundStyle(.secondary)
                 }

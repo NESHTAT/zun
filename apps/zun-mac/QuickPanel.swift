@@ -53,8 +53,13 @@ import SwiftUI
 struct QuickPreference: View {
     @ObservedObject private var shortcut = QuickShortcut.shared
     var body: some View {
-        Toggle(text("Quick chat from any app · ⌥Space", "Быстрый чат из любого приложения · ⌥Пробел"),
-               isOn: Binding(get: { shortcut.enabled }, set: shortcut.set))
+        Toggle(isOn: Binding(get: { shortcut.enabled }, set: shortcut.set)) {
+            HStack {
+                Text(text("Quick chat from any app", "Быстрый чат из любого приложения"))
+                Spacer()
+                Text(text("⌥Space", "⌥Пробел")).foregroundStyle(.secondary)
+            }
+        }
         if shortcut.conflict {
             Text(text("Shortcut unavailable. Check Keyboard Shortcuts in System Settings.",
                       "Сочетание недоступно. Проверьте сочетания клавиш в настройках macOS."))

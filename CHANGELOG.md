@@ -4,6 +4,8 @@
 
 ## In development
 
+- Mac settings group interface, history and model controls. Live monitoring uses monochrome graphs with gaps for missing samples and highlights serious or critical thermal states.
+
 - The Downloads tab lists verified builds immediately and filters them locally as you type. Fetch Hub statistics on demand. Pick a destination directly in Downloads when no model folder is set.
 
 - Mac chat makes more room for history. Find downloads, model suggestions, management, analytics and monitoring under More. Use + for photos and files.
