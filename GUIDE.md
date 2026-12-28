@@ -6,6 +6,8 @@
 
 **Development build:** ZUN starts without opening a window. Click the fox in the menu bar and choose **Open chat**. Closing the window keeps the fox available. Launching ZUN again leaves a closed chat closed.
 
+**Using standalone oMLX alongside built-in Qwen4 (development build).** You can leave oMLX running on port 8002 with no model loaded. Before starting Qwen4, unload any model in oMLX. If ZUN cannot verify the server’s status, check oMLX and retry. ZUN does not stop that server for you.
+
 **Built-in Qwen4 · development build.** Before starting Metal, open chat settings and choose **Context → 128K** (default) or **256K** (beta). Stop the model to change it. The window includes the reply. The 22 GiB launch check does not guarantee that a long document will fit. In reply details, engine time to first token can be shorter than time to visible text. An ≈ marks a client estimate; with reasoning enabled and no engine speed, the estimate is omitted.
 
 1. On Apple Silicon with macOS 14+, download `ZUN-0.1.0-alpha.15-macos-arm64.zip`. The Studio archive is identical and supports older updaters. The app is ad-hoc signed, not notarized by Apple.

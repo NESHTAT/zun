@@ -9,6 +9,55 @@ enum Mirai {
         static var selected: Self { Self(rawValue: UserDefaults.standard.integer(forKey: key)) ?? .standard }
     }
     static let minimumAvailable: Int64 = 22 * gib
+    enum DesktopState {
+        case idle, occupied, unknown
+
+        static func read(status: Int, data: Data) -> Self {
+            struct Health: Decodable {
+                struct Pool: Decodable { let loaded_count: Int }
+                let status: String
+                let engine_pool: Pool?
+            }
+            guard let health = try? JSONDecoder().decode(Health.self, from: data) else { return .unknown }
+            if health.status == "loading" { return .occupied }
+            guard status == 200, health.status == "healthy",
+                  let count = health.engine_pool?.loaded_count, count >= 0 else { return .unknown }
+            return count == 0 ? .idle : .occupied
+        }
+    }
+
+    @MainActor static func checkDesktop() async throws {
+        guard !GGUFModel.portAvailable(8002) else { return }
+        let config = URLSessionConfiguration.ephemeral
+        config.connectionProxyDictionary = [:]
+        config.httpCookieStorage = nil
+        config.urlCredentialStorage = nil
+        config.urlCache = nil
+        config.timeoutIntervalForResource = 2
+        let session = URLSession(configuration: config, delegate: LocalOnly(), delegateQueue: nil)
+        defer { session.invalidateAndCancel() }
+        let url = URL(string: "http://127.0.0.1:8002/health")!
+        let unknown = ModelCLI.Failure(error: text("Cannot verify oMLX on port 8002. Check the server before starting Qwen4.",
+                                                   "Не удалось проверить oMLX на порту 8002. Проверьте сервер перед запуском Qwen4."))
+        var data = Data()
+        let status: Int
+        do {
+            let (bytes, response) = try await session.bytes(from: url)
+            guard response.url == url, let http = response as? HTTPURLResponse else { throw unknown }
+            status = http.statusCode
+            for try await byte in bytes {
+                guard data.count < 65536 else { throw unknown }
+                data.append(byte)
+            }
+        } catch { throw unknown }
+        switch DesktopState.read(status: status, data: data) {
+        case .idle: return
+        case .occupied:
+            throw ModelCLI.Failure(error: text("Unload the model in oMLX before starting Qwen4.",
+                                              "Перед запуском Qwen4 выгрузите модель в oMLX."))
+        case .unknown: throw unknown
+        }
+    }
     static func launchPlan(model: String, free: Int64, window: Window = .standard) -> ServerPlan {
         let available = Double(free) / Double(gib)
         let required = Double(minimumAvailable) / Double(gib)
