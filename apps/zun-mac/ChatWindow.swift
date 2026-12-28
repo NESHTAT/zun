@@ -233,6 +233,36 @@ struct ChatWindow: View {
             .padding(.vertical, 7).padding(.leading, 7)
     }
 
+    private func chatColumn(left: Bool, tall: Bool) -> some View {
+        VStack(spacing: 0) {
+            toolbar(left: left)
+            if choosing {
+                smartSelect.transition(lift)
+            } else {
+                if empty {
+                    Spacer(minLength: 0)
+                    welcome.padding(.horizontal, 24).padding(.bottom, tall ? 35 : 22).transition(lift)
+                } else {
+                    if finding {
+                        ChatFind(messages: messages, selected: $foundMessage, close: closeFind)
+                    }
+                    feed.transition(lift)
+                }
+                footer.frame(maxWidth: empty ? 660 : 768).padding(.horizontal, 26)
+                    .padding(.top, empty ? 0 : 8)
+                    .padding(.bottom, empty && tall ? 70 : 14)
+                    .opacity(entered ? 1 : 0).offset(y: entered || reducedMotion ? 0 : 4)
+                if empty { Spacer(minLength: 0) }
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity).background(surface)
+        .clipShape(RoundedRectangle(cornerRadius: 16))
+        .padding(.vertical, 7).padding(.trailing, 7)
+        .onChange(of: messages.last?.id) { closeFind() }
+        .onChange(of: route.editorOpen) { closeFind() }
+        .onDisappear { closeFind() }
+    }
+
     private var conversation: some View {
         GeometryReader { geo in
             let split = route.editorOpen && geo.size.width >= 1020
@@ -241,30 +271,7 @@ struct ChatWindow: View {
                 let panelWidth: CGFloat = geo.size.width < 950 ? 206 : 224
                 navigation(expanded: left, width: panelWidth)
                 if !route.editorOpen || split {
-                VStack(spacing: 0) {
-                    toolbar(left: left)
-                    if choosing {
-                        smartSelect.transition(lift)
-                    } else {
-                        if empty {
-                            Spacer(minLength: 0)
-                            welcome.padding(.horizontal, 24).padding(.bottom, geo.size.height > 620 ? 35 : 22).transition(lift)
-                        } else {
-                            if finding {
-                                ChatFind(messages: messages, selected: $foundMessage, close: closeFind)
-                            }
-                            feed.transition(lift)
-                        }
-                        footer.frame(maxWidth: empty ? 660 : 768).padding(.horizontal, 26)
-                            .padding(.top, empty ? 0 : 8)
-                            .padding(.bottom, empty && geo.size.height > 620 ? 70 : 14)
-                            .opacity(entered ? 1 : 0).offset(y: entered || reducedMotion ? 0 : 4)
-                        if empty { Spacer(minLength: 0) }
-                    }
-                }
-                .frame(maxWidth: .infinity, maxHeight: .infinity).background(surface)
-                .clipShape(RoundedRectangle(cornerRadius: 16))
-                .padding(.vertical, 7).padding(.trailing, 7)
+                    chatColumn(left: left, tall: geo.size.height > 620)
                 }
                 if route.editorOpen {
                     LocalEditor(document: route.document, runtime: runtime, inserted: {
@@ -352,8 +359,6 @@ struct ChatWindow: View {
             if showingChat && !route.editorOpen && !runtime.asking && !searchingChats && archive == nil && !choosing { focused = true }
         }
         .onChange(of: archive?.id) { closeFind(); speech.stop(); voice.cancel() }
-        .onChange(of: messages.last?.id) { closeFind() }
-        .onChange(of: route.editorOpen) { closeFind() }
         .onChange(of: runtime.messages.last?.id) { speech.stop(); voice.cancel() }
         .onChange(of: catalog.selectionID) { voice.cancel() }
         .onChange(of: route.visible) { if !route.visible { voice.cancel() } }
