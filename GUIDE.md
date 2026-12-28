@@ -13,6 +13,8 @@ ZUN now uses macOS thermal status when direct sensor readings are unavailable fo
 
 ## Organize chats
 
+**Qwen4 engine (development build, optional Workspace).** In the chat composer or menu bar, open the CPU / Auto menu. Select ZUN Metal for Mirai-M or oMLX for MLX-oQ4e-MTP. The latter requires a local Workspace that advertises the installed model and a 256K context. The Mac app and its browser chat share the selection and reasoning level (Off, Low, High). Auto reuses a loaded Qwen4, otherwise preferring Metal when both are available. An explicit selection never silently switches to the other format. The next message uses the selected engine; switching releases the previous worker and its cache. Metal power profiles do not apply to oMLX. Avoid loading the same weights in the standalone server at the same time.
+
 **Save a reply to a project (development build).** Click the folder with a plus below a current or archived reply. Choose a project or create one, name the note, then click **Save**. ZUN copies only the reply body (up to 1 MiB) into the local project library. Each save adds a separate Markdown note. The note persists even with chat history off or after deleting the chat. Open **⇧⌘P** to browse projects and **⇧⌘F** inside a project to search the notes.
 
 **Find in chat (development build).** Open a current or archived chat, close the editor and press **⌘F**. Each matching message counts once. The bar shows a preview and highlights the selected message. Use **⌘G** for the next message and **⇧⌘G** for the previous one. Press **Esc** in the field to close. Search is local and excludes drafts, unfinished replies and reasoning.

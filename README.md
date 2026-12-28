@@ -37,6 +37,8 @@ One Apple Silicon download includes compact Mac and browser chat, the menu bar f
 
 ## Get started
 
+**Qwen4 engines · in development.** With a compatible local Workspace, choose Auto, ZUN Metal (DFlash) or oMLX (MTP) in chat. Auto reuses a loaded Qwen4. The optional oMLX engine and its weights are separate installations.
+
 **Save a reply · in development.** Use the folder button below a reply to keep its text as a Markdown note in a new or existing local project.
 
 **Find in chat · in development.** Press **⌘F** in an open conversation to search questions and completed replies. Use **⌘G** and **⇧⌘G** to move between matching messages.

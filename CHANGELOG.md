@@ -4,6 +4,8 @@
 
 ## In development
 
+- Choose the Qwen4 engine and reasoning level in compatible Workspace sessions. The Mac and browser chat share preferences. The selected model is used for context budgeting, warmup and chat.
+
 - Save an individual answer as a local Markdown note in a new or existing project directly from chat.
 
 - Search questions and completed replies within an open chat with ⌘F, including archived conversations.

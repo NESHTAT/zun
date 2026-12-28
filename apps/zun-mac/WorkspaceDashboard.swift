@@ -79,26 +79,17 @@ struct WorkspaceDashboard: View {
     private func model(_ current: WorkspaceMenu.Snapshot) -> some View {
         VStack(alignment: .leading, spacing: 14) {
             HStack {
-                Label("Qwen4 35B · ZUN Metal", systemImage: "cube").font(.headline)
+                Label("Qwen4 35B · A3B", systemImage: "cube").font(.headline)
                 Spacer()
                 Button(current.ready ? "Выгрузить" : "Загрузить") { command(current.ready ? "stop" : "warmup") }
                     .disabled(!current.canLoad && !current.canUnload)
             }
-            Text(current.limits).font(.caption).foregroundStyle(.secondary)
+            Text(current.contextLabel).font(.caption).foregroundStyle(.secondary)
             if let reason = current.guard { Text(reason).foregroundStyle(.orange) }
             Divider()
             HStack {
-                Picker("Профиль", selection: Binding(get: { current.mode }, set: { command("mode", ["mode":$0]) })) {
-                    Text("Авто").tag("auto")
-                    Text("Тихий").tag("quiet")
-                    Text("Баланс").tag("balanced")
-                    Text("Максимум").tag("max")
-                }
-                Picker("Контекст чата", selection: Binding(get: { current.window ?? 131072 }, set: { command("window", ["window":$0]) })) {
-                    ForEach([32,64,128,256,512,1024], id:\.self) { k in
-                        Text(k == 1024 ? "1M · эксперимент" : "\(k)K").tag(k * 1024)
-                    }
-                }
+                WorkspaceEngineMenu(state: current, action: command)
+                Text(current.status).foregroundStyle(.secondary)
             }
             Picker("Выгрузка при простое", selection: Binding(get: { current.idle_minutes ?? 15 }, set: { command("idle", ["minutes":$0]) })) {
                 ForEach([5,15,30,60], id:\.self) { Text("\($0) мин").tag($0) }
