@@ -58,6 +58,7 @@ struct ChatWindow: View {
     @FocusState private var focused: Bool
     @FocusState private var searchingChats: Bool
     @ViewState private var finding = false
+    @ViewState private var savingReply: Message?
     @ViewState private var foundMessage: UUID?
     private struct FindTarget: Hashable { let id: UUID }
 
@@ -233,6 +234,13 @@ struct ChatWindow: View {
             .padding(.vertical, 7).padding(.leading, 7)
     }
 
+    private var preferredProject: UUID? {
+        if let archive {
+            return runtime.history.first { $0.id == archive.id }?.projectID ?? route.selectedProject
+        }
+        return runtime.activeProject ?? route.selectedProject
+    }
+
     private func chatColumn(left: Bool, tall: Bool) -> some View {
         VStack(spacing: 0) {
             toolbar(left: left)
@@ -261,6 +269,11 @@ struct ChatWindow: View {
         .onChange(of: messages.last?.id) { closeFind() }
         .onChange(of: route.editorOpen) { closeFind() }
         .onDisappear { closeFind() }
+        .sheet(item: $savingReply) { reply in
+            SaveProjectReply(reply: reply, file: route.projectFile, preferred: preferredProject) {
+                route.selectedProject = $0
+            }
+        }
     }
 
     private var conversation: some View {
@@ -1081,7 +1094,7 @@ struct ChatWindow: View {
                             SourceCards(sources: sources).id(message.id)
                         }
                         AnswerBar(message: message, live: archive == nil, runtime: runtime,
-                                  catalog: catalog, speech: speech, editDocument: {
+                                  catalog: catalog, speech: speech, saveProject: { savingReply = message }, editDocument: {
                             inspector = false
                             route.document.append(message.content)
                             route.editorOpen = true
@@ -1978,6 +1991,7 @@ private struct AnswerBar: View {
     @ObservedObject var runtime: Runtime
     @ObservedObject var catalog: Catalog
     @ObservedObject var speech: AnswerSpeech
+    let saveProject: () -> Void
     let editDocument: () -> Void
     let focus: () -> Void
     @ViewState private var details = false
@@ -2038,6 +2052,7 @@ private struct AnswerBar: View {
                 }
                 CopyButton(value: message.content, title: text("Copy reply", "Скопировать ответ"))
                 tool("square.and.pencil", text("Append to editor", "Добавить в редактор"), action: editDocument)
+                tool("folder.badge.plus", text("Save reply to project", "Сохранить ответ в проект"), action: saveProject)
                 tool(playing ? "stop.circle" : "speaker.wave.2", playing ? "Остановить озвучку" : "Озвучить ответ") {
                     speech.toggle(id: message.id, text: message.content)
                 }

@@ -23,6 +23,30 @@ struct LocalProject: Identifiable, Codable {
         try ChatStorage.writePrivate(JSONEncoder().encode(items), to: file)
     }
 
+    static func saveReply(_ reply: Message, named name: String, project: UUID?, newTitle: String,
+                          to file: URL) throws -> UUID {
+        let label = ChatRecord.cleanTitle(name)
+        guard reply.role == "assistant", !label.isEmpty, reply.content.utf8.count <= LocalDocument.maxInput,
+              !reply.content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            throw CocoaError(.fileWriteInvalidFileName)
+        }
+        var items = try read(file)
+        let index: Int
+        if let project {
+            guard let found = items.firstIndex(where: { $0.id == project }) else { throw CocoaError(.fileNoSuchFile) }
+            index = found
+        } else {
+            let title = ChatRecord.cleanTitle(newTitle)
+            guard !title.isEmpty else { throw CocoaError(.fileWriteInvalidFileName) }
+            items.insert(Self(title: title), at: 0)
+            index = 0
+        }
+        let filename = label.lowercased().hasSuffix(".md") ? label : label + ".md"
+        items[index].notes.insert(Note(name: filename, content: reply.content), at: 0)
+        try save(items, to: file)
+        return items[index].id
+    }
+
     private static func validate(_ items: [Self]) throws {
         guard Set(items.map(\.id)).count == items.count,
               items.allSatisfy({ project in
