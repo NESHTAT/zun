@@ -4,6 +4,8 @@
 
 ## In development
 
+- Session and lifetime cache hit rates now use only prompts with measured reuse. Earlier token totals are preserved; an unavailable rate appears as a dash.
+
 - Keep valid streamed replies when the engine reports malformed optional timing, cache or DFlash statistics.
 
 - Stopping a streamed reply now keeps all answer text already received, even when the last words have not yet appeared on screen.

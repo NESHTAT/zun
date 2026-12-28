@@ -87,7 +87,7 @@ private func heading(_ title: String) -> some View {
 }
 
 private func percent(_ stats: Totals) -> String {
-    stats.prompt == 0 ? "—" : String(format: "%.1f%%", 100 * Double(stats.cached) / Double(stats.prompt))
+    stats.cacheRate.map { String(format: "%.1f%%", 100 * $0) } ?? "—"
 }
 
 struct ServiceSummary: View {
@@ -282,7 +282,7 @@ struct SettingsWindow<Preferences: View>: View {
             }
             HStack {
                 metric(text("Input tokens", "Входные токены"), hasData ? totals.prompt.formatted() : "—")
-                metric(text("Cached", "Из кеша"), hasData ? totals.cached.formatted() : "—")
+                metric(text("Cached", "Из кеша"), totals.reportedCache?.formatted() ?? "—")
                 metric(text("Cache hit rate", "Эффективность кеша"), percent(totals))
             }
             HStack {
