@@ -178,6 +178,7 @@ struct Completion: Decodable {
         let prompt_ms: Double?
         let predicted_n: Int?
         let predicted_per_second: Double?
+        enum CodingKeys: CodingKey { case prompt_ms, predicted_n, predicted_per_second }
 
         var decodeRate: Double? {
             guard let count = predicted_n, count > 1, let rate = predicted_per_second,
@@ -192,7 +193,7 @@ struct Completion: Decodable {
     }
     struct Usage: Decodable {
         struct Details: Decodable {
-            let cached_tokens: Int?
+            var cached_tokens: Int?
             let zun: EngineStats?
             enum CodingKeys: CodingKey { case cached_tokens, zun }
             init(from decoder: Decoder) throws {
@@ -308,6 +309,15 @@ struct Completion: Decodable {
     }
 }
 
+extension Completion.Timings {
+    init(from decoder: Decoder) throws {
+        let fields = try decoder.container(keyedBy: CodingKeys.self)
+        prompt_ms = try? fields.decode(Double.self, forKey: .prompt_ms)
+        predicted_n = try? fields.decode(Int.self, forKey: .predicted_n)
+        predicted_per_second = try? fields.decode(Double.self, forKey: .predicted_per_second)
+    }
+}
+
 extension Completion.Usage {
     // Keep the memberwise initializer for in-process MLX. Network diagnostics
     // can vary independently of the two token counts.
@@ -315,7 +325,11 @@ extension Completion.Usage {
         let fields = try decoder.container(keyedBy: CodingKeys.self)
         prompt_tokens = try fields.decode(Int.self, forKey: .prompt_tokens)
         completion_tokens = try fields.decode(Int.self, forKey: .completion_tokens)
-        prompt_tokens_details = try? fields.decode(Details.self, forKey: .prompt_tokens_details)
+        var details = try? fields.decode(Details.self, forKey: .prompt_tokens_details)
+        if let cached = details?.cached_tokens, cached < 0 || cached > prompt_tokens {
+            details?.cached_tokens = nil
+        }
+        prompt_tokens_details = details
         spec_verify_ct = try? fields.decode(UInt32.self, forKey: .spec_verify_ct)
         generation_tokens_per_second = try? fields.decode(Measurement.self, forKey: .generation_tokens_per_second)
         prompt_tokens_per_second = try? fields.decode(Measurement.self, forKey: .prompt_tokens_per_second)
