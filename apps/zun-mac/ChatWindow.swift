@@ -74,7 +74,7 @@ struct ChatWindow: View {
     private var surface: Color { neutral(15, 251) }
     private var panel: Color { neutral(3, 240) }
     private var elevated: Color { neutral(19, 255) }
-    private var accent: Color { Color(red: 1, green: 90/255, blue: 0) }
+    private var accent: Color { neutral(248, 20) }
     private var messages: [Message] { archive?.messages ?? runtime.messages }
     private var external: Bool { runtime.child != nil && runtime.local == nil }
     @ViewState private var metal: WorkspaceMenu.Snapshot?
@@ -751,7 +751,7 @@ struct ChatWindow: View {
                         .buttonStyle(.link)
                 } else {
                 HStack {
-                    ZunFox(size: 34, mood: foxMood).foregroundStyle(.orange)
+                    ZunFox(size: 34, mood: foxMood)
                     Text(noModels ? text("Your first chat", "Первый чат") : text("Choose a model", "Подберём модель"))
                         .font(.title2.weight(.semibold)).accessibilityAddTraits(.isHeader)
                     Spacer()
@@ -1039,7 +1039,7 @@ struct ChatWindow: View {
                 } label: {
                     Image(systemName: "arrow.down").font(.system(size: 15, weight: .medium))
                         .frame(width: 34, height: 34)
-                }.buttonStyle(OrangeCircle(fill: accent, floating: true))
+                }.buttonStyle(ComposerAction(fill: accent, floating: true))
                     .help(title).accessibilityLabel(title)
                     .disabled(followBottom).allowsHitTesting(!followBottom).accessibilityHidden(followBottom)
                     .opacity(followBottom ? 0 : 1)
@@ -1530,7 +1530,7 @@ struct ChatWindow: View {
                     if runtime.asking { runtime.cancelAnswer() } else { submit() }
                 } label: {
                     ChatGlyph(runtime.asking ? .stop : .send).frame(width: 38, height: 38)
-                }.buttonStyle(OrangeCircle(fill: accent)).disabled(!runtime.asking && !canSend)
+                }.buttonStyle(ComposerAction(fill: accent)).disabled(!runtime.asking && !canSend)
                     .accessibilityLabel(sendTitle)
                     .help(sendTitle)
             }
@@ -1887,7 +1887,7 @@ extension ChatWindow {
     }
 }
 
-private struct OrangeCircle: ButtonStyle {
+private struct ComposerAction: ButtonStyle {
     let fill: Color
     var floating = false
     @Environment(\.isEnabled) private var enabled
@@ -1896,15 +1896,13 @@ private struct OrangeCircle: ButtonStyle {
     @ViewState private var hover = false
 
     func makeBody(configuration: Configuration) -> some View {
-        let inactive = scheme == .dark ? Color(red: 58/255, green: 48/255, blue: 43/255)
-                                       : Color(red: 234/255, green: 222/255, blue: 216/255)
-        let active = hover ? Color(red: 1, green: 107/255, blue: 26/255) : fill.opacity(floating ? 0.85 : 1)
+        let inactive = Color(white: scheme == .dark ? 0.18 : 0.9)
+        let active = fill.opacity(hover ? 0.82 : 1)
         return configuration.label
-            .foregroundStyle(enabled || floating ? Color.white : Color.secondary)
+            .foregroundStyle(enabled || floating ? (scheme == .dark ? Color.black : Color.white) : Color.secondary)
             .background(enabled || floating ? active : inactive, in: Circle())
             .overlay(Circle().strokeBorder(fill.opacity(floating ? 0.32 : 0), lineWidth: 1))
             .contentShape(Circle())
-            .shadow(color: fill.opacity(enabled || floating ? 0.22 : 0), radius: 8, y: floating ? 6 : 4)
             .scaleEffect(configuration.isPressed && !reduced ? 0.94 : 1)
             .animation(reduced ? nil : .easeOut(duration: 0.15), value: hover)
             .animation(reduced ? nil : .easeOut(duration: 0.10), value: configuration.isPressed)

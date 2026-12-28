@@ -20,8 +20,6 @@ struct ZunFox: View {
     var mood: Mood = .idle
     @Environment(\.accessibilityReduceMotion) private var reduced
     @ViewState private var hovered = false
-    private static let mascot = Bundle.main.url(forResource: "mark", withExtension: "svg", subdirectory: "Web")
-        .flatMap { NSImage(contentsOf: $0) }
 
     private var tilt: Double {
         if reduced { return 0 }
@@ -35,13 +33,8 @@ struct ZunFox: View {
     }
 
     var body: some View {
-        ZStack {
-            if let mascot = Self.mascot {
-                Image(nsImage: mascot).renderingMode(.original).resizable().scaledToFit()
-            } else {
-                Image(systemName: "pawprint.fill").resizable().scaledToFit()
-            }
-        }
+        Image(nsImage: fox).renderingMode(.template).resizable().scaledToFit()
+        .foregroundStyle(Color.primary)
         .frame(width: size, height: size)
         .rotationEffect(.degrees(tilt))
         .animation(reduced ? nil : .easeInOut(duration: 0.18), value: tilt)
@@ -53,7 +46,7 @@ struct ZunFox: View {
 private struct Brand: View {
     var body: some View {
         HStack(spacing: 7) {
-            ZunFox(size: 30).foregroundStyle(.orange)
+            ZunFox(size: 30)
             Text("ZUN").font(.system(size: 19, weight: .semibold))
         }
     }
