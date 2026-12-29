@@ -108,6 +108,8 @@ struct ChatWindow: View {
     @ViewState private var hoveredQuestion: UUID?
     @ViewState private var expandedReasoning: UUID?
     @ViewState private var smartOpen = false
+    @AppStorage("modelWelcomeCompleted") private var modelWelcomeCompleted = false
+    @FocusState private var welcomeFocused: Bool
     @ViewState private var showAlternatives = false
     @ViewState private var estimateOpen = false
     @ViewState private var snapshot: SmartSelect?
@@ -181,6 +183,12 @@ struct ChatWindow: View {
     }
     private var choosing: Bool {
         canChoose && (smartOpen || (!catalog.optimized && catalog.root != nil && !catalog.busy && noModels))
+    }
+    private var needsWelcome: Bool {
+        !modelWelcomeCompleted && !smartOpen && noModels && catalog.models.isEmpty &&
+            catalog.progress == nil && !catalog.hasPausedTransfer && catalog.message == nil &&
+            catalog.downloadError.isEmpty && catalog.pendingSource == nil &&
+            runtime.history.isEmpty && !runtime.hasDraft && runtime.problem.isEmpty
     }
     private var motion: Animation? { reducedMotion ? nil : .timingCurve(0.22, 1, 0.36, 1, duration: 0.22) }
     private var panelMotion: Animation? { reducedMotion ? nil : .easeOut(duration: 0.2) }
@@ -361,7 +369,11 @@ struct ChatWindow: View {
         VStack(spacing: 0) {
             toolbar(left: left)
             if choosing {
-                smartSelect.transition(lift)
+                if needsWelcome {
+                    modelWelcome.transition(lift)
+                } else {
+                    smartSelect.transition(lift)
+                }
             } else {
                 if empty {
                     Spacer(minLength: 0)
@@ -923,6 +935,46 @@ struct ChatWindow: View {
             .accessibilityLabel((pinned ? text("Pinned: ", "Закреплено: ") : "") + title).help(title)
     }
 
+    private func showRecommendation() {
+        withAnimation(motion) { modelWelcomeCompleted = true }
+    }
+
+    private var modelWelcome: some View {
+        VStack(spacing: 0) {
+            openingFox(size: 72).padding(.bottom, 20)
+            Text(text("Welcome to ZUN", "Добро пожаловать в ZUN"))
+                .font(.chat(28, weight: .medium)).tracking(-0.7)
+                .accessibilityAddTraits(.isHeader)
+            Text(text("Chat, write and work with code offline. ZUN runs the model on your Mac.",
+                      "Общайтесь, пишите тексты и работайте с кодом без интернета. Модель работает на вашем Mac."))
+                .font(.chat(15)).lineSpacing(3).foregroundStyle(neutral(186, 90))
+                .frame(maxWidth: 400).padding(.top, 12).padding(.bottom, 28)
+            Button(action: showRecommendation) {
+                Text(text("Find a model for my Mac", "Подобрать модель"))
+                    .font(.chat(14, weight: .semibold)).padding(.horizontal, 24)
+                    .frame(height: 40).foregroundStyle(surface).background(accent, in: Capsule())
+            }.buttonStyle(.plain)
+                .focusable().focused($welcomeFocused)
+                .onKeyPress(keys: [.space, .return], phases: .down) { _ in
+                    guard welcomeFocused && !introducing && showingChat else { return .ignored }
+                    showRecommendation()
+                    return .handled
+                }
+                .onChange(of: route.visible && showingChat && !introducing, initial: true) { _, visible in
+                    if visible { welcomeFocused = true }
+                }
+            Button {
+                catalog.libraryOpen = true
+                modelWelcomeCompleted = true
+            } label: {
+                Text(text("Open library", "Открыть библиотеку"))
+                    .font(.chat(14)).padding(.horizontal, 14).frame(height: 36)
+            }.buttonStyle(ChatIconStyle()).padding(.top, 6)
+        }
+        .multilineTextAlignment(.center).padding(.horizontal, 24)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
     private var smartSelect: some View {
         GeometryReader { area in
         ScrollView {
@@ -941,7 +993,7 @@ struct ChatWindow: View {
                 } else {
                 HStack {
                     openingFox(size: 34)
-                    Text(noModels ? text("Your first chat", "Первый чат") : text("Choose a model", "Подберём модель"))
+                    Text(noModels ? text("A model for your Mac", "Модель для вашего Mac") : text("Choose a model", "Подберём модель"))
                         .font(.title2.weight(.semibold)).accessibilityAddTraits(.isHeader)
                     Spacer()
                     if snapshot?.options.contains(where: \.fits) == true {
@@ -950,6 +1002,10 @@ struct ChatWindow: View {
                     if !noModels { Button(text("Back to chat", "В чат")) { smartOpen = false }.keyboardShortcut(.cancelAction) }
                 }
                 if noModels {
+                    if let info = snapshot {
+                        Label("\(info.chip) · RAM \(memory(info.ram))", systemImage: "desktopcomputer")
+                            .font(.chat(14, weight: .medium))
+                    }
                     Text(text("Download the recommended model, then type a question and press Return. Your Mac runs the model locally.",
                               "Скачайте рекомендованную модель, затем напишите вопрос и нажмите Enter. Модель работает на вашем Mac."))
                         .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
@@ -998,7 +1054,11 @@ struct ChatWindow: View {
             }
         }
         if estimateOpen {
-            Text("\(info.chip)\(gpu) · RAM \(memory(info.ram))").font(.headline)
+            if !noModels {
+                Text("\(info.chip)\(gpu) · RAM \(memory(info.ram))").font(.headline)
+            } else if let cores = info.gpuCores {
+                Text("GPU × \(cores)").font(.headline)
+            }
             Text(verbatim: "\(text("Available", "Свободно")) · RAM \(available) · \(text("Disk", "Диск")) \(disk)")
                 .foregroundStyle(.secondary)
             Text(text("All six Qwen3 options are multilingual. Code and reasoning favor larger models. Documents leave more room for other apps. This is an estimate, not a speed test. Chat context: 4096 tokens. No tools are run.",
