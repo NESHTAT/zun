@@ -1235,6 +1235,16 @@ enum MLXBundleTests {
         try Data((String(repeating: "Проект ", count: 1000) + "invoice N72").utf8).write(to: notes)
         let combined = try DocumentExcerpts.read([url, notes])
         let canvas = LocalDocument()
+        let diff = CanvasDiff("a\r\nb\nc\n", "a\r\nB\nc\n\n")!
+        precondition(diff.added == 2 && diff.removed == 1)
+        precondition(diff.rows.map(\.kind) == [.same, .removed, .added, .same, .added])
+        precondition(diff.rows.map(\.number) == [1, 2, 2, 3, 4])
+        precondition(CanvasDiff("e\u{301}", "é")?.removed == 1)
+        precondition(CanvasDiff("a\r\n", "a\n")?.added == 1)
+        precondition(CanvasDiff("a", "a\n")?.removed == 1)
+        precondition(CanvasDiff("", "🦊")?.added == 1 && CanvasDiff("a", "")?.removed == 1)
+        precondition(CanvasDiff("", String(repeating: "\n", count: 1001)) == nil)
+        precondition(CanvasDiff(String(repeating: "x", count: 4097), "") == nil)
         canvas.content = "e\u{301}\r\n🦊"
         canvas.checkpoint()
         let firstVersion = canvas.versions[0]

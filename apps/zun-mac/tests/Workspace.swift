@@ -686,6 +686,23 @@ enum WorkspaceSmoke {
             let copiedProject = try LocalProject.read(route.projectFile)[0]
             precondition(copiedProject.notes.count == project.notes.count + 1)
             precondition(copiedProject.notes[0].content.utf8.elementsEqual(originalText.utf8))
+            route.document.content = originalText.replacingOccurrences(of: "Проверить", with: "Собрать")
+                .replacingOccurrences(of: "sum(items)", with: "len(items)")
+            route.document.checkpoint()
+            route.document.content = originalText
+            try capture("canvas-before-compare")
+            clickChat(1090, 77)
+            try capture("canvas-compare-light")
+            window.appearance = NSAppearance(named: .darkAqua)
+            try capture("canvas-compare-dark")
+            precondition(route.document.versions.count == 1 && route.document.content == originalText)
+            let previousText = route.document.versions[0].body
+            clickChat(994, 157)
+            try capture("canvas-changes-only")
+            clickChat(712, 621)
+            precondition(route.document.content == previousText && route.document.versions.count == 2)
+            precondition(route.document.versions[0].body == originalText)
+            route.document.restore(route.document.versions[0])
             precondition(runtime.draft == "Проверь пример" && !runtime.asking)
             runtime.draft = ""
             window.appearance = NSAppearance(named: .darkAqua)
