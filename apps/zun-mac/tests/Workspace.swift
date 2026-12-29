@@ -710,7 +710,37 @@ enum WorkspaceSmoke {
             precondition(route.document.content == originalText && route.document.changed)
             route.document.append(String(repeating: "\n", count: 256))
             precondition(!route.document.supportsPreview)
+            let notation = #"""
+            ## Расчёт скорости
+            Средняя скорость на участке:
+            $$
+            v = \frac{s_2 - s_1}{t_2 - t_1}
+            $$
+            Длина участка на плоскости:
+            $$s = \sqrt{x^2 + y^2}$$
+            ```mermaid
+            flowchart LR
+            A[Координаты] --> B[Длина] --> C[Скорость]
+            ```
+            """#
+            window.setContentSize(NSSize(width: 1160, height: 760))
+            route.document.content = notation
+            route.document.preview = true
+            try capture("notation-canvas-dark")
+            window.appearance = NSAppearance(named: .aqua)
+            try capture("notation-canvas-light")
+            clickChat(1036, 207)
+            try capture("notation-source-light")
+            precondition(route.document.content == notation && route.document.preview)
+            window.appearance = NSAppearance(named: .darkAqua)
+            window.setFrame(frame, display: true)
             route.editorOpen = false
+            let beforeNotation = runtime.messages
+            runtime.messages = [Message(role: "user", content: "Как рассчитать скорость?"),
+                                Message(role: "assistant", content: notation.replacingOccurrences(
+                                    of: "Средняя скорость на участке:", with: "Скорость $v$ на участке от $s_1$ до $s_2$:"))]
+            try capture("notation-chat-dark")
+            runtime.messages = beforeNotation
             precondition(route.document.changed && runtime.draft.isEmpty)
             try route.document.load(nil)
             catalog.useWorkspaceFixture(server: true)
