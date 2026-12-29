@@ -108,6 +108,18 @@ struct ChatWindow: View {
     @ViewState private var hoveredQuestion: UUID?
     @ViewState private var expandedReasoning: UUID?
     @ViewState private var smartOpen = false
+    @ViewState private var preparingFirstModel = false
+    private var directChat: Bool {
+        preparingFirstModel && route.visible && showingChat && !choosing &&
+            canChoose && catalog.selection != nil && catalog.completedDownload != nil
+    }
+    private var chatArrival: Animation? {
+        directChat && !reducedMotion ? .easeOut(duration: 0.16).delay(0.09) : nil
+    }
+    private var setupTransition: AnyTransition {
+        guard preparingFirstModel && !reducedMotion else { return lift }
+        return .asymmetric(insertion: lift, removal: .opacity.animation(.easeOut(duration: 0.09)))
+    }
     @AppStorage("modelWelcomeCompleted") private var modelWelcomeCompleted = false
     @FocusState private var welcomeFocused: Bool
     @ViewState private var showAlternatives = false
@@ -373,7 +385,7 @@ struct ChatWindow: View {
                 if needsWelcome {
                     modelWelcome.transition(lift)
                 } else {
-                    smartSelect.transition(lift)
+                    smartSelect.transition(setupTransition)
                 }
             } else {
                 if empty {
@@ -439,7 +451,8 @@ struct ChatWindow: View {
             }
             .background(panel)
             .onChange(of: geo.size.width >= 1140, initial: true) { _, value in wide = value }
-            .animation(panelMotion, value: inspector)
+            .animation(chatArrival ?? panelMotion, value: inspector)
+            .animation(chatArrival, value: choosing)
             .animation(panelMotion, value: left)
             .animation(reducedMotion ? nil : .timingCurve(0.22, 1, 0.36, 1, duration: 0.32), value: empty)
             .animation(motion, value: archive?.id)
@@ -450,7 +463,7 @@ struct ChatWindow: View {
         .foregroundStyle(neutral(245, 26))
         .tint(accent)
         .overlay(alignment: .top) {
-            if let name = catalog.completedDownload {
+            if let name = catalog.completedDownload, !directChat {
                 HStack {
                     Label(text("Download complete", "Загрузка завершена"), systemImage: "checkmark.circle.fill")
                     Text(verbatim: name).lineLimit(1).truncationMode(.middle)
@@ -500,6 +513,17 @@ struct ChatWindow: View {
             if catalog.selection != nil { smartOpen = false }
         }
         .onChange(of: canChoose) { if !canChoose { smartOpen = false } }
+        .onChange(of: route.visible && showingChat && choosing && noModels && catalog.progress != nil,
+                  initial: true) { _, preparing in
+            if directChat {
+                catalog.completedDownload = nil
+                if search.isEmpty && !route.editorOpen {
+                    searchingChats = false
+                    focused = true
+                }
+            }
+            preparingFirstModel = preparing
+        }
         .onChange(of: choosing) { if showingChat && !choosing && canChoose && !searchingChats { focused = true } }
         .onChange(of: catalog.selection) {
             runtime.clearServerNote()
