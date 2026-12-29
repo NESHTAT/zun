@@ -717,8 +717,11 @@ final class Runtime: ObservableObject {
     @Published private(set) var turnActivity = TurnActivity()
     @Published var photo: ChatPhoto?
     @Published var dictating = false
+    var hasDraft: Bool {
+        dictating || editing != nil || photo != nil || !draft.isEmpty || pendingQuestion != nil
+    }
     var hasUnfinishedChat: Bool {
-        dictating || editing != nil || photo != nil || !draft.isEmpty || !interrupted.isEmpty ||
+        hasDraft || !interrupted.isEmpty ||
             !historyWarning.isEmpty || (!storesHistory && (!messages.isEmpty || !history.isEmpty))
     }
     @Published private(set) var pendingQuestion: String?

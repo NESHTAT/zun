@@ -233,13 +233,20 @@ enum WorkspaceSmoke {
             precondition((try? ChatStorage.decode(corrupt)) == nil)
         }
         runtime.draft = "unsent"
-        precondition(runtime.hasUnfinishedChat)
+        let quitDocument = LocalDocument()
+        func quitAlert() -> NSAlert? { Studio.draftQuitAlert(runtime: runtime, document: quitDocument) }
+        precondition(runtime.hasUnfinishedChat && quitAlert() != nil)
         runtime.draft = ""
         runtime.dictating = true
-        precondition(runtime.hasUnfinishedChat)
+        precondition(runtime.hasUnfinishedChat && quitAlert() != nil)
         runtime.dictating = false
+        precondition(runtime.insertExcerpt("excerpt only") && quitAlert() != nil)
+        runtime.removeExcerpt()
+        runtime.photo = try ChatPhoto(url: Bundle.main.url(forResource: "Fox", withExtension: "png")!, selection: UUID())
+        precondition(runtime.draft.isEmpty && runtime.hasUnfinishedChat && quitAlert() != nil)
+        runtime.photo = nil
         runtime.messages = [Message(role: "user", content: "unsaved")]
-        precondition(runtime.hasUnfinishedChat)
+        precondition(runtime.hasUnfinishedChat && quitAlert() == nil)
         runtime.messages = []
         precondition(!runtime.hasUnfinishedChat)
         let qwen = ModelSearch.verified("Qwen4", ggufOnly: false)
@@ -456,6 +463,27 @@ enum WorkspaceSmoke {
         if ProcessInfo.processInfo.environment["ZUN_WORKSPACE_SNAPSHOTS"] == "1" {
             let folder = URL(fileURLWithPath: "target/workspace-images", isDirectory: true)
             try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            for dark in [false, true] {
+                if dark { quitDocument.checkpoint() }
+                let alert = quitAlert()!
+                precondition(alert.informativeText.contains("Canvas") == dark)
+                precondition(!alert.informativeText.contains(draft) && alert.buttons[0].keyEquivalent == "\r")
+                precondition(!alert.buttons[0].hasDestructiveAction && alert.buttons[1].hasDestructiveAction)
+                alert.window.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
+                var response: NSApplication.ModalResponse?
+                alert.beginSheetModal(for: window) { response = $0 }
+                RunLoop.main.run(until: Date().addingTimeInterval(0.5))
+                precondition(window.attachedSheet === alert.window)
+                let content = alert.window.contentView!
+                let image = content.bitmapImageRepForCachingDisplay(in: content.bounds)!
+                content.cacheDisplay(in: content.bounds, to: image)
+                try image.representation(using: .png, properties: [:])!.write(to:
+                    folder.appendingPathComponent(dark ? "quit-canvas-dark.png" : "quit-draft-light.png"))
+                alert.buttons[0].performClick(nil)
+                check()
+                precondition(response == .alertFirstButtonReturn && window.attachedSheet == nil)
+                precondition(quitDocument.versions.count == (dark ? 1 : 0))
+            }
             let sample = AnswerInfo(input: 128, output: 96, cached: 72, verificationPasses: 32,
                                     gpuPeak: 51.2, seconds: 3.8, first: 0.6, rate: 29.7, rateEstimated: true)
             catalog.optimized = true
