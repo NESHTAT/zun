@@ -35,6 +35,7 @@ private extension View {
 struct ModelTransfer: View {
     @ObservedObject var catalog: Catalog
     let locked: Bool
+    var showsStage = true
     var openChat: (() -> Void)? = nil
 
     var body: some View {
@@ -43,13 +44,17 @@ struct ModelTransfer: View {
             let checking = !preparing && progress >= 1
             VStack(alignment: .leading, spacing: 9) {
                 HStack(spacing: 12) {
-                    Image(systemName: "arrow.down.circle").font(.title2).foregroundStyle(.secondary)
+                    if showsStage {
+                        Image(systemName: "arrow.down.circle").font(.title2).foregroundStyle(.secondary)
+                    }
                     VStack(alignment: .leading, spacing: 3) {
                         fileName
-                        Text(preparing ? text("Preparing chat…", "Подготовка чата…") :
-                            checking ? text("Checking files…", "Проверка файлов…") :
-                            text("Downloading model", "Скачивание модели"))
-                            .font(.callout).foregroundStyle(.secondary)
+                        if showsStage {
+                            Text(preparing ? text("Preparing chat…", "Подготовка чата…") :
+                                checking ? text("Checking files…", "Проверка файлов…") :
+                                text("Downloading model", "Скачивание модели"))
+                                .font(.callout).foregroundStyle(.secondary)
+                        }
                     }
                     Spacer(minLength: 0)
                     if preparing || checking {
@@ -62,10 +67,19 @@ struct ModelTransfer: View {
                     Button(text("Cancel", "Отменить"), role: .destructive) { catalog.cancelDownload() }
                 }
                 if !preparing && !checking {
-                    ProgressView(value: progress).tint(.primary).accessibilityLabel(text("Download", "Загрузка"))
+                    GeometryReader { area in
+                        Capsule().fill(.primary.opacity(0.1))
+                            .overlay(alignment: .leading) {
+                                Rectangle().fill(.primary.opacity(0.85))
+                                    .frame(width: area.size.width * min(1, max(0, progress)))
+                            }.clipShape(Capsule())
+                    }.frame(height: 6)
+                        .accessibilityRepresentation {
+                            ProgressView(value: progress) { Text(text("Download", "Загрузка")) }
+                        }
                     if !catalog.transferDetail.isEmpty {
                         Text(verbatim: catalog.transferDetail)
-                            .font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+                            .font(.chat(12)).monospacedDigit().foregroundStyle(.primary.opacity(0.78))
                     }
                 }
             }.buttonStyle(LibraryButton()).libraryCard()
@@ -75,7 +89,7 @@ struct ModelTransfer: View {
                     Image(systemName: "pause.circle").font(.title2).foregroundStyle(.secondary)
                     VStack(alignment: .leading, spacing: 3) {
                         fileName
-                        Text(text("Paused", "На паузе") + " · " + memory(saved) + " / " + memory(catalog.downloadSize))
+                        Text((showsStage ? text("Paused", "На паузе") + " · " : "") + memory(saved) + " / " + memory(catalog.downloadSize))
                             .font(.caption.monospacedDigit()).foregroundStyle(.secondary)
                     }
                     Spacer(minLength: 0)
