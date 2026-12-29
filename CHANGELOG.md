@@ -4,6 +4,8 @@
 
 ## In development
 
+- The Downloads tab lists verified builds immediately and filters them locally as you type. Fetch Hub statistics on demand. Pick a destination directly in Downloads when no model folder is set.
+
 - Mac chat makes more room for history. Find downloads, model suggestions, management, analytics and monitoring under More. Use + for photos and files.
 
 - The new ribbon fox appears in the Mac app icon, menu, Quick, browser chat and website. A cut-out version keeps the crossing visible in the menu bar.

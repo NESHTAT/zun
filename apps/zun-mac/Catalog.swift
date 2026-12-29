@@ -159,6 +159,21 @@ final class Catalog: ObservableObject {
     // Populate the view without scanning a folder, inspecting weights or starting a server.
     @Published var previewFree: Int64?
     func previewFiles(_ files: [GGUFModel]) { ggufs = files }
+    func previewTransfer(_ fraction: Double?) {
+        precondition(transfer == nil && suspended == nil)
+        sample = nil
+        speed = 0
+        progress = nil
+        transferDetail = ""
+        downloadName = ""
+        downloadSize = InklingSource.total
+        guard let fraction, let variant = SmartSelect.candidates.first else { return }
+        downloadName = variant.asset.name
+        downloadSize = variant.asset.size
+        progress = 0
+        report(0, at: 0)
+        report(fraction, at: 12)
+    }
     func useWorkspaceFixture(server: Bool = false, miraiFree: Int64? = nil, fixtureRoot: URL? = nil) {
         previewFree = miraiFree
         workspaceEstimate = nil

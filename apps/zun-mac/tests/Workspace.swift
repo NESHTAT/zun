@@ -560,10 +560,10 @@ enum WorkspaceSmoke {
                 else { throw CocoaError(.fileWriteUnknown) }
                 try png.write(to: folder.appendingPathComponent(dark ? "menu-dark.png" : "menu-light.png"))
             }
-            func capture(_ name: String, expectedRoot: URL? = nil) throws {
+            func capture(_ name: String, expectedRoot: URL? = nil, expectedProgress: Double? = nil) throws {
                 RunLoop.main.run(until: Date().addingTimeInterval(0.5))
                 precondition(runtime.child == nil && !runtime.asking && !runtime.storesHistory && catalog.root == expectedRoot)
-                precondition(catalog.progress == nil && !catalog.busy)
+                precondition(catalog.progress == expectedProgress && !catalog.busy)
                 let view = host.view
                 precondition(view.window === window && view.bounds.width >= 820)
                 view.layoutSubtreeIfNeeded()
@@ -681,8 +681,21 @@ enum WorkspaceSmoke {
             RunLoop.main.run(until: Date().addingTimeInterval(0.35))
             catalog.openSearch = true
             catalog.libraryOpen = true
-            try capture("download-dark")
+            try capture("download-folder-dark")
+            catalog.useWorkspaceFixture(fixtureRoot: empty)
+            route.visible = true
+            let readsBeforeCatalog = PreviewProbe.reads
+            try capture("download-dark", expectedRoot: empty)
+            precondition(PreviewProbe.reads > readsBeforeCatalog)
             precondition(!catalog.openSearch && catalog.progress == nil)
+            catalog.previewTransfer(0.42)
+            try capture("download-progress-dark", expectedRoot: empty, expectedProgress: 0.42)
+            catalog.previewTransfer(1)
+            try capture("download-check-dark", expectedRoot: empty, expectedProgress: 1)
+            catalog.previewTransfer(nil)
+            route.visible = false
+            catalog.useWorkspaceFixture()
+            precondition(catalog.progress == nil && catalog.transferDetail.isEmpty)
             catalog.libraryOpen = false
             RunLoop.main.run(until: Date().addingTimeInterval(0.35))
             precondition(window.frame == frame && runtime.draft.isEmpty)
@@ -709,6 +722,9 @@ enum WorkspaceSmoke {
                           museGlimmer: false, layout: .init(maximum: 32768, bytesPerToken: 262144, q8Compatible: true))
             ])
             try capture("model-import-light")
+            window.appearance = NSAppearance(named: .darkAqua)
+            try capture("model-import-dark")
+            window.appearance = NSAppearance(named: .aqua)
             catalog.previewFiles([])
             catalog.libraryOpen = false
             RunLoop.main.run(until: Date().addingTimeInterval(0.35))
