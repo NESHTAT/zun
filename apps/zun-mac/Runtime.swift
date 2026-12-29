@@ -659,12 +659,43 @@ final class Runtime: ObservableObject {
     }
     @Published private(set) var startedAt = Date()
     private var resetAfterStop = false
-    @Published var draft = "" { didSet { lastActivity = .now; if draft.isEmpty { importedText = false } } }
+    @Published var draft = "" {
+        didSet {
+            lastActivity = .now
+            // Quick and other clients may edit the entire prompt. Never remove
+            // text using stale attachment boundaries after an external edit.
+            draftParts = nil
+            if draft.isEmpty { importedText = false }
+        }
+    }
+    private var draftParts: (question: String, excerpt: String, importedQuestion: Bool)?
+    var pendingExcerpt: String? { draftParts?.excerpt }
+    var composerQuestion: String {
+        get { draftParts?.question ?? draft }
+        set {
+            if let excerpt = pendingExcerpt {
+                compose(question: newValue, excerpt: excerpt)
+            } else {
+                draft = newValue
+            }
+        }
+    }
+    private func compose(question: String, excerpt: String) {
+        let importedQuestion = draftParts?.importedQuestion ?? importedText
+        draft = question + (question.isEmpty ? "" : "\n\n") + excerpt
+        draftParts = (question, excerpt, importedQuestion)
+    }
+    func removeExcerpt() {
+        guard !asking, !dictating, pendingQuestion == nil, let parts = draftParts else { return }
+        draft = parts.question
+        importedText = !draft.isEmpty && parts.importedQuestion
+    }
     var importedText = false
     func insertExcerpt(_ value: String) -> Bool {
         guard !asking, !dictating, pendingQuestion == nil, !value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
               value.utf8.count <= DocumentExcerpts.draftLimit else { return false }
-        draft += (draft.isEmpty ? "" : "\n\n") + value
+        let excerpt = pendingExcerpt.map { $0 + "\n\n" + value } ?? value
+        compose(question: composerQuestion, excerpt: excerpt)
         importedText = true
         lookupMode = .off
         return true
@@ -1291,14 +1322,12 @@ final class Runtime: ObservableObject {
                         self.stop()
                         return
                     }
-                    let saved = self.draft
                     let photo = self.photo
                     let question = self.pendingQuestion
-                    self.clearChat()
-                    self.draft = saved
+                    self.clearChat(keepingDraft: true)
                     self.startIdleChecks(for: p)
                     if gguf?.daily == true && photo?.selection == selectionID { self.photo = photo }
-                    if let question, question == saved, let submittedAt {
+                    if let question, question == self.draft, let submittedAt {
                         self.send(coldStart: ColdStart(submittedAt: submittedAt, runAt: runAt, readyAt: readyAt))
                     }
                 }
@@ -1451,7 +1480,7 @@ final class Runtime: ObservableObject {
         } else { reset() }
     }
 
-    private func clearChat() {
+    private func clearChat(keepingDraft: Bool = false) {
         guard local == nil else { return }
         turnActivity = TurnActivity()
         editing = nil
@@ -1473,10 +1502,14 @@ final class Runtime: ObservableObject {
         messages = []
         asking = false
         photo = nil
-        draft = ""
+        if !keepingDraft { draft = "" }
     }
 
     func newChat() {
+        newChat(keepingDraft: false)
+    }
+
+    private func newChat(keepingDraft: Bool) {
         lookupMode = .off
         problem = ""
         if local != nil {
@@ -1486,7 +1519,7 @@ final class Runtime: ObservableObject {
             // MLX streams all turns through one pipe without request IDs.
             // Never let an unfinished turn feed packets into a new conversation.
             if pendingQuestion != nil || (mlxSession != nil && asking) { stop() }
-            clearChat()
+            clearChat(keepingDraft: keepingDraft)
         }
     }
 
@@ -1774,9 +1807,7 @@ final class Runtime: ObservableObject {
         if ready { send(); return }
         if catalog.serverMode { start(catalog, sendDraft: true); return }
         if child == nil && !messages.isEmpty {
-            let saved = draft
-            newChat()
-            draft = saved
+            newChat(keepingDraft: true)
         }
         sendLocal(catalog)
     }

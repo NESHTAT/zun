@@ -1190,6 +1190,25 @@ enum MLXBundleTests {
         precondition(chat.importedText && chat.lookupMode == .off && !chat.asking && chat.messages.isEmpty)
         precondition(chat.draft.hasPrefix("Summarize\n\n[PDF") && chat.draft.contains("invoice"))
         precondition(!chat.draft.contains("Private") && !chat.draft.contains(url.lastPathComponent))
+        let attached = Runtime()
+        attached.draft = "Сравни"
+        precondition(attached.insertExcerpt("Строка\r\n🦊") && attached.insertExcerpt("京都"))
+        attached.composerQuestion = "Сравни оба фрагмента"
+        precondition(attached.draft.utf8.elementsEqual("Сравни оба фрагмента\n\nСтрока\r\n🦊\n\n京都".utf8))
+        attached.removeExcerpt()
+        precondition(attached.draft == "Сравни оба фрагмента" && !attached.importedText)
+        precondition(attached.insertExcerpt("private"))
+        attached.draft += " edited in Quick"
+        let edited = attached.draft
+        attached.removeExcerpt()
+        precondition(attached.draft == edited && attached.pendingExcerpt == nil && attached.importedText)
+        precondition(attached.insertExcerpt("new"))
+        attached.removeExcerpt()
+        precondition(attached.draft == edited && attached.importedText)
+        attached.draft = ""
+        precondition(attached.insertExcerpt("Only text") && attached.composerQuestion.isEmpty)
+        attached.removeExcerpt()
+        precondition(attached.draft.isEmpty && !attached.hasUnfinishedChat)
         let link = folder.appendingPathComponent("linked.pdf")
         try FileManager.default.createSymbolicLink(at: link, withDestinationURL: url)
         precondition((try? DocumentExcerpts.read([link])) == nil)

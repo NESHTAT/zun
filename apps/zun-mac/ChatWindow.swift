@@ -57,6 +57,8 @@ struct ChatWindow: View {
     @ViewState private var attachment = ""
     @ViewState private var reviewFiles: [URL] = []
     @ViewState private var attachmentError = ""
+    @ViewState private var reviewingText = false
+    @ViewState private var dropTarget = false
     @StateObject private var voice = ChatDictation()
     @StateObject private var speech = AnswerSpeech()
     @ViewState private var confirmStorage = false
@@ -339,22 +341,24 @@ struct ChatWindow: View {
                     }
             }
         }
-        .sheet(isPresented: Binding(get: { !reviewFiles.isEmpty }, set: { if !$0 { reviewFiles = [] } })) {
+        .sheet(isPresented: Binding(get: { !reviewFiles.isEmpty }, set: { if !$0 { reviewFiles = [] } }),
+               onDismiss: { focused = true }) {
             DocumentReview(source: .files(reviewFiles), runtime: runtime)
         }
-        .sheet(isPresented: Binding(get: { !attachment.isEmpty }, set: { if !$0 { attachment = "" } })) {
+        .sheet(isPresented: $reviewingText, onDismiss: { attachment = ""; focused = true }) {
             VStack(alignment: .leading, spacing: 14) {
                 Text(text("Review before inserting", "Проверьте текст перед вставкой")).font(.headline)
                 Text(text("Remove private data and secrets. Nothing is sent until you submit.",
                           "Уберите личные данные и секреты. Текст попадёт в черновик, не в запрос."))
                 TextEditor(text: $attachment).font(.body.monospaced())
                 HStack {
-                    Button(text("Cancel", "Отменить")) { attachment = "" }
+                    Button(text("Cancel", "Отменить")) { reviewingText = false }.keyboardShortcut(.cancelAction)
                     Spacer()
+                    Text("\(attachment.utf8.count) / \(DocumentExcerpts.draftLimit) B").font(.caption.monospacedDigit())
+                        .foregroundStyle(attachment.utf8.count > DocumentExcerpts.draftLimit ? Color.orange : .secondary)
                     Button(text("Insert in draft", "Вставить в черновик")) {
                         guard runtime.insertExcerpt(attachment) else { return }
-                        attachment = ""
-                        focused = true
+                        reviewingText = false
                     }.disabled(runtime.asking || runtime.pendingQuestion != nil || attachment.utf8.count > DocumentExcerpts.draftLimit ||
                                attachment.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 }
@@ -1181,7 +1185,12 @@ struct ChatWindow: View {
         } else {
             VStack(spacing: 10) {
                 if !runtime.historyWarning.isEmpty { Text(runtime.historyWarning).foregroundStyle(.orange) }
-                if !attachmentError.isEmpty { Text(attachmentError).foregroundStyle(.orange) }
+                if !attachmentError.isEmpty {
+                    HStack {
+                        Label(attachmentError, systemImage: "exclamationmark.circle").font(.callout)
+                        icon("xmark", text("Dismiss", "Закрыть")) { attachmentError = ""; focused = true }
+                    }
+                }
                 if !voice.error.isEmpty {
                     HStack {
                         Text(voice.error).font(.callout).foregroundStyle(.secondary)
@@ -1356,23 +1365,36 @@ struct ChatWindow: View {
     }
 
     @discardableResult private func attach(_ urls: [URL]) -> Bool {
-        guard !runtime.asking, runtime.pendingQuestion == nil, attachment.isEmpty, reviewFiles.isEmpty,
+        guard !runtime.asking, !voice.active, runtime.pendingQuestion == nil, !reviewingText, reviewFiles.isEmpty,
               let url = urls.first, urls.allSatisfy(\.isFileURL) else { return false }
         attachmentError = ""
         guard urls.count <= DocumentExcerpts.fileLimit else {
             attachmentError = text("Choose up to eight documents at once.", "Выберите до восьми документов за раз.")
             return false
         }
-        if urls.count > 1 || url.pathExtension.lowercased() == "pdf" { reviewFiles = urls; return true }
-        if (catalog.optimized || catalog.gguf?.daily == true) && photoFormats.contains(url.pathExtension.lowercased()) {
+        if urls.contains(where: { photoFormats.contains($0.pathExtension.lowercased()) }) {
+            guard urls.count == 1, runtime.photo == nil else {
+                attachmentError = text("Add one photo at a time. Remove the current photo to replace it.",
+                                       "Добавляйте фото по одному. Для замены уберите текущее фото.")
+                return false
+            }
+            guard catalog.optimized || catalog.gguf?.daily == true else {
+                attachmentError = text("Choose a model with image support.", "Выберите модель с поддержкой изображений.")
+                return false
+            }
             do {
                 runtime.photo = try ChatPhoto(url: url, selection: catalog.selectionID)
+                focused = true
                 if runtime.lookupMode == .once { runtime.lookupMode = .off }
             }
             catch { attachmentError = text("Cannot read image (32 MB maximum).", "Не удалось открыть изображение (до 32 МБ).") }
             return attachmentError.isEmpty
         }
-        do { attachment = try ChatStorage.readText(url) }
+        if urls.count > 1 || url.pathExtension.lowercased() == "pdf" { reviewFiles = urls; return true }
+        do {
+            attachment = try ChatStorage.readText(url)
+            reviewingText = true
+        }
         catch CocoaError.fileReadTooLarge { reviewFiles = urls }
         catch {
             attachmentError = text("Choose a local PDF or UTF-8 file: TXT, MD, CSV, Swift, Rust or Python.",
@@ -1443,7 +1465,7 @@ struct ChatWindow: View {
                 Menu {
                     Button { pickAttachment(photoOnly: true) } label: {
                         Label(text("Photo", "Фото"), systemImage: "photo")
-                    }
+                    }.disabled(runtime.photo != nil)
                     Button { pickAttachment(photoOnly: false) } label: {
                         Label(text("Files", "Файлы"), systemImage: "paperclip")
                     }
@@ -1465,24 +1487,33 @@ struct ChatWindow: View {
                     Button("Отмена") { runtime.cancelEdit(); focused = true }
                 }.font(.chat(12)).foregroundStyle(.secondary).padding(.horizontal, 10)
             }
-            if let picture = runtime.photo {
-                HStack {
-                    if let image = NSImage(data: picture.jpeg) {
-                        Image(nsImage: image).resizable().scaledToFit().frame(width: 64, height: 48)
+            if !busy && (runtime.photo != nil || runtime.pendingExcerpt != nil) {
+                HStack(spacing: 8) {
+                    if let photo = runtime.photo {
+                        DraftAttachment(photo: photo, excerpt: nil) {
+                            runtime.photo = nil
+                            attachmentError = ""
+                            focused = true
+                        }
                     }
-                    Text(text("Image for this turn", "Изображение для этого вопроса")).font(.caption)
-                    Button(text("Remove", "Убрать")) { runtime.photo = nil }.disabled(busy)
-                }
+                    if let excerpt = runtime.pendingExcerpt {
+                        DraftAttachment(photo: nil, excerpt: excerpt) {
+                            runtime.removeExcerpt()
+                            focused = true
+                        }
+                    }
+                }.disabled(runtime.pendingQuestion != nil || voice.active)
+                    .padding(.horizontal, 6).padding(.top, 5).transition(lift)
             }
             if voice.active {
                 DictationBar(voice: voice).transition(lift)
             } else {
-            ComposerLayout(expanded: empty || runtime.editing != nil || runtime.photo != nil || (!busy && runtime.draft.contains("\n"))) {
-            TextField("", text: busy ? .constant("") : $runtime.draft, axis: .vertical)
+            ComposerLayout(expanded: empty || runtime.editing != nil || runtime.photo != nil || runtime.pendingExcerpt != nil || (!busy && runtime.composerQuestion.contains("\n"))) {
+            TextField("", text: busy ? .constant("") : $runtime.composerQuestion, axis: .vertical)
                 .lineLimit(1...7).textFieldStyle(.plain).font(.chat(16))
                 .accessibilityLabel(placeholder)
                 .overlay(alignment: .leading) {
-                    if runtime.draft.isEmpty && !busy {
+                    if runtime.composerQuestion.isEmpty && !busy {
                         ComposerHint(base: placeholder, rotate: empty && showingChat && route.visible && !reducedMotion)
                             .font(.chat(15)).lineLimit(1)
                             .foregroundStyle(neutral(146, 102))
@@ -1491,7 +1522,6 @@ struct ChatWindow: View {
                 }
                 .frame(maxWidth: .infinity, minHeight: 24, alignment: .leading)
                 .focused($focused).disabled(runtime.asking || runtime.pendingQuestion != nil)
-                .dropDestination(for: URL.self) { urls, _ in attach(urls) }
                 .onKeyPress(.return, phases: .down) { key in
                     if (catalog.optimized || external || catalog.serverMode) && key.modifiers.contains(.shift) { return .ignored }
                     submit()
@@ -1520,8 +1550,8 @@ struct ChatWindow: View {
                     speech.stop()
                     focused = false
                     voice.start { value in
-                        let space = runtime.draft.last?.isWhitespace == false ? " " : ""
-                        runtime.draft += space + value
+                        let space = runtime.composerQuestion.last?.isWhitespace == false ? " " : ""
+                        runtime.composerQuestion += space + value
                         focused = true
                     }
                 } label: {
@@ -1581,10 +1611,14 @@ struct ChatWindow: View {
             .animation(motion, value: voice.active)
             .overlay {
                 RoundedRectangle(cornerRadius: 24, style: .continuous)
-                    .strokeBorder(focused ? neutral(145, 118) : .clear, lineWidth: 1)
+                    .strokeBorder(dropTarget ? accent : focused ? neutral(145, 118) : .clear, lineWidth: dropTarget ? 2 : 1)
                     .allowsHitTesting(false)
             }
-            .animation(reducedMotion ? nil : .timingCurve(0.22, 1, 0.36, 1, duration: 0.32), value: runtime.draft.contains("\n"))
+            .dropDestination(for: URL.self) { urls, _ in attach(urls) } isTargeted: { dropTarget = $0 && !busy && !voice.active }
+            .animation(motion, value: dropTarget)
+            .animation(motion, value: runtime.pendingExcerpt != nil)
+            .animation(motion, value: runtime.photo != nil)
+            .animation(motion, value: runtime.composerQuestion.contains("\n"))
             .animation(motion, value: focused)
             .animation(motion, value: canSend)
             .animation(motion, value: runtime.asking)
@@ -2008,6 +2042,62 @@ extension ChatWindow {
                 try ChatStorage.export(runtime.exportable).write(to: url, options: .atomic)
             }
         } catch { transferError = error.localizedDescription }
+    }
+}
+
+private struct DraftAttachment: View {
+    let photo: ChatPhoto?
+    let excerpt: String?
+    let remove: () -> Void
+    @ViewState private var preview = false
+    @Environment(\.colorScheme) private var scheme
+
+    var body: some View {
+        let title = photo == nil ? text("Excerpt", "Отрывок") : text("Photo", "Фото")
+        let bytes = photo?.jpeg.count ?? excerpt?.utf8.count ?? 0
+        let size = bytes < 1024 ? "\(bytes) " + text("B", "Б") :
+            (Double(bytes) / 1024).formatted(.number.precision(.fractionLength(0...1))) + text(" KiB", " КиБ")
+        let image = photo.flatMap { NSImage(data: $0.jpeg) }
+        let removeTitle = photo == nil ? text("Remove excerpt", "Убрать отрывок") : text("Remove photo", "Убрать фото")
+        HStack(spacing: 3) {
+            Button { preview = true } label: {
+                HStack(spacing: 8) {
+                    if let image {
+                        Image(nsImage: image).resizable().scaledToFill().frame(width: 34, height: 34)
+                            .clipShape(RoundedRectangle(cornerRadius: 8))
+                    } else {
+                        Image(systemName: "doc.text").font(.system(size: 18)).frame(width: 30)
+                    }
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(title).font(.chat(13, weight: .medium))
+                        Text(size).font(.chat(11)).foregroundStyle(Color(white: scheme == .dark ? 0.7 : 0.36))
+                    }.lineLimit(1)
+                }.contentShape(Rectangle())
+            }.buttonStyle(.plain).help(text("Preview", "Предпросмотр"))
+                .accessibilityLabel(text("Preview", "Предпросмотр") + ": " + title + ", " + size)
+                .popover(isPresented: $preview, arrowEdge: .bottom) {
+                    VStack(alignment: .leading, spacing: 12) {
+                        HStack {
+                            Text(title).font(.headline)
+                            Text(size).foregroundStyle(.secondary)
+                            Spacer()
+                            Button(text("Done", "Готово")) { preview = false }.keyboardShortcut(.cancelAction)
+                        }
+                        if let image {
+                            Image(nsImage: image).resizable().scaledToFit().frame(maxWidth: .infinity, maxHeight: 240)
+                        } else if let excerpt {
+                            ScrollView {
+                                Text(verbatim: excerpt).font(.chat(14)).lineSpacing(4).textSelection(.enabled)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                            }.frame(maxHeight: 220)
+                        }
+                    }.padding(16).frame(width: 372)
+                }
+            Button(action: remove) {
+                Image(systemName: "xmark").font(.system(size: 11, weight: .medium))
+                    .frame(width: 28, height: 32).contentShape(Rectangle())
+            }.buttonStyle(.plain).help(removeTitle).accessibilityLabel(removeTitle)
+        }.padding(5).background(Color(white: scheme == .dark ? 0.1 : 1), in: RoundedRectangle(cornerRadius: 12))
     }
 }
 

@@ -581,6 +581,10 @@ enum WorkspaceSmoke {
             catalog.libraryOpen = false
             runtime.draft = "Сравни эти варианты.\nСоставь короткую таблицу."
             try capture("metal-expanded")
+            precondition(runtime.insertExcerpt("Киото · Философская тропа\nПешком около двух часов."))
+            try capture("composer-compact")
+            runtime.removeExcerpt()
+            precondition(runtime.draft == "Сравни эти варианты.\nСоставь короткую таблицу.")
             runtime.draft = ""
             runtime.messages = [Message(role: "user", content: "Что такое контекст?"),
                                 Message(role: "assistant", content: "Контекст — это текст, который модель видит при подготовке ответа. В него входят ваш вопрос и предыдущие сообщения.",
@@ -751,7 +755,17 @@ enum WorkspaceSmoke {
                 """, info: sample)
             ]
             try capture("session-dark")
+            runtime.draft = "Сверь маршрут с заметками."
+            precondition(runtime.insertExcerpt("Киото · Философская тропа\nПешком около двух часов."))
+            runtime.photo = try ChatPhoto(url: Bundle.main.url(forResource: "Fox", withExtension: "png")!,
+                                          selection: catalog.selectionID)
+            try capture("composer-dark")
             window.appearance = NSAppearance(named: .aqua)
+            try capture("composer-light")
+            runtime.photo = nil
+            runtime.removeExcerpt()
+            precondition(runtime.draft == "Сверь маршрут с заметками.")
+            runtime.draft = ""
             try capture("session-light")
             runtime.messages = beforeSession
             try capture("zun-desktop-light")
