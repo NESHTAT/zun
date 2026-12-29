@@ -709,7 +709,7 @@ enum WorkspaceSmoke {
             window.setFrame(frame, display: true)
             precondition(route.document.content == originalText && route.document.changed)
             route.document.append(String(repeating: "\n", count: 256))
-            precondition(!route.document.supportsPreview)
+            precondition(route.document.supportsPreview)
             let notation = #"""
             ## Расчёт скорости
             Средняя скорость на участке:
@@ -732,6 +732,18 @@ enum WorkspaceSmoke {
             clickChat(1036, 207)
             try capture("notation-source-light")
             precondition(route.document.content == notation && route.document.preview)
+            let itinerary = "## Киото · маршрут\nДень | Район | Пешком\n:--- | :---: | ---:\n" +
+                (1...300).map { "\($0) | \($0.isMultiple(of: 2) ? "Арасияма" : "Хигасияма") | \($0 + 1) км" }.joined(separator: "\n")
+            route.document.content = itinerary
+            try capture("canvas-pages-light")
+            clickChat(812, 126)
+            window.appearance = NSAppearance(named: .darkAqua)
+            try capture("canvas-pages-dark")
+            clickChat(1103, 126)
+            try capture("canvas-pages-last")
+            clickChat(1053, 126)
+            try capture("canvas-pages-first")
+            precondition(route.document.content == itinerary)
             window.appearance = NSAppearance(named: .darkAqua)
             window.setFrame(frame, display: true)
             route.editorOpen = false
