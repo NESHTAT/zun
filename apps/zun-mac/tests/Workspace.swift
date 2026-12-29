@@ -708,6 +708,16 @@ enum WorkspaceSmoke {
             catalog.optimized = true
             try capture("zun-desktop-dark")
             let beforeSession = runtime.messages
+            func clickChat(_ x: CGFloat, _ y: CGFloat) {
+                let point = NSPoint(x: x, y: host.view.bounds.height - y)
+                for kind in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+                    let event = NSEvent.mouseEvent(with: kind, location: point, modifierFlags: [],
+                        timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+                        context: nil, eventNumber: 1, clickCount: 1, pressure: 1)!
+                    window.sendEvent(event)
+                }
+                RunLoop.main.run(until: Date().addingTimeInterval(0.35))
+            }
             let question = "Как собрать маршрут по дням на Swift?"
             let prefix = """
             ## Маршрут по дням
@@ -726,17 +736,26 @@ enum WorkspaceSmoke {
             runtime.draft = question
             runtime.liveReply.reset()
             runtime.asking = true
+            let reasoning = "План маршрута: сгруппировать остановки по дням и сохранить их исходный порядок внутри каждой группы."
+            runtime.liveReply.reasoning = reasoning
+            try capture("thinking", streamingFixture: true)
+            clickChat(320, 160)
+            try capture("thinking-expanded", streamingFixture: true)
             runtime.liveReply.append(prefix)
             try capture("stream-code", streamingFixture: true)
             runtime.liveReply.append("\n```")
             try capture("stream-closed", streamingFixture: true)
             runtime.asking = false
             runtime.draft = ""
-            runtime.messages = [Message(role: "user", content: question), Message(role: "assistant", content: prefix + "\n```")]
+            runtime.messages = [Message(role: "user", content: question),
+                                Message(role: "assistant", content: prefix + "\n```", reasoning: reasoning,
+                                        id: runtime.liveReply.messageID)]
             runtime.liveReply.reset()
             try capture("stream-final")
             window.appearance = NSAppearance(named: .aqua)
             try capture("stream-light")
+            clickChat(320, 160)
+            try capture("reasoning-toggle-light")
             window.appearance = NSAppearance(named: .darkAqua)
             runtime.messages = [
                 Message(role: "user", content: "Как провести утро в Киото без спешки?"),
@@ -760,8 +779,22 @@ enum WorkspaceSmoke {
             runtime.photo = try ChatPhoto(url: Bundle.main.url(forResource: "Fox", withExtension: "png")!,
                                           selection: catalog.selectionID)
             try capture("composer-dark")
+            func preview(_ x: CGFloat, _ name: String) throws {
+                let visible = Set(NSApp.windows.filter(\.isVisible).map(\.windowNumber))
+                clickChat(x, 615)
+                guard let popover = NSApp.windows.first(where: { $0.isVisible && !visible.contains($0.windowNumber) && $0.parent === window }),
+                      let content = popover.contentView, let rep = content.bitmapImageRepForCachingDisplay(in: content.bounds)
+                else { throw CocoaError(.fileReadUnknown) }
+                content.cacheDisplay(in: content.bounds, to: rep)
+                try rep.representation(using: .png, properties: [:])!.write(to: folder.appendingPathComponent(name + ".png"))
+                clickChat(600, 580)
+                RunLoop.main.run(until: Date().addingTimeInterval(0.3))
+                precondition(runtime.composerQuestion == "Сверь маршрут с заметками." && runtime.photo != nil && runtime.pendingExcerpt != nil)
+            }
+            try preview(313, "photo-preview")
             window.appearance = NSAppearance(named: .aqua)
             try capture("composer-light")
+            try preview(439, "excerpt-preview")
             runtime.photo = nil
             runtime.removeExcerpt()
             precondition(runtime.draft == "Сверь маршрут с заметками.")

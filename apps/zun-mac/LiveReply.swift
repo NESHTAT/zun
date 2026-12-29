@@ -11,6 +11,8 @@ extension ContinuousClock.Instant {
 // Only the active answer observes the frame clock. Completed turns are plain text.
 @MainActor
 final class LiveReply: NSObject, ObservableObject {
+    // Keep disclosure state attached to the same turn after it enters history.
+    private(set) var messageID = UUID()
     @Published private(set) var frame = AttributedString() {
         didSet {
             guard firstTextAt == nil, frame.characters.contains(where: { !$0.isWhitespace }) else { return }
@@ -41,6 +43,7 @@ final class LiveReply: NSObject, ObservableObject {
 
     func reset() {
         stop()
+        messageID = UUID()
         started = .now
         firstTextAt = nil
         frame = AttributedString()
@@ -150,15 +153,34 @@ final class LiveReply: NSObject, ObservableObject {
 struct ReasoningView: View {
     let content: String
     let active: Bool
+    @Binding var expanded: Bool
+    @Environment(\.accessibilityReduceMotion) private var reduced
+    @Environment(\.colorScheme) private var scheme
 
     var body: some View {
         if !content.isEmpty {
-            DisclosureGroup(active ? text("Thinking…", "Размышляю…") : text("Reasoning", "Размышления")) {
-                Text(verbatim: content).textSelection(.enabled).lineSpacing(3)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.leading, 12).overlay(alignment: .leading) { Divider() }
-                    .padding(.vertical, 6)
-            }.foregroundStyle(.secondary).font(.callout)
+            let label = active ? text("Thinking…", "Размышляю…") : text("Reasoning", "Размышления")
+            VStack(alignment: .leading, spacing: 5) {
+                Button {
+                    withAnimation(reduced ? nil : .easeOut(duration: 0.16)) { expanded.toggle() }
+                } label: {
+                    HStack(spacing: 7) {
+                        Image(systemName: "lightbulb").font(.system(size: 14))
+                            .symbolEffect(.pulse, options: .repeating, isActive: active && !reduced)
+                        Text(label).font(.chat(13, weight: .medium))
+                        Image(systemName: "chevron.right").font(.system(size: 10, weight: .medium))
+                            .rotationEffect(.degrees(expanded ? 90 : 0))
+                    }.frame(minHeight: 30).contentShape(Rectangle())
+                }.buttonStyle(.plain)
+                    .accessibilityLabel(label)
+                    .accessibilityValue(expanded ? text("Expanded", "Развёрнуто") : text("Collapsed", "Свёрнуто"))
+                if expanded {
+                    Text(verbatim: content).textSelection(.enabled).font(.chat(14)).lineSpacing(4)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.leading, 21).padding(.bottom, 8)
+                        .transition(reduced ? .identity : .opacity)
+                }
+            }.foregroundStyle(Color(white: scheme == .dark ? 0.71 : 0.36))
         }
     }
 }
@@ -166,10 +188,16 @@ struct ReasoningView: View {
 struct LiveReplyView: View {
     @ObservedObject var reply: LiveReply
     var compact = false
+    var expansion: Binding<UUID?>?
+    @ViewState private var compactExpansion: UUID?
     @Environment(\.accessibilityReduceMotion) private var reduced
 
     var body: some View {
-        ReasoningView(content: reply.reasoning, active: reply.frame.characters.isEmpty)
+        let selection = expansion ?? $compactExpansion
+        let id = reply.messageID
+        ReasoningView(content: reply.reasoning, active: reply.frame.characters.isEmpty,
+                      expanded: Binding(get: { selection.wrappedValue == id },
+                                        set: { selection.wrappedValue = $0 ? id : nil }))
         if reply.frame.characters.isEmpty && reply.reasoning.isEmpty {
             let label = Text(text("Preparing an answer…", "Готовлю ответ…")).font(.chat(15))
             label.foregroundStyle(.secondary).overlay {
@@ -190,11 +218,11 @@ struct LiveReplyView: View {
                 if compact {
                     Text(reply.frame)
                 } else {
-                    ChatMarkup(source: reply.visible).equatable()
+                    ChatMarkup(source: reply.visible, streaming: !reduced).equatable()
                 }
             }.font(.chat(16)).lineSpacing(6)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .transaction { $0.animation = nil }
+                .transaction { if compact || reduced { $0.animation = nil } }
         }
     }
 }
