@@ -787,6 +787,19 @@ enum MLXBundleTests {
         readings.record(nil)
         precondition(readings.recent() == nil && readings.sessionPeak == 58)
         let point = MonitorPoint(cpu: 0, gpu: 100, available: 2 * gib, temperature: 47.5)
+        precondition(Page.system.matchesSettings("температура GPU") && Page.preferences.matchesSettings("история"))
+        precondition(Page.status.matchesSettings("кэш") && !Page.logs.matchesSettings("GPU температура"))
+        let sampleChat = [
+            Message(role: "assistant", content: "a", info: AnswerInfo(rate: 23, rateEstimated: false)),
+            Message(role: "user", content: "b"),
+            Message(role: "assistant", content: "c", info: AnswerInfo(rate: 42)),
+            Message(role: "assistant", content: "d", info: AnswerInfo(rate: 31, rateEstimated: true))
+        ]
+        let observed = ReplySamples(sampleChat, measuredOnly: true)
+        precondition(observed.rates == [23, nil, nil] && observed.latest == nil && !observed.includesEstimates)
+        let combinedRates = ReplySamples(sampleChat, measuredOnly: false)
+        precondition(combinedRates.rates == [23, 42, 31] && combinedRates.latest?.contains("≈") == true)
+        precondition(ReplySamples(Array(repeating: sampleChat[0], count: 60), measuredOnly: true).rates.count == 45)
         precondition(point.cpu == 0 && point.gpu == 100 && point.available == 2 && point.temperature == 47.5)
         let missing = MonitorPoint(cpu: .nan, gpu: 101, available: -1, temperature: 0)
         precondition(missing.cpu == nil && missing.gpu == nil && missing.available == nil && missing.temperature == nil)

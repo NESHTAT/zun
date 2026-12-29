@@ -89,16 +89,19 @@ struct StatRow: View {
 }
 
 private struct Trace: View {
-    let values: [[Double]]
+    let values: [[Double?]]
     let colors: [Color]
     var body: some View {
         Canvas { context, size in
             for (line, color) in zip(values, colors) {
                 var path = Path()
-                for (i, n) in line.enumerated() {
+                var connected = false
+                for (i, sample) in line.enumerated() {
+                    guard let n = sample else { connected = false; continue }
                     let point = CGPoint(x: size.width * CGFloat(i) / CGFloat(max(1, line.count - 1)),
                                         y: size.height * (1 - min(100, max(0, n)) / 100))
-                    if i == 0 { path.move(to: point) } else { path.addLine(to: point) }
+                    if connected { path.addLine(to: point) } else { path.move(to: point) }
+                    connected = true
                 }
                 context.stroke(path, with: .color(color), lineWidth: 1.4)
             }
@@ -108,7 +111,7 @@ private struct Trace: View {
 
 struct SystemStats: View {
     @ViewState private var previous: [Processor] = []
-    @ViewState private var history: [String: [Double]] = [:]
+    @ViewState private var history: [String: [Double?]] = [:]
     @ViewState private var ram: [Int64] = []
     @ViewState private var gpuMemory: Int64?
     @ViewState private var averages = "—"
@@ -124,12 +127,13 @@ struct SystemStats: View {
         }
     }
 
-    private func append(_ key: String, _ value: Double) {
+    private func append(_ key: String, _ value: Double?) {
         history[key] = Array(((history[key] ?? []) + [value]).suffix(45))
     }
 
     private func sample() {
         let now = Snapshot.cpu()
+        var readings: [String: Double] = [:]
         if now.count == previous.count {
             let groups = Dictionary(grouping: now.indices) { Snapshot.clusters[$0] ?? "CPU" }
             for (key, indices) in groups {
@@ -138,24 +142,26 @@ struct SystemStats: View {
                     used += Double(now[i].active - previous[i].active)
                     all += Double(now[i].total - previous[i].total)
                 }
-                if all > 0 { append(key, used * 100 / all) }
+                if all > 0 && used <= all { readings[key] = used * 100 / all }
             }
         }
         previous = now
+        for key in Set(history.keys).union(readings.keys) where key != "GPU" { append(key, readings[key]) }
         let (load, bytes) = Snapshot.gpu()
-        if let load { append("GPU", load) }
-        gpuMemory = bytes
+        append("GPU", load.flatMap { (0...100).contains($0) ? $0 : nil })
+        gpuMemory = bytes.flatMap { $0 >= 0 ? $0 : nil }
         ram = memorySnapshot()
         var loads = [Double](repeating: 0, count: 3)
         if getloadavg(&loads, 3) == 3 {
             averages = loads.map { String(format: "%.2f", $0) }.joined(separator: " · ")
-        }
+        } else { averages = "—" }
     }
 
     private func gauge(_ label: String, _ number: Double?, _ color: Color) -> some View {
         VStack(spacing: 4) {
             StatRow(label, value: number.map { String(format: "%.0f%%", $0) } ?? "—")
-            ProgressView(value: min(100, max(0, number ?? 0)), total: 100).tint(color)
+            if let number { ProgressView(value: number, total: 100).tint(color) }
+            else { Capsule().fill(.primary.opacity(0.06)).frame(height: 4).accessibilityHidden(true) }
         }
     }
 
@@ -167,7 +173,7 @@ struct SystemStats: View {
             Text("CPU").font(.caption.bold()).foregroundStyle(.secondary)
             if keys.isEmpty { gauge("CPU", nil, .orange) }
             ForEach(keys.indices, id: \.self) { i in
-                gauge(names[keys[i]] ?? keys[i], history[keys[i]]?.last, colors[i])
+                gauge(names[keys[i]] ?? keys[i], history[keys[i]]?.last ?? nil, colors[i])
             }
             Trace(values: keys.compactMap { history[$0] }, colors: colors)
             StatRow(text("Thermal state", "Термосостояние"), value: thermal)
@@ -175,7 +181,7 @@ struct SystemStats: View {
             let minutes = Int(ProcessInfo.processInfo.systemUptime / 60)
             StatRow(text("Uptime", "Время работы"), value: "\(minutes / 60)" + text(" h ", " ч ") + "\(minutes % 60)" + text(" min", " мин"))
             Divider()
-            gauge("GPU", history["GPU"]?.last, .green)
+            gauge("GPU", history["GPU"]?.last ?? nil, .green)
             StatRow(text("GPU memory", "Память GPU"), value: gpuMemory.map(memory) ?? "—")
             Trace(values: [history["GPU"] ?? []], colors: [.green])
             Divider()
@@ -226,11 +232,35 @@ struct MonitorPoint {
     }
 }
 
+struct ReplySamples {
+    let rates: [Double?]
+    let latest: String?
+    let includesEstimates: Bool
+
+    init(_ messages: [Message], measuredOnly: Bool) {
+        let replies = Array(messages.reversed().lazy.filter { $0.role == "assistant" }.prefix(45)).reversed()
+        var estimated = false
+        let values = replies.map { message -> Double? in
+            guard let info = message.info, let rate = info.rate, rate.isFinite, rate > 0 else { return nil }
+            if measuredOnly && info.rateEstimated != false { return nil }
+            if info.rateEstimated == true { estimated = true }
+            return rate
+        }
+        rates = values
+        latest = (values.last ?? nil).flatMap { replies.last?.info?.rateText($0) }
+        includesEstimates = estimated
+    }
+}
+
 private struct MonitorGraph: View {
     let title: String
     let value: String
     let samples: [Double?]
     let ceiling: Double
+    var unit = ""
+    var estimated = false
+    @Environment(\.colorScheme) private var scheme
+    private var muted: Color { Color(white: scheme == .dark ? 0.69 : 0.35) }
     private var color: Color { .primary.opacity(0.78) }
 
     private func draw(_ context: inout GraphicsContext, _ size: CGSize) {
@@ -255,12 +285,29 @@ private struct MonitorGraph: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Text(title).font(.chat(12)).foregroundStyle(.secondary)
-            Text(value).font(.chat(21, weight: .medium)).monospacedDigit()
-            Canvas { context, size in draw(&context, size) }
-                .frame(height: 32).accessibilityHidden(true)
-        }.tile().accessibilityElement(children: .combine)
+        let valid = samples.compactMap { $0 }
+        VStack(alignment: .leading, spacing: 5) {
+            HStack {
+                Text(title).font(.chat(13, weight: .medium))
+                Spacer()
+                if valid.count > 1, let low = valid.min(), let high = valid.max() {
+                    let format = FloatingPointFormatStyle<Double>.number.precision(.fractionLength(1))
+                    Text((estimated ? "≈ " : "") + low.formatted(format) + "–" + high.formatted(format) + unit)
+                        .font(.chat(12)).monospacedDigit()
+                        .help(text("Range of available samples", "Диапазон доступных значений"))
+                }
+            }.foregroundStyle(muted)
+            Text(value).font(.chat(22, weight: .medium)).monospacedDigit()
+            Group {
+                if valid.isEmpty {
+                    Text(text("No readings", "Нет данных")).font(.chat(12)).foregroundStyle(muted)
+                } else {
+                    Canvas { context, size in draw(&context, size) }.accessibilityHidden(true)
+                }
+            }.frame(height: 34)
+        }.frame(maxWidth: .infinity, alignment: .leading).padding(13)
+            .background(.primary.opacity(0.045), in: RoundedRectangle(cornerRadius: 12))
+            .accessibilityElement(children: .combine)
     }
 }
 
@@ -274,7 +321,8 @@ struct LiveMonitor: View {
     @ViewState private var workspace: WorkspaceMenu.Snapshot?
     @ViewState private var received: ContinuousClock.Instant?
     @ViewState private var details = false
-    @ViewState private var thermal = ProcessInfo.ThermalState.nominal
+    @ViewState private var thermal: ProcessInfo.ThermalState?
+    @ViewState private var measuredOnly = false
 
     private var state: String {
         if catalog.optimized {
@@ -292,7 +340,8 @@ struct LiveMonitor: View {
     }
 
     private var heat: String {
-        switch thermal {
+        guard let thermal else { return "—" }
+        return switch thermal {
         case .nominal: text("Normal", "Нормальное")
         case .fair: text("Fair", "Умеренное")
         case .serious: text("Serious", "Высокое")
@@ -305,34 +354,47 @@ struct LiveMonitor: View {
                        _ maxValue: Double) -> some View {
         let value = points.last?[keyPath: key]
         return MonitorGraph(title: title, value: value.map { $0.formatted(.number.precision(.fractionLength(1))) + unit } ?? "—",
-                            samples: points.map { $0[keyPath: key] }, ceiling: maxValue)
+                            samples: points.map { $0[keyPath: key] }, ceiling: maxValue, unit: unit)
     }
 
     private var speed: some View {
-        let replies = Array(runtime.messages.reversed().lazy.filter { $0.role == "assistant" }.prefix(45)).reversed()
-        let rates = replies.map { message -> Double? in
-            guard let rate = message.info?.rate, rate.isFinite, rate > 0 else { return nil }
-            return rate
+        let samples = ReplySamples(runtime.messages, measuredOnly: measuredOnly)
+        return VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Text(text("Current chat", "Текущий чат")).font(.chat(15, weight: .semibold))
+                Spacer()
+                Toggle(text("Measured only", "Только замеры"), isOn: $measuredOnly)
+                    .toggleStyle(.checkbox).font(.chat(13))
+                    .help(text("Hide estimates and rates of unknown origin.", "Скрыть оценки и значения без источника."))
+            }
+            MonitorGraph(title: text("Last reply", "Последний ответ"), value: samples.latest ?? "—",
+                         samples: samples.rates, ceiling: max(1, samples.rates.compactMap { $0 }.max() ?? 1),
+                         unit: text(" tok/s", " ток/с"), estimated: samples.includesEstimates)
         }
-        let value = (rates.last ?? nil).flatMap { replies.last?.info?.rateText($0) }
-        return MonitorGraph(title: text("Current chat · speed per reply", "Текущий чат · скорость по ответам"),
-                            value: value ?? "—", samples: rates, ceiling: max(1, rates.compactMap { $0 }.max() ?? 1))
     }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Picker(text("View", "Вид"), selection: $details) {
-                Text(text("Live", "Сейчас")).tag(false)
-                Text(text("System details", "Подробно о Mac")).tag(true)
-            }.pickerStyle(.segmented).labelsHidden().frame(maxWidth: 320)
+            HStack {
+                Picker(text("View", "Вид"), selection: $details) {
+                    Text(text("Live", "Сейчас")).tag(false)
+                    Text(text("System details", "Подробно о Mac")).tag(true)
+                }.pickerStyle(.segmented).labelsHidden().fixedSize()
+                Spacer()
+                if !details {
+                    Label(text("Thermal state: ", "Термосостояние: ") + heat, systemImage: "thermometer.medium")
+                        .font(.chat(13)).foregroundStyle(thermal == .critical ? Color.red : thermal == .serious ? .orange : .primary)
+                }
+            }
             if details {
                 SystemStats().tile()
             } else {
-                VStack(spacing: 10) {
-                    StatRow(model, value: state).font(.headline)
-                    StatRow(text("Thermal state", "Термосостояние"), value: heat)
-                        .foregroundStyle(thermal == .critical ? Color.red : thermal == .serious ? .orange : .secondary)
-                }.tile()
+                HStack {
+                    Label(model, systemImage: "cpu").font(.chat(14, weight: .medium)).lineLimit(1).truncationMode(.middle)
+                    Spacer()
+                    Text(state).font(.chat(12, weight: .medium)).fixedSize().padding(.horizontal, 10).frame(height: 26)
+                        .background(.primary.opacity(0.07), in: Capsule())
+                }
                 HStack {
                     graph("CPU", \.cpu, "%", 100)
                     graph("GPU", \.gpu, "%", 100)
@@ -343,9 +405,9 @@ struct LiveMonitor: View {
                     graph(text("GPU temperature", "Температура GPU"), \.temperature, " °C", 125)
                 }
                 speed
-                Text(text("Up to 45 Mac readings, about 2 seconds apart. Speed is shown for completed replies. ≈ estimated · — unavailable.",
-                          "До 45 замеров Mac с интервалом около 2 с. Скорость — по завершённым ответам. ≈ оценка · — нет данных."))
-                    .font(.caption).foregroundStyle(.secondary)
+                Text(text("Mac: up to 45 readings, about 2 s apart. Speed: last 45 replies. ≈ estimate · — unavailable.",
+                          "Mac: до 45 замеров с шагом около 2 с. Скорость: до 45 последних ответов. ≈ оценка · — нет данных."))
+                    .font(.chat(12)).foregroundStyle(.primary.opacity(0.72))
             }
         }.task(id: catalog.optimized && !details) {
             workspace = nil
@@ -361,9 +423,10 @@ struct LiveMonitor: View {
         }.task(id: details) {
             guard !details else { return }
             #if ZUN_WORKSPACE_TEST
-            if let fixture { points = fixture; return }
+            if let fixture { points = fixture; thermal = .nominal; return }
             #endif
             points = []
+            thermal = nil
             var previous: [Processor] = []
             while !Task.isCancelled {
                 let now = Processor.sample()

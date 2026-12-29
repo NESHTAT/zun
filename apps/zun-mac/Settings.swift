@@ -41,6 +41,26 @@ enum Page: String, CaseIterable {
         case .workspace: text("Control Center", "Центр управления")
         }
     }
+    func matchesSettings(_ query: String) -> Bool {
+        let keywords: String = switch self {
+        case .preferences: "Dock Quick shortcut theme history browser import export idle expert тема история браузер импорт экспорт простой выгрузка быстрый чат"
+        case .appearance: "theme light dark system тема светлая тёмная системная"
+        case .system: "CPU GPU RAM Mac monitoring temperature thermal speed tokens memory температура нагрев нагрузка скорость токены память ОЗУ"
+        case .status: "cache tokens statistics session кеш кэш токены статистика сессия"
+        case .performance: "memory budget reasoning limit tokens память бюджет рассуждения лимит токены"
+        case .models: "GGUF MLX Metal Qwen download library context cache скачать загрузки библиотека контекст кеш кэш"
+        case .network: "API key port browser ключ порт браузер"
+        case .server: "runtime engine model запуск движок модель"
+        case .workspace: "Metal MLX Qwen engine context движок контекст"
+        case .insights: "statistics analytics статистика аналитика"
+        case .logs: "events ошибки события"
+        case .about: "version update версия обновление"
+        default: ""
+        }
+        let terms = title + " " + keywords
+        return query.split(whereSeparator: \.isWhitespace).allSatisfy { terms.localizedStandardContains(String($0)) }
+    }
+
     var symbol: String {
         switch self {
         case .status: "gauge.with.dots.needle.50percent"
@@ -120,6 +140,7 @@ struct SettingsWindow<Preferences: View>: View {
     @ViewState private var confirmReset = false
     @ViewState private var copied = ""
     @ObservedObject private var updates = UpdateTransfer.shared
+    private var muted: Color { Color(white: scheme == .dark ? 0.69 : 0.36) }
 
     private var sections: [(String, [Page])] {
         let all: [(String, [Page])] = catalog.optimized ? [
@@ -132,7 +153,7 @@ struct SettingsWindow<Preferences: View>: View {
         ]
         let query = route.search.trimmingCharacters(in: .whitespacesAndNewlines)
         return all.compactMap { name, pages in
-            let matches = pages.filter { query.isEmpty || $0.title.localizedCaseInsensitiveContains(query) }
+            let matches = pages.filter { $0.matchesSettings(query) }
             return matches.isEmpty ? nil : (name, matches)
         }
     }
@@ -148,16 +169,20 @@ struct SettingsWindow<Preferences: View>: View {
                         .contentShape(Rectangle())
                 }.buttonStyle(ChatIconStyle(compact: true)).keyboardShortcut(.cancelAction)
                 HStack {
-                    Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
+                    Image(systemName: "magnifyingglass").foregroundStyle(muted)
                     TextField(text("Search settings", "Поиск настроек"), text: $route.search)
                         .textFieldStyle(.plain).focused($searching)
+                        .onSubmit {
+                            if let page = sections.first?.1.first { route.page = page; searching = false }
+                        }
+                        .onExitCommand { if route.search.isEmpty { searching = false } else { route.search = "" } }
                     if !route.search.isEmpty {
-                        Button { route.search = "" } label: { Image(systemName: "xmark.circle.fill") }.buttonStyle(.plain)
+                        Button { route.search = ""; searching = true } label: { Image(systemName: "xmark.circle.fill") }.buttonStyle(.plain)
                             .accessibilityLabel(text("Clear search", "Очистить поиск"))
                     }
                 }.font(.chat(13)).padding(.horizontal, 12).frame(height: 34)
                     .background(.primary.opacity(0.055), in: RoundedRectangle(cornerRadius: 10))
-                    .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(.primary.opacity(searching ? 0.35 : 0)).allowsHitTesting(false))
+                    .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(searching ? muted : .clear).allowsHitTesting(false))
                 ScrollView {
                     VStack(alignment: .leading, spacing: 3) {
                         let visible = sections
@@ -165,10 +190,12 @@ struct SettingsWindow<Preferences: View>: View {
                             group(section.0, section.1)
                         }
                         if visible.isEmpty {
-                            Text(text("No matching sections", "Разделы не найдены")).foregroundStyle(.secondary).padding(8)
+                            Text(text("No matching sections", "Разделы не найдены")).foregroundStyle(muted).padding(8)
+                            Button(text("Clear search", "Сбросить поиск")) { route.search = ""; searching = true }
+                                .buttonStyle(.plain).padding(8)
                         }
                     }
-                }
+                }.id(route.search)
             }.padding(.horizontal, 12).padding(.top, 34).frame(width: 218)
                 .padding(.vertical, 7).padding(.leading, 7)
             VStack(alignment: .leading, spacing: 0) {
@@ -210,14 +237,15 @@ struct SettingsWindow<Preferences: View>: View {
 
     @ViewBuilder private func group(_ name: String, _ matches: [Page]) -> some View {
         Group {
-            Text(name).font(.chat(11, weight: .medium)).foregroundStyle(.secondary).padding(.leading, 7).padding(.top, 12)
+            Text(name).font(.chat(12, weight: .medium)).foregroundStyle(muted).padding(.leading, 7).padding(.top, 10)
+                .accessibilityAddTraits(.isHeader)
             ForEach(matches, id: \.self) { page in
                 Button {
                     route.page = page
                 } label: {
                     HStack(spacing: 9) {
                         Image(systemName: page.symbol).frame(width: 18)
-                            .foregroundStyle(route.page == page ? Color.primary : .secondary)
+                            .foregroundStyle(route.page == page ? Color.primary : muted)
                         Text(page.title).font(.chat(13, weight: route.page == page ? .medium : .regular))
                             .lineLimit(1).minimumScaleFactor(0.85)
                         if page == .about, updates.release != nil {
