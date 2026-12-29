@@ -841,7 +841,79 @@ enum MLXBundleTests {
         print("Loaded sessions: headroom, invalid telemetry and bounded health retries passed")
     }
 
+    @MainActor static func checkProjectRestart(_ phase: String, in root: URL) throws {
+        let library = root.appendingPathComponent("Projects/library.json")
+        let documentURL = root.appendingPathComponent("source.md")
+        let savedURL = root.appendingPathComponent("edited.md")
+        let source = "Cafe\u{301}\r\nПроект 🌿"
+        let revised = source + "\n\nДополнение"
+        let document = LocalDocument()
+        let chat = Runtime()
+        if phase == "write" {
+            let project = LocalProject(title: "Fixture", notes: [.init(name: "source.md", content: source)])
+            try LocalProject.save([project], to: library)
+            let good = try Data(contentsOf: library)
+            let truncated = Data(good.dropLast())
+            try ChatStorage.writePrivate(truncated, to: library)
+            var edit = ProjectNoteEdit(project: project.id, original: project.notes[0])
+            edit.content = revised
+            do {
+                _ = try edit.save(to: library)
+                fatalError("overwrote a truncated library")
+            } catch is DecodingError {}
+            let after = try Data(contentsOf: library)
+            precondition(after == truncated && edit.changed && edit.content == revised)
+            // Restore the fixture explicitly; the app must not silently reset the library.
+            try ChatStorage.writePrivate(good, to: library)
+            _ = try edit.save(to: library)
+
+            try Data(source.utf8).write(to: documentURL)
+            try document.load(documentURL)
+            document.append("Дополнение")
+            let revision = document.revision
+            do {
+                try document.export(to: root)
+                fatalError("saved a document over its folder")
+            } catch is CocoaError {}
+            precondition(document.changed && document.revision == revision && document.content == revised)
+            try document.export(to: savedURL)
+            precondition(!document.changed)
+
+            chat.messages = [Message(role: "user", content: "Question"),
+                             Message(role: "assistant", content: "Answer")]
+            precondition(chat.linkActiveChat(first: chat.messages[0].id, from: nil, to: project.id))
+            chat.draft = "Unsent fixture"
+            precondition(chat.insertExcerpt(revised) && chat.hasUnfinishedChat)
+            let draft = chat.draft
+            precondition(!chat.insertExcerpt(String(repeating: "x", count: DocumentExcerpts.draftLimit + 1)))
+            precondition(chat.draft == draft && chat.importedText)
+            try ChatStorage.save(chat.exportable, in: root)
+            return
+        }
+        precondition(phase == "read")
+        let projects = try LocalProject.read(library)
+        let records = try ChatStorage.load(in: root)
+        precondition(projects.count == 1 && projects[0].notes.count == 1)
+        precondition(records.count == 1 && records[0].projectID == projects[0].id)
+        precondition(records[0].messages.map(\.content) == ["Question", "Answer"])
+        chat.history = records
+        chat.resumeChat(records[0])
+        precondition(chat.activeProject == projects[0].id && chat.draft.isEmpty && !chat.importedText)
+        try document.load(savedURL)
+        precondition(!document.changed && document.content.utf8.elementsEqual(revised.utf8))
+        precondition(projects[0].notes[0].content.utf8.elementsEqual(revised.utf8))
+        let original = try Data(contentsOf: documentURL)
+        precondition(original == Data(source.utf8))
+        print("Fresh process: project link, note retry, exact document bytes and draft isolation passed")
+    }
+
     @MainActor static func main() async throws {
+        if CommandLine.arguments.dropFirst().first == "--project-restart" {
+            precondition(CommandLine.arguments.count == 4)
+            let root = URL(fileURLWithPath: CommandLine.arguments[3], isDirectory: true).resolvingSymlinksInPath()
+            try checkProjectRestart(CommandLine.arguments[2], in: root)
+            return
+        }
         try checkLoadedSessions()
         try await checkStream()
         try checkExperience()

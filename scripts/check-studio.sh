@@ -18,3 +18,7 @@ build xcrun swiftc -D ZUN_WORKSPACE_TEST -j 1 -whole-module-optimization -parse-
     -target arm64-apple-macosx14.0 crates/zun-metal/src/InferenceGuard.swift \
     apps/zun-mac/*.swift apps/zun-mac/tests/MLXBundleTests.swift -o "$stage/check"
 taskpolicy -b nice -n 15 "$stage/check"
+mkdir -m 700 "$stage/restart"
+for phase in write read; do
+    taskpolicy -b nice -n 15 "$stage/check" --project-restart "$phase" "$stage/restart"
+done
