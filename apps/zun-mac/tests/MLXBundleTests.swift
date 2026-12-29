@@ -1218,6 +1218,9 @@ enum MLXBundleTests {
         let document = LocalDocument()
         try document.load(notes)
         let original = document.content
+        let searchable = LocalProject.Note(name: "report.md", content: String(repeating: "Пример ", count: 40) + "\r\nТест 🦊 Киото\nКонец")
+        precondition(searchable.preview(matching: "киото") == "…Тест 🦊 Киото")
+        precondition(searchable.preview(matching: "report") != nil && searchable.preview(matching: "absent") == nil)
         let projectSource = DocumentReview.Source.project([
             .init(name: "private.md", content: original),
             .init(name: "empty.txt", content: "  \n"),
