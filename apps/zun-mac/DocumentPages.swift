@@ -97,13 +97,28 @@ struct DocumentPreview: View {
                 HStack(spacing: 10) {
                     Button { index -= 1 } label: { Image(systemName: "chevron.left").frame(width: 26, height: 26) }
                         .disabled(index == 0).accessibilityLabel(text("Previous page", "Предыдущая страница"))
+                        #if ZUN_WORKSPACE_TEST
+                        .background(CanvasProbe(target: .previousPage))
+                        #endif
                     Text(text("Page \(index + 1) of \(pages.count)", "Страница \(index + 1) из \(pages.count)"))
                         .font(.chat(13, weight: .medium)).monospacedDigit()
+                        #if ZUN_WORKSPACE_TEST
+                        .background(CanvasProbe(target: .page(index + 1, of: pages.count)))
+                        #endif
                     Button { index += 1 } label: { Image(systemName: "chevron.right").frame(width: 26, height: 26) }
                         .disabled(index + 1 >= pages.count).accessibilityLabel(text("Next page", "Следующая страница"))
+                        #if ZUN_WORKSPACE_TEST
+                        .background(CanvasProbe(target: .nextPage))
+                        #endif
                     Spacer()
                     Button(text("First", "Начало")) { index = 0 }.disabled(index == 0)
+                        #if ZUN_WORKSPACE_TEST
+                        .background(CanvasProbe(target: .firstPage))
+                        #endif
                     Button(text("Last", "Конец")) { index = pages.count - 1 }.disabled(index + 1 >= pages.count)
+                        #if ZUN_WORKSPACE_TEST
+                        .background(CanvasProbe(target: .lastPage))
+                        #endif
                 }.buttonStyle(.borderless)
             }
             ScrollView {
