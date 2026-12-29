@@ -4,6 +4,29 @@ import CryptoKit
 
 @main
 enum WorkspaceSmoke {
+    @MainActor private static var clickNumber = 1000
+
+    @MainActor static func click(_ window: NSWindow, at point: NSPoint) {
+        clickNumber += 1
+        let number = clickNumber
+        func event(_ type: NSEvent.EventType) -> NSEvent {
+            NSEvent.mouseEvent(with: type, location: point, modifierFlags: [],
+                timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+                context: nil, eventNumber: number, clickCount: 1, pressure: 1)!
+        }
+        let down = event(.leftMouseDown), up = event(.leftMouseUp)
+        // AppKit field editors can track the mouse synchronously inside mouseDown.
+        // Queue the release first; deliver it ourselves only if tracking didn't consume it.
+        NSApp.postEvent(up, atStart: true)
+        window.sendEvent(down)
+        // The queue may return a copy of the NSEvent.
+        if let next = NSApp.nextEvent(matching: .leftMouseUp, until: .distantPast, inMode: .default, dequeue: false),
+           next.windowNumber == up.windowNumber, next.eventNumber == number {
+            _ = NSApp.nextEvent(matching: .leftMouseUp, until: .distantPast, inMode: .default, dequeue: true)
+            window.sendEvent(up)
+        }
+    }
+
     @MainActor static func cleanInstall() throws {
         let fs = FileManager.default
         let root = StarterRuntime.parent.deletingLastPathComponent().appendingPathComponent("Models")
@@ -680,12 +703,7 @@ enum WorkspaceSmoke {
             try capture("settings-compact-dark")
             // Press the third settings row in the fixed 820 × 540 fixture.
             let point = NSPoint(x: 86, y: host.view.bounds.height - 246)
-            for kind in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
-                let event = NSEvent.mouseEvent(with: kind, location: point, modifierFlags: [],
-                    timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
-                    context: nil, eventNumber: 1, clickCount: 1, pressure: 1)!
-                window.sendEvent(event)
-            }
+            click(window, at: point)
             try capture("settings-models-dark")
             precondition(!catalog.libraryOpen && route.page == .models && window.attachedSheet == nil)
             precondition(visible == Set(NSApp.windows.filter(\.isVisible).map(\.windowNumber)))
@@ -916,12 +934,7 @@ enum WorkspaceSmoke {
                 step("click", line: line)
                 let recipient = target ?? window
                 let point = NSPoint(x: x, y: (target?.contentView?.bounds.height ?? host.view.bounds.height) - y)
-                for kind in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
-                    let event = NSEvent.mouseEvent(with: kind, location: point, modifierFlags: [],
-                        timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: recipient.windowNumber,
-                        context: nil, eventNumber: 1, clickCount: 1, pressure: 1)!
-                    recipient.sendEvent(event)
-                }
+                click(recipient, at: point)
                 RunLoop.main.run(until: Date().addingTimeInterval(0.35))
             }
             let question = "Как собрать маршрут по дням на Swift?"
@@ -1174,12 +1187,7 @@ enum WorkspaceSmoke {
             let activityPoint = NSPoint(x: host.view.bounds.width - 78, y: host.view.bounds.height - 37)
             func toggleFind() {
                 let point = NSPoint(x: activityPoint.x - 38, y: activityPoint.y)
-                for kind in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
-                    let event = NSEvent.mouseEvent(with: kind, location: point, modifierFlags: [],
-                        timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
-                        context: nil, eventNumber: 1, clickCount: 1, pressure: 1)!
-                    window.sendEvent(event)
-                }
+                click(window, at: point)
                 RunLoop.main.run(until: Date().addingTimeInterval(0.35))
             }
             toggleFind()
@@ -1189,12 +1197,7 @@ enum WorkspaceSmoke {
             try capture("find-in-chat-dark")
             toggleFind()
             precondition(runtime.draft == "Черновик")
-            for kind in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
-                let event = NSEvent.mouseEvent(with: kind, location: activityPoint, modifierFlags: [],
-                    timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
-                    context: nil, eventNumber: 1, clickCount: 1, pressure: 1)!
-                window.sendEvent(event)
-            }
+            click(window, at: activityPoint)
             try capture("reply-activity-dark")
             precondition(runtime.draft == "Черновик" && runtime.messages[1].info?.sources?.count == 2)
             runtime.messages += [Message(role: "user", content: "А как вывести число?"),
