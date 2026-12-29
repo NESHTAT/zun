@@ -300,6 +300,23 @@ final class WorkspaceChat {
             let engine = try await resolveEngine(WorkspaceEngine.preference)
             parameters["model"] = engine.modelID
         }
+        return try await postControl(op, parameters: parameters)
+    }
+
+    // A one-shot memory wait must never migrate to a different Auto target.
+    func prepareWarmup(after wait: LaunchWait) async throws -> WorkspaceEngine? {
+        guard case let .workspace(expected, _, _) = wait.target else { return nil }
+        let engine = try await resolveEngine(WorkspaceEngine.preference)
+        guard engine == expected, !Task.isCancelled else { return nil }
+        let state = try await snapshot()
+        return wait.permitsWarmup(state) ? expected : nil
+    }
+
+    func warmup(_ engine: WorkspaceEngine) async throws {
+        _ = try await postControl("warmup", parameters: ["model": engine.modelID])
+    }
+
+    private func postControl(_ op: String, parameters: [String:Any]) async throws -> Data {
         var request = URLRequest(url: endpoint.appendingPathComponent("ui/" + op), timeoutInterval: op == "warmup" ? 270 : op == "search" ? 25 : 12)
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
@@ -351,6 +368,10 @@ struct WorkspaceMenu: View {
             WorkspaceEngine.resolve(preference, loaded: loadedEngine, metal: supports(.metal), omlx: supports(.omlx))
         }
         var selected: WorkspaceEngine { engine(for: WorkspaceEngine.preference) }
+        var launchTarget: LaunchWait.Target {
+            let engine = selected
+            return .workspace(engine: engine, context: context(for: engine), mode: mode)
+        }
         func context(for engine: WorkspaceEngine) -> Int {
             let options = windows(for: engine)
             return (options.last(where: { $0 * 1024 <= (window ?? 131072) }) ?? options.first ?? 0) * 1024

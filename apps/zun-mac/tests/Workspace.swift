@@ -105,8 +105,8 @@ enum WorkspaceSmoke {
         precondition(!delivery.finish(slow))
         for id in fast { precondition(delivery.finish(id)) }
         precondition(delivery.begin(all) == all)
-        func snapshot(_ fields: String) throws -> WorkspaceMenu.Snapshot {
-            try decoder.decode(WorkspaceMenu.Snapshot.self, from: Data(("{\"busy\":false,\"mode\":\"auto\",\"free\":20," + fields + "}").utf8))
+        func snapshot(_ fields: String, mode: String = "auto") throws -> WorkspaceMenu.Snapshot {
+            try decoder.decode(WorkspaceMenu.Snapshot.self, from: Data(("{\"busy\":false,\"mode\":\"\(mode)\",\"free\":20," + fields + "}").utf8))
         }
         let idle = try snapshot("\"ready\":false")
         let blocked = try snapshot("\"ready\":false,\"guard\":\"Защита памяти\"")
@@ -131,8 +131,11 @@ enum WorkspaceSmoke {
         precondition(examples.filter { $0.matches("mlx gguf") }.isEmpty)
         precondition((processFootprint(getpid()) ?? 0) > 0)
         precondition(processFootprint(-1) == nil && processFootprint(pid_t.max) == nil)
-        var wait = LaunchWait(selection: selection, required: threshold, now: clock)
+        var wait = LaunchWait(selection: selection, target: almost.launchTarget, required: threshold, now: clock)
+        let enoughMemory = #""launch_memory":{"available":23622320128,"required":23622320128}"#
+        let warmable = try snapshot("\"ready\":false," + enoughMemory)
         precondition(wait.sample(threshold, selection: selection, eligible: true) == .wait)
+        precondition(!wait.permitsWarmup(warmable))
         precondition(wait.sample(threshold - 1, selection: selection, eligible: true) == .wait)
         precondition(wait.sample(threshold, selection: selection, eligible: true) == .wait)
         for invalid in [(nil as Int64?, selection, true), (threshold, UUID(), true), (threshold, selection, false)] {
@@ -142,6 +145,18 @@ enum WorkspaceSmoke {
         var expired = wait
         precondition(expired.sample(threshold, selection: selection, eligible: true, now: clock + .seconds(900)) == .cancel)
         precondition(wait.sample(threshold, selection: selection, eligible: true) == .launch)
+        precondition(wait.permitsWarmup(warmable))
+        precondition(!wait.permitsWarmup(warmable, now: clock + .seconds(900)))
+        for state in [almost, loaded, idle,
+                      try snapshot("\"ready\":false," + enoughMemory, mode: "fast"),
+                      try snapshot(#""ready":false,"launch_memory":{"available":23622320128,"required":20401094656}"#),
+                      try snapshot("\"ready\":false,\"window\":262144," + enoughMemory),
+                      try snapshot("\"ready\":false,\"waiting\":1," + enoughMemory),
+                      try snapshot("\"ready\":false,\"guard\":\"thermal\"," + enoughMemory),
+                      try snapshot("\"ready\":false,\"limits\":{\"\(WorkspaceEngine.omlx.modelID)\":131072}," + enoughMemory),
+                      try snapshot(#""ready":false,"launch_memory":{"available":23622320127,"required":23622320128}"#)] {
+            precondition(!wait.permitsWarmup(state))
+        }
         let waiting = try snapshot("\"ready\":true,\"waiting\":1")
         let ready = try snapshot("\"ready\":true,\"window\":262144")
         let measured = try snapshot(#""ready":true,"session":{"requests":2,"prompt":20,"completion":52,"measured":2}"#)
