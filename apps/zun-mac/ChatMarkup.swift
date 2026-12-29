@@ -37,6 +37,7 @@ struct CopyButton: View {
 struct ChatMarkup: View, Equatable {
     let source: String
     var codeLanguage: String? = nil
+    var streaming = false
     enum Block: Equatable {
         case line(String), code(String, String), openCode(String, String), table([[String]])
     }
@@ -46,8 +47,22 @@ struct ChatMarkup: View, Equatable {
         VStack(alignment: .leading, spacing: 5) {
             ForEach(parts.indices, id: \.self) { i in
                 MarkupBlock(block: parts[i]).equatable()
+                    .modifier(BlockEntrance(enabled: streaming))
             }
         }.textSelection(.enabled)
+    }
+}
+
+private struct BlockEntrance: ViewModifier {
+    let enabled: Bool
+    @ViewState private var shown = false
+
+    func body(content: Content) -> some View {
+        content.opacity(enabled && !shown ? 0.65 : 1)
+            .onAppear {
+                guard enabled, !shown else { return }
+                withAnimation(.easeOut(duration: 0.14)) { shown = true }
+            }
     }
 }
 

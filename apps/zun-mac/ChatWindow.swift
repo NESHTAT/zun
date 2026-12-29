@@ -45,6 +45,7 @@ struct ChatWindow: View {
     @ViewState private var entered = false
     @ViewState private var followBottom = true
     @ViewState private var hoveredQuestion: UUID?
+    @ViewState private var expandedReasoning: UUID?
     @ViewState private var smartOpen = false
     @ViewState private var showAlternatives = false
     @ViewState private var estimateOpen = false
@@ -1138,7 +1139,11 @@ struct ChatWindow: View {
 
     private func reply(_ value: String?, reasoning: String = "", message: Message? = nil) -> some View {
             VStack(alignment: .leading, spacing: 8) {
-                ReasoningView(content: reasoning, active: false)
+                if let message, !reasoning.isEmpty {
+                    ReasoningView(content: reasoning, active: false,
+                                  expanded: Binding(get: { expandedReasoning == message.id },
+                                                    set: { expandedReasoning = $0 ? message.id : nil }))
+                }
                 if let value {
                     ChatMarkup(source: value).font(.chat(16)).lineSpacing(6)
                     if let message {
@@ -1163,7 +1168,7 @@ struct ChatWindow: View {
                         Text(verbatim: runtime.lookupQuery).foregroundStyle(.secondary).lineLimit(1)
                     }.font(.chat(13)).padding(.horizontal, 13).frame(height: 34)
                         .background(.primary.opacity(0.07), in: Capsule()).help(runtime.lookupQuery)
-                } else { LiveReplyView(reply: runtime.liveReply) }
+                } else { LiveReplyView(reply: runtime.liveReply, expansion: $expandedReasoning) }
             }.padding(.vertical, 6).frame(maxWidth: .infinity, alignment: .leading)
     }
 
@@ -2081,7 +2086,12 @@ private struct DraftAttachment: View {
                             Text(title).font(.headline)
                             Text(size).foregroundStyle(.secondary)
                             Spacer()
-                            Button(text("Done", "Готово")) { preview = false }.keyboardShortcut(.cancelAction)
+                            Button { preview = false } label: {
+                                Text(text("Done", "Готово")).font(.chat(13, weight: .medium))
+                                    .padding(.horizontal, 10).frame(height: 28)
+                                    .background(.primary.opacity(0.08), in: Capsule())
+                                    .contentShape(Capsule())
+                            }.buttonStyle(.plain).keyboardShortcut(.cancelAction)
                         }
                         if let image {
                             Image(nsImage: image).resizable().scaledToFit().frame(maxWidth: .infinity, maxHeight: 240)

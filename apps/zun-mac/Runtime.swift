@@ -1637,7 +1637,8 @@ final class Runtime: ObservableObject {
             let info = AnswerInfo(input: prompt, output: generated, seconds: timing.request / 1000,
                                   first: liveReply.firstTextSeconds)
             messages += [Message(role: "user", content: pending),
-                         Message(role: "assistant", content: answer, reasoning: liveReply.reasoning, info: info)]
+                         Message(role: "assistant", content: answer, reasoning: liveReply.reasoning, info: info,
+                                 id: liveReply.messageID)]
             insights.record(info)
             draft = ""
             record(prompt: prompt, generated: generated, cached: nil, seconds: timing.request / 1000)
@@ -1987,7 +1988,7 @@ final class Runtime: ObservableObject {
                 await liveReply.finish()
                 guard id == token, !Task.isCancelled else { return }
                 messages = turns + [Message(role: "assistant", content: liveReply.received,
-                                            reasoning: liveReply.reasoning, info: info, family: family)]
+                                            reasoning: liveReply.reasoning, info: info, family: family, id: liveReply.messageID)]
                 turnActivity = TurnActivity()
                 insights.record(info)
                 photo = nil
