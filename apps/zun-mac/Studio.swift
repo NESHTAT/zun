@@ -181,9 +181,9 @@ final class Studio: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDel
                 return text("Finish downloads, stop the model and close browser access first.",
                             "Дождитесь загрузки, остановите модель и отключите доступ из браузера.")
             }
-            guard !route.document.changed else {
-                return text("Save or discard the editor document before restarting.",
-                            "Перед перезапуском сохраните документ или сбросьте изменения в редакторе.")
+            guard !route.document.changed, route.document.versions.isEmpty else {
+                return text("Save your work, then choose New in Canvas to clear temporary versions before restarting.",
+                            "Сохраните работу и выберите «Новый» в Canvas, чтобы убрать временные версии перед перезапуском.")
             }
             guard !runtime.hasUnfinishedChat, window.attachedSheet == nil else {
                 return text("Save your chats and finish editing before restarting.",

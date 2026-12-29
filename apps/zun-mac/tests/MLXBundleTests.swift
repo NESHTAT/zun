@@ -1234,6 +1234,19 @@ enum MLXBundleTests {
         let notes = folder.appendingPathComponent("private-name.md")
         try Data((String(repeating: "Проект ", count: 1000) + "invoice N72").utf8).write(to: notes)
         let combined = try DocumentExcerpts.read([url, notes])
+        let canvas = LocalDocument()
+        canvas.content = "e\u{301}\r\n🦊"
+        canvas.checkpoint()
+        let firstVersion = canvas.versions[0]
+        canvas.content = "é\r\n🦊"
+        canvas.restore(firstVersion)
+        precondition(canvas.content.utf8.elementsEqual(firstVersion.body.utf8))
+        precondition(canvas.versions[0].body.utf8.elementsEqual("é\r\n🦊".utf8))
+        for i in 1...10 { canvas.content = "\(i)"; canvas.checkpoint() }
+        precondition(canvas.versions.count == 8 && canvas.versions.last?.body == "3")
+        try canvas.load(nil)
+        canvas.restore(firstVersion)
+        precondition(canvas.versions.isEmpty && canvas.content.isEmpty)
         let document = LocalDocument()
         try document.load(notes)
         let original = document.content

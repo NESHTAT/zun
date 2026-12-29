@@ -668,7 +668,28 @@ enum WorkspaceSmoke {
             let originalText = route.document.content
             route.document.preview = true
             try capture("editor-preview-dark")
+            runtime.draft = "Проверь пример"
+            window.setContentSize(NSSize(width: 1160, height: 760))
+            try capture("canvas-preview-dark")
+            window.appearance = NSAppearance(named: .aqua)
             route.document.preview = false
+            try capture("canvas-edit-light")
+            let beforeMenu = Set(NSApp.windows.filter(\.isVisible).map(\.windowNumber))
+            clickChat(1062, 38)
+            guard let projectMenu = NSApp.windows.first(where: { $0.isVisible && $0.parent === window && !beforeMenu.contains($0.windowNumber) }),
+                  let menuView = projectMenu.contentView, let image = menuView.bitmapImageRepForCachingDisplay(in: menuView.bounds) else {
+                fatalError("Missing Canvas project menu")
+            }
+            menuView.cacheDisplay(in: menuView.bounds, to: image)
+            try image.representation(using: .png, properties: [:])!.write(to: folder.appendingPathComponent("canvas-project.png"))
+            clickChat(90, 79, target: projectMenu)
+            let copiedProject = try LocalProject.read(route.projectFile)[0]
+            precondition(copiedProject.notes.count == project.notes.count + 1)
+            precondition(copiedProject.notes[0].content.utf8.elementsEqual(originalText.utf8))
+            precondition(runtime.draft == "Проверь пример" && !runtime.asking)
+            runtime.draft = ""
+            window.appearance = NSAppearance(named: .darkAqua)
+            window.setFrame(frame, display: true)
             precondition(route.document.content == originalText && route.document.changed)
             route.document.append(String(repeating: "\n", count: 256))
             precondition(!route.document.supportsPreview)
@@ -708,13 +729,14 @@ enum WorkspaceSmoke {
             catalog.optimized = true
             try capture("zun-desktop-dark")
             let beforeSession = runtime.messages
-            func clickChat(_ x: CGFloat, _ y: CGFloat) {
-                let point = NSPoint(x: x, y: host.view.bounds.height - y)
+            func clickChat(_ x: CGFloat, _ y: CGFloat, target: NSWindow? = nil) {
+                let recipient = target ?? window
+                let point = NSPoint(x: x, y: (target?.contentView?.bounds.height ?? host.view.bounds.height) - y)
                 for kind in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
                     let event = NSEvent.mouseEvent(with: kind, location: point, modifierFlags: [],
-                        timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+                        timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: recipient.windowNumber,
                         context: nil, eventNumber: 1, clickCount: 1, pressure: 1)!
-                    window.sendEvent(event)
+                    recipient.sendEvent(event)
                 }
                 RunLoop.main.run(until: Date().addingTimeInterval(0.35))
             }
