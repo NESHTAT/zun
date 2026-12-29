@@ -257,6 +257,20 @@ private struct CanvasComparison: View {
     }
 }
 
+#if ZUN_WORKSPACE_TEST
+// Measure the actual hit target without relying on popover chrome or screen scale.
+struct ProjectButtonProbe: NSViewRepresentable {
+    let id: UUID
+    final class Marker: NSView {
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
+    }
+    func makeNSView(context: Context) -> Marker { Marker() }
+    func updateNSView(_ view: Marker, context: Context) {
+        view.identifier = NSUserInterfaceItemIdentifier(id.uuidString)
+    }
+}
+#endif
+
 struct LocalEditor: View {
     @ObservedObject var document: LocalDocument
     @ObservedObject var runtime: Runtime
@@ -434,6 +448,9 @@ struct LocalEditor: View {
                                                 Label(project.title, systemImage: "folder").lineLimit(1)
                                                     .frame(maxWidth: .infinity, minHeight: 32, alignment: .leading)
                                                     .contentShape(Rectangle())
+                                                    #if ZUN_WORKSPACE_TEST
+                                                    .background(ProjectButtonProbe(id: project.id))
+                                                    #endif
                                             }.buttonStyle(ChatIconStyle(compact: true))
                                         }
                                     }

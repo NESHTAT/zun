@@ -687,7 +687,18 @@ enum WorkspaceSmoke {
             }
             menuView.cacheDisplay(in: menuView.bounds, to: image)
             try image.representation(using: .png, properties: [:])!.write(to: folder.appendingPathComponent("canvas-project.png"))
-            clickChat(90, 79, target: projectMenu)
+            // Popover margins and arrow placement differ across macOS versions.
+            func projectButton(_ node: NSView) -> NSView? {
+                if node is ProjectButtonProbe.Marker, node.identifier?.rawValue == project.id.uuidString { return node }
+                for child in node.subviews {
+                    if let button = projectButton(child) { return button }
+                }
+                return nil
+            }
+            guard let button = projectButton(menuView) else { fatalError("Missing project button") }
+            let hit = button.convert(button.bounds, to: nil)
+            precondition(!hit.isEmpty)
+            clickChat(hit.midX, menuView.bounds.height - hit.midY, target: projectMenu)
             let copiedProject = try LocalProject.read(route.projectFile)[0]
             precondition(copiedProject.notes.count == project.notes.count + 1)
             precondition(copiedProject.notes[0].content.utf8.elementsEqual(originalText.utf8))
