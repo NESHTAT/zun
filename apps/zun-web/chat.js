@@ -105,6 +105,12 @@ function readAnswer(button, value) {
 }
 window.addEventListener('pagehide',stopVoice);
 
+// Keep the browser's native warning only while this tab holds recoverable input.
+function warnBeforeLeaving(event) {
+  event.preventDefault();
+  event.returnValue = true;
+}
+
 function resizeInput() {
   const buttons = [...$('.tools').children].filter(el => !el.hidden);
   const used = buttons.reduce((total, el) => total + el.offsetWidth, (buttons.length - 1) * 6);
@@ -673,6 +679,8 @@ function controls() {
   $('#check').hidden = !state?.check;
   $('#check').disabled = !idle || !prompt;
   const occupied = !!input.value || !!jpeg || readingPhoto || !!editTarget;
+  if (occupied || submitted) window.addEventListener('beforeunload', warnBeforeLeaving);
+  else window.removeEventListener('beforeunload', warnBeforeLeaving);
   $('#starters').hidden = !idle || occupied || state.draft || state.busy;
   $('#quickNew').disabled = $('#new').disabled = !state || sending || state.busy || state.draft || occupied;
   $('#cancelEdit').disabled = sending || !!submitted;

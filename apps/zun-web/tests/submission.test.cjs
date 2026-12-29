@@ -21,10 +21,14 @@ function fixture() {
     return nodes.get(selector);
   }
   const commands = [];
+  const listeners = new Map();
   const context = vm.createContext({
     document: {querySelector: element, documentElement: element('html'), body: element('body'),
       createElement: element, querySelectorAll: () => [], addEventListener() {}, fonts: {ready: Promise.resolve()}},
-    window: {addEventListener() {}}, getComputedStyle: () => ({}), CSS: {supports: () => true},
+    window: {
+      addEventListener(name, callback) { listeners.set(name, callback); },
+      removeEventListener(name, callback) { if (listeners.get(name) === callback) listeners.delete(name); }
+    }, getComputedStyle: () => ({}), CSS: {supports: () => true},
     setInterval() {}, requestAnimationFrame() {},
     matchMedia: () => ({matches: false}), ResizeObserver: class { observe() {} },
     location: {hash: ''}, history: {replaceState() {}}, TextEncoder,
@@ -39,7 +43,12 @@ function fixture() {
   watch({});
   const input = element('textarea');
   input.value = 'hello';
-  return {watch, input, notice: element('#notice'), commands, send: () => context.act('send'),
+  function warns() {
+    let prevented = false;
+    listeners.get('beforeunload')?.({preventDefault() { prevented = true; }});
+    return prevented;
+  }
+  return {watch, input, warns, notice: element('#notice'), commands, send: () => context.act('send'),
     start: key => element('#starters').onclick({target: {dataset: {start: key}}}),
     newChat: () => context.act('new'), element, fadingWords: context.fadingWords};
 }
@@ -65,6 +74,18 @@ test('session distinguishes loaded and planned engines and clears stale readings
   f.watch({});
   assert.equal(f.element('#engineSummary').hidden, true);
   assert.equal(f.input.value, 'hello');
+  assert.equal(f.commands.length, 0);
+});
+
+test('only tab-local input needs a warning, not a native draft', () => {
+  const f = fixture();
+  f.input.oninput();
+  assert.ok(f.warns());
+  f.input.value = '';
+  f.input.oninput();
+  assert.ok(!f.warns());
+  f.watch({draft:true});
+  assert.ok(!f.warns());
   assert.equal(f.commands.length, 0);
 });
 
@@ -156,10 +177,12 @@ for (const retry of [false, true]) {
     const f = fixture();
     const pending = f.send();
     const {transaction, reject} = f.commands[0];
+    assert.ok(f.warns());
     f.watch({transaction, retry, error: retry ? 'limit' : ''});
     reject(new Error('connection lost'));
     await pending;
     assert.equal(f.input.value, retry ? 'hello' : '');
+    assert.equal(f.warns(), retry);
     assert.equal(f.notice.textContent, retry ? 'limit' : '');
     if (!retry) await f.send();
     assert.equal(f.commands.length, 1);
