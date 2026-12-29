@@ -5,6 +5,55 @@ import CoreText
 // The app build compiles the window and menu views separately.
 @main
 enum MLXBundleTests {
+    static func checkHistoryRecovery(in root: URL, record: ChatRecord) throws {
+        let fs = FileManager.default
+        let file = root.appendingPathComponent("history.json")
+        let initial = try ChatStorage.load(in: root)
+        precondition(initial.isEmpty)
+        try ChatStorage.save([record], in: root)
+        let original = try Data(contentsOf: file)
+
+        // A truncated archive is not the same as an empty first launch.
+        let truncated = Data(original.dropLast())
+        try ChatStorage.writePrivate(truncated, to: file)
+        do {
+            _ = try ChatStorage.load(in: root)
+            fatalError("truncated history accepted")
+        } catch is DecodingError {}
+        let untouched = try Data(contentsOf: file)
+        precondition(untouched == truncated)
+        try ChatStorage.writePrivate(original, to: file)
+
+        // Reject the whole import if a later record has an unsupported role.
+        let invalid = ChatRecord(messages: [Message(role: "system", content: "fixture")])
+        let mixed = try ChatStorage.export([record, invalid])
+        precondition((try? ChatStorage.decode(mixed)) == nil)
+        let large = ChatRecord(messages: [Message(role: "user", content: String(repeating: "x", count: ChatStorage.maximum))])
+        do {
+            try ChatStorage.save([large], in: root)
+            fatalError("history limit ignored")
+        } catch CocoaError.fileWriteOutOfSpace {}
+        let retained = try Data(contentsOf: file)
+        precondition(retained == original)
+
+        // Fail the final rename after the temporary file was written.
+        let backup = root.appendingPathComponent("backup.json")
+        try fs.moveItem(at: file, to: backup)
+        try fs.createDirectory(at: file, withIntermediateDirectories: false)
+        do {
+            try ChatStorage.save([], in: root)
+            fatalError("replaced a directory")
+        } catch CocoaError.fileWriteUnknown {}
+        let entries = try fs.contentsOfDirectory(atPath: root.path)
+        precondition(Set(entries) == ["backup.json", "history.json"])
+        try fs.removeItem(at: file)
+        try fs.moveItem(at: backup, to: file)
+        try ChatStorage.save([record, record], in: root)
+        let retried = try ChatStorage.load(in: root)
+        precondition(retried.count == 2 && retried[0].messages.map(\.content) == record.messages.map(\.content))
+        print("History: truncated file, invalid import, size limit, failed rename and retry passed")
+    }
+
     @MainActor static func checkExperience() throws {
         precondition(Catalog.remainingTime(59) == text("59 s", "59 с"))
         precondition(Catalog.remainingTime(3600) == text("1 h", "1 ч"))
@@ -45,6 +94,7 @@ enum MLXBundleTests {
         precondition(LocalInsights(defaults: defaults).days.isEmpty)
         let record = ChatRecord(messages: [Message(role: "user", content: "пример"),
                                             Message(role: "assistant", content: "ok", reasoning: "not stored", info: metrics)])
+        try checkHistoryRecovery(in: folder.appendingPathComponent("Recovery"), record: record)
         let projectFile = folder.appendingPathComponent("Projects/library.json")
         let searchable = [
             Message(role: "user", content: "Пример примера"),
