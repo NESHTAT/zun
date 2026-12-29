@@ -902,22 +902,60 @@ enum WorkspaceSmoke {
             try capture("low-memory-light", expectedRoot: empty)
             catalog.useWorkspaceFixture(server: true, miraiFree: 24 * gib)
             try capture("qwen4-memory-light")
+            PreviewProbe.available = 24 * gib
+            route.visible = true
+            catalog.libraryOpen = true
+            try capture("qwen4-library-light")
+            catalog.libraryOpen = false
+            route.visible = false
+            PreviewProbe.available = nil
+            RunLoop.main.run(until: Date().addingTimeInterval(0.35))
             let contents = try FileManager.default.contentsOfDirectory(atPath: empty.path)
             precondition(contents.isEmpty)
             catalog.useWorkspaceFixture()
             catalog.libraryOpen = true
             try capture("library-light")
+            PreviewProbe.available = 16 * gib
+            route.visible = true
+            runtime.draft = "Сравни две модели"
             catalog.previewFiles([
                 GGUFModel(file: empty.appendingPathComponent("Qwen3-8B-Q4_K_M.gguf"), size: 5_030_000_000,
                           museGlimmer: false, layout: .init(maximum: 32768, bytesPerToken: 147456, q8Compatible: true)),
                 GGUFModel(file: empty.appendingPathComponent("Qwen3-32B-Q4_K_M.gguf"), size: 19_760_000_000,
                           museGlimmer: false, layout: .init(maximum: 32768, bytesPerToken: 262144, q8Compatible: true))
             ])
+            catalog.selectGGUF(catalog.ggufs[0], remember: false)
             try capture("model-import-light")
             window.appearance = NSAppearance(named: .darkAqua)
             try capture("model-import-dark")
+            clickChat(1034, 213)
+            guard let launchPanel = window.attachedSheet, let panelView = launchPanel.contentView,
+                  let panelImage = panelView.bitmapImageRepForCachingDisplay(in: panelView.bounds) else {
+                fatalError("Selected GGUF settings did not open")
+            }
+            panelView.cacheDisplay(in: panelView.bounds, to: panelImage)
+            try panelImage.representation(using: .png, properties: [:])!.write(to: folder.appendingPathComponent("library-launch.png"))
+            clickChat(382, panelView.bounds.height - 37, target: launchPanel)
+            precondition(window.attachedSheet == nil)
+            clickChat(550, 86)
+            guard let filter = window.firstResponder as? NSTextView, filter.isFieldEditor else {
+                fatalError("Local model filter did not receive focus")
+            }
+            filter.insertText("GGUF 32B", replacementRange: filter.selectedRange())
+            try capture("library-filter")
+            filter.insertText(" XYZ", replacementRange: filter.selectedRange())
+            try capture("library-no-match")
+            filter.insertText("", replacementRange: NSRange(location: 0, length: filter.string.utf16.count))
+            window.setContentSize(NSSize(width: 820, height: 540))
+            try capture("model-compact-dark")
+            window.setContentSize(NSSize(width: 1160, height: 760))
+            precondition(runtime.draft == "Сравни две модели" && catalog.gguf?.id == catalog.ggufs[0].id)
+            runtime.draft = ""
+            route.visible = false
+            PreviewProbe.available = nil
             window.appearance = NSAppearance(named: .aqua)
             catalog.previewFiles([])
+            catalog.useWorkspaceFixture()
             catalog.libraryOpen = false
             RunLoop.main.run(until: Date().addingTimeInterval(0.35))
             catalog.openSearch = true
