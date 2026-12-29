@@ -1037,22 +1037,42 @@ enum WorkspaceSmoke {
             runtime.photo = try ChatPhoto(url: Bundle.main.url(forResource: "Fox", withExtension: "png")!,
                                           selection: catalog.selectionID)
             try capture("composer-dark")
-            func preview(_ x: CGFloat, _ name: String) throws {
-                let visible = Set(NSApp.windows.filter(\.isVisible).map(\.windowNumber))
-                clickChat(x, 615)
-                guard let popover = NSApp.windows.first(where: { $0.isVisible && !visible.contains($0.windowNumber) && $0.parent === window }),
-                      let content = popover.contentView, let rep = content.bitmapImageRepForCachingDisplay(in: content.bounds)
-                else { throw CocoaError(.fileReadUnknown) }
+            func preview(_ open: CanvasProbe.Target, close: CanvasProbe.Target, name: String) throws {
+                let draft = runtime.draft
+                let jpeg = runtime.photo?.jpeg
+                func presented() -> NSWindow? {
+                    NSApp.windows.first {
+                        guard $0.isVisible, let root = $0.contentView else { return false }
+                        return canvasTarget(close, in: root) != nil
+                    }
+                }
+                precondition(presented() == nil)
+                clickCanvas(open, in: window)
+                let deadline = ContinuousClock.now + .seconds(3)
+                while presented() == nil && ContinuousClock.now < deadline {
+                    RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+                }
+                guard let popover = presented(), let content = popover.contentView else {
+                    fatalError("Missing \(name) after attachment click")
+                }
+                guard let rep = content.bitmapImageRepForCachingDisplay(in: content.bounds) else {
+                    fatalError("Cannot capture \(name) at \(content.bounds)")
+                }
                 content.cacheDisplay(in: content.bounds, to: rep)
                 try rep.representation(using: .png, properties: [:])!.write(to: folder.appendingPathComponent(name + ".png"))
-                clickChat(600, 580)
-                RunLoop.main.run(until: Date().addingTimeInterval(0.3))
+                clickCanvas(close, in: popover)
+                let dismissal = ContinuousClock.now + .seconds(3)
+                while presented() != nil {
+                    precondition(ContinuousClock.now < dismissal, "\(name) did not close")
+                    RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+                }
+                precondition(runtime.draft.utf8.elementsEqual(draft.utf8) && runtime.photo?.jpeg == jpeg)
                 precondition(runtime.composerQuestion == "Сверь маршрут с заметками." && runtime.photo != nil && runtime.pendingExcerpt != nil)
             }
-            try preview(313, "photo-preview")
+            try preview(.photoPreview, close: .closePhoto, name: "photo-preview")
             window.appearance = NSAppearance(named: .aqua)
             try capture("composer-light")
-            try preview(439, "excerpt-preview")
+            try preview(.excerptPreview, close: .closeExcerpt, name: "excerpt-preview")
             runtime.photo = nil
             runtime.removeExcerpt()
             precondition(runtime.draft == "Сверь маршрут с заметками.")

@@ -2190,6 +2190,9 @@ private struct DraftAttachment: View {
                 }.contentShape(Rectangle())
             }.buttonStyle(.plain).help(text("Preview", "Предпросмотр"))
                 .accessibilityLabel(text("Preview", "Предпросмотр") + ": " + title + ", " + size)
+                #if ZUN_WORKSPACE_TEST
+                .background(CanvasProbe(target: photo == nil ? .excerptPreview : .photoPreview))
+                #endif
                 .popover(isPresented: $preview, arrowEdge: .bottom) {
                     VStack(alignment: .leading, spacing: 12) {
                         HStack {
@@ -2202,6 +2205,9 @@ private struct DraftAttachment: View {
                                     .background(.primary.opacity(0.08), in: Capsule())
                                     .contentShape(Capsule())
                             }.buttonStyle(.plain).keyboardShortcut(.cancelAction)
+                                #if ZUN_WORKSPACE_TEST
+                                .background(CanvasProbe(target: photo == nil ? .closeExcerpt : .closePhoto))
+                                #endif
                         }
                         if let image {
                             Image(nsImage: image).resizable().scaledToFit().frame(maxWidth: .infinity, maxHeight: 240)

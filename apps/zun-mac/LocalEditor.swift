@@ -272,6 +272,7 @@ struct CanvasProbe: NSViewRepresentable {
     enum Target: Equatable {
         case project(UUID), compare, filter(Bool), restore, attach, review, dismiss, accept
         case notation(raw: Bool), page(Int, of: Int), previousPage, nextPage, firstPage, lastPage
+        case photoPreview, excerptPreview, closePhoto, closeExcerpt
     }
     let target: Target
     final class Marker: NSView {
