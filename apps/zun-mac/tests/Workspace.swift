@@ -784,13 +784,22 @@ enum WorkspaceSmoke {
             }
             func clickCanvas(_ target: CanvasProbe.Target, in recipient: NSWindow,
                              expecting expected: CanvasProbe.Target? = nil, line: Int = #line) {
+                // A long table can occupy the entire snapshot interval. Let AppKit
+                // commit its scroll views before measuring or dispatching a click.
+                if target == .nextPage || target == .previousPage || target == .firstPage || target == .lastPage {
+                    RunLoop.main.run(until: Date().addingTimeInterval(0.2))
+                    recipient.contentView?.layoutSubtreeIfNeeded()
+                    recipient.displayIfNeeded()
+                }
                 guard let root = recipient.contentView, let button = canvasTarget(target, in: root) else {
                     fatalError("Missing Canvas control at line \(line)")
                 }
                 let hit = button.convert(button.bounds, to: nil)
                 precondition(!hit.isEmpty, "Hidden Canvas control at line \(line)")
-                step("Canvas click \(hit.midX), \(hit.midY)", line: line)
-                click(recipient, at: NSPoint(x: hit.midX, y: hit.midY))
+                // Exercise the padding outside the narrow chevron glyphs.
+                let x = target == .nextPage || target == .previousPage ? hit.minX + 4 : hit.midX
+                step("Canvas click \(x), \(hit.midY)", line: line)
+                click(recipient, at: NSPoint(x: x, y: hit.midY))
                 if let expected {
                     // Allow SwiftUI to commit the new state before changing appearance or capturing it.
                     let deadline = ContinuousClock.now + .seconds(3)

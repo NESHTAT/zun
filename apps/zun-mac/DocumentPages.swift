@@ -95,7 +95,9 @@ struct DocumentPreview: View {
         VStack(spacing: 8) {
             if pages.count > 1 {
                 HStack(spacing: 10) {
-                    Button { index -= 1 } label: { Image(systemName: "chevron.left").frame(width: 26, height: 26) }
+                    Button { index -= 1 } label: {
+                        Image(systemName: "chevron.left").frame(width: 26, height: 26).contentShape(Rectangle())
+                    }
                         .disabled(index == 0).accessibilityLabel(text("Previous page", "Предыдущая страница"))
                         #if ZUN_WORKSPACE_TEST
                         .background(CanvasProbe(target: .previousPage))
@@ -105,7 +107,9 @@ struct DocumentPreview: View {
                         #if ZUN_WORKSPACE_TEST
                         .background(CanvasProbe(target: .page(index + 1, of: pages.count)))
                         #endif
-                    Button { index += 1 } label: { Image(systemName: "chevron.right").frame(width: 26, height: 26) }
+                    Button { index += 1 } label: {
+                        Image(systemName: "chevron.right").frame(width: 26, height: 26).contentShape(Rectangle())
+                    }
                         .disabled(index + 1 >= pages.count).accessibilityLabel(text("Next page", "Следующая страница"))
                         #if ZUN_WORKSPACE_TEST
                         .background(CanvasProbe(target: .nextPage))
