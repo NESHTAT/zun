@@ -196,7 +196,7 @@ struct NotationView: View {
     enum Content: Equatable { case formula(MathPart), flow(FlowChain) }
     let source: String
     let content: Content
-    @SwiftUI.State private var raw = false
+    @ViewState private var raw = false
     @ScaledMetric private var size: CGFloat = 21
 
     var body: some View {
