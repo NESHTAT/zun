@@ -15,7 +15,7 @@ if [ -f ../scripts/model_profiles.json ]; then
 fi
 cp scripts/model_profiles.json "$contents/Resources/"
 mkdir "$contents/Resources/Web"
-cp apps/zun-web/index.html apps/zun-web/chat.css apps/zun-web/chat.js apps/zun-web/mark.svg apps/zun-web/Inter.ttf "$contents/Resources/Web/"
+cp apps/zun-web/index.html apps/zun-web/chat.css apps/zun-web/chat.js apps/zun-web/mark.svg apps/zun-web/onyx.svg apps/zun-web/Inter.ttf "$contents/Resources/Web/"
 cp docs/inter-LICENSE.txt "$contents/Resources/"
 plutil -lint "$contents/Info.plist"
 

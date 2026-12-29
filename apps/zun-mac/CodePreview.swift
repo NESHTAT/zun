@@ -47,10 +47,10 @@ enum CodePreview {
             switch token.first {
             case "#", "/": color = dark ? .gray : Color(white: 0.39)
             case "\"", "'": color = dark ? .mint : Color(red: 0, green: 0.4, blue: 0.29)
-            case let digit? where digit.isNumber: color = dark ? .orange : .brown
+            case let digit? where digit.isNumber: color = dark ? .orange : Color(red: 0.53, green: 0.31, blue: 0.1)
             default:
                 guard keywords.contains(String(token)) else { continue }
-                color = dark ? .pink : .purple
+                color = dark ? Color(red: 0.88, green: 0.73, blue: 0.87) : Color(red: 0.46, green: 0.19, blue: 0.46)
             }
             result.append(AttributedString(String(source[cursor..<range.lowerBound])))
             var span = AttributedString(String(token))

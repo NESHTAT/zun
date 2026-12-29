@@ -560,9 +560,10 @@ enum WorkspaceSmoke {
                 else { throw CocoaError(.fileWriteUnknown) }
                 try png.write(to: folder.appendingPathComponent(dark ? "menu-dark.png" : "menu-light.png"))
             }
-            func capture(_ name: String, expectedRoot: URL? = nil, expectedProgress: Double? = nil) throws {
+            func capture(_ name: String, expectedRoot: URL? = nil, expectedProgress: Double? = nil,
+                         streamingFixture: Bool = false) throws {
                 RunLoop.main.run(until: Date().addingTimeInterval(0.5))
-                precondition(runtime.child == nil && !runtime.asking && !runtime.storesHistory && catalog.root == expectedRoot)
+                precondition(runtime.child == nil && runtime.asking == streamingFixture && !runtime.storesHistory && catalog.root == expectedRoot)
                 precondition(catalog.progress == expectedProgress && !catalog.busy)
                 let view = host.view
                 precondition(view.window === window && view.bounds.width >= 820)
@@ -580,6 +581,10 @@ enum WorkspaceSmoke {
             catalog.libraryOpen = false
             runtime.draft = "Сравни эти варианты.\nСоставь короткую таблицу."
             try capture("metal-expanded")
+            precondition(runtime.insertExcerpt("Киото · Философская тропа\nПешком около двух часов."))
+            try capture("composer-compact")
+            runtime.removeExcerpt()
+            precondition(runtime.draft == "Сравни эти варианты.\nСоставь короткую таблицу.")
             runtime.draft = ""
             runtime.messages = [Message(role: "user", content: "Что такое контекст?"),
                                 Message(role: "assistant", content: "Контекст — это текст, который модель видит при подготовке ответа. В него входят ваш вопрос и предыдущие сообщения.",
@@ -702,7 +707,67 @@ enum WorkspaceSmoke {
             window.setContentSize(NSSize(width: 1160, height: 760))
             catalog.optimized = true
             try capture("zun-desktop-dark")
+            let beforeSession = runtime.messages
+            let question = "Как собрать маршрут по дням на Swift?"
+            let prefix = """
+            ## Маршрут по дням
+            Сначала сгруппируем **остановки**, затем отсортируем номера дней.
+
+            День | Район | Пешком
+            --- | --- | ---
+            1 | Восток | 4 км
+            2 | Запад | 5 км
+
+            ```swift
+            let days = Dictionary(grouping: stops, by: \\.day)
+            let numbers = days.keys.sorted()
+            """
+            runtime.messages = []
+            runtime.draft = question
+            runtime.liveReply.reset()
+            runtime.asking = true
+            runtime.liveReply.append(prefix)
+            try capture("stream-code", streamingFixture: true)
+            runtime.liveReply.append("\n```")
+            try capture("stream-closed", streamingFixture: true)
+            runtime.asking = false
+            runtime.draft = ""
+            runtime.messages = [Message(role: "user", content: question), Message(role: "assistant", content: prefix + "\n```")]
+            runtime.liveReply.reset()
+            try capture("stream-final")
             window.appearance = NSAppearance(named: .aqua)
+            try capture("stream-light")
+            window.appearance = NSAppearance(named: .darkAqua)
+            runtime.messages = [
+                Message(role: "user", content: "Как провести утро в Киото без спешки?"),
+                Message(role: "assistant", content: """
+                Начните с **Философской тропы**. Утром вдоль канала тихо, а весь маршрут можно пройти пешком.
+
+                ## Прогулка на два часа
+                **07:00 · Серебряный павильон**
+                Спуститесь к каналу и идите на юг вдоль воды.
+
+                **07:40 · Хонэн-ин**
+                Сверните к воротам под соломенной крышей.
+
+                **08:30 · Нандзэн-дзи**
+                Закончите прогулку у кирпичного акведука.
+                """, info: sample)
+            ]
+            try capture("session-dark")
+            runtime.draft = "Сверь маршрут с заметками."
+            precondition(runtime.insertExcerpt("Киото · Философская тропа\nПешком около двух часов."))
+            runtime.photo = try ChatPhoto(url: Bundle.main.url(forResource: "Fox", withExtension: "png")!,
+                                          selection: catalog.selectionID)
+            try capture("composer-dark")
+            window.appearance = NSAppearance(named: .aqua)
+            try capture("composer-light")
+            runtime.photo = nil
+            runtime.removeExcerpt()
+            precondition(runtime.draft == "Сверь маршрут с заметками.")
+            runtime.draft = ""
+            try capture("session-light")
+            runtime.messages = beforeSession
             try capture("zun-desktop-light")
             catalog.optimized = false
             catalog.useEmptyLibrary(empty, available: 4 * gib)

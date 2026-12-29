@@ -198,12 +198,20 @@ enum MLXBundleTests {
         let blocks = ChatMarkup(source: "```swift\nlet n = 1\n```\nA | B\n---|---\n1|2").blocks()
         guard blocks.count == 2, case .code("swift", "let n = 1") = blocks[0],
               case .table(let rows) = blocks[1], rows.count == 2 else { fatalError("Markdown") }
+        let prefix = "## Киото\r\n```swift\r\nlet city = \"京都 🦊\""
+        let open = ChatMarkup(source: prefix).blocks()
+        precondition(open == [.line("## Киото"), .openCode("swift", "let city = \"京都 🦊\"")])
+        let closed = ChatMarkup(source: prefix + "\r\n```\r\nA|B\r\n---|---\r\n1|2").blocks()
+        precondition(closed == [.line("## Киото"), .code("swift", "let city = \"京都 🦊\""),
+                                .table([["A", "B"], ["1", "2"]])])
         for (language, sample) in [("Python", "def f(): return '#🍏' # note\r\n"),
                                    ("rs", "fn main() { let n = 42; }"),
                                    ("Swift", "let s = \"// текст\" // comment")] {
             let styled = CodePreview.render(sample, language: language, dark: true)
             precondition(String(styled.characters).utf8.elementsEqual(sample.utf8))
-            precondition(styled.runs.first?.foregroundColor == .pink)
+            let light = CodePreview.render(sample, language: language, dark: false)
+            precondition(styled.runs.first?.foregroundColor != nil && light.runs.first?.foregroundColor != nil)
+            precondition(styled.runs.first?.foregroundColor != light.runs.first?.foregroundColor)
             let raw = ChatMarkup(source: sample, codeLanguage: language).blocks()
             guard case .code(_, let value) = raw.first, value == sample else { fatalError("raw code") }
         }
@@ -1182,6 +1190,25 @@ enum MLXBundleTests {
         precondition(chat.importedText && chat.lookupMode == .off && !chat.asking && chat.messages.isEmpty)
         precondition(chat.draft.hasPrefix("Summarize\n\n[PDF") && chat.draft.contains("invoice"))
         precondition(!chat.draft.contains("Private") && !chat.draft.contains(url.lastPathComponent))
+        let attached = Runtime()
+        attached.draft = "Сравни"
+        precondition(attached.insertExcerpt("Строка\r\n🦊") && attached.insertExcerpt("京都"))
+        attached.composerQuestion = "Сравни оба фрагмента"
+        precondition(attached.draft.utf8.elementsEqual("Сравни оба фрагмента\n\nСтрока\r\n🦊\n\n京都".utf8))
+        attached.removeExcerpt()
+        precondition(attached.draft == "Сравни оба фрагмента" && !attached.importedText)
+        precondition(attached.insertExcerpt("private"))
+        attached.draft += " edited in Quick"
+        let edited = attached.draft
+        attached.removeExcerpt()
+        precondition(attached.draft == edited && attached.pendingExcerpt == nil && attached.importedText)
+        precondition(attached.insertExcerpt("new"))
+        attached.removeExcerpt()
+        precondition(attached.draft == edited && attached.importedText)
+        attached.draft = ""
+        precondition(attached.insertExcerpt("Only text") && attached.composerQuestion.isEmpty)
+        attached.removeExcerpt()
+        precondition(attached.draft.isEmpty && !attached.hasUnfinishedChat)
         let link = folder.appendingPathComponent("linked.pdf")
         try FileManager.default.createSymbolicLink(at: link, withDestinationURL: url)
         precondition((try? DocumentExcerpts.read([link])) == nil)
