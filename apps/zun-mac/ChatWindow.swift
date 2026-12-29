@@ -288,10 +288,11 @@ struct ChatWindow: View {
             catalog.progress == nil && (catalog.optimized || (catalog.mirai && runtime.canStart(catalog)))
     }
 
-    private func memoryCard(_ available: Int64?, required: Int64 = Mirai.minimumAvailable, context: Int) -> some View {
+    private func memoryCard(_ available: Int64?, required: Int64 = Mirai.minimumAvailable, context: Int,
+                            target: LaunchWait.Target) -> some View {
         MiraiMemoryCard(available: available, threshold: required, context: context,
                         waiting: route.memoryWait != nil, toggleWait: waitEligible ? {
-            route.memoryWait = route.memoryWait == nil ? LaunchWait(selection: catalog.selectionID, required: required) : nil
+            route.memoryWait = route.memoryWait == nil ? LaunchWait(selection: catalog.selectionID, target: target, required: required) : nil
         } : nil)
     }
 
@@ -306,10 +307,12 @@ struct ChatWindow: View {
                 let snapshot = try? await WorkspaceChat.shared.snapshot()
                 guard !Task.isCancelled, route.memoryWait?.id == wait.id, catalog.selectionID == wait.selection else { return }
                 metal = snapshot
-                guard let snapshot, let memory = snapshot.launchMemory, memory.required == wait.required,
+                guard let snapshot, snapshot.launchTarget == wait.target,
+                      let memory = snapshot.launchMemory, memory.required == wait.required,
                       memory.available < memory.required || snapshot.canLoad else { return }
                 available = memory.available
             } else {
+                guard wait.target == .desktop(context: runtime.miraiWindow.rawValue) else { return }
                 available = estimatedFreeRAM()
                 previewRAM = available
             }
@@ -317,9 +320,23 @@ struct ChatWindow: View {
             case .wait: continue
             case .cancel: return
             case .launch:
-                route.memoryWait = nil
-                if catalog.optimized { metalAction("warmup") }
-                else { runtime.start(catalog, sendDraft: false) }
+                if catalog.optimized {
+                    do {
+                        guard let plan = try await WorkspaceChat.shared.prepareWarmup(after: wait),
+                              !Task.isCancelled, route.memoryWait?.id == wait.id, waitEligible,
+                              catalog.optimized, catalog.selectionID == wait.selection else { return }
+                        route.memoryWait = nil
+                        runMetalCommand { try await WorkspaceChat.shared.warmup(plan) }
+                    } catch {
+                        if !Task.isCancelled && route.memoryWait?.id == wait.id {
+                            runtime.problem = text("Could not start the model. Check its status.",
+                                                   "Не удалось запустить модель. Проверьте её состояние.")
+                        }
+                    }
+                } else {
+                    route.memoryWait = nil
+                    runtime.start(catalog, sendDraft: false)
+                }
                 return
             }
         }
@@ -1097,12 +1114,14 @@ struct ChatWindow: View {
                 .font(.chat(28, weight: .medium)).tracking(-0.7).accessibilityAddTraits(.isHeader)
             if catalog.optimized {
                 if let snapshot = metal, let ram = snapshot.launchMemory {
-                    memoryCard(ram.available, required: ram.required, context: snapshot.context(for: workspaceEngine))
+                    memoryCard(ram.available, required: ram.required, context: snapshot.context(for: workspaceEngine),
+                               target: snapshot.launchTarget)
                 } else if let reason = metal?.guard {
                     Text(reason).foregroundStyle(.orange).font(.callout)
                 }
             } else if !external && catalog.mirai {
-                memoryCard(launchMemory, context: runtime.miraiWindow.rawValue)
+                memoryCard(launchMemory, context: runtime.miraiWindow.rawValue,
+                           target: .desktop(context: runtime.miraiWindow.rawValue))
             } else if !external && catalog.mlx {
                 if let info = catalog.inspection, let parts = info.weights.shards {
                     if expert {
@@ -1442,11 +1461,15 @@ struct ChatWindow: View {
     private func metalAction(_ op: String, _ parameters: [String:Any] = [:]) {
         guard !changingMetal, !runtime.asking else { return }
         if metal == nil { WorkspaceChat.shared.open(warmup: op == "warmup"); return }
+        runMetalCommand { _ = try await WorkspaceChat.shared.control(op, parameters: parameters) }
+    }
+
+    private func runMetalCommand(_ command: @escaping @MainActor () async throws -> Void) {
         changingMetal = true
         runtime.problem = ""
         Task {
             defer { changingMetal = false }
-            do { _ = try await WorkspaceChat.shared.control(op, parameters: parameters) }
+            do { try await command() }
             catch { runtime.problem = "Не удалось выполнить команду. Проверьте состояние модели." }
             metal = try? await WorkspaceChat.shared.snapshot()
         }
