@@ -585,6 +585,14 @@ enum WorkspaceSmoke {
                                 Message(role: "assistant", content: "Контекст — это текст, который модель видит при подготовке ответа. В него входят ваш вопрос и предыдущие сообщения.",
                                         info: AnswerInfo(input: 45, output: 37, seconds: 1.2, first: 0.1, rate: 32.7))]
             try capture("metal-chat")
+            let previousHistory = runtime.history
+            runtime.history = ["План на неделю", "Сравнение моделей для программирования на Mac",
+                               "Заметки к проекту", "Разбор отчёта"].map {
+                ChatRecord(messages: [Message(role: "user", content: $0)])
+            }
+            runtime.history[1].togglePin()
+            try capture("chat-history-dark")
+            runtime.history = previousHistory
             runtime.messages = [Message(role: "user", content: "Как отсортировать список?"),
                                 Message(role: "assistant", content: """
                                 ## Сортировка в Python

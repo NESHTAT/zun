@@ -29,7 +29,6 @@ struct ChatWindow: View {
     @ViewState private var sidebar = true
     @ViewState private var launcherOpen = false
     @ViewState private var launcherRAM: Int64?
-    @ViewState private var composerWidth: CGFloat = 0
     @ViewState private var inspector = false
     private enum InspectorTab { case profile, activity, session }
     @ViewState private var inspectorTab = InspectorTab.profile
@@ -73,7 +72,7 @@ struct ChatWindow: View {
     }
     private var surface: Color { neutral(15, 251) }
     private var panel: Color { neutral(3, 240) }
-    private var elevated: Color { neutral(19, 255) }
+    private var elevated: Color { neutral(32, 255) }
     private var accent: Color { neutral(248, 20) }
     private var messages: [Message] { archive?.messages ?? runtime.messages }
     private var external: Bool { runtime.child != nil && runtime.local == nil }
@@ -255,7 +254,7 @@ struct ChatWindow: View {
             } else {
                 if empty {
                     Spacer(minLength: 0)
-                    welcome.padding(.horizontal, 24).padding(.bottom, tall ? 35 : 22).transition(lift)
+                    welcome.padding(.horizontal, 24).padding(.bottom, tall ? 26 : 18).transition(lift)
                 } else {
                     if finding {
                         ChatFind(messages: messages, selected: $foundMessage, close: closeFind)
@@ -548,11 +547,11 @@ struct ChatWindow: View {
                     Text(ready ? text("Model ready", "Модель готова") : action)
                         .font(.chat(12, weight: .medium)).lineLimit(1)
                     Spacer(minLength: 0)
-                    Circle().fill(ready ? Color.green : running || changingMetal ? .orange : .secondary.opacity(0.45))
+                    Circle().fill(ready ? accent : running || changingMetal ? .secondary : .secondary.opacity(0.45))
                         .frame(width: 7, height: 7)
                 }
             }.padding(.horizontal, 5).frame(height: 36).contentShape(Rectangle())
-        }.buttonStyle(.plain).help(action).accessibilityLabel(action)
+        }.buttonStyle(ChatIconStyle(compact: true)).help(action).accessibilityLabel(action)
             .disabled(!allowed || !showingChat || changingMetal || runtime.asking || runtime.pendingQuestion != nil ||
                       (managed && metal?.busy == true))
     }
@@ -562,7 +561,7 @@ struct ChatWindow: View {
             HStack(spacing: 10) {
                 MotionSymbol(name: symbol).frame(width: 18).accessibilityHidden(true)
                 if expanded {
-                    Text(title).font(.chat(13, weight: .medium)).fixedSize().transition(.opacity)
+                    Text(title).font(.chat(13)).fixedSize().transition(.opacity)
                 }
             }.frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.horizontal, 9).frame(height: 35).contentShape(Rectangle())
@@ -578,14 +577,15 @@ struct ChatWindow: View {
                     sidebar = !expanded
                 } label: {
                     ZunFox(size: 26, mood: foxMood).frame(width: 36, height: 34)
-                }.buttonStyle(.plain).accessibilityLabel(expanded ? "Скрыть чаты" : "Показать чаты")
+                }.buttonStyle(ChatIconStyle(compact: true))
+                    .accessibilityLabel(expanded ? text("Hide chats", "Скрыть чаты") : text("Show chats", "Показать чаты"))
                 if expanded {
                     Text("ZUN").font(.chat(17, weight: .semibold)).tracking(-0.5).fixedSize()
                     Spacer()
                     icon("sidebar.left", text("Hide chats", "Скрыть чаты")) { sidebar = false }
                 }
             }.padding(.top, 24).padding(.bottom, 3)
-            shortcut(text("New chat", "Новый чат"), "plus.circle.fill", expanded: expanded, action: fresh)
+            shortcut(text("New chat", "Новый чат"), "square.and.pencil", expanded: expanded, action: fresh)
                 .overlay(alignment: .trailing) {
                     if expanded { Text("⌘N").font(.caption).foregroundStyle(.secondary).padding(.trailing, 9).allowsHitTesting(false) }
                 }
@@ -617,14 +617,13 @@ struct ChatWindow: View {
                 }
             }.padding(.horizontal, 9).frame(height: 35)
                 .background(surface.opacity(searchingChats || !search.isEmpty ? 1 : 0), in: RoundedRectangle(cornerRadius: 9))
-                .overlay(RoundedRectangle(cornerRadius: 9).stroke(Color.orange.opacity(searchingChats ? 0.8 : 0)))
+                .overlay(RoundedRectangle(cornerRadius: 9).strokeBorder(accent.opacity(searchingChats ? 0.45 : 0)).allowsHitTesting(false))
             VStack(spacing: 1) {
                 shortcut(text("Models", "Модели"), "cube", expanded: expanded) {
                     catalog.openLocalModels = true
                     catalog.libraryOpen = true
                 }
                     .background(.primary.opacity(catalog.libraryOpen ? 0.07 : 0), in: RoundedRectangle(cornerRadius: 9))
-                shortcut(text("Downloads", "Загрузки"), "arrow.down.circle", expanded: expanded, action: findModels)
                 shortcut(text("Projects", "Проекты"), "folder", expanded: expanded) {
                     catalog.libraryOpen = false
                     if let id = archive?.id {
@@ -636,36 +635,27 @@ struct ChatWindow: View {
                     }
                     route.projectsOpen = true
                 }.keyboardShortcut("p", modifiers: [.command, .shift])
-                shortcut(text("Editor", "Редактор"), "square.and.pencil", expanded: expanded) {
+                shortcut(text("Editor", "Редактор"), "doc.text", expanded: expanded) {
                     let open = catalog.libraryOpen || !route.editorOpen
                     catalog.libraryOpen = false
                     inspector = false
                     route.editorOpen = open
                 }.keyboardShortcut("e", modifiers: [.command, .shift])
                     .background(.primary.opacity(route.editorOpen && showingChat ? 0.07 : 0), in: RoundedRectangle(cornerRadius: 9))
-                if canChoose && !noModels && !catalog.busy {
-                    shortcut(choosing ? text("Back to chat", "В чат") : text("Suggest for my Mac", "Подобрать для Mac"),
-                             choosing ? "arrow.left" : "wand.and.stars", expanded: expanded) {
-                        catalog.libraryOpen = false
-                        route.editorOpen = false
-                        smartOpen.toggle()
-                    }.disabled(catalog.progress != nil)
+                if choosing && canChoose && !noModels && !catalog.busy {
+                    shortcut(text("Back to chat", "В чат"), "arrow.left", expanded: expanded, action: toggleSuggestion)
+                        .disabled(catalog.progress != nil)
                 }
-                if catalog.optimized {
-                    shortcut("Управление", "slider.horizontal.3", expanded: expanded) { show(.workspace) }
-                } else if expert {
-                shortcut(text("Workshop", "Мастерская"), "slider.horizontal.3", expanded: expanded) {
-                    catalog.openWorkshop = true
-                    catalog.libraryOpen = true
+                if catalog.progress != nil || catalog.hasPausedTransfer {
+                    shortcut(text("Downloads", "Загрузки"), "arrow.down.circle", expanded: expanded, action: findModels)
                 }
-                }
+                moreTools(expanded: expanded)
             }
-            shortcut(Page.insights.title, Page.insights.symbol, expanded: expanded) { show(.insights) }
-            shortcut(Page.system.title, Page.system.symbol, expanded: expanded) { show(.system) }
             if expanded {
             if !runtime.history.isEmpty || !runtime.messages.isEmpty {
-                Text(text("Sessions", "Сессии")).font(.caption).foregroundStyle(.secondary)
-                    .padding(.leading, 10).padding(.top, 20).padding(.bottom, 5)
+                Text(search.isEmpty ? text("Chats", "Чаты") : text("Search results", "Результаты поиска"))
+                    .font(.chat(12, weight: .medium)).foregroundStyle(.secondary)
+                    .padding(.leading, 10).padding(.top, 15).padding(.bottom, 4)
             }
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 4) {
@@ -678,7 +668,7 @@ struct ChatWindow: View {
                         row(title, selected: archive == nil && !catalog.libraryOpen) { catalog.libraryOpen = false; route.editorOpen = false; archive = nil; focused = !runtime.asking }
                     }
                     ForEach(results) { item in
-                        row((item.isPinned ? "• " : "") + item.title, selected: archive?.id == item.id) { catalog.libraryOpen = false; route.editorOpen = false; archive = item }
+                        row(item.title, selected: archive?.id == item.id && !catalog.libraryOpen, pinned: item.isPinned) { catalog.libraryOpen = false; route.editorOpen = false; archive = item }
                             .contextMenu {
                                 Button(item.isPinned ? text("Unpin", "Открепить") : text("Pin", "Закрепить")) {
                                     if let i = runtime.history.firstIndex(where: { $0.id == item.id }) { runtime.history[i].togglePin() }
@@ -720,16 +710,56 @@ struct ChatWindow: View {
         }.padding(.horizontal, 8).clipped()
     }
 
+    private func toggleSuggestion() {
+        catalog.libraryOpen = false
+        route.editorOpen = false
+        smartOpen.toggle()
+    }
+
+    private func moreTools(expanded: Bool) -> some View {
+        let title = text("More", "Ещё")
+        return Menu {
+            Button(action: findModels) { Label(text("Downloads", "Загрузки"), systemImage: "arrow.down.circle") }
+            if !choosing && canChoose && !noModels && !catalog.busy {
+                Button(action: toggleSuggestion) {
+                    Label(text("Suggest for my Mac", "Подобрать для Mac"), systemImage: "wand.and.stars")
+                }.disabled(catalog.progress != nil)
+            }
+            if catalog.optimized {
+                Button { show(.workspace) } label: { Label(text("Manage", "Управление"), systemImage: "slider.horizontal.3") }
+            } else if expert {
+                Button {
+                    catalog.openWorkshop = true
+                    catalog.libraryOpen = true
+                } label: { Label(text("Workshop", "Мастерская"), systemImage: "slider.horizontal.3") }
+            }
+            Divider()
+            Button { show(.insights) } label: { Label(Page.insights.title, systemImage: Page.insights.symbol) }
+            Button { show(.system) } label: { Label(Page.system.title, systemImage: Page.system.symbol) }
+        } label: {
+            HStack(spacing: 10) {
+                Image(systemName: "ellipsis").frame(width: 18)
+                if expanded { Text(title).font(.chat(13)) }
+            }.frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 9).frame(height: 35)
+        }.menuStyle(.button).menuIndicator(.hidden).buttonStyle(ChatIconStyle(compact: true))
+            .help(title).accessibilityLabel(title)
+    }
+
     private func matches(_ turns: [Message]) -> Bool {
         search.isEmpty || turns.contains { $0.content.localizedCaseInsensitiveContains(search) }
     }
 
-    private func row(_ title: String, selected: Bool, action: @escaping () -> Void) -> some View {
+    private func row(_ title: String, selected: Bool, pinned: Bool = false, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             HStack {
                 Text(verbatim: title).font(.chat(13)).lineLimit(1)
-                Spacer()
-            }.padding(10).background(.primary.opacity(selected ? 0.075 : 0), in: RoundedRectangle(cornerRadius: 9))
+                Spacer(minLength: 0)
+                if pinned {
+                    Image(systemName: "pin.fill").font(.caption).foregroundStyle(.secondary)
+                        .accessibilityLabel(text("Pinned", "Закреплено"))
+                }
+            }.padding(.horizontal, 10).frame(height: 33)
+                .background(.primary.opacity(selected ? 0.10 : 0), in: RoundedRectangle(cornerRadius: 9))
                 .contentShape(Rectangle())
         }.buttonStyle(ChatIconStyle(compact: true)).accessibilityAddTraits(selected ? .isSelected : [])
     }
@@ -921,8 +951,8 @@ struct ChatWindow: View {
 
     private var welcome: some View {
         VStack(spacing: 13) {
-            Text(text("Where shall we start?", "С чего начнём?"))
-                .font(.chat(29, weight: .medium)).tracking(-0.7).accessibilityAddTraits(.isHeader)
+            Text(text("How can I help?", "Чем могу помочь?"))
+                .font(.chat(28, weight: .medium)).tracking(-0.7).accessibilityAddTraits(.isHeader)
             if catalog.optimized {
                 if let snapshot = metal, let ram = snapshot.launchMemory {
                     memoryCard(ram.available, required: ram.required, context: snapshot.context(for: workspaceEngine))
@@ -1116,11 +1146,11 @@ struct ChatWindow: View {
                     } else { CopyButton(value: value, title: text("Copy reply", "Скопировать ответ")) }
                 } else if !runtime.lookupQuery.isEmpty {
                     HStack(spacing: 9) {
-                        Image(systemName: "globe").foregroundStyle(.orange)
-                        Text("Ищу в интернете").font(.chat(13, weight: .medium))
+                        Image(systemName: "globe")
+                        Text(text("Searching the web", "Ищу в интернете")).font(.chat(13, weight: .medium))
                         Text(verbatim: runtime.lookupQuery).foregroundStyle(.secondary).lineLimit(1)
                     }.font(.chat(13)).padding(.horizontal, 13).frame(height: 34)
-                        .background(.orange.opacity(0.09), in: Capsule()).help(runtime.lookupQuery)
+                        .background(.primary.opacity(0.07), in: Capsule()).help(runtime.lookupQuery)
                 } else { LiveReplyView(reply: runtime.liveReply) }
             }.padding(.vertical, 6).frame(maxWidth: .infinity, alignment: .leading)
     }
@@ -1387,22 +1417,35 @@ struct ChatWindow: View {
 
     private var photoFormats: [String] { ["jpeg", "jpg", "png", "heic", "heif", "webp"] }
 
-    private var inputKind: some View {
-        Picker(text("Input", "Ввод"), selection: Binding(
-            get: { runtime.photo != nil },
-            set: { wantsPhoto in
-                guard !runtime.asking, runtime.pendingQuestion == nil else { return }
-                if !wantsPhoto { runtime.photo = nil; focused = true; return }
-                let picker = NSOpenPanel()
-                picker.allowedContentTypes = photoFormats.compactMap { UTType(filenameExtension: $0) }
-                picker.allowsMultipleSelection = false
-                if picker.runModal() == .OK { attach(picker.urls) }
-            })) {
-                Text(text("Text", "Текст")).tag(false)
-                Text(text("Image", "Фото")).tag(true)
-            }.labelsHidden().pickerStyle(.segmented).frame(width: 112)
+    private func pickAttachment(photoOnly: Bool) {
+        guard !runtime.asking, runtime.pendingQuestion == nil else { return }
+        let picker = NSOpenPanel()
+        if photoOnly { picker.allowedContentTypes = photoFormats.compactMap { UTType(filenameExtension: $0) } }
+        picker.allowsMultipleSelection = !photoOnly
+        if picker.runModal() == .OK { attach(picker.urls) }
+    }
+
+    private var attachmentControl: some View {
+        let photos = catalog.optimized || catalog.gguf?.daily == true
+        let title = photos ? text("Attach photo, PDF or text", "Прикрепить фото, PDF или текст") :
+            text("Insert PDF or text", "Вставить PDF или текст")
+        let plus = ChatGlyph(.plus).frame(width: 38, height: 38).contentShape(Circle())
+        return Group {
+            if photos {
+                Menu {
+                    Button { pickAttachment(photoOnly: true) } label: {
+                        Label(text("Photo", "Фото"), systemImage: "photo")
+                    }
+                    Button { pickAttachment(photoOnly: false) } label: {
+                        Label(text("Files", "Файлы"), systemImage: "paperclip")
+                    }
+                } label: { plus }
+                    .menuStyle(.button).menuIndicator(.hidden)
+            } else {
+                Button { pickAttachment(photoOnly: false) } label: { plus }
+            }
+        }.buttonStyle(ComposerCircle()).help(title).accessibilityLabel(title)
             .disabled(runtime.asking || runtime.pendingQuestion != nil)
-            .help(text("Attach an image to your question", "Прикрепить изображение к вопросу"))
     }
 
     private var composer: some View {
@@ -1447,20 +1490,8 @@ struct ChatWindow: View {
                     return .handled
                 }.padding(.horizontal, 4)
             HStack(spacing: 4) {
-                let showKind = empty && (catalog.optimized || catalog.gguf?.daily == true) && composerWidth >= 586
-                if showKind { inputKind }
-                let attachTitle = catalog.optimized || catalog.gguf?.daily == true ? text("Attach photo, PDF or text", "Прикрепить фото, PDF или текст") :
-                     text("Insert PDF or text", "Вставить PDF или текст")
-                Button {
-                    let picker = NSOpenPanel()
-                    picker.allowsMultipleSelection = true
-                    if picker.runModal() == .OK { attach(picker.urls) }
-                } label: {
-                    ChatGlyph(.plus)
-                        .frame(width: 38, height: 38).contentShape(Circle())
-                }.buttonStyle(ComposerCircle()).help(attachTitle).accessibilityLabel(attachTitle)
-                    .disabled(runtime.asking || runtime.pendingQuestion != nil)
-                if empty && (!showKind || composerWidth >= 632) {
+                attachmentControl
+                if empty {
                     Menu {
                         suggestion("text.alignleft", text("Summarize", "Сократить текст"),
                                    text("Summarize the main points of this text:\n", "Кратко изложи главное в этом тексте:\n"))
@@ -1537,18 +1568,13 @@ struct ChatWindow: View {
             }
             }
         }.padding(8)
-            .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { composerWidth = $0 }
             .background {
-            RoundedRectangle(cornerRadius: 18).fill(elevated)
+            RoundedRectangle(cornerRadius: 24, style: .continuous).fill(elevated)
         }
             .animation(motion, value: voice.active)
             .overlay {
-                let glow = empty && (focused || runtime.draft.isEmpty)
-                RoundedRectangle(cornerRadius: 18).strokeBorder(
-                    LinearGradient(colors: [neutral(60, 210), glow ? neutral(184, 147) : neutral(63, 209),
-                                            neutral(55, 215), glow ? neutral(184, 147) : neutral(63, 209), neutral(60, 210)],
-                                   startPoint: .bottomLeading, endPoint: .topTrailing), lineWidth: glow ? 1.5 : 1)
-                    .shadow(color: .primary.opacity(glow ? 0.28 : 0), radius: 8)
+                RoundedRectangle(cornerRadius: 24, style: .continuous)
+                    .strokeBorder(focused ? neutral(96, 155) : neutral(49, 214), lineWidth: 1)
                     .allowsHitTesting(false)
             }
             .animation(reducedMotion ? nil : .timingCurve(0.22, 1, 0.36, 1, duration: 0.32), value: runtime.draft.contains("\n"))
