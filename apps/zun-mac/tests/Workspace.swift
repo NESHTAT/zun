@@ -647,7 +647,9 @@ enum WorkspaceSmoke {
             defer { try? FileManager.default.removeItem(at: projectRoot) }
             route.projectFile = projectRoot.appendingPathComponent("library.json")
             let project = LocalProject(title: "Заметки о Mac", instructions: "Сравни варианты в таблице. Отделяй расчёты от измерений.",
-                                       notes: [.init(name: "Контекст.md", content: "Сравнить память при 4K и 16K.")])
+                                       notes: [.init(name: "Контекст.md", content: "Сравнить память при 4K и 16K."),
+                                               .init(name: "Сценарии.md", content: "Чат, программирование и длинные документы."),
+                                               .init(name: "Методика.txt", content: "Сопоставить результаты с исходной таблицей.")])
             try LocalProject.save([project, LocalProject(title: "Разработка")], to: route.projectFile)
             var linked = ChatRecord(messages: [Message(role: "user", content: "Как выбрать размер контекста?")])
             linked.projectID = project.id
@@ -661,9 +663,29 @@ enum WorkspaceSmoke {
             precondition(route.selectedProject == project.id)
             precondition(runtime.linkActiveChat(first: runtime.messages[0].id, from: nil, to: project.id))
             try capture("project-current-dark")
+            window.setContentSize(NSSize(width: 1160, height: 760))
+            runtime.draft = "Сохрани мой вопрос"
+            try capture("project-wide-dark")
+            window.appearance = NSAppearance(named: .aqua)
+            try capture("project-wide-light")
+            clickChat(440, 96)
+            guard let searchField = window.firstResponder as? NSTextView, searchField.isFieldEditor else {
+                fatalError("Project search did not receive focus")
+            }
+            searchField.insertText("контекст", replacementRange: searchField.selectedRange())
+            try capture("project-search-light")
+            clickChat(1029, 182)
+            precondition(!route.projectsOpen && runtime.composerQuestion == "Сохрани мой вопрос")
+            precondition(runtime.pendingExcerpt == project.notes[0].content && !runtime.asking)
+            try capture("project-draft-light")
+            runtime.removeExcerpt()
+            window.appearance = NSAppearance(named: .darkAqua)
+            window.setFrame(frame, display: true)
             precondition(runtime.linkActiveChat(first: runtime.messages[0].id, from: project.id, to: nil))
             runtime.messages = beforeLink
             route.projectsOpen = false
+            precondition(runtime.draft == "Сохрани мой вопрос")
+            runtime.draft = ""
             runtime.history = savedHistory
             precondition(runtime.draft.isEmpty && route.document.content.isEmpty)
             route.document.append("Заметка для ZUN")
