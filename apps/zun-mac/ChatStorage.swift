@@ -65,7 +65,10 @@ enum ChatStorage {
         var groups: [Int: (family: UUID, index: Int)] = [:]
         var answers: [ChatRecord.Link: (UUID, String)] = [:]
         for i in records.indices {
-            if !local { records[i].projectID = nil }
+            if !local {
+                records[i].projectID = nil
+                records[i].lastReplyAt = nil
+            }
             for (index, link) in records[i].versions ?? [:] {
                 guard link.group >= 0, (0..<records.count).contains(link.rank),
                       records[i].messages.indices.contains(index), index > 0,
@@ -110,7 +113,10 @@ enum ChatStorage {
         }
         let archive = records.map { record in
             var copy = record
-            if !local { copy.projectID = nil }
+            if !local {
+                copy.projectID = nil
+                copy.lastReplyAt = nil
+            }
             var versions: [Int: ChatRecord.Link] = [:]
             for (index, message) in record.messages.enumerated() {
                 if let link = links[message.id] { versions[index] = link }

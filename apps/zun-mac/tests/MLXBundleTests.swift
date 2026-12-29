@@ -178,10 +178,29 @@ enum MLXBundleTests {
         let legacy = Data(#"[{"messages":[{"role":"user","content":"Original question"}]}]"#.utf8)
         var saved = try JSONDecoder().decode([ChatRecord].self, from: legacy)[0]
         precondition(!saved.isPinned && saved.title == "Original question")
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(identifier: "America/Los_Angeles")!
+        let afterDST = calendar.date(from: DateComponents(year: 2026, month: 3, day: 9, hour: 0, minute: 5))!
+        precondition(ChatPeriod.group(saved, now: afterDST, calendar: calendar) == .undated)
+        for (offset, expected) in [(0, ChatPeriod.today), (-1, .yesterday), (-2, .week), (-7, .week), (-8, .earlier)] {
+            saved.lastReplyAt = calendar.date(byAdding: .day, value: offset, to: afterDST)
+            precondition(ChatPeriod.group(saved, now: afterDST, calendar: calendar) == expected)
+        }
         saved.togglePin()
+        precondition(ChatPeriod.group(saved, now: afterDST, calendar: calendar) == .pinned)
+        let exportedChat = try ChatStorage.export([saved])
+        precondition(!String(decoding: exportedChat, as: UTF8.self).contains("lastReplyAt"))
         saved.rename("  План\n проекта  ")
         try ChatStorage.save([saved, record], in: folder)
         var reopened = try ChatStorage.load(in: folder)[0]
+        precondition(reopened.lastReplyAt == saved.lastReplyAt)
+        let resumed = Runtime()
+        resumed.history = [reopened]
+        resumed.resumeChat(reopened)
+        resumed.updateActiveLabel(title: "Renamed")
+        precondition(resumed.activeTitle == "Renamed" && resumed.activePinned)
+        resumed.newChat()
+        precondition(resumed.history.first?.lastReplyAt == saved.lastReplyAt)
         precondition(reopened.id != saved.id && reopened.isPinned && reopened.title == "План проекта")
         precondition(reopened.matches("ПЛАН") && reopened.matches("question") && !reopened.matches("absent"))
         reopened.rename(" \n ")

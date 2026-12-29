@@ -31,6 +31,7 @@ struct Persona: Codable, Identifiable {
 struct ChatRecord: Codable, Identifiable {
     let id = UUID()
     var projectID: UUID?
+    var lastReplyAt: Date?
     private(set) var messages: [Message]
     struct Link: Codable, Hashable {
         let group, rank: Int
@@ -50,7 +51,7 @@ struct ChatRecord: Codable, Identifiable {
     }
     private var name: String?
     private var pinned: Bool?
-    enum CodingKeys: String, CodingKey { case messages, details, name, pinned, versions, projectID }
+    enum CodingKeys: String, CodingKey { case messages, details, name, pinned, versions, projectID, lastReplyAt }
     init(from decoder: Decoder) throws {
         let values = try decoder.container(keyedBy: CodingKeys.self)
         var turns = try values.decode([Message].self, forKey: .messages)
@@ -60,6 +61,7 @@ struct ChatRecord: Codable, Identifiable {
         }
         self.init(messages: turns)
         projectID = try values.decodeIfPresent(UUID.self, forKey: .projectID)
+        lastReplyAt = try values.decodeIfPresent(Date.self, forKey: .lastReplyAt)
         versions = try values.decodeIfPresent([Int: Link].self, forKey: .versions)
         name = try values.decodeIfPresent(String.self, forKey: .name)
         pinned = try values.decodeIfPresent(Bool.self, forKey: .pinned)
@@ -491,6 +493,14 @@ final class Runtime: ObservableObject {
     }
 
     @Published private var activeLabel: (title: String, pinned: Bool, project: UUID?)?
+    private var activeReplyAt: Date?
+    var activePinned: Bool { activeLabel?.pinned == true }
+    func updateActiveLabel(title: String? = nil, pinned: Bool? = nil) {
+        guard !messages.isEmpty else { return }
+        activeLabel = (title.map(ChatRecord.cleanTitle) ?? activeLabel?.title ?? "",
+                       pinned ?? activePinned, activeProject)
+        saveHistory()
+    }
     var activeProject: UUID? { activeLabel?.project }
     var activeTitle: String {
         let title = activeLabel?.title ?? ""
@@ -515,6 +525,7 @@ final class Runtime: ObservableObject {
     }
     private var currentRecord: ChatRecord {
         var record = ChatRecord(messages: messages)
+        record.lastReplyAt = activeReplyAt
         if let activeLabel {
             record.rename(activeLabel.title)
             record.projectID = activeLabel.project
@@ -626,6 +637,7 @@ final class Runtime: ObservableObject {
         interrupted = ""
         problem = ""
         if let selected {
+            activeReplyAt = selected.lastReplyAt
             activeLabel = (selected.title, selected.isPinned, selected.projectID)
         } else if let project = activeLabel?.project {
             activeLabel = ("", false, project)
@@ -1499,6 +1511,7 @@ final class Runtime: ObservableObject {
         request?.cancel()
         request = nil
         activeLabel = nil
+        activeReplyAt = nil
         messages = []
         asking = false
         photo = nil
@@ -1636,6 +1649,7 @@ final class Runtime: ObservableObject {
                   let timing = result.timing_ms else { throw CocoaError(.fileReadCorruptFile) }
             let info = AnswerInfo(input: prompt, output: generated, seconds: timing.request / 1000,
                                   first: liveReply.firstTextSeconds)
+            activeReplyAt = .now
             messages += [Message(role: "user", content: pending),
                          Message(role: "assistant", content: answer, reasoning: liveReply.reasoning, info: info,
                                  id: liveReply.messageID)]
@@ -1987,6 +2001,7 @@ final class Runtime: ObservableObject {
                                       image: picture != nil, sources: sources)
                 await liveReply.finish()
                 guard id == token, !Task.isCancelled else { return }
+                activeReplyAt = .now
                 messages = turns + [Message(role: "assistant", content: liveReply.received,
                                             reasoning: liveReply.reasoning, info: info, family: family, id: liveReply.messageID)]
                 turnActivity = TurnActivity()
