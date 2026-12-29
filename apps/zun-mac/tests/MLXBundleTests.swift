@@ -198,12 +198,20 @@ enum MLXBundleTests {
         let blocks = ChatMarkup(source: "```swift\nlet n = 1\n```\nA | B\n---|---\n1|2").blocks()
         guard blocks.count == 2, case .code("swift", "let n = 1") = blocks[0],
               case .table(let rows) = blocks[1], rows.count == 2 else { fatalError("Markdown") }
+        let prefix = "## Киото\r\n```swift\r\nlet city = \"京都 🦊\""
+        let open = ChatMarkup(source: prefix).blocks()
+        precondition(open == [.line("## Киото"), .openCode("swift", "let city = \"京都 🦊\"")])
+        let closed = ChatMarkup(source: prefix + "\r\n```\r\nA|B\r\n---|---\r\n1|2").blocks()
+        precondition(closed == [.line("## Киото"), .code("swift", "let city = \"京都 🦊\""),
+                                .table([["A", "B"], ["1", "2"]])])
         for (language, sample) in [("Python", "def f(): return '#🍏' # note\r\n"),
                                    ("rs", "fn main() { let n = 42; }"),
                                    ("Swift", "let s = \"// текст\" // comment")] {
             let styled = CodePreview.render(sample, language: language, dark: true)
             precondition(String(styled.characters).utf8.elementsEqual(sample.utf8))
-            precondition(styled.runs.first?.foregroundColor == .pink)
+            let light = CodePreview.render(sample, language: language, dark: false)
+            precondition(styled.runs.first?.foregroundColor != nil && light.runs.first?.foregroundColor != nil)
+            precondition(styled.runs.first?.foregroundColor != light.runs.first?.foregroundColor)
             let raw = ChatMarkup(source: sample, codeLanguage: language).blocks()
             guard case .code(_, let value) = raw.first, value == sample else { fatalError("raw code") }
         }

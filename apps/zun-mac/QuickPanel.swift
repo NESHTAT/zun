@@ -196,7 +196,7 @@ struct QuickChat: View {
                 Divider()
                 ScrollView {
                     VStack(alignment: .leading, spacing: 6) {
-                        if runtime.asking { LiveReplyView(reply: runtime.liveReply) }
+                        if runtime.asking { LiveReplyView(reply: runtime.liveReply, compact: true) }
                         else if !runtime.interrupted.isEmpty { Text(runtime.interrupted) }
                         else if let last = runtime.messages.last {
                             Text(last.content)

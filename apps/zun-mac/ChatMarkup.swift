@@ -34,59 +34,59 @@ struct CopyButton: View {
     }
 }
 
-struct ChatMarkup: View {
+struct ChatMarkup: View, Equatable {
     let source: String
     var codeLanguage: String? = nil
-    @Environment(\.colorScheme) private var scheme
-    enum Block { case line(String), code(String, String), table([[String]]) }
+    enum Block: Equatable {
+        case line(String), code(String, String), openCode(String, String), table([[String]])
+    }
 
     var body: some View {
         let parts = blocks()
         VStack(alignment: .leading, spacing: 5) {
             ForEach(parts.indices, id: \.self) { i in
-                switch parts[i] {
-                case .line(let s): prose(s)
-                case .code(let language, let code):
-                    VStack(alignment: .leading, spacing: 0) {
-                        HStack {
-                            Text(verbatim: language.isEmpty ? text("Code", "Код") : language)
-                                .font(.chat(12, weight: .medium)).foregroundStyle(.secondary).lineLimit(1)
-                            Spacer()
-                            CopyButton(value: code, title: text("Copy code", "Скопировать код"))
-                        }.padding(.leading, 15).padding(.trailing, 7).padding(.vertical, 3)
-                            .background(.primary.opacity(0.035))
-                        ScrollView(.horizontal) {
-                            Text(CodePreview.render(code, language: language, dark: scheme == .dark))
-                                .font(.system(size: 14, design: .monospaced))
-                                .lineSpacing(5).fixedSize().padding(15)
-                        }.frame(maxWidth: .infinity, alignment: .leading)
-                    }.background(.primary.opacity(0.035))
-                        .clipShape(RoundedRectangle(cornerRadius: 14))
-                        .overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(.primary.opacity(0.08)))
-                        .padding(.vertical, 6)
-                case .table(let rows):
-                    ScrollView(.horizontal) {
-                        Grid(alignment: .leading, horizontalSpacing: 0, verticalSpacing: 0) {
-                            ForEach(rows.indices, id: \.self) { r in
-                                GridRow {
-                                    ForEach(rows[r].indices, id: \.self) { c in
-                                        inline(rows[r][c]).font(.chat(14, weight: r == 0 ? .semibold : .regular))
-                                            .padding(.horizontal, 14).padding(.vertical, 9)
-                                            .frame(maxWidth: .infinity, alignment: .leading)
-                                            .accessibilityLabel(Text(verbatim: r == 0 ? rows[r][c] : "\(rows[0][c]): \(rows[r][c])"))
-                                    }
-                                }
-                                .background(.primary.opacity(r == 0 ? 0.055 : 0))
-                                if r < rows.count - 1 {
-                                    Divider().gridCellUnsizedAxes(.horizontal)
-                                }
-                            }
-                        }.clipShape(RoundedRectangle(cornerRadius: 12))
-                            .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(.primary.opacity(0.1)))
-                    }.padding(.vertical, 5)
-                }
+                MarkupBlock(block: parts[i]).equatable()
             }
         }.textSelection(.enabled)
+    }
+}
+
+// Keep completed blocks independent of the growing tail and its display clock.
+private struct MarkupBlock: View, Equatable {
+    let block: ChatMarkup.Block
+
+    var body: some View {
+        switch block {
+        case .line(let s): prose(s)
+        case .code(let language, let code), .openCode(let language, let code):
+            CodeBlock(language: language, code: code, highlight: block == .code(language, code))
+        case .table(let rows):
+            VStack(alignment: .leading, spacing: 2) {
+                HStack(spacing: 5) {
+                    CopyButton(value: rows.map { $0.joined(separator: "\t") }.joined(separator: "\n"),
+                               title: text("Copy table", "Скопировать таблицу"))
+                    Text(text("Table", "Таблица")).font(.chat(12, weight: .medium)).foregroundStyle(.secondary)
+                }
+                ScrollView(.horizontal) {
+                    Grid(alignment: .leading, horizontalSpacing: 0, verticalSpacing: 0) {
+                        ForEach(rows.indices, id: \.self) { r in
+                            GridRow {
+                                ForEach(rows[r].indices, id: \.self) { c in
+                                    inline(rows[r][c]).font(.chat(14, weight: r == 0 ? .semibold : .regular))
+                                        .fixedSize()
+                                        .padding(.horizontal, 14).padding(.vertical, 9)
+                                        .frame(maxWidth: .infinity, alignment: .leading)
+                                        .accessibilityLabel(Text(verbatim: r == 0 ? rows[r][c] : "\(rows[0][c]): \(rows[r][c])"))
+                                }
+                            }
+                            .background(.primary.opacity(r == 0 ? 0.055 : 0))
+                            if r < rows.count - 1 { Divider().gridCellUnsizedAxes(.horizontal) }
+                        }
+                    }.clipShape(RoundedRectangle(cornerRadius: 12))
+                        .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(.primary.opacity(0.1)))
+                }.padding(.vertical, 5)
+            }
+        }
     }
 
     @ViewBuilder private func prose(_ line: String) -> some View {
@@ -95,8 +95,8 @@ struct ChatMarkup: View {
             Color.clear.frame(height: 3)
         } else if (1...3).contains(level), line.dropFirst(level).first == " " {
             inline(String(line.dropFirst(level + 1)))
-                .font(.chat(level == 1 ? 22 : level == 2 ? 19 : 17, weight: .semibold))
-                .tracking(-0.4).padding(.vertical, 4)
+                .font(.chat(level == 1 ? 25 : level == 2 ? 21 : 18, weight: .semibold))
+                .tracking(-0.4).padding(.top, 8).padding(.bottom, 4).accessibilityAddTraits(.isHeader)
         } else if line.hasPrefix("- ") || line.hasPrefix("* ") {
             HStack(alignment: .firstTextBaseline, spacing: 9) {
                 Text("•").foregroundStyle(.secondary)
@@ -130,6 +130,43 @@ struct ChatMarkup: View {
         return Text(value)
     }
 
+}
+
+private struct CodeBlock: View {
+    let language: String
+    let code: String
+    let highlight: Bool
+    @CopyState private var wrap = false
+    @Environment(\.colorScheme) private var scheme
+
+    var body: some View {
+        let label = text("Wrap lines", "Перенос строк")
+        let value = highlight ? CodePreview.render(code, language: language, dark: scheme == .dark) : AttributedString(code)
+        let snippet = Text(value).font(.system(size: 14, design: .monospaced)).lineSpacing(5)
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 6) {
+                Image(systemName: "chevron.left.forwardslash.chevron.right")
+                Text(verbatim: language.isEmpty ? text("Code", "Код") : language).lineLimit(1)
+                Spacer()
+                Toggle(isOn: $wrap) { Image(systemName: "return").frame(width: 28, height: 30) }
+                    .toggleStyle(.button).buttonStyle(.borderless)
+                    .foregroundStyle(wrap ? Color.primary : Color.secondary)
+                    .accessibilityLabel(label).help(label)
+                CopyButton(value: code, title: text("Copy code", "Скопировать код"))
+            }.font(.chat(12, weight: .medium)).padding(.leading, 15).padding(.trailing, 7)
+                .padding(.vertical, 3).background(.primary.opacity(0.04))
+            if wrap {
+                snippet.fixedSize(horizontal: false, vertical: true).padding(15)
+            } else {
+                ScrollView(.horizontal) { snippet.fixedSize().padding(15) }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+        }.background(Color(white: scheme == .dark ? 0.065 : 0.956))
+            .clipShape(RoundedRectangle(cornerRadius: 14)).padding(.vertical, 6)
+    }
+}
+
+extension ChatMarkup {
     func blocks() -> [Block] {
         if let codeLanguage { return [.code(codeLanguage, source)] }
         guard source.utf8.count <= 32768 else { return [.line(source)] }
@@ -149,7 +186,9 @@ struct ChatMarkup: View {
             if line.hasPrefix("```") {
                 let start = i
                 while i < lines.count && lines[i].trimmingCharacters(in: .whitespaces) != "```" { i += 1 }
-                result.append(.code(String(line.dropFirst(3)), lines[start..<i].joined(separator: "\n")))
+                let language = String(line.dropFirst(3))
+                let code = lines[start..<i].joined(separator: "\n")
+                result.append(i < lines.count ? .code(language, code) : .openCode(language, code))
                 i += 1
             } else if (2...10).contains(head.count), i < lines.count, cells(lines[i]).count == head.count,
                       cells(lines[i]).allSatisfy({ $0.range(of: "^:?-{3,}:?$", options: .regularExpression) != nil }) {

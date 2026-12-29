@@ -165,6 +165,7 @@ struct ReasoningView: View {
 
 struct LiveReplyView: View {
     @ObservedObject var reply: LiveReply
+    var compact = false
     @Environment(\.accessibilityReduceMotion) private var reduced
 
     var body: some View {
@@ -185,7 +186,13 @@ struct LiveReplyView: View {
                 }
             }
         } else if !reply.frame.characters.isEmpty {
-            Text(reply.frame).font(.chat(16)).lineSpacing(6)
+            Group {
+                if compact {
+                    Text(reply.frame)
+                } else {
+                    ChatMarkup(source: reply.visible).equatable()
+                }
+            }.font(.chat(16)).lineSpacing(6)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .transaction { $0.animation = nil }
         }

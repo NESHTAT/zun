@@ -1029,7 +1029,7 @@ struct ChatWindow: View {
                         ForEach(messages.dropFirst(latest)) { message in
                             searchableMessage(message)
                         }
-                        if busy { bubble(runtime.draft) }
+                        if busy { bubble(runtime.draft).padding(.bottom, 10) }
                         if partial && !runtime.interruptedPrompt.isEmpty { bubble(runtime.interruptedPrompt) }
                         if busy { reply(nil) }
                         if partial {
