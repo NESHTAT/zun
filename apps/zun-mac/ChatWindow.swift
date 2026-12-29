@@ -74,6 +74,36 @@ struct ChatWindow: View {
     @ViewState private var newTitle = ""
     @ViewState private var transferError = ""
     @ViewState private var entered = false
+    @ViewState private var entranceStart: Date?
+    private var introducing: Bool {
+        !entered && !reducedMotion && showingChat && empty && !runtime.hasDraft &&
+            !route.editorOpen && !runtime.asking && runtime.problem.isEmpty
+    }
+
+    private func finishEntrance() {
+        entered = true
+        entranceStart = nil
+    }
+
+    // The menu-bar app builds its hosting view before the window is shown.
+    @MainActor private func presentEntrance() async {
+        guard !entered, !Task.isCancelled else { return }
+        guard route.visible && introducing else {
+            if entranceStart != nil || route.visible { finishEntrance() }
+            return
+        }
+        entranceStart = .now
+        do { try await Task.sleep(for: .seconds(ChatEntrance.duration)) } catch { return }
+        finishEntrance()
+    }
+
+    private var entrancePhase: Bool? { route.visible ? introducing : nil }
+
+    private func openingFox(size: CGFloat) -> some View {
+        ZunFox(size: size, mood: foxMood)
+            .opacity(introducing ? 0 : 1)
+            .anchorPreference(key: FoxDestination.self, value: .bounds) { $0 }
+    }
     @ViewState private var followBottom = true
     @ViewState private var hoveredQuestion: UUID?
     @ViewState private var expandedReasoning: UUID?
@@ -204,7 +234,22 @@ struct ChatWindow: View {
             }
         }
         .frame(minWidth: 820, minHeight: 540)
+        .overlayPreferenceValue(FoxDestination.self) { anchor in
+            if introducing {
+                GeometryReader { area in
+                    ChatEntrance(start: entranceStart, destination: anchor.map { area[$0] })
+                        .overlay {
+                            Button(action: finishEntrance) {
+                                Color.clear.contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel(text("Skip introduction", "Пропустить заставку"))
+                        }
+                }.transition(.identity)
+            }
+        }
         .ignoresSafeArea()
+        .task(id: entrancePhase) { await presentEntrance() }
         .tint(accent)
         .previewMemory(while: needsMemoryPreview, into: $previewRAM)
         .animation(motion, value: showingChat)
@@ -321,7 +366,7 @@ struct ChatWindow: View {
                 if empty {
                     Spacer(minLength: 0)
                     if tall && !expert {
-                        ZunFox(size: 56, mood: foxMood).padding(.bottom, 14)
+                        openingFox(size: 56).padding(.bottom, 14)
                     }
                     welcome.padding(.horizontal, 24).padding(.bottom, tall ? 26 : 18).transition(lift)
                 } else {
@@ -333,7 +378,6 @@ struct ChatWindow: View {
                 footer.frame(maxWidth: empty ? 660 : 728).padding(.horizontal, 22)
                     .padding(.top, empty ? 0 : 8)
                     .padding(.bottom, empty && tall ? 70 : 14)
-                    .opacity(entered ? 1 : 0).offset(y: entered || reducedMotion ? 0 : 4)
                 if empty { Spacer(minLength: 0) }
             }
         }
@@ -431,7 +475,6 @@ struct ChatWindow: View {
         .onAppear {
             applyTheme()
             focused = true
-            withAnimation(motion) { entered = true }
         }
         .onChange(of: catalog.selectionID) {
             runtime.lookupMode = .off
@@ -897,7 +940,7 @@ struct ChatWindow: View {
                         .buttonStyle(.link)
                 } else {
                 HStack {
-                    ZunFox(size: 34, mood: foxMood)
+                    openingFox(size: 34)
                     Text(noModels ? text("Your first chat", "Первый чат") : text("Choose a model", "Подберём модель"))
                         .font(.title2.weight(.semibold)).accessibilityAddTraits(.isHeader)
                     Spacer()
@@ -1113,7 +1156,7 @@ struct ChatWindow: View {
                     Label(text("Choose a model to start", "Выбрать модель для чата"), systemImage: "cube")
                 }.buttonStyle(.borderedProminent).controlSize(.large)
             }
-        }.frame(maxWidth: .infinity).opacity(entered ? 1 : 0)
+        }.frame(maxWidth: .infinity)
     }
 
     private var showSuggestions: Bool { runtime.draft.isEmpty && !voice.active && runtime.photo == nil }
