@@ -218,6 +218,9 @@ private struct CanvasComparison: View {
                 Spacer()
                 Button(version == nil ? text("Reject", "Отклонить") : text("Done", "Готово"), action: close)
                     .keyboardShortcut(.cancelAction)
+                    #if ZUN_WORKSPACE_TEST
+                    .background(CanvasProbe(target: .dismiss))
+                    #endif
             }
             if let diff {
                 HStack {
@@ -226,6 +229,9 @@ private struct CanvasComparison: View {
                                                  "Добавлено: \(diff.added), удалено: \(diff.removed)"))
                     Spacer()
                     Toggle(text("Changes only", "Только изменения"), isOn: $changesOnly)
+                        #if ZUN_WORKSPACE_TEST
+                        .background(CanvasProbe(target: .filter(changesOnly)))
+                        #endif
                 }
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 2) {
@@ -247,6 +253,9 @@ private struct CanvasComparison: View {
                 }
                 Button(version == nil ? text("Accept replacement", "Принять замену") :
                        text("Restore this version", "Вернуть эту версию"), action: restore)
+                    #if ZUN_WORKSPACE_TEST
+                    .background(CanvasProbe(target: version == nil ? .accept : .restore))
+                    #endif
             } else {
                 Text(text("Compare up to 128 KiB, 1,000 lines and 4 KiB per line.",
                           "Сравнение доступно до 128 КиБ, 1000 строк и 4 КиБ на строку."))
@@ -259,14 +268,18 @@ private struct CanvasComparison: View {
 
 #if ZUN_WORKSPACE_TEST
 // Measure the actual hit target without relying on popover chrome or screen scale.
-struct ProjectButtonProbe: NSViewRepresentable {
-    let id: UUID
+struct CanvasProbe: NSViewRepresentable {
+    enum Target: Equatable {
+        case project(UUID), compare, filter(Bool), restore, attach, review, dismiss, accept
+    }
+    let target: Target
     final class Marker: NSView {
+        var target: Target?
         override func hitTest(_ point: NSPoint) -> NSView? { nil }
     }
     func makeNSView(context: Context) -> Marker { Marker() }
     func updateNSView(_ view: Marker, context: Context) {
-        view.identifier = NSUserInterfaceItemIdentifier(id.uuidString)
+        view.target = target
     }
 }
 #endif
@@ -393,6 +406,9 @@ struct LocalEditor: View {
                 replacementDiff = CanvasDiff(offer.before, offer.after, fragment: true)
                 replacement = offer
             }.disabled(busy)
+                #if ZUN_WORKSPACE_TEST
+                .background(CanvasProbe(target: .review))
+                #endif
         } else if replacement == nil {
             HStack {
                 Text((selection == nil ? document.codeLanguage ?? "UTF-8" : text("Selection", "Выделено")) +
@@ -407,6 +423,9 @@ struct LocalEditor: View {
                         }
                     } else if runtime.insertExcerpt(document.content) { inserted(); close() }
                 }.disabled(large || !value.contains { !$0.isWhitespace } || busy)
+                    #if ZUN_WORKSPACE_TEST
+                    .background(CanvasProbe(target: .attach))
+                    #endif
             }
             Text(large ? text("Select up to 8 KiB for chat.", "Выделите до 8 КиБ для чата.") :
                  text("Adding to the draft turns off web search. Send separately.",
@@ -449,7 +468,7 @@ struct LocalEditor: View {
                                                     .frame(maxWidth: .infinity, minHeight: 32, alignment: .leading)
                                                     .contentShape(Rectangle())
                                                     #if ZUN_WORKSPACE_TEST
-                                                    .background(ProjectButtonProbe(id: project.id))
+                                                    .background(CanvasProbe(target: .project(project.id)))
                                                     #endif
                                             }.buttonStyle(ChatIconStyle(compact: true))
                                         }
@@ -487,6 +506,9 @@ struct LocalEditor: View {
                     if let latest = document.versions.first {
                         Button(text("Compare", "Сравнить")) { compare(latest) }
                             .disabled(latest.body.utf8.elementsEqual(document.content.utf8))
+                            #if ZUN_WORKSPACE_TEST
+                            .background(CanvasProbe(target: .compare))
+                            #endif
                     }
                 }
             }
