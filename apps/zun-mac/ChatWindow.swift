@@ -74,6 +74,7 @@ struct ChatWindow: View {
     @ViewState private var newTitle = ""
     @ViewState private var transferError = ""
     @ViewState private var entered = false
+    private var entrance: Double { entered || reducedMotion ? 1 : 0 }
     @ViewState private var followBottom = true
     @ViewState private var hoveredQuestion: UUID?
     @ViewState private var expandedReasoning: UUID?
@@ -304,7 +305,7 @@ struct ChatWindow: View {
                 if empty {
                     Spacer(minLength: 0)
                     if tall && !expert {
-                        ZunFox(size: 56, mood: foxMood).padding(.bottom, 14)
+                        ZunFox(size: 56, mood: foxMood, entrance: entrance).padding(.bottom, 14)
                     }
                     welcome.padding(.horizontal, 24).padding(.bottom, tall ? 26 : 18).transition(lift)
                 } else {
@@ -316,7 +317,6 @@ struct ChatWindow: View {
                 footer.frame(maxWidth: empty ? 660 : 728).padding(.horizontal, 22)
                     .padding(.top, empty ? 0 : 8)
                     .padding(.bottom, empty && tall ? 70 : 14)
-                    .opacity(entered ? 1 : 0).offset(y: entered || reducedMotion ? 0 : 4)
                 if empty { Spacer(minLength: 0) }
             }
         }
@@ -414,7 +414,11 @@ struct ChatWindow: View {
         .onAppear {
             applyTheme()
             focused = true
-            withAnimation(motion) { entered = true }
+        }
+        // The menu-bar app builds its hosting view before the window is shown.
+        .onChange(of: route.visible && showingChat, initial: true) { _, visible in
+            guard visible, !entered else { return }
+            withAnimation(reducedMotion ? nil : .linear(duration: 0.64)) { entered = true }
         }
         .onChange(of: catalog.selectionID) {
             runtime.lookupMode = .off
@@ -880,9 +884,10 @@ struct ChatWindow: View {
                         .buttonStyle(.link)
                 } else {
                 HStack {
-                    ZunFox(size: 34, mood: foxMood)
+                    ZunFox(size: 34, mood: foxMood, entrance: entrance)
                     Text(noModels ? text("Your first chat", "Первый чат") : text("Choose a model", "Подберём модель"))
                         .font(.title2.weight(.semibold)).accessibilityAddTraits(.isHeader)
+                        .modifier(ChatEntrance(part: .heading, progress: entrance))
                     Spacer()
                     if snapshot?.options.contains(where: \.fits) == true {
                         icon("arrow.clockwise", text("Refresh estimate", "Обновить оценку")) { refreshSmartSelect() }
@@ -1052,6 +1057,7 @@ struct ChatWindow: View {
         VStack(spacing: 13) {
             Text(text("How can I help?", "Чем могу помочь?"))
                 .font(.chat(28, weight: .medium)).tracking(-0.7).accessibilityAddTraits(.isHeader)
+                .modifier(ChatEntrance(part: .heading, progress: entrance))
             if catalog.optimized {
                 if let snapshot = metal, let ram = snapshot.launchMemory {
                     memoryCard(ram.available, required: ram.required, context: snapshot.context(for: workspaceEngine))
@@ -1094,7 +1100,7 @@ struct ChatWindow: View {
                     Label(text("Choose a model to start", "Выбрать модель для чата"), systemImage: "cube")
                 }.buttonStyle(.borderedProminent).controlSize(.large)
             }
-        }.frame(maxWidth: .infinity).opacity(entered ? 1 : 0)
+        }.frame(maxWidth: .infinity)
     }
 
     private var showSuggestions: Bool { runtime.draft.isEmpty && !voice.active && runtime.photo == nil }
