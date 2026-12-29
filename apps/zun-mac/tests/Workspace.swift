@@ -704,6 +704,45 @@ enum WorkspaceSmoke {
             precondition(route.document.versions[0].body == originalText)
             route.document.restore(route.document.versions[0])
             precondition(runtime.draft == "Проверь пример" && !runtime.asking)
+            try capture("canvas-restored")
+            func findCanvas(_ view: NSView) -> NSTextView? {
+                if let editor = view as? NSTextView, editor.string == originalText { return editor }
+                for child in view.subviews {
+                    if let editor = findCanvas(child) { return editor }
+                }
+                return nil
+            }
+            guard let canvasEditor = findCanvas(host.view), window.makeFirstResponder(canvasEditor) else {
+                fatalError("Missing Canvas text editor: \(String(describing: window.firstResponder.map { type(of: $0) }))")
+            }
+            RunLoop.main.run(until: Date().addingTimeInterval(0.2))
+            canvasEditor.setSelectedRange((originalText as NSString).range(of: "return sum(items) # сумма"))
+            try capture("canvas-selection")
+            clickChat(1070, 696)
+            precondition(runtime.pendingExcerpt == "return sum(items) # сумма" && runtime.canvasID != nil)
+            let beforeEdit = runtime.messages
+            runtime.messages += [Message(role: "user", content: runtime.draft, canvasID: runtime.canvasID),
+                                 Message(role: "assistant", content: "return sum(items, start=0)")]
+            runtime.draft = ""
+            try capture("canvas-reply")
+            clickChat(725, 723)
+            try capture("canvas-review-dark")
+            window.appearance = NSAppearance(named: .aqua)
+            try capture("canvas-review-light")
+            precondition(route.document.content == originalText)
+            clickChat(1085, 125)
+            precondition(route.document.proposal(in: runtime.messages) == nil && route.document.content == originalText)
+            let selectedCode = (originalText as NSString).range(of: "return sum(items) # сумма")
+            precondition(route.document.attach(selectedCode, to: runtime))
+            runtime.messages[runtime.messages.count - 2].canvasID = runtime.canvasID
+            runtime.draft = ""
+            try capture("canvas-retry")
+            clickChat(725, 723)
+            clickChat(719, 715)
+            precondition(route.document.content == originalText.replacingOccurrences(of: "return sum(items) # сумма", with: "return sum(items, start=0)"))
+            precondition(route.document.versions[0].body == originalText)
+            route.document.restore(route.document.versions[0])
+            runtime.messages = beforeEdit
             runtime.draft = ""
             window.appearance = NSAppearance(named: .darkAqua)
             window.setFrame(frame, display: true)

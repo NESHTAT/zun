@@ -150,6 +150,7 @@ struct Message: Codable, Identifiable {
     let created = ContinuousClock.now
     var id = UUID()
     var restoredRank: Int?
+    var canvasID: UUID?
     static func older(_ lhs: Message, _ rhs: Message) -> Bool {
         let a = lhs.restoredRank ?? Int.max, b = rhs.restoredRank ?? Int.max
         return a == b ? lhs.created < rhs.created : a < b
@@ -677,10 +678,13 @@ final class Runtime: ObservableObject {
             // Quick and other clients may edit the entire prompt. Never remove
             // text using stale attachment boundaries after an external edit.
             draftParts = nil
+            canvasID = nil
             if draft.isEmpty { importedText = false }
         }
     }
     private var draftParts: (question: String, excerpt: String, importedQuestion: Bool)?
+    private(set) var canvasID: UUID?
+    private var pendingCanvasID: UUID?
     var pendingExcerpt: String? { draftParts?.excerpt }
     var composerQuestion: String {
         get { draftParts?.question ?? draft }
@@ -693,9 +697,11 @@ final class Runtime: ObservableObject {
         }
     }
     private func compose(question: String, excerpt: String) {
+        let selection = canvasID
         let importedQuestion = draftParts?.importedQuestion ?? importedText
         draft = question + (question.isEmpty ? "" : "\n\n") + excerpt
         draftParts = (question, excerpt, importedQuestion)
+        canvasID = selection
     }
     func removeExcerpt() {
         guard !asking, !dictating, pendingQuestion == nil, let parts = draftParts else { return }
@@ -703,11 +709,12 @@ final class Runtime: ObservableObject {
         importedText = !draft.isEmpty && parts.importedQuestion
     }
     var importedText = false
-    func insertExcerpt(_ value: String) -> Bool {
+    func insertExcerpt(_ value: String, canvas: UUID? = nil) -> Bool {
         guard !asking, !dictating, pendingQuestion == nil, !value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
               value.utf8.count <= DocumentExcerpts.draftLimit else { return false }
         let excerpt = pendingExcerpt.map { $0 + "\n\n" + value } ?? value
         compose(question: composerQuestion, excerpt: excerpt)
+        canvasID = canvas
         importedText = true
         lookupMode = .off
         return true
@@ -1588,6 +1595,7 @@ final class Runtime: ObservableObject {
         startedAt = Date()
         asking = true
         pending = prompt
+        pendingCanvasID = canvasID
         status.state = check ? "checking" : "generating"
         do {
             try chat.submit(prompt)
@@ -1650,7 +1658,7 @@ final class Runtime: ObservableObject {
             let info = AnswerInfo(input: prompt, output: generated, seconds: timing.request / 1000,
                                   first: liveReply.firstTextSeconds)
             activeReplyAt = .now
-            messages += [Message(role: "user", content: pending),
+            messages += [Message(role: "user", content: pending, canvasID: pendingCanvasID),
                          Message(role: "assistant", content: answer, reasoning: liveReply.reasoning, info: info,
                                  id: liveReply.messageID)]
             insights.record(info)
@@ -1845,7 +1853,7 @@ final class Runtime: ObservableObject {
         } else if child != nil { return }
         let id = UUID()
         token = id
-        let turns = messages + [Message(role: "user", content: prompt)]
+        let turns = messages + [Message(role: "user", content: prompt, canvasID: canvasID)]
         let family = retryFamily ?? UUID()
         let picture = photo
         let query = workspace == nil || localOnly ? nil : lookupMode.query(prompt, attached: importedText || picture != nil)

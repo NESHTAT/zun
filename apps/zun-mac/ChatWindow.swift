@@ -335,6 +335,11 @@ struct ChatWindow: View {
                     LocalEditor(document: route.document, runtime: runtime, projectFile: route.projectFile, inserted: {
                         archive = nil
                         smartOpen = false
+                    }, selectionInserted: {
+                        archive = nil
+                        smartOpen = false
+                        if !split { route.editorOpen = false }
+                        focused = true
                     }) {
                         route.editorOpen = false
                         focused = !runtime.asking && archive == nil && !choosing

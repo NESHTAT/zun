@@ -1235,6 +1235,35 @@ enum MLXBundleTests {
         try Data((String(repeating: "Проект ", count: 1000) + "invoice N72").utf8).write(to: notes)
         let combined = try DocumentExcerpts.read([url, notes])
         let canvas = LocalDocument()
+        let editSession = Runtime()
+        let editDoc = LocalDocument()
+        let sourceText = "🦊 фраза\r\nфраза!"
+        editDoc.content = sourceText
+        let selected = (sourceText as NSString).range(of: "фраза", options: .backwards)
+        editSession.draft = "Сократи"
+        precondition(editDoc.attach(selected, to: editSession))
+        precondition(editSession.pendingExcerpt == "фраза" && editSession.composerQuestion == "Сократи")
+        let editID = editSession.canvasID!
+        editSession.composerQuestion += " текст"
+        precondition(editSession.canvasID == editID)
+        let turnsForEdit = [Message(role: "user", content: editSession.draft, canvasID: editID),
+                            Message(role: "assistant", content: "слово")]
+        let proposed = editDoc.proposal(in: turnsForEdit)!
+        let encodedEdit = try JSONEncoder().encode(turnsForEdit)
+        precondition(!String(decoding: encodedEdit, as: UTF8.self).contains(editID.uuidString))
+        editSession.removeExcerpt()
+        precondition(editSession.canvasID == nil && editSession.draft == "Сократи текст")
+        precondition(editDoc.accept(proposed, in: turnsForEdit))
+        precondition(editDoc.content == "🦊 фраза\r\nслово!" && editDoc.versions.first?.body == sourceText)
+        precondition(!editDoc.accept(proposed, in: turnsForEdit))
+        editDoc.restore(editDoc.versions[0])
+        precondition(editDoc.attach(selected, to: editSession))
+        precondition(editDoc.proposal(in: turnsForEdit) == nil)
+        var nextTurns = turnsForEdit
+        nextTurns[0].canvasID = editSession.canvasID
+        let stale = editDoc.proposal(in: nextTurns)!
+        editDoc.content += "?"
+        precondition(!editDoc.accept(stale, in: nextTurns))
         let diff = CanvasDiff("a\r\nb\nc\n", "a\r\nB\nc\n\n")!
         precondition(diff.added == 2 && diff.removed == 1)
         precondition(diff.rows.map(\.kind) == [.same, .removed, .added, .same, .added])
