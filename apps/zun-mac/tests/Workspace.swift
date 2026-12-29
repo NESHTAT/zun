@@ -131,6 +131,11 @@ enum WorkspaceSmoke {
         precondition(bounded.engine(for: "auto") == .metal && bounded.supports(.metal))
         precondition(bounded.windows(for: .metal).last == 256 && bounded.context(for: .metal) == 262144)
         precondition(bounded.windows(for: .omlx).last == 128 && bounded.context(for: .omlx) == 131072)
+        let metalID = WorkspaceEngine.metal.modelID
+        let onMetal = try snapshot("\"ready\":true,\"model\":\"\(metalID)\",\"ram\":19.5")
+        let queued = try snapshot("\"ready\":true,\"model\":\"\(metalID)\",\"waiting\":1")
+        precondition(onMetal.canChangeProfile && bounded.canChangeProfile && !queued.canChangeProfile)
+        precondition(!ready.canChangeProfile && !mlxState.canChangeProfile)
         let unavailable = WorkspaceChat.ModelList(data: [
             .init(id: WorkspaceEngine.metal.modelID, loaded: false, context_length: 0),
             .init(id: mlxID, loaded: false, context_length: 262144)
@@ -690,11 +695,91 @@ enum WorkspaceSmoke {
             let originalText = route.document.content
             route.document.preview = true
             try capture("editor-preview-dark")
+            runtime.draft = "Проверь пример"
+            window.setContentSize(NSSize(width: 1160, height: 760))
+            try capture("canvas-preview-dark")
+            window.appearance = NSAppearance(named: .aqua)
             route.document.preview = false
+            try capture("canvas-edit-light")
+            let beforeMenu = Set(NSApp.windows.filter(\.isVisible).map(\.windowNumber))
+            clickChat(1062, 38)
+            guard let projectMenu = NSApp.windows.first(where: { $0.isVisible && $0.parent === window && !beforeMenu.contains($0.windowNumber) }),
+                  let menuView = projectMenu.contentView, let image = menuView.bitmapImageRepForCachingDisplay(in: menuView.bounds) else {
+                fatalError("Missing Canvas project menu")
+            }
+            menuView.cacheDisplay(in: menuView.bounds, to: image)
+            try image.representation(using: .png, properties: [:])!.write(to: folder.appendingPathComponent("canvas-project.png"))
+            clickChat(90, 79, target: projectMenu)
+            let copiedProject = try LocalProject.read(route.projectFile)[0]
+            precondition(copiedProject.notes.count == project.notes.count + 1)
+            precondition(copiedProject.notes[0].content.utf8.elementsEqual(originalText.utf8))
+            route.document.content = originalText.replacingOccurrences(of: "Проверить", with: "Собрать")
+                .replacingOccurrences(of: "sum(items)", with: "len(items)")
+            route.document.checkpoint()
+            route.document.content = originalText
+            try capture("canvas-before-compare")
+            clickChat(1090, 77)
+            try capture("canvas-compare-light")
+            window.appearance = NSAppearance(named: .darkAqua)
+            try capture("canvas-compare-dark")
+            precondition(route.document.versions.count == 1 && route.document.content == originalText)
+            let previousText = route.document.versions[0].body
+            clickChat(994, 157)
+            try capture("canvas-changes-only")
+            clickChat(712, 621)
+            precondition(route.document.content == previousText && route.document.versions.count == 2)
+            precondition(route.document.versions[0].body == originalText)
+            route.document.restore(route.document.versions[0])
+            precondition(runtime.draft == "Проверь пример" && !runtime.asking)
+            runtime.draft = ""
+            window.appearance = NSAppearance(named: .darkAqua)
+            window.setFrame(frame, display: true)
             precondition(route.document.content == originalText && route.document.changed)
             route.document.append(String(repeating: "\n", count: 256))
-            precondition(!route.document.supportsPreview)
+            precondition(route.document.supportsPreview)
+            let notation = #"""
+            ## Расчёт скорости
+            Средняя скорость на участке:
+            $$
+            v = \frac{s_2 - s_1}{t_2 - t_1}
+            $$
+            Длина участка на плоскости:
+            $$s = \sqrt{x^2 + y^2}$$
+            ```mermaid
+            flowchart LR
+            A[Координаты] --> B[Длина] --> C[Скорость]
+            ```
+            """#
+            window.setContentSize(NSSize(width: 1160, height: 760))
+            route.document.content = notation
+            route.document.preview = true
+            try capture("notation-canvas-dark")
+            window.appearance = NSAppearance(named: .aqua)
+            try capture("notation-canvas-light")
+            clickChat(1036, 207)
+            try capture("notation-source-light")
+            precondition(route.document.content == notation && route.document.preview)
+            let itinerary = "## Киото · маршрут\nДень | Район | Пешком\n:--- | :---: | ---:\n" +
+                (1...300).map { "\($0) | \($0.isMultiple(of: 2) ? "Арасияма" : "Хигасияма") | \($0 + 1) км" }.joined(separator: "\n")
+            route.document.content = itinerary
+            try capture("canvas-pages-light")
+            clickChat(812, 126)
+            window.appearance = NSAppearance(named: .darkAqua)
+            try capture("canvas-pages-dark")
+            clickChat(1103, 126)
+            try capture("canvas-pages-last")
+            clickChat(1053, 126)
+            try capture("canvas-pages-first")
+            precondition(route.document.content == itinerary)
+            window.appearance = NSAppearance(named: .darkAqua)
+            window.setFrame(frame, display: true)
             route.editorOpen = false
+            let beforeNotation = runtime.messages
+            runtime.messages = [Message(role: "user", content: "Как рассчитать скорость?"),
+                                Message(role: "assistant", content: notation.replacingOccurrences(
+                                    of: "Средняя скорость на участке:", with: "Скорость $v$ на участке от $s_1$ до $s_2$:"))]
+            try capture("notation-chat-dark")
+            runtime.messages = beforeNotation
             precondition(route.document.changed && runtime.draft.isEmpty)
             try route.document.load(nil)
             catalog.useWorkspaceFixture(server: true)
@@ -730,13 +815,14 @@ enum WorkspaceSmoke {
             catalog.optimized = true
             try capture("zun-desktop-dark")
             let beforeSession = runtime.messages
-            func clickChat(_ x: CGFloat, _ y: CGFloat) {
-                let point = NSPoint(x: x, y: host.view.bounds.height - y)
+            func clickChat(_ x: CGFloat, _ y: CGFloat, target: NSWindow? = nil) {
+                let recipient = target ?? window
+                let point = NSPoint(x: x, y: (target?.contentView?.bounds.height ?? host.view.bounds.height) - y)
                 for kind in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
                     let event = NSEvent.mouseEvent(with: kind, location: point, modifierFlags: [],
-                        timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+                        timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: recipient.windowNumber,
                         context: nil, eventNumber: 1, clickCount: 1, pressure: 1)!
-                    window.sendEvent(event)
+                    recipient.sendEvent(event)
                 }
                 RunLoop.main.run(until: Date().addingTimeInterval(0.35))
             }
@@ -796,6 +882,19 @@ enum WorkspaceSmoke {
                 """, info: sample)
             ]
             try capture("session-dark")
+            let previousChats = runtime.history
+            runtime.history = ["Путеводитель по Киото", "Маршрут на Swift", "План на три дня",
+                               "Сады Арасиямы", "Заметки к поездке", "Список книг"].enumerated().map { index, title in
+                var chat = ChatRecord(messages: [Message(role: "user", content: title)])
+                if index == 0 { chat.togglePin() }
+                if index < 5 { chat.lastReplyAt = Calendar.current.date(byAdding: .day, value: [0, 0, -1, -3, -9][index], to: .now) }
+                return chat
+            }
+            try capture("history-periods-dark")
+            window.appearance = NSAppearance(named: .aqua)
+            try capture("history-periods-light")
+            window.appearance = NSAppearance(named: .darkAqua)
+            runtime.history = previousChats
             runtime.draft = "Сверь маршрут с заметками."
             precondition(runtime.insertExcerpt("Киото · Философская тропа\nПешком около двух часов."))
             runtime.photo = try ChatPhoto(url: Bundle.main.url(forResource: "Fox", withExtension: "png")!,
@@ -822,6 +921,20 @@ enum WorkspaceSmoke {
             precondition(runtime.draft == "Сверь маршрут с заметками.")
             runtime.draft = ""
             try capture("session-light")
+            catalog.optimized = true
+            route.engineFixture = mlxState
+            runtime.draft = "Сравни профили"
+            clickChat(1010, 70)
+            try capture("engine-omlx-light")
+            window.appearance = NSAppearance(named: .darkAqua)
+            route.engineFixture = onMetal
+            try capture("engine-metal-dark")
+            precondition(runtime.draft == "Сравни профили" && runtime.child == nil)
+            clickChat(929, 70)
+            route.engineFixture = nil
+            catalog.optimized = false
+            runtime.draft = ""
+            window.appearance = NSAppearance(named: .aqua)
             runtime.messages = beforeSession
             try capture("zun-desktop-light")
             catalog.optimized = false
@@ -830,22 +943,60 @@ enum WorkspaceSmoke {
             try capture("low-memory-light", expectedRoot: empty)
             catalog.useWorkspaceFixture(server: true, miraiFree: 24 * gib)
             try capture("qwen4-memory-light")
+            PreviewProbe.available = 24 * gib
+            route.visible = true
+            catalog.libraryOpen = true
+            try capture("qwen4-library-light")
+            catalog.libraryOpen = false
+            route.visible = false
+            PreviewProbe.available = nil
+            RunLoop.main.run(until: Date().addingTimeInterval(0.35))
             let contents = try FileManager.default.contentsOfDirectory(atPath: empty.path)
             precondition(contents.isEmpty)
             catalog.useWorkspaceFixture()
             catalog.libraryOpen = true
             try capture("library-light")
+            PreviewProbe.available = 16 * gib
+            route.visible = true
+            runtime.draft = "Сравни две модели"
             catalog.previewFiles([
                 GGUFModel(file: empty.appendingPathComponent("Qwen3-8B-Q4_K_M.gguf"), size: 5_030_000_000,
                           museGlimmer: false, layout: .init(maximum: 32768, bytesPerToken: 147456, q8Compatible: true)),
                 GGUFModel(file: empty.appendingPathComponent("Qwen3-32B-Q4_K_M.gguf"), size: 19_760_000_000,
                           museGlimmer: false, layout: .init(maximum: 32768, bytesPerToken: 262144, q8Compatible: true))
             ])
+            catalog.selectGGUF(catalog.ggufs[0], remember: false)
             try capture("model-import-light")
             window.appearance = NSAppearance(named: .darkAqua)
             try capture("model-import-dark")
+            clickChat(1034, 213)
+            guard let launchPanel = window.attachedSheet, let panelView = launchPanel.contentView,
+                  let panelImage = panelView.bitmapImageRepForCachingDisplay(in: panelView.bounds) else {
+                fatalError("Selected GGUF settings did not open")
+            }
+            panelView.cacheDisplay(in: panelView.bounds, to: panelImage)
+            try panelImage.representation(using: .png, properties: [:])!.write(to: folder.appendingPathComponent("library-launch.png"))
+            clickChat(382, panelView.bounds.height - 37, target: launchPanel)
+            precondition(window.attachedSheet == nil)
+            clickChat(550, 86)
+            guard let filter = window.firstResponder as? NSTextView, filter.isFieldEditor else {
+                fatalError("Local model filter did not receive focus")
+            }
+            filter.insertText("GGUF 32B", replacementRange: filter.selectedRange())
+            try capture("library-filter")
+            filter.insertText(" XYZ", replacementRange: filter.selectedRange())
+            try capture("library-no-match")
+            filter.insertText("", replacementRange: NSRange(location: 0, length: filter.string.utf16.count))
+            window.setContentSize(NSSize(width: 820, height: 540))
+            try capture("model-compact-dark")
+            window.setContentSize(NSSize(width: 1160, height: 760))
+            precondition(runtime.draft == "Сравни две модели" && catalog.gguf?.id == catalog.ggufs[0].id)
+            runtime.draft = ""
+            route.visible = false
+            PreviewProbe.available = nil
             window.appearance = NSAppearance(named: .aqua)
             catalog.previewFiles([])
+            catalog.useWorkspaceFixture()
             catalog.libraryOpen = false
             RunLoop.main.run(until: Date().addingTimeInterval(0.35))
             catalog.openSearch = true
@@ -856,8 +1007,6 @@ enum WorkspaceSmoke {
             precondition(!catalog.openLocalModels && runtime.draft.isEmpty)
             catalog.libraryOpen = false
             RunLoop.main.run(until: Date().addingTimeInterval(0.35))
-            route.page = .preferences
-            try capture("settings-light")
             route.page = .about
             try capture("updates-light")
             route.page = .chat
@@ -872,7 +1021,7 @@ enum WorkspaceSmoke {
             let originalMessages = runtime.messages
             runtime.messages = (0..<45).flatMap { i in
                 [Message(role: "user", content: "Demo"),
-                 Message(role: "assistant", content: "Demo", info: AnswerInfo(rate: 24 + 7 * sin(Double(i)), rateEstimated: true))]
+                 Message(role: "assistant", content: "Demo", info: AnswerInfo(rate: 24 + 7 * sin(Double(i)), rateEstimated: i % 7 == 2))]
             }
             route.monitorFixture = (0..<45).map { i in
                 let x = Double(i)
@@ -884,6 +1033,20 @@ enum WorkspaceSmoke {
             route.page = .system
             route.visible = true
             try capture("monitor-dark")
+            window.appearance = NSAppearance(named: .aqua)
+            try capture("monitor-light")
+            window.setContentSize(NSSize(width: 820, height: 540))
+            try capture("monitor-compact")
+            clickChat(668, 396)
+            try capture("monitor-measured")
+            window.setContentSize(NSSize(width: 1160, height: 760))
+            route.page = .preferences
+            try capture("settings-light")
+            precondition(route.page == .preferences)
+            route.search = "температура"
+            try capture("settings-search-light")
+            route.search = ""
+            window.appearance = NSAppearance(named: .darkAqua)
             route.visible = false
             route.page = .chat
             route.monitorFixture = nil

@@ -125,6 +125,7 @@ let hintIndex = 0;
 setInterval(() => {
   if (reduced.matches || document.hidden || !feed.hidden || input.value || input.disabled || getSelection()?.toString()) return;
   hintIndex = (hintIndex + 1) % hints.length;
+  if (measure.measureText(hints[hintIndex]).width > input.clientWidth - 24) return;
   input.placeholder = hints[hintIndex];
   input.classList.add('roll');
 }, 7000);
@@ -132,6 +133,42 @@ input.addEventListener('animationend', () => input.classList.remove('roll'));
 
 const mobile = matchMedia('(max-width:767px)');
 const rail = $('#rail'), query = $('#query'), turns = $('#turns');
+const wide = matchMedia('(min-width:1140px)');
+const session = $('#settings'), sessionToggle = $('#sessionToggle');
+let sessionOpener = sessionToggle;
+function section(id) {
+  $('#profile').setAttribute('aria-expanded', String(!session.hidden && id === 'configuration'));
+  for (const button of document.querySelectorAll('.sections button')) {
+    const pane = document.getElementById(button.getAttribute('aria-controls'));
+    pane.hidden = pane.id !== id;
+    button.setAttribute('aria-pressed', String(!pane.hidden));
+    if (!pane.hidden) pane.scrollTop = 0;
+  }
+}
+function showSession(open, opener) {
+  const drawer = open && !wide.matches;
+  const restore = !$('#sessionShade').hidden || (document.activeElement && session.contains(document.activeElement));
+  if (opener) sessionOpener = opener;
+  if (drawer && mobile.matches && !$('#shade').hidden) sidebar(false);
+  session.hidden = !open;
+  $('#sessionShade').hidden = !drawer;
+  document.body.classList.toggle('inspecting', open);
+  sessionToggle.setAttribute('aria-expanded', String(open));
+  $('#profile').setAttribute('aria-expanded', String(open && !$('#configuration').hidden));
+  rail.inert = drawer || (mobile.matches && document.body.classList.contains('folded'));
+  for (const el of document.querySelectorAll('header,main,footer')) el.inert = drawer || !$('#shade').hidden;
+  if (drawer || (open && opener)) $('#closeSession').focus({preventScroll:true});
+  else if (!open && restore) (sessionOpener.disabled ? sessionToggle : sessionOpener).focus({preventScroll:true});
+}
+for (const button of document.querySelectorAll('.sections button')) {
+  button.onclick = () => section(button.getAttribute('aria-controls'));
+}
+sessionToggle.onclick = () => showSession(session.hidden, sessionToggle);
+$('#sessionShade').onclick = $('#closeSession').onclick = () => showSession(false);
+$('#profile').onclick = () => { section('configuration'); showSession(true, $('#profile')); };
+$('#sessionModel').onclick = () => { section('configuration'); $('.sections button:nth-child(2)').focus(); };
+$('#lastReply').onclick = () => { section('replyInfo'); $('.sections button:last-child').focus(); };
+wide.onchange = () => showSession(wide.matches);
 let questions = [];
 function sidebar(open) {
   const wasOpen = !$('#shade').hidden;
@@ -224,13 +261,17 @@ $('#fold').onclick = () => sidebar(document.body.classList.contains('folded'));
 $('#shade').onclick = $('#collapse').onclick = () => sidebar(false);
 $('#mobileMenu').onclick = () => sidebar(true);
 $('#find').onclick = find;
-mobile.onchange = () => sidebar(!mobile.matches);
+mobile.onchange = () => { if (!wide.matches && !session.hidden) showSession(false); sidebar(!mobile.matches); };
 sidebar(!mobile.matches);
+section('overview');
+showSession(wide.matches);
 document.addEventListener('keydown', event => {
-  if ($('#settings').matches(':popover-open')) return;
   if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k') {
     event.preventDefault();
+    if (!$('#sessionShade').hidden) showSession(false);
     find();
+  } else if (event.key === 'Escape' && !session.hidden && (!wide.matches || session.contains(document.activeElement))) {
+    showSession(false);
   } else if (event.key === 'Escape' && !query.hidden) {
     query.value = '';
     query.hidden = true;
@@ -636,7 +677,7 @@ function controls() {
   $('#quickNew').disabled = $('#new').disabled = !state || sending || state.busy || state.draft || occupied;
   $('#cancelEdit').disabled = sending || !!submitted;
   for (const edit of feed.querySelectorAll('.editQuestion')) edit.disabled = !idle || occupied;
-  $('#library').disabled = $('#preferences').disabled = appearance.disabled = !state;
+  $('#chooseModel').disabled = $('#library').disabled = $('#preferences').disabled = appearance.disabled = !state;
   $('#control').hidden = !state?.vision;
   $('#temporary').hidden = !state || state.saved !== false || !state.messages.length;
   for (const button of $('#chats').querySelectorAll('[data-chat]')) {
@@ -647,6 +688,20 @@ function controls() {
   }
   $('#profile').disabled = !state;
   resizeInput();
+}
+
+function sessionInfo(next, phase) {
+  put($('#sessionModel span'), next ? next.model || 'Выберите модель в ZUN' : '—');
+  put($('#sessionStatus'), next?.loadedEngine && phase.startsWith('В памяти') ? '' : phase);
+  put($('#engineHint'), next?.plannedEngine ? `Следующий ответ: ${next.plannedEngine}` : '');
+  $('#engineSummary').hidden = !next?.engine && !next?.contextWindow;
+  put($('#loaded'), next?.loadedEngine || '—');
+  put($('#planned'), next?.plannedEngine || '—');
+  put($('#context'), next?.contextWindow === 1048576 ? '1M' : next?.contextWindow ? `${next.contextWindow / 1024}K` : '—');
+  const reply = next?.messages.findLast(row => row.role === 'assistant');
+  $('#lastReply').hidden = !reply?.stats;
+  put($('#lastReply span'), reply?.stats || '');
+  put($('#replyDetails'), reply?.details || reply?.stats || (reply ? 'Нет данных об ответе' : 'Здесь появятся показатели после ответа.'));
 }
 
 function update(next) {
@@ -707,8 +762,9 @@ function update(next) {
   put($('#timing'), next.note);
   const phase = next.searching ? 'Ищу источники' : next.starting ? 'Запуск модели' :
     next.checking ? 'Проверка' : next.busy ? (next.answer ? 'Пишу ответ' :
-      next.reasoning ? 'Размышляю' : '') : next.modelStatus || 'На этом Mac';
+      next.reasoning ? 'Размышляю' : 'Подготовка') : next.modelStatus || 'На этом Mac';
   const badge = $('#status');
+  sessionInfo(next, phase);
   put(badge, phase);
   badge.title = phase;
   badge.dataset.phase = next.busy || next.starting || next.searching || phase === 'Генерация' || phase === 'Загрузка модели…'
@@ -728,7 +784,7 @@ function update(next) {
     $('footer').animate([{transform:`translateY(${distance}px)`},{transform:'translateY(0)'}],
                         {duration:320,easing:'cubic-bezier(.22,1,.36,1)'});
   }
-  if (next.ready && !previous?.ready && !sending && !mobile.matches && document.activeElement !== query) input.focus({preventScroll:true});
+  if (next.ready && !previous?.ready && !sending && !mobile.matches && document.activeElement === document.body) input.focus({preventScroll:true});
   const switched = !previous?.busy && previous?.messages.at(-1)?.id !== next.messages.at(-1)?.id;
   positionTurn(!previous || (!previous.busy && next.busy) || switched);
 }
@@ -807,6 +863,7 @@ $('#quickNew').onclick = $('#new').onclick = () => {
   act('new');
 };
 $('#check').onclick = () => act('check');
+$('#chooseModel').onclick = () => $('#library').click();
 for (const action of ['library','control','preferences','temporary']) $(`#${action}`).onclick = () => {
   if (mobile.matches) sidebar(false);
   act(action === 'temporary' || action === 'preferences' ? 'settings' : action);
@@ -842,6 +899,9 @@ async function connect() {
     }
   } finally {
     state = null;
+    sessionInfo(null, 'Нет связи');
+    $('#metrics').hidden = true;
+    for (const id of ['requests','usage','timing']) put($('#' + id), '—');
     if (submitted) input.value = submitted;
     controls();
     $('#status').dataset.phase = 'warning';

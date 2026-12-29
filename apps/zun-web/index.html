@@ -58,17 +58,18 @@
   </nav>
   <header>
     <button id="mobileMenu" aria-controls="rail" aria-label="Открыть панель"><svg><use href="#panel"/></svg></button>
-    <strong id="activeModel">ZUN</strong>
+    <button id="chooseModel" title="Модели в ZUN" disabled><strong id="activeModel">ZUN</strong><svg><use href="#left"/></svg></button>
     <span id="status" role="status">Подключение…</span>
     <button id="quickNew" disabled title="Новый чат" aria-label="Новый чат"><svg><use href="#compose"/></svg></button>
+    <button id="sessionToggle" aria-controls="settings" title="Сеанс" aria-label="Сеанс"><svg><use href="#panel"/></svg></button>
   </header>
   <main>
     <section id="welcome">
       <div class="greeting"><img src="/mark.svg" alt=""><h1>Чем могу помочь?</h1></div>
       <div id="starters" hidden>
-        <button data-start="summary">Сократить текст</button>
-        <button data-start="ideas">Найти идеи</button>
-        <button data-start="plan">Составить план</button>
+        <button data-start="summary">Сократить<span> текст</span></button>
+        <button data-start="ideas"><span>Найти </span>идеи</button>
+        <button data-start="plan"><span>Составить </span>план</button>
       </div>
     </section>
     <section id="feed" aria-label="Диалог" hidden></section>
@@ -91,7 +92,7 @@
           <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><ellipse cx="12" cy="12" rx="4" ry="9"/><path d="M3 12h18"/></svg>
           <select aria-label="Поиск в интернете"><option value="off">Без поиска</option><option value="auto">Авто · по актуальным вопросам</option><option value="once">Искать один раз</option></select>
         </label>
-        <button type="button" id="profile" popovertarget="settings" title="Параметры чата" aria-label="Параметры чата">
+        <button type="button" id="profile" aria-controls="settings" title="Параметры чата" aria-label="Параметры чата">
           <svg viewBox="0 0 24 24"><path d="M3 7h4m4 0h10M3 17h10m4 0h4"/><circle cx="9" cy="7" r="2"/><circle cx="15" cy="17" r="2"/></svg><span id="model">Параметры</span>
           <svg viewBox="0 0 24 24"><path d="m7 10 5 5 5-5"/></svg>
         </button>
@@ -99,15 +100,43 @@
         <button id="send" title="Отправить" aria-label="Отправить" disabled><svg><use href="#up"/></svg></button>
       </div>
     </form>
-    <aside id="settings" popover>
+    <div id="hint">Только на этом Mac</div>
+  </footer>
+  <button id="sessionShade" hidden tabindex="-1" aria-label="Закрыть сеанс"></button>
+  <aside id="settings" hidden aria-label="Сеанс">
+    <div class="sessionHead"><h2>Сеанс</h2><button id="closeSession" aria-label="Скрыть панель"><svg viewBox="0 0 24 24"><path d="M5 5l14 14M19 5 5 19"/></svg></button></div>
+    <div class="sections" role="group" aria-label="Раздел сеанса">
+      <button aria-controls="overview">Обзор</button>
+      <button aria-controls="configuration">Профиль</button>
+      <button aria-controls="replyInfo">Ответ</button>
+    </div>
+    <section id="overview">
+      <h3><svg><use href="#cube"/></svg>Модель</h3>
+      <button id="sessionModel"><span></span><svg><use href="#left"/></svg></button>
+      <p id="sessionStatus"></p>
+      <dl id="engineSummary" hidden>
+        <dt>В памяти</dt><dd id="loaded"></dd>
+        <dt>Далее</dt><dd id="planned"></dd>
+        <dt>Контекст</dt><dd id="context"></dd>
+      </dl>
+      <button id="lastReply" hidden><svg><use href="#bars"/></svg><span></span></button>
+      <h3>За сеанс</h3>
+      <dl>
+        <dt>Запросы</dt><dd id="requests"></dd>
+        <dt>Токены · вход / выход</dt><dd id="usage"></dd>
+      </dl>
+      <p id="timing"></p>
+    </section>
+    <section id="configuration" hidden>
       <div id="qwenEngine" hidden>
         <label id="engineChoice">Движок<select id="engine">
-          <option value="auto">Авто · загруженная Qwen4</option>
-          <option id="metal" value="metal">ZUN Metal · DFlash</option><option id="omlx" value="omlx">oMLX · MTP</option>
+          <option value="auto">Авто</option>
+          <option id="metal" value="metal">ZUN Metal</option><option id="omlx" value="omlx">oMLX</option>
         </select></label>
         <label>Рассуждения<select id="effort">
           <option value="disabled">Выкл.</option><option value="low">Низкий</option><option value="high">Высокий</option><option value="xhigh">Предельный</option>
         </select></label>
+        <p id="engineHint"></p>
         <p>Выбор общий с Mac. Смена движка — при следующем сообщении.</p>
       </div>
       <div id="performance" hidden>
@@ -125,15 +154,13 @@
       </div>
       <p id="explain"></p>
       <p id="mediaInfo" hidden>Фото и скриншоты · бета. Одно изображение на вопрос. Для повторного анализа прикрепите его снова. Аудиофайлы и видео недоступны.</p>
-      <dl>
-        <dt>Запросы</dt><dd id="requests"></dd>
-        <dt>Токены · вход / выход</dt><dd id="usage"></dd>
-      </dl>
+    </section>
+    <section id="replyInfo" hidden>
+      <h3>Последний ответ</h3>
+      <p id="replyDetails"></p>
       <dl id="metrics" hidden></dl>
-      <p id="timing"></p>
-    </aside>
-    <div id="hint">Только на этом Mac</div>
-  </footer>
+    </section>
+  </aside>
   <template id="response">
     <article>
       <details hidden><summary>Размышления</summary><div></div></details>

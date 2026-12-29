@@ -87,15 +87,13 @@ struct WorkspaceDashboard: View {
             Text(current.contextLabel).font(.caption).foregroundStyle(.secondary)
             if let reason = current.guard { Text(reason).foregroundStyle(.orange) }
             Divider()
-            HStack {
-                WorkspaceEngineMenu(state: current, action: command)
-                Text(current.status).foregroundStyle(.secondary)
-            }
+            Text(current.status).foregroundStyle(.secondary)
+            WorkspaceEngineMenu(state: current, action: command, expanded: true)
             Picker("Выгрузка при простое", selection: Binding(get: { current.idle_minutes ?? 15 }, set: { command("idle", ["minutes":$0]) })) {
                 ForEach([5,15,30,60], id:\.self) { Text("\($0) мин").tag($0) }
                 Text("Держать в памяти").tag(0)
             }
-            Text("Смена профиля выгружает модель. Контекст чата не меняет лимиты клиентов API.")
+            Text("Контекст чата не меняет лимиты клиентов API.")
                 .font(.caption).foregroundStyle(.secondary)
         }.disabled(current.busy || updating).tile()
     }
