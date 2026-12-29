@@ -966,8 +966,6 @@ enum WorkspaceSmoke {
             precondition(!catalog.openLocalModels && runtime.draft.isEmpty)
             catalog.libraryOpen = false
             RunLoop.main.run(until: Date().addingTimeInterval(0.35))
-            route.page = .preferences
-            try capture("settings-light")
             route.page = .about
             try capture("updates-light")
             route.page = .chat
@@ -982,7 +980,7 @@ enum WorkspaceSmoke {
             let originalMessages = runtime.messages
             runtime.messages = (0..<45).flatMap { i in
                 [Message(role: "user", content: "Demo"),
-                 Message(role: "assistant", content: "Demo", info: AnswerInfo(rate: 24 + 7 * sin(Double(i)), rateEstimated: true))]
+                 Message(role: "assistant", content: "Demo", info: AnswerInfo(rate: 24 + 7 * sin(Double(i)), rateEstimated: i % 7 == 2))]
             }
             route.monitorFixture = (0..<45).map { i in
                 let x = Double(i)
@@ -994,6 +992,20 @@ enum WorkspaceSmoke {
             route.page = .system
             route.visible = true
             try capture("monitor-dark")
+            window.appearance = NSAppearance(named: .aqua)
+            try capture("monitor-light")
+            window.setContentSize(NSSize(width: 820, height: 540))
+            try capture("monitor-compact")
+            clickChat(668, 396)
+            try capture("monitor-measured")
+            window.setContentSize(NSSize(width: 1160, height: 760))
+            route.page = .preferences
+            try capture("settings-light")
+            precondition(route.page == .preferences)
+            route.search = "температура"
+            try capture("settings-search-light")
+            route.search = ""
+            window.appearance = NSAppearance(named: .darkAqua)
             route.visible = false
             route.page = .chat
             route.monitorFixture = nil

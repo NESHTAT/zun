@@ -1892,12 +1892,20 @@ struct ChatWindow: View {
     }
 
     private var preferences: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            interfacePreferences.tile()
-            historyPreferences.tile()
-            modelPreferences.tile()
+        VStack(alignment: .leading, spacing: 18) {
+            preferenceSection(text("Interface & shortcuts", "Интерфейс и клавиши"), "macwindow") { interfacePreferences }
+            preferenceSection(text("History & privacy", "История и приватность"), "lock") { historyPreferences }
+            preferenceSection(text("Model behavior", "Работа модели"), "cpu") { modelPreferences }
         }.font(.chat(13)).toggleStyle(.switch).controlSize(.small)
-            .padding(.horizontal, 22).padding(.bottom, 22).frame(maxWidth: 720, alignment: .leading)
+            .padding(.horizontal, 22).padding(.bottom, 22).frame(maxWidth: 800, alignment: .leading)
+    }
+
+    private func preferenceSection<Content: View>(_ title: String, _ symbol: String,
+                                                   @ViewBuilder content: () -> Content) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Label(title, systemImage: symbol).font(.chat(15, weight: .semibold)).accessibilityAddTraits(.isHeader)
+            content()
+        }.padding(.vertical, 4)
     }
 
     private var interfacePreferences: some View {
@@ -1917,7 +1925,7 @@ struct ChatWindow: View {
             }
             Text(text("When hidden, open ZUN from the menu bar fox. ZUN also disappears from ⌘Tab.",
                       "Если скрыть значок, ZUN исчезнет и из ⌘Tab. Открыть чат можно через лисёнка в строке меню."))
-                .font(.chat(12)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                .font(.chat(12)).foregroundStyle(neutral(174, 92)).fixedSize(horizontal: false, vertical: true)
             QuickPreference()
         }
     }
@@ -1929,7 +1937,7 @@ struct ChatWindow: View {
             }
             Text(text("Connected ZUN tabs can list and reopen chats, including imports.",
                       "Подключённые вкладки ZUN смогут видеть названия и открывать чаты, включая импортированные."))
-                .font(.chat(12)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                .font(.chat(12)).foregroundStyle(neutral(174, 92)).fixedSize(horizontal: false, vertical: true)
             Toggle(isOn: Binding(get: { runtime.storesHistory }, set: { enabled in
                        if enabled { confirmStorage = true } else { runtime.storeHistory(false) }
                    })) {
@@ -1944,7 +1952,7 @@ struct ChatWindow: View {
                 }
             Text(text("Unencrypted JSON, up to 8 MiB. Includes imports, excludes reasoning. Turning off keeps the file.",
                       "JSON без шифрования, до 8 МиБ. С импортом, без размышлений. При отключении файл останется."))
-                .font(.chat(12)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                .font(.chat(12)).foregroundStyle(neutral(174, 92)).fixedSize(horizontal: false, vertical: true)
             if !runtime.historyWarning.isEmpty { Text(runtime.historyWarning).foregroundStyle(.orange) }
             if runtime.storesHistory {
                 Button(text("Show folder", "Показать папку")) { NSWorkspace.shared.open(ChatStorage.folder) }
