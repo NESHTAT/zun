@@ -1694,9 +1694,12 @@ struct ChatWindow: View {
     }
 
     private var placeholder: String {
-        !catalog.optimized && catalog.serverMode && !external
-            ? text("Ask to start the model…", "Задайте вопрос для запуска…")
-            : text("Message ZUN…", "Сообщение…")
+        switch (runtime.photo != nil, runtime.pendingExcerpt != nil) {
+        case (true, true): return text("Ask about the attachments…", "Спросите о вложениях…")
+        case (true, false): return text("Ask about the image…", "Спросите об изображении…")
+        case (false, true): return text("Ask about the text…", "Спросите о тексте…")
+        case (false, false): return text("Message ZUN…", "Напишите ZUN…")
+        }
     }
 
     private func reasoningMenu(muse: Bool) -> some View {
@@ -1801,12 +1804,13 @@ struct ChatWindow: View {
             ComposerLayout(expanded: empty || runtime.editing != nil || runtime.photo != nil || runtime.pendingExcerpt != nil || (!busy && runtime.composerQuestion.contains("\n"))) {
             TextField("", text: busy ? .constant("") : $runtime.composerQuestion, axis: .vertical)
                 .lineLimit(1...7).textFieldStyle(.plain).font(.chat(16))
-                .accessibilityLabel(placeholder)
+                .accessibilityLabel(text("Message to ZUN", "Сообщение для ZUN"))
+                .accessibilityHint(placeholder)
                 .overlay(alignment: .leading) {
                     if runtime.composerQuestion.isEmpty && !busy {
-                        ComposerHint(base: placeholder, rotate: empty && showingChat && route.visible && !reducedMotion)
-                            .font(.chat(15)).lineLimit(1)
-                            .foregroundStyle(neutral(146, 102))
+                        Text(placeholder)
+                            .font(.chat(16)).lineLimit(1)
+                            .foregroundStyle(neutral(166, 96))
                             .padding(.leading, 3).allowsHitTesting(false).accessibilityHidden(true)
                     }
                 }
@@ -1896,7 +1900,14 @@ struct ChatWindow: View {
             }
         }.padding(8)
             .background {
-            RoundedRectangle(cornerRadius: 24, style: .continuous).fill(elevated)
+                Button {
+                    searchingChats = false
+                    focused = true
+                } label: {
+                    RoundedRectangle(cornerRadius: 24, style: .continuous).fill(elevated)
+                }
+                .buttonStyle(.plain).focusable(false).accessibilityHidden(true)
+                .allowsHitTesting(!voice.active && !runtime.asking && runtime.pendingQuestion == nil)
         }
             .animation(motion, value: voice.active)
             .overlay {
@@ -2690,32 +2701,6 @@ private final class AnswerSpeech: NSObject, ObservableObject, AVSpeechSynthesize
         Task { @MainActor in
             if let active, ObjectIdentifier(active) == ended { self.active = nil; current = nil }
         }
-    }
-}
-
-private struct ComposerHint: View {
-    let base: String
-    let rotate: Bool
-    @ViewState private var index = 0
-
-    var body: some View {
-        let hints = [base, text("Ask a question…", "Задайте вопрос…"),
-                     text("Explore an idea…", "Обсудите идею…"),
-                     text("Ask about code…", "Разберите код…")]
-        Text(hints[rotate ? index : 0])
-            .id(index)
-            .transition(.asymmetric(insertion: .offset(y: 8).combined(with: .opacity), removal: .opacity))
-            .task(id: rotate) {
-                guard rotate else { return }
-                do {
-                    while !Task.isCancelled {
-                        try await Task.sleep(for: .seconds(7))
-                        withAnimation(.timingCurve(0.22, 1, 0.36, 1, duration: 0.36)) {
-                            index = (index + 1) % hints.count
-                        }
-                    }
-                } catch { return }
-            }
     }
 }
 
