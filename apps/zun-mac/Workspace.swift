@@ -300,7 +300,35 @@ final class WorkspaceChat {
             let engine = try await resolveEngine(WorkspaceEngine.preference)
             parameters["model"] = engine.modelID
         }
-        var request = URLRequest(url: endpoint.appendingPathComponent("ui/" + op), timeoutInterval: op == "warmup" ? 270 : op == "search" ? 25 : 12)
+        return try await postControl(op, parameters: parameters)
+    }
+
+    // A one-shot memory wait must never migrate to a different Auto target.
+    struct DeferredWarmup {
+        let engine: WorkspaceEngine
+        let context: Int
+        let mode: String
+        var parameters: [String:Any] {
+            ["model": engine.modelID, "if_idle": ["window": context, "mode": mode] as [String:Any]]
+        }
+    }
+
+    func prepareWarmup(after wait: LaunchWait) async throws -> DeferredWarmup? {
+        guard case let .workspace(expected, _, _) = wait.target else { return nil }
+        let engine = try await resolveEngine(WorkspaceEngine.preference)
+        guard engine == expected, !Task.isCancelled else { return nil }
+        let state = try await snapshot()
+        return wait.deferredWarmup(state)
+    }
+
+    func warmup(_ plan: DeferredWarmup) async throws {
+        // Legacy servers ignore extra fields on "warmup". Never retry without the condition.
+        _ = try await postControl("warmup-if-idle", parameters: plan.parameters)
+    }
+
+    private func postControl(_ op: String, parameters: [String:Any]) async throws -> Data {
+        let loading = op == "warmup" || op == "warmup-if-idle"
+        var request = URLRequest(url: endpoint.appendingPathComponent("ui/" + op), timeoutInterval: loading ? 270 : op == "search" ? 25 : 12)
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.httpBody = try JSONSerialization.data(withJSONObject: parameters)
@@ -351,6 +379,10 @@ struct WorkspaceMenu: View {
             WorkspaceEngine.resolve(preference, loaded: loadedEngine, metal: supports(.metal), omlx: supports(.omlx))
         }
         var selected: WorkspaceEngine { engine(for: WorkspaceEngine.preference) }
+        var launchTarget: LaunchWait.Target {
+            let engine = selected
+            return .workspace(engine: engine, context: context(for: engine), mode: mode)
+        }
         func context(for engine: WorkspaceEngine) -> Int {
             let options = windows(for: engine)
             return (options.last(where: { $0 * 1024 <= (window ?? 131072) }) ?? options.first ?? 0) * 1024

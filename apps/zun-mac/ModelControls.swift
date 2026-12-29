@@ -144,26 +144,37 @@ struct PowerModeMenu: View {
 // A one-shot warmup, never a queued prompt. Reuse normal engine admission at launch.
 struct LaunchWait: Identifiable {
     enum Decision { case wait, cancel, launch }
+    enum Target: Equatable {
+        case desktop(context: Int)
+        case workspace(engine: WorkspaceEngine, context: Int, mode: String)
+    }
     let id = UUID()
     let selection: UUID
+    let target: Target
     let required: Int64
     let expires: ContinuousClock.Instant
-    private var confirmed = false
+    private var confirmations = 0
 
-    init(selection: UUID, required: Int64, now: ContinuousClock.Instant = .now) {
+    func deferredWarmup(_ state: WorkspaceMenu.Snapshot, now: ContinuousClock.Instant = .now) -> WorkspaceChat.DeferredWarmup? {
+        guard case let .workspace(engine, context, mode) = target,
+              confirmations == 2, now < expires, state.launchTarget == target, state.canLoad,
+              let memory = state.launchMemory, memory.required == required, memory.available >= required else { return nil }
+        return .init(engine: engine, context: context, mode: mode)
+    }
+
+    init(selection: UUID, target: Target, required: Int64, now: ContinuousClock.Instant = .now) {
         self.selection = selection
+        self.target = target
         self.required = required
         expires = now + .seconds(900)
     }
 
     mutating func sample(_ available: Int64?, selection: UUID, eligible: Bool,
                          now: ContinuousClock.Instant = .now) -> Decision {
-        guard selection == self.selection, eligible, now < expires,
+        guard selection == self.selection, eligible, required > 0, now < expires,
               let available, available >= 0 else { return .cancel }
-        let enough = available >= required
-        if enough && confirmed { return .launch }
-        confirmed = enough
-        return .wait
+        confirmations = available >= required ? confirmations + 1 : 0
+        return confirmations == 2 ? .launch : .wait
     }
 }
 
