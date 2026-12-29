@@ -393,20 +393,25 @@ struct ChatWindow: View {
             DocumentReview(source: .files(reviewFiles), runtime: runtime)
         }
         .sheet(isPresented: $reviewingText, onDismiss: { attachment = ""; focused = true }) {
+            let available = runtime.remainingExcerptBytes
+            let tooLarge = attachment.utf8.count > available
             VStack(alignment: .leading, spacing: 14) {
                 Text(text("Review before inserting", "Проверьте текст перед вставкой")).font(.headline)
                 Text(text("Remove private data and secrets. Nothing is sent until you submit.",
                           "Уберите личные данные и секреты. Текст попадёт в черновик, не в запрос."))
                 TextEditor(text: $attachment).font(.body.monospaced())
+                if tooLarge || available == 0 {
+                    Text(DocumentExcerpts.limitHint(available)).font(.callout)
+                }
                 HStack {
                     Button(text("Cancel", "Отменить")) { reviewingText = false }.keyboardShortcut(.cancelAction)
                     Spacer()
-                    Text("\(attachment.utf8.count) / \(DocumentExcerpts.draftLimit) B").font(.caption.monospacedDigit())
-                        .foregroundStyle(attachment.utf8.count > DocumentExcerpts.draftLimit ? Color.orange : .secondary)
+                    Text("\(attachment.utf8.count) / \(available) B").font(.caption.monospacedDigit())
+                        .foregroundStyle(tooLarge ? Color.orange : .secondary)
                     Button(text("Insert in draft", "Вставить в черновик")) {
                         guard runtime.insertExcerpt(attachment) else { return }
                         reviewingText = false
-                    }.disabled(runtime.asking || runtime.pendingQuestion != nil || attachment.utf8.count > DocumentExcerpts.draftLimit ||
+                    }.disabled(runtime.asking || runtime.pendingQuestion != nil || runtime.dictating || tooLarge ||
                                attachment.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 }
             }.padding(20).frame(width: 520, height: 380)

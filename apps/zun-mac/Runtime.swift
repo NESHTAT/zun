@@ -686,6 +686,11 @@ final class Runtime: ObservableObject {
     private(set) var canvasID: UUID?
     private var pendingCanvasID: UUID?
     var pendingExcerpt: String? { draftParts?.excerpt }
+    private static let excerptSeparator = "\n\n"
+    var remainingExcerptBytes: Int {
+        guard let pendingExcerpt else { return DocumentExcerpts.draftLimit }
+        return max(0, DocumentExcerpts.draftLimit - pendingExcerpt.utf8.count - Self.excerptSeparator.utf8.count)
+    }
     var composerQuestion: String {
         get { draftParts?.question ?? draft }
         set {
@@ -711,8 +716,8 @@ final class Runtime: ObservableObject {
     var importedText = false
     func insertExcerpt(_ value: String, canvas: UUID? = nil) -> Bool {
         guard !asking, !dictating, pendingQuestion == nil, !value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-              value.utf8.count <= DocumentExcerpts.draftLimit else { return false }
-        let excerpt = pendingExcerpt.map { $0 + "\n\n" + value } ?? value
+              value.utf8.count <= remainingExcerptBytes else { return false }
+        let excerpt = pendingExcerpt.map { $0 + Self.excerptSeparator + value } ?? value
         compose(question: composerQuestion, excerpt: excerpt)
         canvasID = canvas
         importedText = true
