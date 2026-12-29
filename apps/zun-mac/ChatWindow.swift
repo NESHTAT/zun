@@ -113,6 +113,7 @@ struct ChatWindow: View {
     @ViewState private var showAlternatives = false
     @ViewState private var estimateOpen = false
     @ViewState private var snapshot: SmartSelect?
+    @ViewState private var revealingMac = false
     @ViewState private var previewRAM: Int64?
     @AppStorage("studioGoal") private var goal: SmartSelect.Goal = .chat
     @AppStorage("studioMode") private var mode: SmartSelect.Mode = .auto
@@ -941,6 +942,7 @@ struct ChatWindow: View {
     }
 
     private func showRecommendation() {
+        revealingMac = !reducedMotion
         withAnimation(motion) { modelWelcomeCompleted = true }
     }
 
@@ -980,6 +982,30 @@ struct ChatWindow: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
+    private func macDetail(_ title: String, _ symbol: String, _ value: String, step: Int) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Label(title, systemImage: symbol)
+                .font(.chat(12)).foregroundStyle(neutral(186, 90))
+            Text(verbatim: value).font(.chat(15, weight: .medium)).monospacedDigit()
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .accessibilityElement(children: .combine)
+        .modifier(MacReveal(pending: revealingMac, step: step))
+    }
+
+    private func macOverview(_ info: SmartSelect) -> some View {
+        HStack(alignment: .top, spacing: 16) {
+            macDetail(text("Chip", "Чип"), "cpu", info.chip, step: 0)
+            Spacer(minLength: 0)
+            macDetail(text("Memory", "Память"), "memorychip", memory(info.ram), step: 1)
+            Spacer(minLength: 0)
+            macDetail(text("Free disk space", "Свободно на диске"), "internaldrive",
+                      info.disk.map(memory) ?? "—", step: 2)
+        }
+        .padding(.vertical, 6)
+        .onAppear { revealingMac = false }
+    }
+
     private var smartSelect: some View {
         GeometryReader { area in
         ScrollView {
@@ -1008,12 +1034,11 @@ struct ChatWindow: View {
                 }
                 if noModels {
                     if let info = snapshot {
-                        Label("\(info.chip) · RAM \(memory(info.ram))", systemImage: "desktopcomputer")
-                            .font(.chat(14, weight: .medium))
+                        macOverview(info)
                     }
-                    Text(text("Download the recommended model, then type a question and press Return. Your Mac runs the model locally.",
-                              "Скачайте рекомендованную модель, затем напишите вопрос и нажмите Enter. Модель работает на вашем Mac."))
-                        .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                    Text(text("Choose a task to find a model that fits this Mac.",
+                              "Выберите задачу, и ZUN подберёт модель для этого Mac."))
+                        .font(.chat(13)).foregroundStyle(neutral(186, 90)).fixedSize(horizontal: false, vertical: true)
                 }
                 HStack(spacing: 16) {
                     Picker(text("Task", "Задача"), selection: $goal) {
@@ -1029,6 +1054,7 @@ struct ChatWindow: View {
                     }
                     smartTransfer
                     VStack(spacing: 9) { smartChoices(info) }
+                        .modifier(MacReveal(pending: revealingMac && noModels, step: 3))
                     smartResources(info)
                 } else { ProgressView(text("Checking this Mac…", "Проверка Mac…")) }
                 }
@@ -1064,7 +1090,8 @@ struct ChatWindow: View {
             } else if let cores = info.gpuCores {
                 Text("GPU × \(cores)").font(.headline)
             }
-            Text(verbatim: "\(text("Available", "Свободно")) · RAM \(available) · \(text("Disk", "Диск")) \(disk)")
+            Text(verbatim: "\(text("Available", "Свободно")) · RAM \(available)" +
+                 (noModels ? "" : " · \(text("Disk", "Диск")) \(disk)"))
                 .foregroundStyle(.secondary)
             Text(text("All six Qwen3 options are multilingual. Code and reasoning favor larger models. Documents leave more room for other apps. This is an estimate, not a speed test. Chat context: 4096 tokens. No tools are run.",
                       "Все шесть Qwen3 многоязычные. Для кода и рассуждений приоритет у крупных моделей, для документов оставляем больше памяти другим программам. Это оценка, не замер скорости. Контекст — 4096 токенов. Инструменты не запускаются."))
@@ -1125,11 +1152,12 @@ struct ChatWindow: View {
                             .font(.headline).help(option.title)
                         if recommended {
                             Label(text("Recommended", "Рекомендуем"), systemImage: "star.fill")
-                                .font(.caption.weight(.medium)).foregroundStyle(.orange)
+                                .font(.caption.weight(.medium))
+                                .foregroundStyle(scheme == .dark ? Color.orange : Color(red: 0.60, green: 0.25, blue: 0))
                         }
                     }
                     let size = local ? text("On this Mac", "На Mac") : text("File ", "Файл ") + memory(variant.asset.size)
-                    Text(verbatim: "\(option.purpose) · \(size)").font(.callout).foregroundStyle(.secondary)
+                    Text(verbatim: "\(option.purpose) · \(size)").font(.callout).foregroundStyle(neutral(186, 90))
                     if expert {
                         Text("GGUF · \(variant.revision.prefix(8))")
                             .font(.caption).foregroundStyle(.secondary)
@@ -1147,7 +1175,7 @@ struct ChatWindow: View {
                     .disabled(!option.fits || catalog.busy || catalog.preparingRuntime ||
                               catalog.progress != nil || catalog.hasPausedTransfer || catalog.root == nil)
             }
-            ModelBudget(option: option)
+            ModelBudget(option: option).foregroundStyle(neutral(186, 90))
         }.padding(.horizontal, 14).padding(.vertical, 11)
             .background(recommended ? Color.orange.opacity(0.09) : Color.primary.opacity(0.04),
                         in: RoundedRectangle(cornerRadius: 14))
@@ -2704,6 +2732,20 @@ private struct ComposerLayout: Layout {
             view.place(at: CGPoint(x: bounds.minX + rect.minX, y: bounds.minY + rect.minY),
                        anchor: .topLeading, proposal: ProposedViewSize(rect.size))
         }
+    }
+}
+
+private struct MacReveal: ViewModifier {
+    let pending: Bool
+    let step: Int
+    @Environment(\.accessibilityReduceMotion) private var reduced
+
+    func body(content: Content) -> some View {
+        let waiting = pending && !reduced
+        content
+            .opacity(waiting ? (step == 3 ? 0.65 : 0) : 1)
+            .offset(y: waiting && step != 3 ? 5 : 0)
+            .animation(reduced ? nil : .easeOut(duration: 0.22).delay(Double(step) * 0.08), value: waiting)
     }
 }
 
