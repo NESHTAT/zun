@@ -88,8 +88,8 @@ struct DocumentPages {
 struct DocumentPreview: View {
     let source: String
     let language: String?
-    @SwiftUI.State private var pages: [String] = []
-    @SwiftUI.State private var index = 0
+    @ViewState private var pages: [String] = []
+    @ViewState private var index = 0
 
     var body: some View {
         VStack(spacing: 8) {
