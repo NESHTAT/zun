@@ -277,11 +277,11 @@ struct ChatWindow: View {
             case .launch:
                 if catalog.optimized {
                     do {
-                        guard let engine = try await WorkspaceChat.shared.prepareWarmup(after: wait),
+                        guard let plan = try await WorkspaceChat.shared.prepareWarmup(after: wait),
                               !Task.isCancelled, route.memoryWait?.id == wait.id, waitEligible,
                               catalog.optimized, catalog.selectionID == wait.selection else { return }
                         route.memoryWait = nil
-                        runMetalCommand { try await WorkspaceChat.shared.warmup(engine) }
+                        runMetalCommand { try await WorkspaceChat.shared.warmup(plan) }
                     } catch {
                         if !Task.isCancelled && route.memoryWait?.id == wait.id {
                             runtime.problem = text("Could not start the model. Check its status.",

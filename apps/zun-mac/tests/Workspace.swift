@@ -135,7 +135,7 @@ enum WorkspaceSmoke {
         let enoughMemory = #""launch_memory":{"available":23622320128,"required":23622320128}"#
         let warmable = try snapshot("\"ready\":false," + enoughMemory)
         precondition(wait.sample(threshold, selection: selection, eligible: true) == .wait)
-        precondition(!wait.permitsWarmup(warmable))
+        precondition(wait.deferredWarmup(warmable) == nil)
         precondition(wait.sample(threshold - 1, selection: selection, eligible: true) == .wait)
         precondition(wait.sample(threshold, selection: selection, eligible: true) == .wait)
         for invalid in [(nil as Int64?, selection, true), (threshold, UUID(), true), (threshold, selection, false)] {
@@ -145,8 +145,12 @@ enum WorkspaceSmoke {
         var expired = wait
         precondition(expired.sample(threshold, selection: selection, eligible: true, now: clock + .seconds(900)) == .cancel)
         precondition(wait.sample(threshold, selection: selection, eligible: true) == .launch)
-        precondition(wait.permitsWarmup(warmable))
-        precondition(!wait.permitsWarmup(warmable, now: clock + .seconds(900)))
+        let plan = wait.deferredWarmup(warmable)!
+        let warmupWire = try JSONSerialization.jsonObject(with: JSONSerialization.data(withJSONObject: plan.parameters)) as! [String:Any]
+        let condition = warmupWire["if_idle"] as! [String:Any]
+        precondition(warmupWire["model"] as? String == WorkspaceEngine.metal.modelID && warmupWire.count == 2)
+        precondition(condition["window"] as? Int == 131072 && condition["mode"] as? String == "auto")
+        precondition(wait.deferredWarmup(warmable, now: clock + .seconds(900)) == nil)
         for state in [almost, loaded, idle,
                       try snapshot("\"ready\":false," + enoughMemory, mode: "fast"),
                       try snapshot(#""ready":false,"launch_memory":{"available":23622320128,"required":20401094656}"#),
@@ -155,7 +159,7 @@ enum WorkspaceSmoke {
                       try snapshot("\"ready\":false,\"guard\":\"thermal\"," + enoughMemory),
                       try snapshot("\"ready\":false,\"limits\":{\"\(WorkspaceEngine.omlx.modelID)\":131072}," + enoughMemory),
                       try snapshot(#""ready":false,"launch_memory":{"available":23622320127,"required":23622320128}"#)] {
-            precondition(!wait.permitsWarmup(state))
+            precondition(wait.deferredWarmup(state) == nil)
         }
         let waiting = try snapshot("\"ready\":true,\"waiting\":1")
         let ready = try snapshot("\"ready\":true,\"window\":262144")

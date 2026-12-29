@@ -155,10 +155,11 @@ struct LaunchWait: Identifiable {
     let expires: ContinuousClock.Instant
     private var confirmations = 0
 
-    func permitsWarmup(_ state: WorkspaceMenu.Snapshot, now: ContinuousClock.Instant = .now) -> Bool {
-        guard confirmations == 2, now < expires, state.launchTarget == target, state.canLoad,
-              let memory = state.launchMemory, memory.required == required else { return false }
-        return memory.available >= required
+    func deferredWarmup(_ state: WorkspaceMenu.Snapshot, now: ContinuousClock.Instant = .now) -> WorkspaceChat.DeferredWarmup? {
+        guard case let .workspace(engine, context, mode) = target,
+              confirmations == 2, now < expires, state.launchTarget == target, state.canLoad,
+              let memory = state.launchMemory, memory.required == required, memory.available >= required else { return nil }
+        return .init(engine: engine, context: context, mode: mode)
     }
 
     init(selection: UUID, target: Target, required: Int64, now: ContinuousClock.Instant = .now) {
