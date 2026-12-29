@@ -54,6 +54,20 @@ test('stream fades keep Unicode words intact and skip large unbroken runs', () =
   assert.deepEqual([...fadingWords(long + '  один два')], ['один ', 'два']);
 });
 
+test('session distinguishes loaded and planned engines and clears stale readings', () => {
+  const f = fixture();
+  f.watch({engine:'metal', loadedEngine:'oMLX', plannedEngine:'ZUN Metal · DFlash', contextWindow:131072});
+  assert.equal(f.element('#loaded').textContent, 'oMLX');
+  assert.equal(f.element('#planned').textContent, 'ZUN Metal · DFlash');
+  assert.equal(f.element('#context').textContent, '128K');
+  f.watch({engine:'metal', modelStatus:'Нет связи'});
+  for (const id of ['loaded','planned','context']) assert.equal(f.element('#' + id).textContent, '—');
+  f.watch({});
+  assert.equal(f.element('#engineSummary').hidden, true);
+  assert.equal(f.input.value, 'hello');
+  assert.equal(f.commands.length, 0);
+});
+
 test('new chat cannot discard a local draft', async () => {
   const f = fixture();
   await f.newChat();

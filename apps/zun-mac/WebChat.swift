@@ -45,6 +45,8 @@ final class WebChat: ObservableObject {
     private var hasOMLX = false
     private var hasMetal = false
     private var activeEngine = WorkspaceEngine.metal
+    private var loadedEngine: WorkspaceEngine?
+    private var contextWindow = 0
     private var engineSignature = ""
     private var profileLocked = true
     private var modelStatus = ""
@@ -58,12 +60,16 @@ final class WebChat: ObservableObject {
         guard revision == profileRevision, catalog.optimized, !streams.isEmpty else { return }
         activeEngine = value?.selected ?? WorkspaceEngine(rawValue: WorkspaceEngine.preference) ?? .metal
         let metal = value?.supports(.metal) == true
-        let next = metal && activeEngine == .metal && value?.loadedEngine != .omlx ? value?.mode ?? "" : ""
+        let next = activeEngine == .metal && value?.canChangeProfile == true ? value?.mode ?? "" : ""
+        let window = value?.context(for: activeEngine) ?? 0
         let supported = value?.supports(.omlx) == true
         let signature = WorkspaceEngine.preference + ":" + WorkspaceEngine.effort + ":" + activeEngine.rawValue
         let locked = value?.busy != false || (value?.waiting ?? 0) > 0
         let status = value?.status ?? "Нет связи"
-        if next != profile || locked != profileLocked || status != modelStatus || supported != hasOMLX || metal != hasMetal || signature != engineSignature {
+        if next != profile || locked != profileLocked || status != modelStatus || supported != hasOMLX ||
+            metal != hasMetal || signature != engineSignature || window != contextWindow || value?.loadedEngine != loadedEngine {
+            loadedEngine = value?.loadedEngine
+            contextWindow = window
             hasMetal = metal
             hasOMLX = supported
             engineSignature = signature
@@ -189,6 +195,8 @@ final class WebChat: ObservableObject {
             hasOMLX = false
             hasMetal = false
             engineSignature = ""
+            loadedEngine = nil
+            contextWindow = 0
             profileLocked = true
             modelStatus = ""
         }
@@ -484,6 +492,9 @@ final class WebChat: ObservableObject {
             "startable": !catalog.optimized && catalog.serverMode && runtime.canStart(catalog),
             "vision": catalog.optimized,
             "engine": catalog.optimized ? WorkspaceEngine.preference : "",
+            "loadedEngine": catalog.optimized ? loadedEngine?.title ?? "" : "",
+            "plannedEngine": catalog.optimized && contextWindow > 0 ? activeEngine.detail : "",
+            "contextWindow": catalog.optimized ? contextWindow : 0,
             "effort": catalog.optimized ? WorkspaceEngine.effort : catalog.mirai ? runtime.miraiEffort : "",
             "hasOMLX": catalog.optimized && hasOMLX,
             "hasMetal": catalog.optimized && hasMetal,
@@ -497,7 +508,7 @@ final class WebChat: ObservableObject {
             "draft": !busy && (runtime.editing != nil || !runtime.draft.isEmpty || runtime.photo != nil),
             "prompt": active ? runtime.draft : runtime.interruptedPrompt, "partial": runtime.interrupted,
             "answer": active ? runtime.liveReply.visible : "", "reasoning": active ? runtime.liveReply.reasoning : "",
-            "model": catalog.optimized ? "Qwen4 35B · " + activeEngine.title : external ? (runtime.status.model ?? catalog.serverTitle) :
+            "model": catalog.optimized ? "Qwen4 35B · A3B" : external ? (runtime.status.model ?? catalog.serverTitle) :
                 (catalog.localModel != nil ? runtime.persona?.name ?? catalog.localTitle : ""),
             "limit": catalog.optimized ? 4096 : external ? (runtime.metalTarget(catalog)?.max_tokens ?? runtime.effectiveLimit) : runtime.replyBudget, "external": external,
             "thinking": !external && runtime.localThinking,
