@@ -985,16 +985,22 @@ struct ChatWindow: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
                 if noModels && (catalog.progress != nil || catalog.hasPausedTransfer) {
-                    Text(catalog.hasPausedTransfer && catalog.progress == nil
-                        ? text("Download paused", "Загрузка приостановлена")
-                        : text("Getting ZUN ready", "Подготовка ZUN"))
-                        .font(.chat(24, weight: .semibold))
-                    Text(text("You can return to the catalog while ZUN prepares your model.",
-                              "Пока ZUN готовит модель, можно вернуться в каталог."))
-                        .foregroundStyle(.secondary)
-                    smartTransfer
-                    Button(text("Open model library", "Открыть каталог моделей")) { catalog.libraryOpen = true }
-                        .buttonStyle(.link)
+                    VStack(spacing: 16) {
+                        openingFox(size: 60)
+                        Text(preparationTitle)
+                            .font(.chat(24, weight: .medium)).tracking(-0.5)
+                            .accessibilityAddTraits(.isHeader)
+                            .contentTransition(reducedMotion ? .identity : .opacity)
+                            .animation(motion, value: preparationTitle)
+                        smartTransfer
+                            .frame(minHeight: 112)
+                        Button {
+                            catalog.libraryOpen = true
+                        } label: {
+                            Text(text("Open library", "Открыть библиотеку"))
+                                .font(.chat(14)).padding(.horizontal, 14).frame(height: 36)
+                        }.buttonStyle(ChatIconStyle())
+                    }.frame(maxWidth: .infinity)
                 } else {
                 HStack {
                     openingFox(size: 34)
@@ -1154,8 +1160,15 @@ struct ChatWindow: View {
             .overlay { RoundedRectangle(cornerRadius: 14).strokeBorder(.orange.opacity(recommended ? 0.32 : 0)) }
     }
 
+    private var preparationTitle: String {
+        guard let progress = catalog.progress else { return text("Download paused", "Загрузка приостановлена") }
+        if catalog.preparingRuntime { return text("Preparing chat", "Готовим чат") }
+        if progress >= 1 { return text("Checking files", "Проверяем файлы") }
+        return text("Downloading model", "Скачиваем модель")
+    }
+
     @ViewBuilder private var smartTransfer: some View {
-        ModelTransfer(catalog: catalog, locked: runtime.child != nil || runtime.asking)
+        ModelTransfer(catalog: catalog, locked: runtime.child != nil || runtime.asking, showsStage: !noModels)
         if !catalog.downloadError.isEmpty {
             if let root = catalog.root {
                 Button(text("Check models folder", "Проверить папку моделей")) {
