@@ -61,7 +61,7 @@ import UniformTypeIdentifiers
     }
     @Published var preview = false
     var supportsPreview: Bool {
-        content.utf8.count <= 32768 && (codeLanguage != nil || content.lazy.filter { $0.isNewline }.prefix(256).count < 256)
+        content.utf8.count <= Self.maxInput
     }
     var codeLanguage: String? {
         switch (name as NSString).pathExtension.lowercased() {
@@ -474,8 +474,8 @@ struct LocalEditor: View {
                 }
             }
             if !available && comparison == nil {
-                Text(text("Preview supports 32 KiB and up to 256 Markdown lines.",
-                          "Предпросмотр доступен до 32 КиБ и 256 строк Markdown."))
+                Text(text("Preview supports documents up to 1 MiB.",
+                          "Предпросмотр доступен для документов до 1 МиБ."))
                     .font(.caption).foregroundStyle(.secondary)
             }
             // Keep the native editor alive to retain its selection and undo stack.
@@ -520,17 +520,8 @@ struct LocalEditor: View {
                     editing = !document.preview
                 }.id(selection.version.id)
             } else if previewing {
-                ScrollView {
-                    if document.content.isEmpty {
-                        Text(text("Nothing to preview yet.", "Пока нет текста для просмотра."))
-                            .foregroundStyle(.secondary)
-                    } else {
-                        ChatMarkup(source: document.content, codeLanguage: document.codeLanguage)
-                            .font(.chat(15)).lineSpacing(4)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .padding(.horizontal, 4)
-                    }
-                }.frame(maxWidth: .infinity, maxHeight: .infinity)
+                DocumentPreview(source: document.content, language: document.codeLanguage)
+                    .id(document.codeLanguage)
             }
             }.padding(12)
                 .background(.primary.opacity(0.035), in: RoundedRectangle(cornerRadius: 12))

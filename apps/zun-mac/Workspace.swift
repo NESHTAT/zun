@@ -367,6 +367,9 @@ struct WorkspaceMenu: View {
         let `guard`: String?
         var canLoad: Bool { supports(selected) && !ready && !busy && (waiting ?? 0) == 0 && self.guard == nil }
         var canUnload: Bool { ready && !busy && (waiting ?? 0) == 0 }
+        var canChangeProfile: Bool {
+            supports(.metal) && !busy && (waiting ?? 0) == 0 && (!ready || loadedEngine == .metal)
+        }
         var shortNotice: String? {
             guard let reason = self.guard else { return nil }
             guard let memory = launchMemory, memory.required > memory.available else { return reason }
@@ -378,16 +381,16 @@ struct WorkspaceMenu: View {
             let tokens = context(for: selected)
             guard tokens > 0 else { return text("Engine unavailable", "Движок недоступен") }
             let context = tokens == 1048576 ? "1M" : "\(tokens / 1024)K"
-            return "Контекст \(context) · ответ до 4096 токенов"
+            return text("Context \(context) · up to 4096 reply tokens", "Контекст \(context) · ответ до 4096 токенов")
         }
         var status: String {
-            if busy { return ready ? "Генерация" : "Загрузка модели…" }
+            if busy { return ready ? text("Generating", "Генерация") : text("Loading model…", "Загрузка модели…") }
             if !supports(selected) { return selected.title + text(" unavailable", " недоступен") }
-            if !ready && self.guard != nil { return "Запуск приостановлен" }
+            if !ready && self.guard != nil { return text("Launch paused", "Запуск приостановлен") }
             if ready, let loadedEngine {
-                return "В памяти · " + loadedEngine.title + (loadedEngine == selected ? "" : " → " + selected.title)
+                return text("Loaded · ", "В памяти · ") + loadedEngine.title + (loadedEngine == selected ? "" : " → " + selected.title)
             }
-            return ready ? "В памяти" : "Запуск по запросу"
+            return ready ? text("Loaded", "В памяти") : text("On demand", "Запуск по запросу")
         }
     }
     let chat: WorkspaceChat
@@ -516,7 +519,7 @@ struct WorkspaceMenu: View {
                         }.monospacedDigit().foregroundStyle(PanelStyle.muted)
                     }
                     if let waiting = live.waiting, waiting > 0 { Text("В очереди: \(waiting)") }
-                    if live.engine(for: preference) == .metal && live.loadedEngine != .omlx {
+                    if live.engine(for: preference) == .metal && live.supports(.metal) && (!live.ready || live.loadedEngine == .metal) {
                     HStack(spacing: 2) {
                         ForEach(SmartSelect.Mode.allCases, id: \.self) { mode in
                             let selected = live.mode == mode.wireName
@@ -531,7 +534,8 @@ struct WorkspaceMenu: View {
                             }.buttonStyle(PanelButton()).accessibilityAddTraits(selected ? .isSelected : [])
                         }
                     }.padding(.vertical, 2)
-                        .disabled(changing || live.busy)
+                        .disabled(changing || !live.canChangeProfile)
+                    if live.ready { Text(text("Changing the profile unloads the model.", "Смена профиля выгрузит модель.")) }
                     } else {
                         Text(live.contextLabel).foregroundStyle(.secondary)
                     }

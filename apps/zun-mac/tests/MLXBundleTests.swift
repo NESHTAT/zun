@@ -215,14 +215,54 @@ enum MLXBundleTests {
         try fs.createSymbolicLink(at: link, withDestinationURL: file)
         do { _ = try ChatStorage.readText(link); fatalError("linked attachment") } catch {}
         let blocks = ChatMarkup(source: "```swift\nlet n = 1\n```\nA | B\n---|---\n1|2").blocks()
+        let equation = #"\frac{\sqrt{x^2 + y^2}}{t_1}"#
+        let parsed = MathPart.parse(equation)!
+        precondition(MathPart.inlineRuns(#"Площадь $S = \pi r^2$, точка $x_{10}$"#) == "Площадь S = π r², точка x₁₀")
+        precondition(MathPart.inlineRuns("Pay $5 or $10") == "Pay $5 or $10")
+        precondition(MathPart.inlineRuns("`$x^2$`") == "`$x^2$`")
+        precondition(ChatMarkup(source: "$$\r\n\(equation)\r\n$$").blocks() == [.notation(equation, .formula(parsed))])
+        precondition(ChatMarkup(source: "$$\(equation)$$").blocks() == [.notation(equation, .formula(parsed))])
+        precondition(ChatMarkup(source: "$$\n\(equation)").blocks() == [.line("$$\n\(equation)")])
+        for invalid in [#"\sqrt{"#, #"\frac{a}"#, #"\unknown{x}"#, "x^", "a}", String(repeating: "a", count: 1025)] {
+            precondition(MathPart.parse(invalid) == nil)
+        }
+        let chain = "graph TD\nA[Киото] --> B\nB --> C[京都]"
+        let graph = FlowChain(vertical: true, labels: ["Киото", "B", "京都"])
+        precondition(ChatMarkup(source: "```mermaid\n\(chain)\n```").blocks() == [.notation(chain, .flow(graph))])
+        precondition(ChatMarkup(source: "```mermaid\n\(chain)").blocks() == [.openCode("mermaid", chain)])
+        let fork = "graph LR\nA --> B\nA --> C"
+        precondition(ChatMarkup(source: "```mermaid\n\(fork)\n```").blocks() == [.code("mermaid", fork)])
+        precondition(FlowChain.parse("graph LR;A --> B --> A") == nil)
         guard blocks.count == 2, case .code("swift", "let n = 1") = blocks[0],
-              case .table(let rows) = blocks[1], rows.count == 2 else { fatalError("Markdown") }
+              case .table(let table) = blocks[1], table.rows.count == 2 else { fatalError("Markdown") }
+        let aligned = ChatMarkup(source: #"Name | Status | Count"# + "\n:---|:---:|---:\nA\\|B|OK|42").blocks()
+        guard case .table(let columns) = aligned.first else { fatalError("Aligned table") }
+        precondition(columns.columns == [.left, .center, .right] && columns.rows[1] == ["A|B", "OK", "42"])
+        let header = "Name|Count\n---|---:"
+        let longTable = header + (1...320).map { "\n項目|\($0)" }.joined()
+        let pages = DocumentPages.split(longTable, code: false)
+        precondition(pages.count == 3 && pages.allSatisfy { $0.hasPrefix(header) })
+        let numbers = pages.flatMap { page -> [Int] in
+            guard case .table(let t) = ChatMarkup(source: page).blocks().first else { fatalError("Missing header") }
+            return t.rows.dropFirst().compactMap { Int($0[1]) }
+        }
+        precondition(numbers == Array(1...320))
+        let boundary = DocumentPages.split(String(repeating: "line\n", count: 127) + header + "\nA|1" +
+                                           String(repeating: "\ntext", count: 150), code: false)
+        precondition(boundary.count == 3 && boundary[1].hasPrefix(header + "\nA|1"))
+        let megabyte = String(repeating: "a", count: LocalDocument.maxInput)
+        let codePages = DocumentPages.split(megabyte, code: true)
+        precondition(codePages.joined() == megabyte && codePages.allSatisfy { $0.utf8.count <= 32768 })
+        let fenced = DocumentPages.split("```swift\n" + String(repeating: "let x = 1\r\n", count: 300) + "```", code: false)
+        precondition(fenced.count == 3 && fenced.allSatisfy { $0.hasPrefix("```swift\n") })
+        let longLine = String(repeating: "🦊", count: 20000)
+        precondition(DocumentPages.split(longLine, code: true).joined() == longLine)
         let prefix = "## Киото\r\n```swift\r\nlet city = \"京都 🦊\""
         let open = ChatMarkup(source: prefix).blocks()
         precondition(open == [.line("## Киото"), .openCode("swift", "let city = \"京都 🦊\"")])
         let closed = ChatMarkup(source: prefix + "\r\n```\r\nA|B\r\n---|---\r\n1|2").blocks()
         precondition(closed == [.line("## Киото"), .code("swift", "let city = \"京都 🦊\""),
-                                .table([["A", "B"], ["1", "2"]])])
+                                .table(MarkdownTable(rows: [["A", "B"], ["1", "2"]], columns: [.left, .left]))])
         for (language, sample) in [("Python", "def f(): return '#🍏' # note\r\n"),
                                    ("rs", "fn main() { let n = 42; }"),
                                    ("Swift", "let s = \"// текст\" // comment")] {
@@ -747,6 +787,19 @@ enum MLXBundleTests {
         readings.record(nil)
         precondition(readings.recent() == nil && readings.sessionPeak == 58)
         let point = MonitorPoint(cpu: 0, gpu: 100, available: 2 * gib, temperature: 47.5)
+        precondition(Page.system.matchesSettings("температура GPU") && Page.preferences.matchesSettings("история"))
+        precondition(Page.status.matchesSettings("кэш") && !Page.logs.matchesSettings("GPU температура"))
+        let sampleChat = [
+            Message(role: "assistant", content: "a", info: AnswerInfo(rate: 23, rateEstimated: false)),
+            Message(role: "user", content: "b"),
+            Message(role: "assistant", content: "c", info: AnswerInfo(rate: 42)),
+            Message(role: "assistant", content: "d", info: AnswerInfo(rate: 31, rateEstimated: true))
+        ]
+        let observed = ReplySamples(sampleChat, measuredOnly: true)
+        precondition(observed.rates == [23, nil, nil] && observed.latest == nil && !observed.includesEstimates)
+        let combinedRates = ReplySamples(sampleChat, measuredOnly: false)
+        precondition(combinedRates.rates == [23, 42, 31] && combinedRates.latest?.contains("≈") == true)
+        precondition(ReplySamples(Array(repeating: sampleChat[0], count: 60), measuredOnly: true).rates.count == 45)
         precondition(point.cpu == 0 && point.gpu == 100 && point.available == 2 && point.temperature == 47.5)
         let missing = MonitorPoint(cpu: .nan, gpu: 101, available: -1, temperature: 0)
         precondition(missing.cpu == nil && missing.gpu == nil && missing.available == nil && missing.temperature == nil)
