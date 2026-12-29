@@ -15,6 +15,7 @@ COPIES = {
     "Resources/model_profiles.json": "scripts/model_profiles.json",
     "Resources/mlx_worker.py": "apps/zun-mac/mlx_worker.py",
     "Resources/Web/mark.svg": "apps/zun-web/mark.svg",
+    "Resources/Web/onyx.svg": "apps/zun-web/onyx.svg",
     "Resources/Web/Inter.ttf": "apps/zun-web/Inter.ttf",
     "Resources/inter-LICENSE.txt": "docs/inter-LICENSE.txt",
     **{f"Resources/Web/{name}": f"apps/zun-web/{name}" for name in ("index.html", "chat.css", "chat.js")},

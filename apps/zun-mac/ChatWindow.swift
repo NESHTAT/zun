@@ -29,9 +29,14 @@ struct ChatWindow: View {
     @ViewState private var sidebar = true
     @ViewState private var launcherOpen = false
     @ViewState private var launcherRAM: Int64?
-    @ViewState private var inspector = false
+    @ViewState private var inspectorChoice: Bool?
+    @ViewState private var wide = false
+    private var inspector: Bool {
+        get { inspectorChoice ?? (wide && !choosing && !route.editorOpen) }
+        nonmutating set { inspectorChoice = newValue }
+    }
     private enum InspectorTab { case profile, activity, session }
-    @ViewState private var inspectorTab = InspectorTab.profile
+    @ViewState private var inspectorTab = InspectorTab.session
     @ViewState private var search = ""
     @ViewState private var archive: ChatRecord?
     @ViewState private var renaming: UUID?
@@ -70,9 +75,9 @@ struct ChatWindow: View {
     private func neutral(_ dark: Double, _ light: Double) -> Color {
         Color(white: (scheme == .dark ? dark : light) / 255)
     }
-    private var surface: Color { neutral(15, 251) }
-    private var panel: Color { neutral(3, 240) }
-    private var elevated: Color { neutral(32, 255) }
+    private var surface: Color { neutral(25, 255) }
+    private var panel: Color { neutral(16, 244) }
+    private var elevated: Color { neutral(38, 242) }
     private var accent: Color { neutral(248, 20) }
     private var messages: [Message] { archive?.messages ?? runtime.messages }
     private var external: Bool { runtime.child != nil && runtime.local == nil }
@@ -107,7 +112,7 @@ struct ChatWindow: View {
         canChoose && (smartOpen || (!catalog.optimized && catalog.root != nil && !catalog.busy && noModels))
     }
     private var motion: Animation? { reducedMotion ? nil : .timingCurve(0.22, 1, 0.36, 1, duration: 0.22) }
-    private var panelMotion: Animation? { reducedMotion ? nil : .timingCurve(0.2, 0.8, 0.2, 1, duration: 0.46) }
+    private var panelMotion: Animation? { reducedMotion ? nil : .easeOut(duration: 0.2) }
     private var lift: AnyTransition {
         reducedMotion ? .identity : .asymmetric(insertion: .opacity.combined(with: .offset(y: 8)),
                                                removal: .opacity.combined(with: .offset(y: -5)))
@@ -254,6 +259,9 @@ struct ChatWindow: View {
             } else {
                 if empty {
                     Spacer(minLength: 0)
+                    if tall && !expert {
+                        ZunFox(size: 56, mood: foxMood).padding(.bottom, 14)
+                    }
                     welcome.padding(.horizontal, 24).padding(.bottom, tall ? 26 : 18).transition(lift)
                 } else {
                     if finding {
@@ -261,7 +269,7 @@ struct ChatWindow: View {
                     }
                     feed.transition(lift)
                 }
-                footer.frame(maxWidth: empty ? 660 : 768).padding(.horizontal, 26)
+                footer.frame(maxWidth: empty ? 660 : 728).padding(.horizontal, 22)
                     .padding(.top, empty ? 0 : 8)
                     .padding(.bottom, empty && tall ? 70 : 14)
                     .opacity(entered ? 1 : 0).offset(y: entered || reducedMotion ? 0 : 4)
@@ -269,8 +277,6 @@ struct ChatWindow: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity).background(surface)
-        .clipShape(RoundedRectangle(cornerRadius: 16))
-        .padding(.vertical, 7).padding(.trailing, 7)
         .onChange(of: messages.last?.id) { closeFind() }
         .onChange(of: route.editorOpen) { closeFind() }
         .onDisappear { closeFind() }
@@ -286,7 +292,7 @@ struct ChatWindow: View {
             let split = route.editorOpen && geo.size.width >= 1020
             let left = sidebar && (!inspector || geo.size.width >= 1050) && (!split || geo.size.width >= 1220)
             HStack(spacing: 0) {
-                let panelWidth: CGFloat = geo.size.width < 950 ? 206 : 224
+                let panelWidth: CGFloat = geo.size.width < 1100 ? 206 : 231
                 navigation(expanded: left, width: panelWidth)
                 if !route.editorOpen || split {
                     chatColumn(left: left, tall: geo.size.height > 620)
@@ -304,11 +310,12 @@ struct ChatWindow: View {
                     .background(surface, in: RoundedRectangle(cornerRadius: 16))
                     .padding(.vertical, 7).padding(.trailing, 7)
                 } else if inspector {
-                    ScrollView { details }.frame(width: 268).background(panel).overlay(alignment: .leading) { Divider() }
+                    details.frame(width: min(330, max(264, geo.size.width * 0.22))).background(panel)
                         .transition(.move(edge: .trailing).combined(with: .opacity))
                 }
             }
             .background(panel)
+            .onChange(of: geo.size.width >= 1140, initial: true) { _, value in wide = value }
             .animation(panelMotion, value: inspector)
             .animation(panelMotion, value: left)
             .animation(reducedMotion ? nil : .timingCurve(0.22, 1, 0.36, 1, duration: 0.32), value: empty)
@@ -427,10 +434,9 @@ struct ChatWindow: View {
     private var modelControl: some View {
         Button(action: openLauncher) {
             HStack(spacing: 5) {
-                Image(systemName: "cube").foregroundStyle(.secondary)
-                Text(model).font(.chat(12, weight: .medium)).lineLimit(1).truncationMode(.middle)
+                Text(model).font(.chat(14, weight: .semibold)).lineLimit(1).truncationMode(.middle)
                 Image(systemName: "chevron.down").font(.caption2).foregroundStyle(.secondary)
-            }.frame(maxWidth: inspector ? 104 : 155, minHeight: 34).contentShape(Rectangle())
+            }.frame(maxWidth: 188, minHeight: 34, alignment: .leading).contentShape(Rectangle())
         }.buttonStyle(.plain)
             .help(model + " · ⇧⌘M").keyboardShortcut("m", modifiers: [.command, .shift])
             .popover(isPresented: $launcherOpen, arrowEdge: .top) { launcher }
@@ -439,6 +445,7 @@ struct ChatWindow: View {
     private func toolbar(left: Bool) -> some View {
         HStack(spacing: 8) {
             if !left { Color.clear.frame(width: 14, height: 1) }
+            if !choosing { modelControl }
             toolbarStatus
         }.padding(.horizontal, 18).frame(height: 60)
     }
@@ -520,10 +527,9 @@ struct ChatWindow: View {
                     inspectorTab = .activity
                 }.keyboardShortcut("i", modifiers: [.command, .shift])
             }
-            icon("slider.horizontal.3", text("Chat parameters", "Параметры чата")) {
+            icon("sidebar.right", text("Session panel", "Панель сеанса")) {
                 route.editorOpen = false
-                inspector = !inspector || inspectorTab != .profile
-                inspectorTab = .profile
+                inspector.toggle()
             }
     }
 
@@ -576,15 +582,15 @@ struct ChatWindow: View {
                     if !expanded && sidebar && route.editorOpen { route.editorOpen = false }
                     sidebar = !expanded
                 } label: {
-                    ZunFox(size: 26, mood: foxMood).frame(width: 36, height: 34)
+                    ZunFox(size: 30, mood: foxMood).frame(width: 36, height: 34)
                 }.buttonStyle(ChatIconStyle(compact: true))
                     .accessibilityLabel(expanded ? text("Hide chats", "Скрыть чаты") : text("Show chats", "Показать чаты"))
                 if expanded {
-                    Text("ZUN").font(.chat(17, weight: .semibold)).tracking(-0.5).fixedSize()
+                    Text("ZUN").font(.chat(19, weight: .semibold)).tracking(-0.5).fixedSize()
                     Spacer()
                     icon("sidebar.left", text("Hide chats", "Скрыть чаты")) { sidebar = false }
                 }
-            }.padding(.top, 24).padding(.bottom, 3)
+            }.padding(.top, 32).padding(.bottom, 10)
             shortcut(text("New chat", "Новый чат"), "square.and.pencil", expanded: expanded, action: fresh)
                 .overlay(alignment: .trailing) {
                     if expanded { Text("⌘N").font(.caption).foregroundStyle(.secondary).padding(.trailing, 9).allowsHitTesting(false) }
@@ -619,11 +625,6 @@ struct ChatWindow: View {
                 .background(surface.opacity(searchingChats || !search.isEmpty ? 1 : 0), in: RoundedRectangle(cornerRadius: 9))
                 .overlay(RoundedRectangle(cornerRadius: 9).strokeBorder(accent.opacity(searchingChats ? 0.45 : 0)).allowsHitTesting(false))
             VStack(spacing: 1) {
-                shortcut(text("Models", "Модели"), "cube", expanded: expanded) {
-                    catalog.openLocalModels = true
-                    catalog.libraryOpen = true
-                }
-                    .background(.primary.opacity(catalog.libraryOpen ? 0.07 : 0), in: RoundedRectangle(cornerRadius: 9))
                 shortcut(text("Projects", "Проекты"), "folder", expanded: expanded) {
                     catalog.libraryOpen = false
                     if let id = archive?.id {
@@ -635,6 +636,11 @@ struct ChatWindow: View {
                     }
                     route.projectsOpen = true
                 }.keyboardShortcut("p", modifiers: [.command, .shift])
+                shortcut(text("Models", "Модели"), "cube", expanded: expanded) {
+                    catalog.openLocalModels = true
+                    catalog.libraryOpen = true
+                }
+                    .background(.primary.opacity(catalog.libraryOpen ? 0.07 : 0), in: RoundedRectangle(cornerRadius: 9))
                 shortcut(text("Editor", "Редактор"), "doc.text", expanded: expanded) {
                     let open = catalog.libraryOpen || !route.editorOpen
                     catalog.libraryOpen = false
@@ -1035,7 +1041,7 @@ struct ChatWindow: View {
                     .frame(minHeight: max(0, viewport.size.height - 46), alignment: .topLeading)
                     .id("latest")
                     Color.clear.frame(height: 1).id("end")
-                }.padding(.vertical, 8).frame(maxWidth: 768).padding(.horizontal, 26)
+                }.padding(.vertical, 8).frame(maxWidth: 728).padding(.horizontal, 22)
                     .frame(maxWidth: .infinity)
                     .background {
                         GeometryReader { content in
@@ -1122,7 +1128,7 @@ struct ChatWindow: View {
             Spacer(minLength: 54)
             Text(verbatim: value).textSelection(.enabled).font(.chat(16)).lineSpacing(4)
                 .padding(.horizontal, 18).padding(.vertical, 11)
-                .background(neutral(43, 245), in: RoundedRectangle(cornerRadius: 22))
+                .background(neutral(44, 239), in: RoundedRectangle(cornerRadius: 21))
         }
     }
 
@@ -1135,7 +1141,9 @@ struct ChatWindow: View {
                         if let sources = message.info?.sources, !sources.isEmpty {
                             SourceCards(sources: sources).id(message.id)
                         }
-                        AnswerBar(message: message, live: archive == nil, runtime: runtime,
+                        AnswerBar(message: message, live: archive == nil,
+                                  inOverview: inspector && inspectorTab == .session && !route.editorOpen && messages.last?.id == message.id,
+                                  runtime: runtime,
                                   catalog: catalog, speech: speech, saveProject: { savingReply = message }, editDocument: {
                             inspector = false
                             route.document.append(message.content)
@@ -1520,7 +1528,6 @@ struct ChatWindow: View {
                     ChatGlyph(.mic).frame(width: 38, height: 38).contentShape(Circle())
                 }.buttonStyle(ComposerCircle()).help(dictate).accessibilityLabel(dictate)
                     .disabled(runtime.asking || runtime.pendingQuestion != nil)
-                modelControl
                 if expert && !catalog.optimized && !catalog.serverMode && !external && runtime.local == nil && !ended {
                     icon("checkmark.shield", text("Check without GPU", "Проверить без GPU")) {
                         inspectorTab = .session
@@ -1574,7 +1581,7 @@ struct ChatWindow: View {
             .animation(motion, value: voice.active)
             .overlay {
                 RoundedRectangle(cornerRadius: 24, style: .continuous)
-                    .strokeBorder(focused ? neutral(96, 155) : neutral(49, 214), lineWidth: 1)
+                    .strokeBorder(focused ? neutral(145, 118) : .clear, lineWidth: 1)
                     .allowsHitTesting(false)
             }
             .animation(reducedMotion ? nil : .timingCurve(0.22, 1, 0.36, 1, duration: 0.32), value: runtime.draft.contains("\n"))
@@ -1584,35 +1591,100 @@ struct ChatWindow: View {
     }
 
     private var details: some View {
-        VStack(alignment: .leading, spacing: 14) {
+        VStack(spacing: 0) {
             HStack {
-                Picker(text("Chat panel", "Панель чата"), selection: $inspectorTab) {
-                    Text(text("Profile", "Профиль")).tag(InspectorTab.profile)
-                    Text(text("Reply", "Ответ")).tag(InspectorTab.activity)
-                    Text(text("Chat", "Чат")).tag(InspectorTab.session)
-                }.labelsHidden().pickerStyle(.segmented).controlSize(.small)
-                icon("sidebar.right", text("Hide", "Скрыть")) { inspector = false }
+                Text(text("Session", "Сеанс")).font(.chat(16, weight: .semibold))
+                Spacer()
+                icon("xmark", text("Hide", "Скрыть")) { inspector = false }
+            }.frame(height: 60)
+            Picker(text("Chat panel", "Панель чата"), selection: $inspectorTab) {
+                Text(text("Overview", "Обзор")).tag(InspectorTab.session)
+                Text(text("Profile", "Профиль")).tag(InspectorTab.profile)
+                Text(text("Reply", "Ответ")).tag(InspectorTab.activity)
+            }.labelsHidden().pickerStyle(.segmented).padding(.bottom, 12)
+            ScrollView {
+                inspectorContent.frame(maxWidth: .infinity, alignment: .leading).padding(.vertical, 8)
+            }.id(inspectorTab)
+        }.padding(.horizontal, 18)
+    }
+
+    private func sectionTitle(_ title: String, _ symbol: String) -> some View {
+        Label(title, systemImage: symbol).font(.chat(13, weight: .medium)).foregroundStyle(neutral(168, 98))
+    }
+
+    private var overview: some View {
+        VStack(alignment: .leading, spacing: 24) {
+            if archive == nil {
+                VStack(alignment: .leading, spacing: 9) {
+                    sectionTitle(text("Model", "Модель"), "cube")
+                    Button { inspectorTab = .profile } label: {
+                        HStack {
+                            Text(model).font(.chat(15, weight: .semibold)).multilineTextAlignment(.leading)
+                            Spacer()
+                            Image(systemName: "chevron.right").foregroundStyle(.secondary)
+                        }.contentShape(Rectangle())
+                    }.buttonStyle(.plain)
+                    if catalog.optimized {
+                        Text(workspaceEngine.detail).foregroundStyle(neutral(168, 98))
+                        if let metal { Text(metal.contextLabel) }
+                    } else if catalog.mirai {
+                        Text("Metal · DFlash")
+                        LabeledContent(text("Context", "Контекст"), value: runtime.miraiWindow == .standard ? "128K" : "256K · beta")
+                    }
+                }
+            } else {
+                sectionTitle(text("Saved chat", "Сохранённый чат"), "archivebox")
             }
-            Divider()
+            if let info = messages.last(where: { $0.role == "assistant" })?.info, !info.rows.isEmpty {
+                VStack(alignment: .leading, spacing: 10) {
+                    sectionTitle(text("Last answer", "Последний ответ"), "chart.bar")
+                    if let rate = info.rate {
+                        Text(info.rateText(rate)).font(.chat(21, weight: .semibold))
+                    }
+                    DisclosureGroup(text("Details", "Подробности")) {
+                        ForEach(info.rows, id: \.label) { row in
+                            LabeledContent(row.label, value: row.value).padding(.top, 5)
+                        }
+                    }
+                }
+            }
+            if archive == nil {
+                DisclosureGroup(text("Session totals", "За весь сеанс")) {
+                    sessionTotals.padding(.top, 8)
+                }
+            }
+            Button { route.selectedProject = preferredProject; route.projectsOpen = true } label: {
+                Label(text("Projects", "Проекты"), systemImage: "folder")
+            }.buttonStyle(.plain)
+        }.font(.chat(13)).monospacedDigit()
+    }
+
+    private var sessionTotals: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            LabeledContent(text("Requests", "Запросы"), value: "\(runtime.session.requests)")
+            LabeledContent(text("Input tokens", "Входные токены"), value: "\(runtime.session.prompt)")
+            if runtime.session.cached > 0 {
+                LabeledContent(text("Reused tokens", "Токенов из кеша"), value: "\(runtime.session.cached)")
+            }
+            if let peak = runtime.sessionGPUPeak {
+                LabeledContent(text("GPU peak", "Пик GPU"), value: peak.formatted(.number.precision(.fractionLength(1))) + " °C")
+            }
+            LabeledContent(text("Output tokens", "Выходные токены"), value: "\(runtime.session.generated)")
+        }
+    }
+
+    private var inspectorContent: some View {
+        VStack(alignment: .leading, spacing: 14) {
             if inspectorTab == .activity {
                 ChatActivity(runtime: runtime, archive: archive)
             } else if inspectorTab == .session {
-                Text(text("Current session", "Текущая сессия")).font(.headline)
-                LabeledContent(text("Requests", "Запросы"), value: "\(runtime.session.requests)")
-                LabeledContent(text("Input tokens", "Входные токены"), value: "\(runtime.session.prompt)")
-                if runtime.session.cached > 0 {
-                    LabeledContent(text("Reused tokens", "Токенов из кеша"), value: "\(runtime.session.cached)")
-                }
-                if let peak = runtime.sessionGPUPeak {
-                    LabeledContent(text("GPU peak", "Пик GPU"), value: peak.formatted(.number.precision(.fractionLength(1))) + " °C")
-                }
-                LabeledContent(text("Output tokens", "Выходные токены"), value: "\(runtime.session.generated)")
-                if !runtime.localNote.isEmpty { Text(runtime.localNote).textSelection(.enabled) }
-                if !runtime.turnMetrics.isEmpty {
-                    Divider()
-                    Text(text("Last answer", "Последний ответ")).font(.headline)
-                    ForEach(runtime.turnMetrics) { row in
-                        LabeledContent(row.label) { Text(row.value).monospacedDigit() }
+                overview
+                if archive == nil && !runtime.localNote.isEmpty { Text(runtime.localNote).textSelection(.enabled) }
+                if archive == nil && !runtime.turnMetrics.isEmpty {
+                    DisclosureGroup(text("Runtime metrics", "Показатели движка")) {
+                        ForEach(runtime.turnMetrics) { row in
+                            LabeledContent(row.label) { Text(row.value).monospacedDigit() }
+                        }
                     }
                 }
             } else {
@@ -1703,7 +1775,7 @@ struct ChatWindow: View {
             }
             Spacer()
             Button(text("ZUN settings…", "Настройки ZUN…")) { show(.status) }.buttonStyle(.link)
-        }.padding(18).padding(.top, 20)
+        }
     }
 
     private var preferences: some View {
@@ -2056,6 +2128,7 @@ struct SourceCards: View {
 private struct AnswerBar: View {
     let message: Message
     let live: Bool
+    let inOverview: Bool
     @ObservedObject var runtime: Runtime
     @ObservedObject var catalog: Catalog
     @ObservedObject var speech: AnswerSpeech
@@ -2119,19 +2192,32 @@ private struct AnswerBar: View {
                     }
                 }
                 CopyButton(value: message.content, title: text("Copy reply", "Скопировать ответ"))
-                tool("square.and.pencil", text("Append to editor", "Добавить в редактор"), action: editDocument)
-                tool("folder.badge.plus", text("Save reply to project", "Сохранить ответ в проект"), action: saveProject)
-                tool(playing ? "stop.circle" : "speaker.wave.2", playing ? "Остановить озвучку" : "Озвучить ответ") {
-                    speech.toggle(id: message.id, text: message.content)
-                }
                 if canEdit {
                     tool("arrow.clockwise", info?.image == true ? "Для повтора прикрепите фото заново" : "Повторить в новой ветке") {
                         change("regenerate")
                     }.disabled(!runtime.canBranch || info?.image == true)
-                    tool("arrow.triangle.branch", "Продолжить в новой ветке") { change("branch") }
-                        .disabled(!runtime.canBranch)
                 }
-                if let info, !info.summary.isEmpty {
+                if playing {
+                    tool("stop.circle", text("Stop speaking", "Остановить озвучку")) { speech.stop() }
+                }
+                Menu {
+                    Button(text("Append to editor", "Добавить в редактор"), systemImage: "square.and.pencil", action: editDocument)
+                    Button(text("Save reply to project", "Сохранить ответ в проект"), systemImage: "folder.badge.plus", action: saveProject)
+                    if !playing {
+                        Button(text("Read aloud", "Озвучить ответ"), systemImage: "speaker.wave.2") {
+                            speech.toggle(id: message.id, text: message.content)
+                        }
+                    }
+                    if canEdit {
+                        Button(text("Continue in a new branch", "Продолжить в новой ветке"), systemImage: "arrow.triangle.branch") {
+                            change("branch")
+                        }.disabled(!runtime.canBranch)
+                    }
+                } label: {
+                    Image(systemName: "ellipsis").frame(width: 29, height: 30).contentShape(Rectangle())
+                }.menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
+                    .accessibilityLabel(text("More actions", "Ещё действия")).help(text("More actions", "Ещё действия"))
+                if !inOverview, let info, !info.summary.isEmpty {
                     Button { details.toggle() } label: {
                         ViewThatFits(in: .horizontal) {
                             Label(info.summary, systemImage: "chart.bar").fixedSize()
@@ -2148,7 +2234,7 @@ private struct AnswerBar: View {
                     .font(.caption).foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
-            if details, let info {
+            if details && !inOverview, let info {
                 AnswerMetrics(info: info)
                     .transition(.opacity.combined(with: .offset(y: -3)))
             }

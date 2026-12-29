@@ -702,7 +702,27 @@ enum WorkspaceSmoke {
             window.setContentSize(NSSize(width: 1160, height: 760))
             catalog.optimized = true
             try capture("zun-desktop-dark")
+            let beforeSession = runtime.messages
+            runtime.messages = [
+                Message(role: "user", content: "Как провести утро в Киото без спешки?"),
+                Message(role: "assistant", content: """
+                Начните с **Философской тропы**. Утром вдоль канала тихо, а весь маршрут можно пройти пешком.
+
+                ## Прогулка на два часа
+                **07:00 · Серебряный павильон**
+                Спуститесь к каналу и идите на юг вдоль воды.
+
+                **07:40 · Хонэн-ин**
+                Сверните к воротам под соломенной крышей.
+
+                **08:30 · Нандзэн-дзи**
+                Закончите прогулку у кирпичного акведука.
+                """, info: sample)
+            ]
+            try capture("session-dark")
             window.appearance = NSAppearance(named: .aqua)
+            try capture("session-light")
+            runtime.messages = beforeSession
             try capture("zun-desktop-light")
             catalog.optimized = false
             catalog.useEmptyLibrary(empty, available: 4 * gib)

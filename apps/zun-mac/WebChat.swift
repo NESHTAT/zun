@@ -246,6 +246,7 @@ final class WebChat: ObservableObject {
                       "GET /chat.css HTTP/1.1": ("chat.css", "text/css"),
                       "GET /chat.js HTTP/1.1": ("chat.js", "text/javascript"),
                       "GET /Inter.ttf HTTP/1.1": ("Inter.ttf", "font/ttf"),
+                      "GET /onyx.svg HTTP/1.1": ("onyx.svg", "image/svg+xml"),
                       "GET /mark.svg HTTP/1.1": ("mark.svg", "image/svg+xml")]
         if let (name, type) = assets[request],
            let url = Bundle.main.resourceURL?.appendingPathComponent("Web").appendingPathComponent(name),

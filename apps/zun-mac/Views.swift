@@ -16,12 +16,11 @@ extension Font {
 // The native and browser chats share a single vector mascot.
 struct RibbonFox: View {
     @Environment(\.colorScheme) private var scheme
+    private static let onyx = Bundle.main.url(forResource: "onyx", withExtension: "svg", subdirectory: "Web")
+        .flatMap { NSImage(contentsOf: $0) }
     var body: some View {
-        let mark = Image(nsImage: ribbonFox).renderingMode(.original).resizable().scaledToFit()
-        if scheme == .dark { mark } else {
-            Image(nsImage: ribbonFox).renderingMode(.template).resizable().scaledToFit()
-                .foregroundStyle(Color(white: 0.12))
-        }
+        Image(nsImage: scheme == .dark ? ribbonFox : (Self.onyx ?? ribbonFox))
+            .renderingMode(.original).resizable().scaledToFit()
     }
 }
 
