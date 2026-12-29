@@ -782,7 +782,8 @@ enum WorkspaceSmoke {
                 }
                 return nil
             }
-            func clickCanvas(_ target: CanvasProbe.Target, in recipient: NSWindow, line: Int = #line) {
+            func clickCanvas(_ target: CanvasProbe.Target, in recipient: NSWindow,
+                             expecting expected: CanvasProbe.Target? = nil, line: Int = #line) {
                 guard let root = recipient.contentView, let button = canvasTarget(target, in: root) else {
                     fatalError("Missing Canvas control at line \(line)")
                 }
@@ -790,7 +791,16 @@ enum WorkspaceSmoke {
                 precondition(!hit.isEmpty, "Hidden Canvas control at line \(line)")
                 step("Canvas click \(hit.midX), \(hit.midY)", line: line)
                 click(recipient, at: NSPoint(x: hit.midX, y: hit.midY))
-                RunLoop.main.run(until: Date().addingTimeInterval(0.35))
+                if let expected {
+                    // Allow SwiftUI to commit the new state before changing appearance or capturing it.
+                    let deadline = ContinuousClock.now + .seconds(3)
+                    while canvasTarget(expected, in: root) == nil {
+                        precondition(ContinuousClock.now < deadline, "Canvas did not reach \(expected) at line \(line)")
+                        RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+                    }
+                } else {
+                    RunLoop.main.run(until: Date().addingTimeInterval(0.35))
+                }
             }
             clickCanvas(.project(project.id), in: projectMenu)
             let copiedProject = try LocalProject.read(route.projectFile)[0]
@@ -879,21 +889,29 @@ enum WorkspaceSmoke {
             try capture("notation-canvas-dark")
             window.appearance = NSAppearance(named: .aqua)
             try capture("notation-canvas-light")
-            clickChat(1036, 207)
+            clickCanvas(.notation(raw: false), in: window, expecting: .notation(raw: true))
             try capture("notation-source-light")
+            clickCanvas(.notation(raw: true), in: window)
+            precondition(canvasTarget(.notation(raw: true), in: host.view) == nil)
             precondition(route.document.content == notation && route.document.preview)
             let itinerary = "## Киото · маршрут\nДень | Район | Пешком\n:--- | :---: | ---:\n" +
                 (1...300).map { "\($0) | \($0.isMultiple(of: 2) ? "Арасияма" : "Хигасияма") | \($0 + 1) км" }.joined(separator: "\n")
             route.document.content = itinerary
+            func turnPage(_ target: CanvasProbe.Target, to number: Int, line: Int = #line) {
+                clickCanvas(target, in: window, expecting: .page(number, of: 3), line: line)
+                precondition(route.document.content == itinerary && route.document.preview)
+            }
             try capture("canvas-pages-light")
-            clickChat(812, 126)
+            precondition(canvasTarget(.page(1, of: 3), in: host.view) != nil)
+            turnPage(.nextPage, to: 2)
             window.appearance = NSAppearance(named: .darkAqua)
             try capture("canvas-pages-dark")
-            clickChat(1103, 126)
+            precondition(canvasTarget(.page(2, of: 3), in: host.view) != nil)
+            turnPage(.lastPage, to: 3)
             try capture("canvas-pages-last")
-            clickChat(1053, 126)
+            turnPage(.previousPage, to: 2)
+            turnPage(.firstPage, to: 1)
             try capture("canvas-pages-first")
-            precondition(route.document.content == itinerary)
             window.appearance = NSAppearance(named: .darkAqua)
             window.setFrame(frame, display: true)
             route.editorOpen = false

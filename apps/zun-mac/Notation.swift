@@ -206,6 +206,9 @@ struct NotationView: View {
                 Spacer()
                 Button(raw ? text("Preview", "Просмотр") : text("Source", "Исходник")) { raw.toggle() }
                     .buttonStyle(.borderless).font(.chat(12))
+                    #if ZUN_WORKSPACE_TEST
+                    .background(CanvasProbe(target: .notation(raw: raw)))
+                    #endif
                 CopyButton(value: source, title: text("Copy source", "Скопировать исходник"))
             }
             ScrollView(.horizontal) {
