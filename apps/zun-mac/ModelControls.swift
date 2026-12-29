@@ -41,7 +41,7 @@ struct ModelBudget: View {
                 } else if let margin = option.headroom {
                     Text(text("Headroom ≈ ", "Запас ≈ ") + memory(margin))
                 }
-            }.font(.caption).monospacedDigit().foregroundStyle(.secondary)
+            }.font(.caption).monospacedDigit()
             if let free = option.available {
                 GeometryReader { area in
                     let short = free < option.required
