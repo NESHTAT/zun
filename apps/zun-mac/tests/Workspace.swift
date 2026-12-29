@@ -131,6 +131,11 @@ enum WorkspaceSmoke {
         precondition(bounded.engine(for: "auto") == .metal && bounded.supports(.metal))
         precondition(bounded.windows(for: .metal).last == 256 && bounded.context(for: .metal) == 262144)
         precondition(bounded.windows(for: .omlx).last == 128 && bounded.context(for: .omlx) == 131072)
+        let metalID = WorkspaceEngine.metal.modelID
+        let onMetal = try snapshot("\"ready\":true,\"model\":\"\(metalID)\",\"ram\":19.5")
+        let queued = try snapshot("\"ready\":true,\"model\":\"\(metalID)\",\"waiting\":1")
+        precondition(onMetal.canChangeProfile && bounded.canChangeProfile && !queued.canChangeProfile)
+        precondition(!ready.canChangeProfile && !mlxState.canChangeProfile)
         let unavailable = WorkspaceChat.ModelList(data: [
             .init(id: WorkspaceEngine.metal.modelID, loaded: false, context_length: 0),
             .init(id: mlxID, loaded: false, context_length: 262144)
@@ -894,6 +899,20 @@ enum WorkspaceSmoke {
             precondition(runtime.draft == "Сверь маршрут с заметками.")
             runtime.draft = ""
             try capture("session-light")
+            catalog.optimized = true
+            route.engineFixture = mlxState
+            runtime.draft = "Сравни профили"
+            clickChat(1010, 70)
+            try capture("engine-omlx-light")
+            window.appearance = NSAppearance(named: .darkAqua)
+            route.engineFixture = onMetal
+            try capture("engine-metal-dark")
+            precondition(runtime.draft == "Сравни профили" && runtime.child == nil)
+            clickChat(929, 70)
+            route.engineFixture = nil
+            catalog.optimized = false
+            runtime.draft = ""
+            window.appearance = NSAppearance(named: .aqua)
             runtime.messages = beforeSession
             try capture("zun-desktop-light")
             catalog.optimized = false
