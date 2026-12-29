@@ -74,7 +74,36 @@ struct ChatWindow: View {
     @ViewState private var newTitle = ""
     @ViewState private var transferError = ""
     @ViewState private var entered = false
-    private var entrance: Double { entered || reducedMotion ? 1 : 0 }
+    @ViewState private var entranceStart: Date?
+    private var introducing: Bool {
+        !entered && !reducedMotion && showingChat && empty && !runtime.hasDraft &&
+            !route.editorOpen && !runtime.asking && runtime.problem.isEmpty
+    }
+
+    private func finishEntrance() {
+        entered = true
+        entranceStart = nil
+    }
+
+    // The menu-bar app builds its hosting view before the window is shown.
+    @MainActor private func presentEntrance() async {
+        guard !entered, !Task.isCancelled else { return }
+        guard route.visible && introducing else {
+            if entranceStart != nil || route.visible { finishEntrance() }
+            return
+        }
+        entranceStart = .now
+        do { try await Task.sleep(for: .seconds(ChatEntrance.duration)) } catch { return }
+        finishEntrance()
+    }
+
+    private var entrancePhase: Bool? { route.visible ? introducing : nil }
+
+    private func openingFox(size: CGFloat) -> some View {
+        ZunFox(size: size, mood: foxMood)
+            .opacity(introducing ? 0 : 1)
+            .anchorPreference(key: FoxDestination.self, value: .bounds) { $0 }
+    }
     @ViewState private var followBottom = true
     @ViewState private var hoveredQuestion: UUID?
     @ViewState private var expandedReasoning: UUID?
@@ -205,7 +234,22 @@ struct ChatWindow: View {
             }
         }
         .frame(minWidth: 820, minHeight: 540)
+        .overlayPreferenceValue(FoxDestination.self) { anchor in
+            if introducing {
+                GeometryReader { area in
+                    ChatEntrance(start: entranceStart, destination: anchor.map { area[$0] })
+                        .overlay {
+                            Button(action: finishEntrance) {
+                                Color.clear.contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel(text("Skip introduction", "Пропустить заставку"))
+                        }
+                }.transition(.identity)
+            }
+        }
         .ignoresSafeArea()
+        .task(id: entrancePhase) { await presentEntrance() }
         .tint(accent)
         .previewMemory(while: needsMemoryPreview, into: $previewRAM)
         .animation(motion, value: showingChat)
@@ -305,7 +349,7 @@ struct ChatWindow: View {
                 if empty {
                     Spacer(minLength: 0)
                     if tall && !expert {
-                        ZunFox(size: 56, mood: foxMood, entrance: entrance).padding(.bottom, 14)
+                        openingFox(size: 56).padding(.bottom, 14)
                     }
                     welcome.padding(.horizontal, 24).padding(.bottom, tall ? 26 : 18).transition(lift)
                 } else {
@@ -414,11 +458,6 @@ struct ChatWindow: View {
         .onAppear {
             applyTheme()
             focused = true
-        }
-        // The menu-bar app builds its hosting view before the window is shown.
-        .onChange(of: route.visible && showingChat, initial: true) { _, visible in
-            guard visible, !entered else { return }
-            withAnimation(reducedMotion ? nil : .linear(duration: 0.64)) { entered = true }
         }
         .onChange(of: catalog.selectionID) {
             runtime.lookupMode = .off
@@ -884,10 +923,9 @@ struct ChatWindow: View {
                         .buttonStyle(.link)
                 } else {
                 HStack {
-                    ZunFox(size: 34, mood: foxMood, entrance: entrance)
+                    openingFox(size: 34)
                     Text(noModels ? text("Your first chat", "Первый чат") : text("Choose a model", "Подберём модель"))
                         .font(.title2.weight(.semibold)).accessibilityAddTraits(.isHeader)
-                        .modifier(ChatEntrance(part: .heading, progress: entrance))
                     Spacer()
                     if snapshot?.options.contains(where: \.fits) == true {
                         icon("arrow.clockwise", text("Refresh estimate", "Обновить оценку")) { refreshSmartSelect() }
@@ -1057,7 +1095,6 @@ struct ChatWindow: View {
         VStack(spacing: 13) {
             Text(text("How can I help?", "Чем могу помочь?"))
                 .font(.chat(28, weight: .medium)).tracking(-0.7).accessibilityAddTraits(.isHeader)
-                .modifier(ChatEntrance(part: .heading, progress: entrance))
             if catalog.optimized {
                 if let snapshot = metal, let ram = snapshot.launchMemory {
                     memoryCard(ram.available, required: ram.required, context: snapshot.context(for: workspaceEngine))

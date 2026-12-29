@@ -24,46 +24,10 @@ struct RibbonFox: View {
     }
 }
 
-// Animate only the artwork and heading, never the layout or the input controls.
-struct ChatEntrance: ViewModifier, Animatable {
-    enum Part { case fox, heading }
-    @Environment(\.colorScheme) private var scheme
-    let part: Part
-    var progress: Double
-    var animatableData: Double {
-        get { progress }
-        set { progress = newValue }
-    }
-
-    func body(content: Content) -> some View {
-        let fox = part == .fox
-        let t = min(1, max(0, (progress - (fox ? 0 : 0.18)) / 0.68))
-        let remaining = pow(1 - t, 3)
-        content
-            .overlay {
-                if fox && progress > 0 && progress < 1 {
-                    GeometryReader { area in
-                        LinearGradient(colors: [.clear, .white.opacity(scheme == .dark ? 0.52 : 0.26), .clear],
-                                       startPoint: .leading, endPoint: .trailing)
-                            .frame(width: area.size.width * 0.55, height: area.size.height * 1.6)
-                            .rotationEffect(.degrees(24))
-                            .position(x: area.size.width * (2.2 * progress - 0.68), y: area.size.height / 2)
-                    }
-                    .mask { RibbonFox() }
-                    .allowsHitTesting(false).accessibilityHidden(true)
-                }
-            }
-            .scaleEffect(fox ? 1 - 0.20 * remaining : 1)
-            .offset(y: (fox ? 9 : 6) * remaining)
-            .opacity(1 - (fox ? 0.76 : 1) * remaining)
-    }
-}
-
 struct ZunFox: View {
     enum Mood { case idle, working, cooling, attention, ready }
     let size: CGFloat
     var mood: Mood = .idle
-    var entrance: Double = 1
     @Environment(\.accessibilityReduceMotion) private var reduced
     @ViewState private var hovered = false
 
@@ -81,7 +45,6 @@ struct ZunFox: View {
     var body: some View {
         RibbonFox()
         .frame(width: size, height: size)
-        .modifier(ChatEntrance(part: .fox, progress: entrance))
         .rotationEffect(.degrees(tilt))
         .animation(reduced ? nil : .easeInOut(duration: 0.18), value: tilt)
         .contentShape(Rectangle()).onHover { hovered = $0 }
