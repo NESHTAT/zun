@@ -16,6 +16,35 @@ func workspaceWindow(_ host: NSHostingController<ChatWindow>) -> NSWindow {
     return window
 }
 
+enum ChatPeriod: CaseIterable {
+    case pinned, today, yesterday, week, earlier, undated
+
+    var title: String {
+        switch self {
+        case .pinned: text("Pinned", "Закреплённые")
+        case .today: text("Today", "Сегодня")
+        case .yesterday: text("Yesterday", "Вчера")
+        case .week: text("Previous 7 days", "За последнюю неделю")
+        case .earlier: text("Earlier", "Ранее")
+        case .undated: text("Undated", "Без даты")
+        }
+    }
+
+    static func group(_ record: ChatRecord, now: Date, calendar: Calendar) -> Self {
+        if record.isPinned { return .pinned }
+        guard let date = record.lastReplyAt else { return .undated }
+        let days = calendar.dateComponents([.day], from: calendar.startOfDay(for: date),
+                                          to: calendar.startOfDay(for: now)).day ?? -1
+        switch days {
+        case 0: return .today
+        case 1: return .yesterday
+        case 2...7: return .week
+        case 8...: return .earlier
+        default: return .undated
+        }
+    }
+}
+
 struct ChatWindow: View {
     @ObservedObject var catalog: Catalog
     @ObservedObject var runtime: Runtime
@@ -38,8 +67,10 @@ struct ChatWindow: View {
     private enum InspectorTab { case profile, activity, session }
     @ViewState private var inspectorTab = InspectorTab.session
     @ViewState private var search = ""
+    @ViewState private var historyDay = Date.now
     @ViewState private var archive: ChatRecord?
-    @ViewState private var renaming: UUID?
+    private enum RenameTarget { case active(UUID), saved(UUID) }
+    @ViewState private var renaming: RenameTarget?
     @ViewState private var newTitle = ""
     @ViewState private var transferError = ""
     @ViewState private var entered = false
@@ -238,8 +269,8 @@ struct ChatWindow: View {
         }
     }
 
-    private func navigation(expanded: Bool, width: CGFloat) -> some View {
-        history(expanded: expanded)
+    private func navigation(expanded: Bool, width: CGFloat, compact: Bool = false) -> some View {
+        history(expanded: expanded, compact: compact)
             .frame(width: expanded ? width : 52, alignment: .leading)
             .frame(maxHeight: .infinity).clipped()
             .background(panel)
@@ -295,7 +326,7 @@ struct ChatWindow: View {
             let left = sidebar && (!inspector || geo.size.width >= 1050) && (!split || geo.size.width >= 1220)
             HStack(spacing: 0) {
                 let panelWidth: CGFloat = geo.size.width < 1100 ? 206 : 231
-                navigation(expanded: left, width: panelWidth)
+                navigation(expanded: left, width: panelWidth, compact: geo.size.height < 630)
                 if !route.editorOpen || split {
                     chatColumn(left: left, tall: geo.size.height > 620)
                 }
@@ -394,7 +425,13 @@ struct ChatWindow: View {
         .alert(text("Rename chat", "Переименовать чат"), isPresented: Binding(get: { renaming != nil }, set: { if !$0 { renaming = nil } })) {
             TextField(text("Title", "Название"), text: $newTitle)
             Button(text("Save", "Сохранить")) {
-                if let i = runtime.history.firstIndex(where: { $0.id == renaming }) { runtime.history[i].rename(newTitle) }
+                switch renaming {
+                case .active(let id) where runtime.messages.first?.id == id:
+                    runtime.updateActiveLabel(title: newTitle)
+                case .saved(let id):
+                    if let i = runtime.history.firstIndex(where: { $0.id == id }) { runtime.history[i].rename(newTitle) }
+                default: break
+                }
             }
             Button(text("Cancel", "Отменить"), role: .cancel) {}
         }
@@ -578,8 +615,8 @@ struct ChatWindow: View {
         }.buttonStyle(ChatIconStyle(compact: true)).help(title).accessibilityLabel(title)
     }
 
-    private func history(expanded: Bool) -> some View {
-        VStack(alignment: .leading, spacing: 3) {
+    private func history(expanded: Bool, compact: Bool) -> some View {
+        VStack(alignment: .leading, spacing: compact ? 0 : 3) {
             HStack(spacing: 7) {
                 Button {
                     if !expanded { inspector = false }
@@ -594,7 +631,7 @@ struct ChatWindow: View {
                     Spacer()
                     icon("sidebar.left", text("Hide chats", "Скрыть чаты")) { sidebar = false }
                 }
-            }.padding(.top, 32).padding(.bottom, 10)
+            }.padding(.top, compact ? 24 : 32).padding(.bottom, compact ? 3 : 10)
             shortcut(text("New chat", "Новый чат"), "square.and.pencil", expanded: expanded, action: fresh)
                 .overlay(alignment: .trailing) {
                     if expanded { Text("⌘N").font(.caption).foregroundStyle(.secondary).padding(.trailing, 9).allowsHitTesting(false) }
@@ -662,36 +699,7 @@ struct ChatWindow: View {
                 moreTools(expanded: expanded)
             }
             if expanded {
-            if !runtime.history.isEmpty || !runtime.messages.isEmpty {
-                Text(search.isEmpty ? text("Chats", "Чаты") : text("Search results", "Результаты поиска"))
-                    .font(.chat(12, weight: .medium)).foregroundStyle(.secondary)
-                    .padding(.leading, 10).padding(.top, 15).padding(.bottom, 4)
-            }
-            ScrollView {
-                LazyVStack(alignment: .leading, spacing: 4) {
-                    let results = runtime.history.filter { $0.matches(search) }.sorted { $0.isPinned && !$1.isPinned }
-                    if !search.isEmpty && results.isEmpty && (runtime.messages.isEmpty || !matches(runtime.messages)) {
-                        Text(text("No matching chats", "Чаты не найдены"))
-                            .font(.callout).foregroundStyle(.secondary).padding(.horizontal, 10)
-                    }
-                    if let title = runtime.messages.first?.content, matches(runtime.messages) {
-                        row(title, selected: archive == nil && !catalog.libraryOpen) { catalog.libraryOpen = false; route.editorOpen = false; archive = nil; focused = !runtime.asking }
-                    }
-                    ForEach(results) { item in
-                        row(item.title, selected: archive?.id == item.id && !catalog.libraryOpen, pinned: item.isPinned) { catalog.libraryOpen = false; route.editorOpen = false; archive = item }
-                            .contextMenu {
-                                Button(item.isPinned ? text("Unpin", "Открепить") : text("Pin", "Закрепить")) {
-                                    if let i = runtime.history.firstIndex(where: { $0.id == item.id }) { runtime.history[i].togglePin() }
-                                }
-                                Button(text("Rename", "Переименовать")) { newTitle = item.title; renaming = item.id }
-                                Button(text("Delete", "Удалить"), role: .destructive) {
-                                    if archive?.id == item.id { archive = nil }
-                                    runtime.history.removeAll { $0.id == item.id }
-                                }
-                            }
-                    }
-                }
-            }
+            chatHistory.padding(.top, compact ? 3 : 9)
             if !runtime.messages.isEmpty && !runtime.storesHistory {
                 Button { show(.preferences) } label: {
                     Label(text("Chats aren’t saved on quit", "Чаты не сохраняются при выходе"), systemImage: "clock.badge.questionmark")
@@ -755,23 +763,88 @@ struct ChatWindow: View {
             .help(title).accessibilityLabel(title)
     }
 
-    private func matches(_ turns: [Message]) -> Bool {
-        search.isEmpty || turns.contains { $0.content.localizedCaseInsensitiveContains(search) }
+    private func historyHeading(_ title: String) -> some View {
+        Text(title).font(.chat(12, weight: .medium)).foregroundStyle(neutral(168, 98))
+            .padding(.leading, 10).padding(.top, 12).padding(.bottom, 3)
+            .accessibilityAddTraits(.isHeader)
+    }
+
+    private var chatHistory: some View {
+        let query = search.trimmingCharacters(in: .whitespacesAndNewlines)
+        let current = !runtime.messages.isEmpty && (query.isEmpty || runtime.activeTitle.localizedCaseInsensitiveContains(query)
+            || runtime.messages.contains { $0.content.localizedCaseInsensitiveContains(query) })
+        let results = runtime.history.filter { $0.matches(query) }.sorted {
+            if $0.isPinned != $1.isPinned { return $0.isPinned }
+            return ($0.lastReplyAt ?? .distantPast) > ($1.lastReplyAt ?? .distantPast)
+        }
+        return ScrollView {
+            LazyVStack(alignment: .leading, spacing: 2) {
+                if !query.isEmpty {
+                    historyHeading(text("Results", "Результаты") + " · \(results.count + (current ? 1 : 0))")
+                    if !current && results.isEmpty {
+                        Text(text("Try a title or a word from a message.", "Введите название или слово из переписки."))
+                            .font(.chat(13)).foregroundStyle(neutral(168, 98)).padding(.horizontal, 10)
+                        Button(text("Clear search", "Сбросить поиск")) { search = ""; searchingChats = true }
+                            .buttonStyle(.plain).padding(10)
+                    }
+                }
+                if current, let first = runtime.messages.first {
+                    row(runtime.activeTitle, selected: archive == nil && !catalog.libraryOpen, pinned: runtime.activePinned) {
+                        catalog.libraryOpen = false; route.editorOpen = false; archive = nil; focused = !runtime.asking
+                    }.accessibilityHint(text("Current chat", "Текущий чат"))
+                    .contextMenu {
+                        Button(runtime.activePinned ? text("Unpin", "Открепить") : text("Pin", "Закрепить")) {
+                            runtime.updateActiveLabel(pinned: !runtime.activePinned)
+                        }
+                        Button(text("Rename", "Переименовать")) { newTitle = runtime.activeTitle; renaming = .active(first.id) }
+                    }
+                }
+                if query.isEmpty {
+                    let calendar = Calendar.current
+                    let groups = Dictionary(grouping: results) { ChatPeriod.group($0, now: historyDay, calendar: calendar) }
+                    ForEach(ChatPeriod.allCases, id: \.self) { period in
+                        if let records = groups[period] {
+                            historyHeading(period.title)
+                            ForEach(records) { savedRow($0) }
+                        }
+                    }
+                } else {
+                    ForEach(results) { savedRow($0) }
+                }
+            }
+        }.id(query)
+            .onAppear { historyDay = .now }
+            .onReceive(NotificationCenter.default.publisher(for: .NSCalendarDayChanged)) { _ in historyDay = .now }
+            .onReceive(NotificationCenter.default.publisher(for: .NSSystemTimeZoneDidChange)) { _ in historyDay = .now }
+    }
+
+    private func savedRow(_ item: ChatRecord) -> some View {
+        row(item.title, selected: archive?.id == item.id && !catalog.libraryOpen, pinned: item.isPinned) {
+            catalog.libraryOpen = false; route.editorOpen = false; archive = item
+        }.contextMenu {
+            Button(item.isPinned ? text("Unpin", "Открепить") : text("Pin", "Закрепить")) {
+                if let i = runtime.history.firstIndex(where: { $0.id == item.id }) { runtime.history[i].togglePin() }
+            }
+            Button(text("Rename", "Переименовать")) { newTitle = item.title; renaming = .saved(item.id) }
+            Button(text("Delete", "Удалить"), role: .destructive) {
+                if archive?.id == item.id { archive = nil }
+                runtime.history.removeAll { $0.id == item.id }
+            }
+        }
     }
 
     private func row(_ title: String, selected: Bool, pinned: Bool = false, action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            HStack {
+            HStack(spacing: 8) {
+                Image(systemName: pinned ? "pin.fill" : selected ? "bubble.left.fill" : "bubble.left")
+                    .font(.system(size: 12)).foregroundStyle(neutral(168, 98)).frame(width: 14)
                 Text(verbatim: title).font(.chat(13)).lineLimit(1)
                 Spacer(minLength: 0)
-                if pinned {
-                    Image(systemName: "pin.fill").font(.caption).foregroundStyle(.secondary)
-                        .accessibilityLabel(text("Pinned", "Закреплено"))
-                }
             }.padding(.horizontal, 10).frame(height: 33)
                 .background(.primary.opacity(selected ? 0.10 : 0), in: RoundedRectangle(cornerRadius: 9))
                 .contentShape(Rectangle())
         }.buttonStyle(ChatIconStyle(compact: true)).accessibilityAddTraits(selected ? .isSelected : [])
+            .accessibilityLabel((pinned ? text("Pinned: ", "Закреплено: ") : "") + title).help(title)
     }
 
     private var smartSelect: some View {

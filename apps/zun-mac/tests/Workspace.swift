@@ -755,6 +755,19 @@ enum WorkspaceSmoke {
                 """, info: sample)
             ]
             try capture("session-dark")
+            let previousChats = runtime.history
+            runtime.history = ["Путеводитель по Киото", "Маршрут на Swift", "План на три дня",
+                               "Сады Арасиямы", "Заметки к поездке", "Список книг"].enumerated().map { index, title in
+                var chat = ChatRecord(messages: [Message(role: "user", content: title)])
+                if index == 0 { chat.togglePin() }
+                if index < 5 { chat.lastReplyAt = Calendar.current.date(byAdding: .day, value: [0, 0, -1, -3, -9][index], to: .now) }
+                return chat
+            }
+            try capture("history-periods-dark")
+            window.appearance = NSAppearance(named: .aqua)
+            try capture("history-periods-light")
+            window.appearance = NSAppearance(named: .darkAqua)
+            runtime.history = previousChats
             runtime.draft = "Сверь маршрут с заметками."
             precondition(runtime.insertExcerpt("Киото · Философская тропа\nПешком около двух часов."))
             runtime.photo = try ChatPhoto(url: Bundle.main.url(forResource: "Fox", withExtension: "png")!,
