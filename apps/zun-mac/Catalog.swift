@@ -175,6 +175,7 @@ final class Catalog: ObservableObject {
         report(fraction, at: 12)
     }
     func useWorkspaceFixture(server: Bool = false, miraiFree: Int64? = nil, fixtureRoot: URL? = nil) {
+        gguf = nil
         previewFree = miraiFree
         workspaceEstimate = nil
         root = fixtureRoot

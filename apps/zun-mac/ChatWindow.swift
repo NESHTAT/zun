@@ -172,7 +172,8 @@ struct ChatWindow: View {
                         if area.size.width >= 1000 {
                             navigation(expanded: sidebar, width: 224)
                         }
-                        ModelLibrary(catalog: catalog, runtime: runtime, windowVisible: route.visible)
+                        ModelLibrary(catalog: catalog, runtime: runtime, windowVisible: route.visible,
+                                     waiting: route.memoryWait != nil)
                             .padding(.top, area.size.width >= 1000 ? 0 : 24)
                             .frame(maxWidth: .infinity, maxHeight: .infinity)
                     }.background(surface)

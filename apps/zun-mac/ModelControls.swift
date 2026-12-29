@@ -4,6 +4,7 @@ import SwiftUI
 #if ZUN_WORKSPACE_TEST
 @MainActor enum PreviewProbe {
     static var reads = 0
+    static var available: Int64?
 }
 #endif
 
@@ -15,8 +16,10 @@ extension View {
             while !Task.isCancelled {
                 #if ZUN_WORKSPACE_TEST
                 PreviewProbe.reads += 1
-                #endif
+                let free = PreviewProbe.available ?? estimatedFreeRAM()
+                #else
                 let free = estimatedFreeRAM()
+                #endif
                 if value.wrappedValue != free { value.wrappedValue = free }
                 do { try await Task.sleep(for: .seconds(5), tolerance: .milliseconds(500)) }
                 catch { return }
