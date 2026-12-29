@@ -26,7 +26,8 @@ enum WorkspaceEngine: String, CaseIterable {
         }
     }
     var title: String { self == .metal ? "ZUN Metal" : "oMLX" }
-    var detail: String { self == .metal ? "ZUN Metal · DFlash" : "oMLX · MTP" }
+    var accelerator: String { self == .metal ? "DFlash" : "MTP" }
+    var detail: String { "\(title) · \(accelerator)" }
     var maxTokens: Int { self == .metal ? 1048576 : 262144 }
     var windows: [Int] { self == .metal ? [32,64,100,128,256,512,1024] : [32,64,100,128,256] }
     func windows(upTo limit: Int) -> [Int] {
@@ -37,45 +38,91 @@ enum WorkspaceEngine: String, CaseIterable {
 struct WorkspaceEngineMenu: View {
     let state: WorkspaceMenu.Snapshot
     let action: (String, [String:Any]) -> Void
+    var expanded = false
     @AppStorage(WorkspaceEngine.key) private var preference = "auto"
     @AppStorage(WorkspaceEngine.effortKey) private var effort = "disabled"
 
-    var body: some View {
-        let engine = state.engine(for: preference)
-        Menu {
-            Picker(text("Engine", "Движок"), selection: $preference) {
-                Text(text("Auto · reuse loaded Qwen4", "Авто · использовать загруженную Qwen4")).tag("auto")
-                ForEach(WorkspaceEngine.allCases, id: \.self) { item in
-                    Text(item.detail).tag(item.rawValue).disabled(!state.supports(item))
-                }
-            }.pickerStyle(.inline)
-            Divider()
+    private var engine: WorkspaceEngine { state.engine(for: preference) }
+    private var engines: some View {
+        Picker(text("Engine", "Движок"), selection: $preference) {
+            Text(expanded ? text("Auto", "Авто") : text("Auto · reuse loaded Qwen4", "Авто · использовать загруженную Qwen4")).tag("auto")
+            ForEach(WorkspaceEngine.allCases, id: \.self) { item in
+                Text(expanded ? item.title : item.detail).tag(item.rawValue).disabled(!state.supports(item))
+            }
+        }
+    }
+
+    @ViewBuilder private var controls: some View {
+        if state.supports(engine) {
             Picker(text("Reasoning", "Рассуждения"), selection: $effort) {
                 Text(text("Off", "Выкл.")).tag("disabled")
                 Text(text("Low", "Низкий")).tag("low")
                 Text(text("High", "Высокий")).tag("high")
                 Text(text("Extra high", "Предельный")).tag("xhigh")
             }
-            if state.supports(engine) {
-                Picker(text("Context", "Контекст"), selection: Binding(
-                    get: { state.context(for: engine) }, set: { action("window", ["window": $0]) }
-                )) {
-                    ForEach(state.windows(for: engine), id: \.self) { k in
-                        Text(k > 256 ? "\(k)K · beta" : "\(k)K").tag(k * 1024)
-                    }
+            Picker(text("Context", "Контекст"), selection: Binding(
+                get: { state.context(for: engine) }, set: { action("window", ["window": $0]) }
+            )) {
+                ForEach(state.windows(for: engine), id: \.self) { k in
+                    Text(k > 256 ? "\(k)K · beta" : "\(k)K").tag(k * 1024)
                 }
-            } else {
-                Text(text("Engine unavailable. Choose Auto.", "Движок недоступен. Выберите «Авто»."))
             }
-            if engine == .metal && state.supports(engine) {
+            if engine == .metal {
                 Picker(text("Power mode", "Профиль"), selection: Binding(
-                    get: { state.mode }, set: { action("mode", ["mode": $0]) }
+                    get: { state.mode }, set: { if $0 != state.mode { action("mode", ["mode": $0]) } }
                 )) {
                     ForEach(SmartSelect.Mode.allCases, id: \.self) { mode in
                         Text(mode.compactTitle).tag(mode.wireName)
                     }
-                }.disabled(state.ready && state.model != nil && state.model != engine.modelID)
+                }.disabled(!state.canChangeProfile)
+                if state.ready && state.loadedEngine == .metal {
+                    Text(text("Changing the profile unloads the model.", "Смена профиля выгрузит модель."))
+                        .font(.chat(12)).fixedSize(horizontal: false, vertical: true)
+                }
             }
+        } else {
+            Text(WorkspaceEngine.allCases.contains(where: state.supports)
+                 ? text("Engine unavailable. Choose Auto.", "Движок недоступен. Выберите «Авто».")
+                 : text("No compatible Qwen4 engine.", "Нет совместимого движка Qwen4."))
+        }
+    }
+
+    var body: some View {
+        Group {
+            if expanded {
+                VStack(alignment: .leading, spacing: 10) {
+                    row(text("Loaded", "В памяти"), state.loadedEngine?.title ??
+                        (state.ready ? text("Unknown", "Неизвестно") : text("None", "Нет")))
+                    engines
+                    if state.supports(engine) {
+                        row(text("Next reply", "Следующий ответ"), engine.title)
+                        row(text("Accelerator", "Ускоритель"), engine.accelerator)
+                        Text(text("The accelerator may not be used for every reply.",
+                                  "Ускоритель используется не для каждого ответа."))
+                            .font(.chat(12)).foregroundStyle(.primary.opacity(0.72))
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    controls
+                }.font(.chat(13)).pickerStyle(.menu).controlSize(.small)
+            } else {
+                compact
+            }
+        }.disabled(state.busy || (state.waiting ?? 0) > 0)
+    }
+
+    private func row(_ title: String, _ value: String) -> some View {
+        HStack {
+            Text(title).foregroundStyle(.primary.opacity(0.75))
+            Spacer(minLength: 4)
+            Text(value).fontWeight(.medium)
+        }.accessibilityElement(children: .combine)
+    }
+
+    private var compact: some View {
+        Menu {
+            engines.pickerStyle(.inline)
+            Divider()
+            controls
             if state.ready, let active = state.loadedEngine {
                 Divider()
                 Text(text("Loaded: ", "В памяти: ") + active.title)
@@ -84,11 +131,11 @@ struct WorkspaceEngineMenu: View {
         } label: {
             HStack(spacing: 5) {
                 Image(systemName: preference == "auto" ? "arrow.triangle.2.circlepath" : "cpu")
-                Text(engine.title).lineLimit(1)
+                Text(state.supports(engine) ? engine.title : text("Unavailable", "Недоступно")).lineLimit(1)
             }.font(.chat(12, weight: .medium)).padding(.horizontal, 10).frame(height: 36)
                 .background(.primary.opacity(0.055), in: Capsule())
         }.menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
-            .disabled(state.busy || (state.waiting ?? 0) > 0)
+            .accessibilityLabel(text("Engine: ", "Движок: ") + engine.detail + ", " + state.status)
             .help(text("Engine, reasoning and context", "Движок, рассуждения и контекст"))
     }
 }

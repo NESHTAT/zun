@@ -115,7 +115,14 @@ struct ChatWindow: View {
     private var accent: Color { neutral(248, 20) }
     private var messages: [Message] { archive?.messages ?? runtime.messages }
     private var external: Bool { runtime.child != nil && runtime.local == nil }
+    #if ZUN_WORKSPACE_TEST
+    private var metal: WorkspaceMenu.Snapshot? {
+        get { route.engineFixture }
+        nonmutating set { route.engineFixture = newValue }
+    }
+    #else
     @ViewState private var metal: WorkspaceMenu.Snapshot?
+    #endif
     @AppStorage(WorkspaceEngine.key) private var workspacePreference = "auto"
     private var workspaceEngine: WorkspaceEngine {
         metal?.engine(for: workspacePreference) ?? WorkspaceEngine(rawValue: workspacePreference) ?? .metal
@@ -219,6 +226,7 @@ struct ChatWindow: View {
         .onChange(of: workspacePreference) { route.memoryWait = nil }
         .task(id: route.memoryWait?.id) { await awaitMemory() }
         .task(id: catalog.optimized && showingChat && route.visible && route.memoryWait == nil) {
+            #if !ZUN_WORKSPACE_TEST
             guard catalog.optimized && showingChat && route.visible && route.memoryWait == nil else { return }
             while !Task.isCancelled {
                 let snapshot = try? await WorkspaceChat.shared.snapshot()
@@ -226,6 +234,7 @@ struct ChatWindow: View {
                 metal = snapshot
                 do { try await Task.sleep(for: .seconds(2)) } catch { return }
             }
+            #endif
         }
     }
 
@@ -1398,7 +1407,8 @@ struct ChatWindow: View {
     private var modelChoices: [LauncherModel] {
         var choices: [LauncherModel] = []
         if hasWorkspace {
-            choices.append(LauncherModel(id: "workspace", name: "Qwen4 35B · A3B", engine: workspaceEngine.detail,
+            choices.append(LauncherModel(id: "workspace", name: "Qwen4 35B · A3B",
+                                         engine: metal == nil && workspacePreference == "auto" ? "Workspace · " + text("Auto", "Авто") : workspaceEngine.detail,
                                          symbol: "cpu", selected: catalog.optimized, required: metal?.launchMemory?.required) {
                 WorkspaceChat.shared.open()
             })
@@ -1738,8 +1748,15 @@ struct ChatWindow: View {
                         }.contentShape(Rectangle())
                     }.buttonStyle(.plain)
                     if catalog.optimized {
-                        Text(workspaceEngine.detail).foregroundStyle(neutral(168, 98))
-                        if let metal { Text(metal.contextLabel) }
+                        if let metal {
+                            Text(metal.status)
+                            if metal.supports(workspaceEngine) {
+                                Text(workspaceEngine.detail).foregroundStyle(neutral(168, 98))
+                                Text(metal.contextLabel)
+                            }
+                        } else {
+                            Text(text("Workspace · No data", "Workspace · Нет данных")).foregroundStyle(neutral(168, 98))
+                        }
                     } else if catalog.mirai {
                         Text("Metal · DFlash")
                         LabeledContent(text("Context", "Контекст"), value: runtime.miraiWindow == .standard ? "128K" : "256K · beta")
@@ -1803,7 +1820,20 @@ struct ChatWindow: View {
             } else {
                 Label(model, systemImage: "cube").font(.headline)
                 if catalog.optimized {
-                    Text(workspaceEngine.detail).foregroundStyle(.secondary)
+                    if let metal {
+                        WorkspaceEngineMenu(state: metal, action: metalAction, expanded: true)
+                            .disabled(runtime.asking || changingMetal || route.memoryWait != nil)
+                        if let reason = metal.shortNotice {
+                            Label(reason, systemImage: "exclamationmark.circle").font(.chat(12))
+                        }
+                        if metal.ready, let ram = metal.ram, ram.isFinite, ram >= 0 {
+                            LabeledContent(text("Model RAM", "Память модели")) {
+                                Text(ram.formatted(.number.precision(.fractionLength(1))) + text(" GiB", " ГиБ"))
+                            }
+                        }
+                    } else {
+                        Text(text("Workspace · No data", "Workspace · Нет данных")).foregroundStyle(neutral(168, 98))
+                    }
                     DisclosureGroup("Возможности") {
                         VStack(alignment: .leading, spacing: 9) {
                             Label("Текст, код и перевод", systemImage: "text.alignleft")
@@ -1812,13 +1842,6 @@ struct ChatWindow: View {
                             Label("Диктовка и озвучка macOS", systemImage: "speaker.wave.2")
                             Text("Аудиофайлы, видео и генерация изображений недоступны.")
                         }.font(.callout).foregroundStyle(.secondary).padding(.top, 6)
-                    }
-                    if let metal {
-                        Text(metal.status)
-                        if let ram = metal.ram { Text("Память: \(ram, specifier: "%.1f") ГиБ") }
-                        WorkspaceEngineMenu(state: metal, action: metalAction)
-                            .disabled(runtime.asking || changingMetal || route.memoryWait != nil)
-                        Text(metal.contextLabel).font(.caption).foregroundStyle(.secondary)
                     }
                     Button("Центр управления") { show(.workspace) }
                 } else if external || catalog.serverMode {

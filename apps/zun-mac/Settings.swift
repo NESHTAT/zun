@@ -83,6 +83,7 @@ enum Page: String, CaseIterable {
 @MainActor final class Route: ObservableObject {
     #if ZUN_WORKSPACE_TEST
     var monitorFixture: [MonitorPoint]?
+    @Published var engineFixture: WorkspaceMenu.Snapshot?
     #endif
     let document = LocalDocument()
     @Published var projectsOpen = false
