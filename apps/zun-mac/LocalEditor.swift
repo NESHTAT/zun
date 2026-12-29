@@ -81,6 +81,124 @@ import UniformTypeIdentifiers
     }
 }
 
+struct CanvasDiff {
+    enum Kind { case same, removed, added }
+    struct Row {
+        let kind: Kind
+        let number: Int
+        let value: String
+    }
+    let rows: [Row]
+    let added, removed: Int
+
+    // Keep line endings and Unicode normalization byte-exact. Bound the worst
+    // case of CollectionDifference for unrelated documents.
+    private static func lines(_ source: String) -> [Data]? {
+        guard source.utf8.count <= 131072 else { return nil }
+        var result: [Data] = []
+        var start = source.startIndex
+        for i in source.indices where source[i].isNewline {
+            let end = source.index(after: i)
+            result.append(Data(source[start..<end].utf8))
+            guard result.count <= 1000 else { return nil }
+            start = end
+        }
+        if start != source.endIndex { result.append(Data(source[start...].utf8)) }
+        guard result.count <= 1000, result.allSatisfy({ $0.count <= 4096 }) else { return nil }
+        return result
+    }
+
+    init?(_ previous: String, _ current: String) {
+        guard let old = Self.lines(previous), let new = Self.lines(current) else { return nil }
+        let changes = new.difference(from: old)
+        var deletes = Set<Int>(), inserts = Set<Int>()
+        for change in changes {
+            switch change {
+            case .remove(let i, _, _): deletes.insert(i)
+            case .insert(let i, _, _): inserts.insert(i)
+            }
+        }
+        added = inserts.count
+        removed = deletes.count
+        var result: [Row] = []
+        var i = 0, j = 0
+        while i < old.count || j < new.count {
+            let kind: Kind, number: Int, bytes: Data
+            if deletes.contains(i) {
+                (kind, number, bytes) = (.removed, i + 1, old[i])
+                i += 1
+            } else if inserts.contains(j) {
+                (kind, number, bytes) = (.added, j + 1, new[j])
+                j += 1
+            } else {
+                (kind, number, bytes) = (.same, j + 1, new[j])
+                i += 1
+                j += 1
+            }
+            var value = String(decoding: bytes, as: UTF8.self)
+            if let end = value.last, end.isNewline {
+                value.removeLast()
+                if end != "\n" { value += end == "\r\n" ? " ⟨CRLF⟩" : " ⟨\(end.debugDescription)⟩" }
+            } else if kind != .same { value += " ⟨EOF⟩" }
+            result.append(Row(kind: kind, number: number, value: value))
+        }
+        rows = result
+    }
+}
+
+private struct CanvasComparison: View {
+    let version: LocalDocument.Version
+    let diff: CanvasDiff?
+    let muted: Color
+    let restore: () -> Void
+    let close: () -> Void
+    @ViewState private var changesOnly = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                Text(text("Since ", "С версии ") + version.date.formatted(date: .omitted, time: .standard))
+                    .font(.chat(14, weight: .semibold))
+                Spacer()
+                Button(text("Done", "Готово"), action: close).keyboardShortcut(.cancelAction)
+            }
+            if let diff {
+                HStack {
+                    Text("+\(diff.added)  −\(diff.removed)").monospacedDigit()
+                        .accessibilityLabel(text("Added: \(diff.added), removed: \(diff.removed)",
+                                                 "Добавлено: \(diff.added), удалено: \(diff.removed)"))
+                    Spacer()
+                    Toggle(text("Changes only", "Только изменения"), isOn: $changesOnly)
+                }
+                ScrollView {
+                    LazyVStack(alignment: .leading, spacing: 2) {
+                        ForEach(diff.rows.indices, id: \.self) { i in
+                            let row = diff.rows[i]
+                            if !changesOnly || row.kind != .same {
+                                HStack(alignment: .top, spacing: 6) {
+                                    Text(String(row.number)).foregroundStyle(muted).frame(width: 34, alignment: .trailing)
+                                    Text(row.kind == .added ? "+" : row.kind == .removed ? "−" : " ").bold()
+                                    Text(verbatim: row.value).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+                                }.font(.system(size: 13, design: .monospaced))
+                                    .frame(maxWidth: .infinity, alignment: .leading).padding(.vertical, 4)
+                                    .background(row.kind == .same ? Color.clear :
+                                        (row.kind == .added ? Color.green : Color.red).opacity(0.13),
+                                        in: RoundedRectangle(cornerRadius: 5))
+                            }
+                        }
+                    }
+                }
+                Button(text("Restore this version", "Вернуть эту версию"), action: restore)
+            } else {
+                Text(text("Compare up to 128 KiB, 1,000 lines and 4 KiB per line. Restore from Versions.",
+                          "Сравнение доступно до 128 КиБ, 1000 строк и 4 КиБ на строку. Восстановление — в меню версий."))
+                    .foregroundStyle(muted)
+                Spacer()
+            }
+        }.font(.chat(13)).frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+}
+
 struct LocalEditor: View {
     @ObservedObject var document: LocalDocument
     @ObservedObject var runtime: Runtime
@@ -90,6 +208,17 @@ struct LocalEditor: View {
     @ViewState private var error = ""
     @FocusState private var editing: Bool
     @ViewState private var history = false
+    private struct Comparison {
+        let version: LocalDocument.Version
+        let diff: CanvasDiff?
+    }
+    @ViewState private var comparison: Comparison?
+
+    private func compare(_ version: LocalDocument.Version) {
+        history = false
+        editing = false
+        comparison = Comparison(version: version, diff: CanvasDiff(version.body, document.content))
+    }
     private struct ProjectChoices: Identifiable {
         let id = UUID()
         let projects: [LocalProject]
@@ -134,6 +263,8 @@ struct LocalEditor: View {
                             .lineLimit(1).foregroundStyle(muted)
                     }
                     Spacer()
+                    Button(text("Compare", "Сравнить")) { compare(version) }
+                        .fixedSize().disabled(version.body.utf8.elementsEqual(document.content.utf8))
                     Button(text("Restore", "Вернуть")) {
                         document.restore(version)
                         history = false
@@ -141,7 +272,7 @@ struct LocalEditor: View {
                                           version.body.utf8.elementsEqual(document.content.utf8))
                 }
             }
-        }.font(.chat(13)).padding(16).frame(width: 336)
+        }.font(.chat(13)).padding(16).frame(width: 392)
     }
 
     private func tool(_ symbol: String, _ label: String, action: @escaping () -> Void) -> some View {
@@ -186,6 +317,7 @@ struct LocalEditor: View {
                 Spacer()
                 tool("clock.arrow.circlepath", text("Versions", "Версии")) { history = true }
                     .popover(isPresented: $history) { versions }
+                    .disabled(comparison != nil)
                 tool("folder.badge.plus", text("Save copy to project", "Сохранить копию в проект")) {
                     do {
                         choices = ProjectChoices(projects: try LocalProject.read(projectFile))
@@ -227,12 +359,23 @@ struct LocalEditor: View {
             }
             let available = document.supportsPreview
             let previewing = available && document.preview
-            Picker(text("Document view", "Вид документа"), selection: $document.preview) {
-                Text(text("Edit", "Текст")).tag(false)
-                Text(text("Preview", "Просмотр")).tag(true)
-            }.pickerStyle(.segmented).labelsHidden().disabled(!available)
-                .onChange(of: available, initial: true) { if !available { document.preview = false } }
-            if !available {
+            if comparison != nil {
+                Text(text("Version comparison", "Сравнение версий")).font(.chat(14, weight: .semibold))
+                    .frame(height: 24).accessibilityAddTraits(.isHeader)
+            } else {
+                HStack {
+                    Picker(text("Document view", "Вид документа"), selection: $document.preview) {
+                        Text(text("Edit", "Текст")).tag(false)
+                        Text(text("Preview", "Просмотр")).tag(true)
+                    }.pickerStyle(.segmented).labelsHidden().disabled(!available)
+                    Spacer()
+                    if let latest = document.versions.first {
+                        Button(text("Compare", "Сравнить")) { compare(latest) }
+                            .disabled(latest.body.utf8.elementsEqual(document.content.utf8))
+                    }
+                }
+            }
+            if !available && comparison == nil {
                 Text(text("Preview supports 32 KiB and up to 256 Markdown lines.",
                           "Предпросмотр доступен до 32 КиБ и 256 строк Markdown."))
                     .font(.caption).foregroundStyle(.secondary)
@@ -249,9 +392,17 @@ struct LocalEditor: View {
                             .foregroundStyle(.secondary).padding(.leading, 5).allowsHitTesting(false)
                     }
                 }
-                .opacity(previewing ? 0 : 1)
-                .disabled(previewing).accessibilityHidden(previewing)
-            if previewing {
+                .opacity(previewing || comparison != nil ? 0 : 1)
+                .disabled(previewing || comparison != nil).accessibilityHidden(previewing || comparison != nil)
+            if let selection = comparison {
+                CanvasComparison(version: selection.version, diff: selection.diff, muted: muted) {
+                    document.restore(selection.version)
+                    comparison = nil
+                } close: {
+                    comparison = nil
+                    editing = !document.preview
+                }.id(selection.version.id)
+            } else if previewing {
                 ScrollView {
                     if document.content.isEmpty {
                         Text(text("Nothing to preview yet.", "Пока нет текста для просмотра."))
@@ -268,8 +419,10 @@ struct LocalEditor: View {
                 .background(.primary.opacity(0.035), in: RoundedRectangle(cornerRadius: 12))
                 .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(editing ? muted : .clear).allowsHitTesting(false))
                 .animation(reduced ? nil : .easeOut(duration: 0.14), value: editing)
+                .onChange(of: available, initial: true) { if !available { document.preview = false } }
                 .onChange(of: document.preview) { editing = !document.preview }
-                .onChange(of: document.content) { copied = "" }
+                .onChange(of: document.content) { copied = ""; comparison = nil }
+                .onChange(of: document.revision) { comparison = nil }
             if !error.isEmpty { Text(error).font(.caption).foregroundStyle(.orange) }
             else if !copied.isEmpty { Text(verbatim: copied).lineLimit(1).foregroundStyle(muted) }
             let bytes = document.content.utf8.count
