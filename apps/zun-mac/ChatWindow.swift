@@ -332,14 +332,14 @@ struct ChatWindow: View {
                     chatColumn(left: left, tall: geo.size.height > 620)
                 }
                 if route.editorOpen {
-                    LocalEditor(document: route.document, runtime: runtime, inserted: {
+                    LocalEditor(document: route.document, runtime: runtime, projectFile: route.projectFile, inserted: {
                         archive = nil
                         smartOpen = false
                     }) {
                         route.editorOpen = false
                         focused = !runtime.asking && archive == nil && !choosing
                     }
-                    .frame(width: split ? min(540, geo.size.width * 0.37) : nil)
+                    .frame(width: split ? min(660, geo.size.width * (left ? 0.39 : 0.46)) : nil)
                     .frame(maxHeight: .infinity)
                     .background(surface, in: RoundedRectangle(cornerRadius: 16))
                     .padding(.vertical, 7).padding(.trailing, 7)
@@ -683,7 +683,7 @@ struct ChatWindow: View {
                     catalog.libraryOpen = true
                 }
                     .background(.primary.opacity(catalog.libraryOpen ? 0.07 : 0), in: RoundedRectangle(cornerRadius: 9))
-                shortcut(text("Editor", "Редактор"), "doc.text", expanded: expanded) {
+                shortcut("Canvas", "doc.text", expanded: expanded) {
                     let open = catalog.libraryOpen || !route.editorOpen
                     catalog.libraryOpen = false
                     inspector = false
@@ -2374,7 +2374,7 @@ private struct AnswerBar: View {
                     tool("stop.circle", text("Stop speaking", "Остановить озвучку")) { speech.stop() }
                 }
                 Menu {
-                    Button(text("Append to editor", "Добавить в редактор"), systemImage: "square.and.pencil", action: editDocument)
+                    Button(text("Append to Canvas", "Добавить в Canvas"), systemImage: "doc.text", action: editDocument)
                     Button(text("Save reply to project", "Сохранить ответ в проект"), systemImage: "folder.badge.plus", action: saveProject)
                     if !playing {
                         Button(text("Read aloud", "Озвучить ответ"), systemImage: "speaker.wave.2") {
