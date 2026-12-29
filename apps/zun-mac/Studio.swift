@@ -181,6 +181,10 @@ final class Studio: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDel
                 return text("Finish downloads, stop the model and close browser access first.",
                             "Дождитесь загрузки, остановите модель и отключите доступ из браузера.")
             }
+            guard !runtime.hasDraft else {
+                return text("Send or clear the draft in Chat or Quick before restarting.",
+                            "Перед перезапуском отправьте или уберите черновик в чате или быстром окне.")
+            }
             guard !route.document.changed, route.document.versions.isEmpty else {
                 return text("Save your work, then choose New in Canvas to clear temporary versions before restarting.",
                             "Сохраните работу и выберите «Новый» в Canvas, чтобы убрать временные версии перед перезапуском.")
@@ -400,8 +404,30 @@ final class Studio: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDel
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
+    static func draftQuitAlert(runtime: Runtime, document: LocalDocument) -> NSAlert? {
+        guard runtime.hasDraft else { return nil }
+        let alert = NSAlert()
+        alert.messageText = text("Quit ZUN without saving?", "Выйти из ZUN без сохранения?")
+        alert.informativeText = runtime.asking || runtime.pendingQuestion != nil
+            ? text("The request will stop. The current question and attachments will be lost.",
+                   "Запрос прервётся. Текущий вопрос и вложения будут потеряны.")
+            : text("The chat draft and any attachments will be lost.",
+                   "Черновик чата и прикреплённые материалы будут потеряны.")
+        if document.changed || !document.versions.isEmpty {
+            alert.informativeText += "\n\n" + text("Unsaved Canvas edits and temporary versions will also be lost.",
+                                                    "Несохранённые правки и временные версии Canvas тоже будут потеряны.")
+        }
+        alert.addButton(withTitle: text("Cancel", "Отмена")).keyEquivalent = "\r"
+        alert.addButton(withTitle: text("Quit without saving", "Выйти без сохранения")).hasDestructiveAction = true
+        return alert
+    }
+
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         guard !UpdateTransfer.shared.installing else { return .terminateCancel }
+        if let alert = Self.draftQuitAlert(runtime: runtime, document: route.document) {
+            sender.activate(ignoringOtherApps: true)
+            return alert.runModal() == .alertSecondButtonReturn ? .terminateNow : .terminateCancel
+        }
         return route.document.confirmDiscard() ? .terminateNow : .terminateCancel
     }
     func windowDidChangeOcclusionState(_ notification: Notification) {
