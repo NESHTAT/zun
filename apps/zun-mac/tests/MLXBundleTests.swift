@@ -234,13 +234,35 @@ enum MLXBundleTests {
         precondition(ChatMarkup(source: "```mermaid\n\(fork)\n```").blocks() == [.code("mermaid", fork)])
         precondition(FlowChain.parse("graph LR;A --> B --> A") == nil)
         guard blocks.count == 2, case .code("swift", "let n = 1") = blocks[0],
-              case .table(let rows) = blocks[1], rows.count == 2 else { fatalError("Markdown") }
+              case .table(let table) = blocks[1], table.rows.count == 2 else { fatalError("Markdown") }
+        let aligned = ChatMarkup(source: #"Name | Status | Count"# + "\n:---|:---:|---:\nA\\|B|OK|42").blocks()
+        guard case .table(let columns) = aligned.first else { fatalError("Aligned table") }
+        precondition(columns.columns == [.left, .center, .right] && columns.rows[1] == ["A|B", "OK", "42"])
+        let header = "Name|Count\n---|---:"
+        let longTable = header + (1...320).map { "\n項目|\($0)" }.joined()
+        let pages = DocumentPages.split(longTable, code: false)
+        precondition(pages.count == 3 && pages.allSatisfy { $0.hasPrefix(header) })
+        let numbers = pages.flatMap { page -> [Int] in
+            guard case .table(let t) = ChatMarkup(source: page).blocks().first else { fatalError("Missing header") }
+            return t.rows.dropFirst().compactMap { Int($0[1]) }
+        }
+        precondition(numbers == Array(1...320))
+        let boundary = DocumentPages.split(String(repeating: "line\n", count: 127) + header + "\nA|1" +
+                                           String(repeating: "\ntext", count: 150), code: false)
+        precondition(boundary.count == 3 && boundary[1].hasPrefix(header + "\nA|1"))
+        let megabyte = String(repeating: "a", count: LocalDocument.maxInput)
+        let codePages = DocumentPages.split(megabyte, code: true)
+        precondition(codePages.joined() == megabyte && codePages.allSatisfy { $0.utf8.count <= 32768 })
+        let fenced = DocumentPages.split("```swift\n" + String(repeating: "let x = 1\r\n", count: 300) + "```", code: false)
+        precondition(fenced.count == 3 && fenced.allSatisfy { $0.hasPrefix("```swift\n") })
+        let longLine = String(repeating: "🦊", count: 20000)
+        precondition(DocumentPages.split(longLine, code: true).joined() == longLine)
         let prefix = "## Киото\r\n```swift\r\nlet city = \"京都 🦊\""
         let open = ChatMarkup(source: prefix).blocks()
         precondition(open == [.line("## Киото"), .openCode("swift", "let city = \"京都 🦊\"")])
         let closed = ChatMarkup(source: prefix + "\r\n```\r\nA|B\r\n---|---\r\n1|2").blocks()
         precondition(closed == [.line("## Киото"), .code("swift", "let city = \"京都 🦊\""),
-                                .table([["A", "B"], ["1", "2"]])])
+                                .table(MarkdownTable(rows: [["A", "B"], ["1", "2"]], columns: [.left, .left]))])
         for (language, sample) in [("Python", "def f(): return '#🍏' # note\r\n"),
                                    ("rs", "fn main() { let n = 42; }"),
                                    ("Swift", "let s = \"// текст\" // comment")] {

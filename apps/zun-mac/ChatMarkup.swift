@@ -38,8 +38,9 @@ struct ChatMarkup: View, Equatable {
     let source: String
     var codeLanguage: String? = nil
     var streaming = false
+    var paginated = false
     enum Block: Equatable {
-        case line(String), code(String, String), openCode(String, String), table([[String]])
+        case line(String), code(String, String), openCode(String, String), table(MarkdownTable)
         case notation(String, NotationView.Content)
     }
 
@@ -47,7 +48,7 @@ struct ChatMarkup: View, Equatable {
         let parts = blocks()
         VStack(alignment: .leading, spacing: 5) {
             ForEach(parts.indices, id: \.self) { i in
-                MarkupBlock(block: parts[i]).equatable()
+                MarkupBlock(block: parts[i], paginated: paginated).equatable()
                     .modifier(BlockEntrance(enabled: streaming))
             }
         }.textSelection(.enabled)
@@ -70,6 +71,7 @@ private struct BlockEntrance: ViewModifier {
 // Keep completed blocks independent of the growing tail and its display clock.
 private struct MarkupBlock: View, Equatable {
     let block: ChatMarkup.Block
+    let paginated: Bool
 
     var body: some View {
         switch block {
@@ -77,26 +79,35 @@ private struct MarkupBlock: View, Equatable {
         case .notation(let source, let content): NotationView(source: source, content: content)
         case .code(let language, let code), .openCode(let language, let code):
             CodeBlock(language: language, code: code, highlight: block == .code(language, code))
-        case .table(let rows):
+        case .table(let table):
+            let rows = table.rows
             VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: 5) {
                     CopyButton(value: rows.map { $0.joined(separator: "\t") }.joined(separator: "\n"),
-                               title: text("Copy table", "Скопировать таблицу"))
-                    Text(text("Table", "Таблица")).font(.chat(12, weight: .medium)).foregroundStyle(.secondary)
+                               title: paginated ? text("Copy table on this page", "Скопировать таблицу на этой странице")
+                                   : text("Copy table", "Скопировать таблицу"))
+                    Text(paginated ? text("Table on this page", "Таблица на странице") : text("Table", "Таблица"))
+                        .font(.chat(12, weight: .medium))
+                    Text("\(rows.count - 1) × \(table.columns.count)").font(.chat(12)).monospacedDigit()
+                        .foregroundStyle(.primary.opacity(0.75))
                 }
                 ScrollView(.horizontal) {
                     Grid(alignment: .leading, horizontalSpacing: 0, verticalSpacing: 0) {
                         ForEach(rows.indices, id: \.self) { r in
                             GridRow {
                                 ForEach(rows[r].indices, id: \.self) { c in
+                                    let column = table.columns[c]
                                     inline(rows[r][c]).font(.chat(14, weight: r == 0 ? .semibold : .regular))
-                                        .fixedSize()
+                                        .monospacedDigit()
+                                        .multilineTextAlignment(column == .right ? .trailing : column == .center ? .center : .leading)
+                                        .fixedSize(horizontal: false, vertical: true)
+                                        .frame(maxWidth: 260, alignment: column.alignment)
                                         .padding(.horizontal, 14).padding(.vertical, 9)
-                                        .frame(maxWidth: .infinity, alignment: .leading)
+                                        .gridColumnAlignment(column.alignment.horizontal)
                                         .accessibilityLabel(Text(verbatim: r == 0 ? rows[r][c] : "\(rows[0][c]): \(rows[r][c])"))
                                 }
                             }
-                            .background(.primary.opacity(r == 0 ? 0.055 : 0))
+                            .background(.primary.opacity(r == 0 ? 0.055 : r.isMultiple(of: 2) ? 0.022 : 0))
                             if r < rows.count - 1 { Divider().gridCellUnsizedAxes(.horizontal) }
                         }
                     }.clipShape(RoundedRectangle(cornerRadius: 12))
@@ -175,22 +186,65 @@ private struct CodeBlock: View {
     }
 }
 
+struct MarkdownTable: Equatable {
+    enum Column: Equatable {
+        case left, center, right
+        var alignment: Alignment {
+            switch self {
+            case .left: .leading
+            case .center: .center
+            case .right: .trailing
+            }
+        }
+    }
+    let rows: [[String]]
+    let columns: [Column]
+
+    static func cells(_ line: String) -> [String] {
+        guard line.contains("|") else { return [] }
+        var input = line.trimmingCharacters(in: .whitespaces)[...]
+        if input.first == "|" { input.removeFirst() }
+        var cells: [String] = [], value = ""
+        while let c = input.popFirst() {
+            if c == "\\", input.first == "|" || input.first == "\\" {
+                if input.first == "\\" { value.append(c) }
+                value.append(input.removeFirst())
+            } else if c == "|" {
+                cells.append(value.trimmingCharacters(in: .whitespaces))
+                guard cells.count <= 10 else { return [] }
+                value = ""
+            } else { value.append(c) }
+        }
+        if !value.isEmpty { cells.append(value.trimmingCharacters(in: .whitespaces)) }
+        return cells
+    }
+
+    static func alignment(_ separator: String, count: Int) -> [Column]? {
+        guard (2...10).contains(count) else { return nil }
+        let tokens = cells(separator)
+        guard tokens.count == count else { return nil }
+        var result: [Column] = []
+        for token in tokens {
+            var dashes = token[...]
+            let left = dashes.first == ":", right = dashes.last == ":"
+            if left { dashes = dashes.dropFirst() }
+            if right { dashes = dashes.dropLast() }
+            guard dashes.count >= 3, dashes.allSatisfy({ $0 == "-" }) else { return nil }
+            result.append(right ? (left ? .center : .right) : .left)
+        }
+        return result
+    }
+}
+
 extension ChatMarkup {
     func blocks() -> [Block] {
         if let codeLanguage { return [.code(codeLanguage, source)] }
         guard source.utf8.count <= 32768 else { return [.line(source)] }
         let lines = source.replacingOccurrences(of: "\r\n", with: "\n").components(separatedBy: "\n")
         guard lines.count <= 256 else { return [.line(source)] }
-        func cells(_ s: String) -> [String] {
-            guard s.contains("|") else { return [] }
-            var row = s.trimmingCharacters(in: .whitespaces)
-            if row.hasPrefix("|") { row.removeFirst() }
-            if row.hasSuffix("|") { row.removeLast() }
-            return row.components(separatedBy: "|").map { $0.trimmingCharacters(in: .whitespaces) }
-        }
         var result: [Block] = [], i = 0
         while i < lines.count {
-            let line = lines[i], head = cells(line)
+            let line = lines[i], head = MarkdownTable.cells(line)
             i += 1
             if line.hasPrefix("```") {
                 let start = i
@@ -220,14 +274,15 @@ extension ChatMarkup {
                 let value = String(line.dropFirst(n).dropLast(n))
                 if let part = MathPart.parse(value) { result.append(.notation(value, .formula(part))) }
                 else { result.append(.line(line)) }
-            } else if (2...10).contains(head.count), i < lines.count, cells(lines[i]).count == head.count,
-                      cells(lines[i]).allSatisfy({ $0.range(of: "^:?-{3,}:?$", options: .regularExpression) != nil }) {
+            } else if i < lines.count, let columns = MarkdownTable.alignment(lines[i], count: head.count) {
                 var rows = [head]
                 i += 1
-                while i < lines.count && !lines[i].hasPrefix("```") && cells(lines[i]).count == head.count {
-                    rows.append(cells(lines[i])); i += 1
+                while i < lines.count && !lines[i].hasPrefix("```") {
+                    let row = MarkdownTable.cells(lines[i])
+                    guard row.count == head.count else { break }
+                    rows.append(row); i += 1
                 }
-                result.append(.table(rows))
+                result.append(.table(MarkdownTable(rows: rows, columns: columns)))
             } else { result.append(.line(line)) }
         }
         return result
