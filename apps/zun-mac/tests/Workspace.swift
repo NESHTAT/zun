@@ -47,6 +47,22 @@ enum WorkspaceSmoke {
     }
 
     @MainActor static func main() throws {
+        // A modal panel can block the main thread inside sendEvent. Keep the
+        // timeout off that thread and identify the last synthetic action in CI.
+        let snapshots = ProcessInfo.processInfo.environment["ZUN_WORKSPACE_SNAPSHOTS"] == "1"
+        let watchdog = DispatchSource.makeTimerSource(queue: .global(qos: .utility))
+        watchdog.setEventHandler {
+            FileHandle.standardError.write(Data("Workspace: no progress for 120s\n".utf8))
+            _exit(1)
+        }
+        watchdog.activate()
+        defer { watchdog.cancel() }
+        func step(_ action: String, line: Int = #line) {
+            guard snapshots else { return }
+            watchdog.schedule(deadline: .now() + 120)
+            FileHandle.standardError.write(Data("Workspace:\(line) \(action)\n".utf8))
+        }
+        step("startup")
         let app = NSApplication.shared
         if ProcessInfo.processInfo.environment["ZUN_TEST_RUNTIME"] != nil { try cleanInstall() }
         let decoder = JSONDecoder()
@@ -371,6 +387,7 @@ enum WorkspaceSmoke {
         precondition(route.page == .chat)
         var frame = window.frame
         func check(line: Int = #line) {
+            step("window check", line: line)
             RunLoop.main.run(until: Date().addingTimeInterval(0.35))
             precondition(window.isVisible && window.frame == frame,
                          "Step \(line): expected \(frame), got \(window.frame); visible \(window.isVisible)")
@@ -460,7 +477,7 @@ enum WorkspaceSmoke {
         catalog.useWorkspaceFixture()
         check()
         print("Memory previews: hidden, visible, covered and restored chat passed")
-        if ProcessInfo.processInfo.environment["ZUN_WORKSPACE_SNAPSHOTS"] == "1" {
+        if snapshots {
             let folder = URL(fileURLWithPath: "target/workspace-images", isDirectory: true)
             try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
             for dark in [false, true] {
@@ -471,6 +488,7 @@ enum WorkspaceSmoke {
                 precondition(!alert.buttons[0].hasDestructiveAction && alert.buttons[1].hasDestructiveAction)
                 alert.window.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
                 var response: NSApplication.ModalResponse?
+                step("quit sheet")
                 alert.beginSheetModal(for: window) { response = $0 }
                 RunLoop.main.run(until: Date().addingTimeInterval(0.5))
                 precondition(window.attachedSheet === alert.window)
@@ -594,7 +612,8 @@ enum WorkspaceSmoke {
                 try png.write(to: folder.appendingPathComponent(dark ? "menu-dark.png" : "menu-light.png"))
             }
             func capture(_ name: String, expectedRoot: URL? = nil, expectedProgress: Double? = nil,
-                         streamingFixture: Bool = false) throws {
+                         streamingFixture: Bool = false, line: Int = #line) throws {
+                step("snapshot \(name)", line: line)
                 RunLoop.main.run(until: Date().addingTimeInterval(0.5))
                 precondition(runtime.child == nil && runtime.asking == streamingFixture && !runtime.storesHistory && catalog.root == expectedRoot)
                 precondition(catalog.progress == expectedProgress && !catalog.busy)
@@ -893,7 +912,8 @@ enum WorkspaceSmoke {
             catalog.optimized = true
             try capture("zun-desktop-dark")
             let beforeSession = runtime.messages
-            func clickChat(_ x: CGFloat, _ y: CGFloat, target: NSWindow? = nil) {
+            func clickChat(_ x: CGFloat, _ y: CGFloat, target: NSWindow? = nil, line: Int = #line) {
+                step("click", line: line)
                 let recipient = target ?? window
                 let point = NSPoint(x: x, y: (target?.contentView?.bounds.height ?? host.view.bounds.height) - y)
                 for kind in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
