@@ -473,7 +473,7 @@ struct LocalEditor: View {
                     }
                 }
             }
-            if !available && !reviewing {
+            if !available && comparison == nil {
                 Text(text("Preview supports 32 KiB and up to 256 Markdown lines.",
                           "Предпросмотр доступен до 32 КиБ и 256 строк Markdown."))
                     .font(.caption).foregroundStyle(.secondary)
