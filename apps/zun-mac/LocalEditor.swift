@@ -399,7 +399,7 @@ struct LocalEditor: View {
     @ViewBuilder private var draftActions: some View {
         let selection = document.preview || reviewing ? nil : selectedRange
         let value = selection.flatMap(document.fragment) ?? document.content
-        let large = value.utf8.count > DocumentExcerpts.draftLimit
+        let large = value.utf8.count > runtime.remainingExcerptBytes
         let busy = runtime.asking || runtime.pendingQuestion != nil || runtime.dictating
         if !reviewing, let offer = document.proposal(in: runtime.messages) {
             Button(text("Review reply as replacement", "Проверить замену из ответа")) {
@@ -428,7 +428,7 @@ struct LocalEditor: View {
                     .background(CanvasProbe(target: .attach))
                     #endif
             }
-            Text(large ? text("Select up to 8 KiB for chat.", "Выделите до 8 КиБ для чата.") :
+            Text(large ? DocumentExcerpts.limitHint(runtime.remainingExcerptBytes) :
                  text("Adding to the draft turns off web search. Send separately.",
                       "При вставке веб-поиск выключится. Отправка — отдельное действие."))
                 .font(.chat(12)).foregroundStyle(muted).fixedSize(horizontal: false, vertical: true)

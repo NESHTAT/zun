@@ -3,6 +3,12 @@ import SwiftUI
 
 struct DocumentExcerpts: Sendable {
     static let draftLimit = 8192
+    static func limitHint(_ available: Int) -> String {
+        if available == 0 {
+            return text("Remove the current excerpt to add another.", "Уберите текущий отрывок, чтобы добавить новый.")
+        }
+        return text("Shorten the excerpt to \(available) bytes.", "Сократите отрывок до \(available) байт.")
+    }
     static let fileLimit = 8
     struct Passage: Identifiable, Sendable {
         let id: Int
@@ -187,8 +193,8 @@ struct DocumentReview: View {
                         Text(text("No matching passages", "Фрагменты не найдены")).foregroundStyle(.secondary)
                     }
                 }
-                Text(excerpt.utf8.count > DocumentExcerpts.draftLimit ?
-                     text("Shorten the excerpt to 8 KiB before inserting.", "Сократите текст до 8 КиБ перед вставкой.") :
+                Text(excerpt.utf8.count > runtime.remainingExcerptBytes || runtime.remainingExcerptBytes == 0 ?
+                     DocumentExcerpts.limitHint(runtime.remainingExcerptBytes) :
                      text("Select passages above, then review the text. File names stay out of the draft.",
                           "Выберите фрагменты и проверьте текст. Имена файлов в черновик не попадут."))
                     .font(.callout).fixedSize(horizontal: false, vertical: true)
@@ -204,12 +210,12 @@ struct DocumentReview: View {
                 Button(text("Cancel", "Отменить")) { dismiss() }.keyboardShortcut(.cancelAction)
                 Spacer()
                 let bytes = excerpt.utf8.count
-                Text("\(bytes) / \(DocumentExcerpts.draftLimit) B").font(.caption.monospacedDigit())
-                    .foregroundStyle(bytes > DocumentExcerpts.draftLimit ? Color.orange : .secondary)
+                Text("\(bytes) / \(runtime.remainingExcerptBytes) B").font(.caption.monospacedDigit())
+                    .foregroundStyle(bytes > runtime.remainingExcerptBytes ? Color.orange : .secondary)
                 Button(text("Insert in draft", "Вставить в черновик")) {
                     if runtime.insertExcerpt(excerpt) { dismiss(); inserted() }
                 }.buttonStyle(.borderedProminent)
-                    .disabled(bytes > DocumentExcerpts.draftLimit || excerpt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ||
+                    .disabled(bytes > runtime.remainingExcerptBytes || excerpt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ||
                                runtime.asking || runtime.pendingQuestion != nil || runtime.dictating)
             }
         }.padding(20).frame(width: 580, height: 480)

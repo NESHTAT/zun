@@ -185,16 +185,18 @@ struct ProjectLibrary: View {
                     ScrollView {
                         LazyVStack(alignment: .leading, spacing: 22) {
                             if !project.instructions.isEmpty && filter.isEmpty {
+                                let tooLarge = project.instructions.utf8.count > runtime.remainingExcerptBytes
                                 VStack(alignment: .leading, spacing: 6) {
                                     HStack {
                                         Text(text("Instructions", "Инструкции")).font(.chat(15, weight: .semibold))
                                         Spacer()
                                         Button(text("Add to draft", "В черновик")) {
                                             if runtime.insertExcerpt(project.instructions) { finish(.chat(nil)) }
-                                        }.buttonStyle(.borderless).disabled(locked)
+                                        }.buttonStyle(.borderless).disabled(locked || tooLarge)
                                     }
                                     Text(verbatim: project.instructions).textSelection(.enabled).lineSpacing(3)
-                                    Text(text("Adding to a draft disables web search. Send manually.",
+                                    Text(tooLarge ? DocumentExcerpts.limitHint(runtime.remainingExcerptBytes) :
+                                         text("Adding to a draft disables web search. Send manually.",
                                               "При вставке веб-поиск выключится. Отправка вручную."))
                                         .foregroundStyle(muted).font(.chat(12))
                                 }
@@ -318,7 +320,7 @@ struct ProjectLibrary: View {
                         }.frame(maxWidth: .infinity, alignment: .leading).padding(.vertical, 7).padding(.horizontal, 6)
                             .contentShape(Rectangle())
                     }.buttonStyle(ChatIconStyle(compact: true)).help(text("Edit project copy", "Изменить копию в проекте"))
-                    let short = note.content.utf8.count <= DocumentExcerpts.draftLimit
+                    let short = note.content.utf8.count <= runtime.remainingExcerptBytes
                     Button {
                         if !short { reviewing = Review(notes: [note]) }
                         else if runtime.insertExcerpt(note.content) { finish(.chat(nil)) }
