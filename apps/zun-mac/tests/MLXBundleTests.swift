@@ -215,6 +215,24 @@ enum MLXBundleTests {
         try fs.createSymbolicLink(at: link, withDestinationURL: file)
         do { _ = try ChatStorage.readText(link); fatalError("linked attachment") } catch {}
         let blocks = ChatMarkup(source: "```swift\nlet n = 1\n```\nA | B\n---|---\n1|2").blocks()
+        let equation = #"\frac{\sqrt{x^2 + y^2}}{t_1}"#
+        let parsed = MathPart.parse(equation)!
+        precondition(MathPart.inlineRuns(#"Площадь $S = \pi r^2$, точка $x_{10}$"#) == "Площадь S = π r², точка x₁₀")
+        precondition(MathPart.inlineRuns("Pay $5 or $10") == "Pay $5 or $10")
+        precondition(MathPart.inlineRuns("`$x^2$`") == "`$x^2$`")
+        precondition(ChatMarkup(source: "$$\r\n\(equation)\r\n$$").blocks() == [.notation(equation, .formula(parsed))])
+        precondition(ChatMarkup(source: "$$\(equation)$$").blocks() == [.notation(equation, .formula(parsed))])
+        precondition(ChatMarkup(source: "$$\n\(equation)").blocks() == [.line("$$\n\(equation)")])
+        for invalid in [#"\sqrt{"#, #"\frac{a}"#, #"\unknown{x}"#, "x^", "a}", String(repeating: "a", count: 1025)] {
+            precondition(MathPart.parse(invalid) == nil)
+        }
+        let chain = "graph TD\nA[Киото] --> B\nB --> C[京都]"
+        let graph = FlowChain(vertical: true, labels: ["Киото", "B", "京都"])
+        precondition(ChatMarkup(source: "```mermaid\n\(chain)\n```").blocks() == [.notation(chain, .flow(graph))])
+        precondition(ChatMarkup(source: "```mermaid\n\(chain)").blocks() == [.openCode("mermaid", chain)])
+        let fork = "graph LR\nA --> B\nA --> C"
+        precondition(ChatMarkup(source: "```mermaid\n\(fork)\n```").blocks() == [.code("mermaid", fork)])
+        precondition(FlowChain.parse("graph LR;A --> B --> A") == nil)
         guard blocks.count == 2, case .code("swift", "let n = 1") = blocks[0],
               case .table(let rows) = blocks[1], rows.count == 2 else { fatalError("Markdown") }
         let prefix = "## Киото\r\n```swift\r\nlet city = \"京都 🦊\""

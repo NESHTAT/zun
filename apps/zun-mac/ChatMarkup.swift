@@ -40,6 +40,7 @@ struct ChatMarkup: View, Equatable {
     var streaming = false
     enum Block: Equatable {
         case line(String), code(String, String), openCode(String, String), table([[String]])
+        case notation(String, NotationView.Content)
     }
 
     var body: some View {
@@ -73,6 +74,7 @@ private struct MarkupBlock: View, Equatable {
     var body: some View {
         switch block {
         case .line(let s): prose(s)
+        case .notation(let source, let content): NotationView(source: source, content: content)
         case .code(let language, let code), .openCode(let language, let code):
             CodeBlock(language: language, code: code, highlight: block == .code(language, code))
         case .table(let rows):
@@ -129,18 +131,10 @@ private struct MarkupBlock: View, Equatable {
 
     private func inline(_ s: String) -> Text {
         guard s.utf8.count <= 2048 else { return Text(verbatim: s) }
-        let d = s.hasPrefix("$$") ? "$$" : "$"
-        if s.hasPrefix(d), s.hasSuffix(d), s.count > d.count * 2 {
-            let math = String(s.dropFirst(d.count).dropLast(d.count))
-            if !math.contains("$") {
-                return Text(verbatim: math.replacingOccurrences(of: "\\times", with: "×")
-                    .replacingOccurrences(of: "\\pi", with: "π")
-                    .replacingOccurrences(of: #"\^2(?!\d)"#, with: "²", options: .regularExpression)).italic()
-            }
-        }
-        guard !s.contains("["), !s.contains("<"),
-              var value = try? AttributedString(markdown: s, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace))
-        else { return Text(verbatim: s) }
+        let rendered = MathPart.inlineRuns(s)
+        if rendered.contains("$") || rendered.contains("[") || rendered.contains("<") { return Text(verbatim: rendered) }
+        guard var value = try? AttributedString(markdown: rendered, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace))
+        else { return Text(verbatim: rendered) }
         value.link = nil
         return Text(value)
     }
@@ -203,8 +197,29 @@ extension ChatMarkup {
                 while i < lines.count && lines[i].trimmingCharacters(in: .whitespaces) != "```" { i += 1 }
                 let language = String(line.dropFirst(3))
                 let code = lines[start..<i].joined(separator: "\n")
-                result.append(i < lines.count ? .code(language, code) : .openCode(language, code))
+                let tag = language.trimmingCharacters(in: .whitespaces).lowercased()
+                if i == lines.count { result.append(.openCode(language, code)) }
+                else if tag == "mermaid", let flow = FlowChain.parse(code) {
+                    result.append(.notation(code, .flow(flow)))
+                } else if ["math", "latex"].contains(tag), let part = MathPart.parse(code) {
+                    result.append(.notation(code, .formula(part)))
+                } else { result.append(.code(language, code)) }
                 i += 1
+            } else if line == "$$" || line == #"\["# {
+                let end = line == "$$" ? "$$" : #"\]"#
+                let start = i
+                while i < lines.count && lines[i] != end && !lines[i].hasPrefix("```") { i += 1 }
+                let value = lines[start..<i].joined(separator: "\n")
+                if i < lines.count, lines[i] == end {
+                    i += 1
+                    if let part = MathPart.parse(value) { result.append(.notation(value, .formula(part))) }
+                    else { result.append(.line(lines[(start - 1)..<i].joined(separator: "\n"))) }
+                } else { result.append(.line(lines[(start - 1)..<i].joined(separator: "\n"))) }
+            } else if line.hasPrefix("$"), line.hasSuffix("$"), line.count > 2 {
+                let n = line.hasPrefix("$$") && line.hasSuffix("$$") ? 2 : 1
+                let value = String(line.dropFirst(n).dropLast(n))
+                if let part = MathPart.parse(value) { result.append(.notation(value, .formula(part))) }
+                else { result.append(.line(line)) }
             } else if (2...10).contains(head.count), i < lines.count, cells(lines[i]).count == head.count,
                       cells(lines[i]).allSatisfy({ $0.range(of: "^:?-{3,}:?$", options: .regularExpression) != nil }) {
                 var rows = [head]
