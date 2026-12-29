@@ -231,7 +231,7 @@ private struct MonitorGraph: View {
     let value: String
     let samples: [Double?]
     let ceiling: Double
-    let color: Color
+    private var color: Color { .primary.opacity(0.78) }
 
     private func draw(_ context: inout GraphicsContext, _ size: CGSize) {
         var previous: CGPoint?
@@ -244,20 +244,22 @@ private struct MonitorGraph: View {
                 var line = Path()
                 line.move(to: previous)
                 line.addLine(to: point)
-                context.stroke(line, with: .color(color), lineWidth: 1.8)
+                context.stroke(line, with: .color(color), style: StrokeStyle(lineWidth: 1.6, lineCap: .round))
             }
-            let dot = CGRect(x: point.x - 1.7, y: point.y - 1.7, width: 3.4, height: 3.4)
-            context.fill(Path(ellipseIn: dot), with: .color(color))
+            if previous == nil || i == samples.count - 1 || samples[i + 1] == nil {
+                let dot = CGRect(x: point.x - 2, y: point.y - 2, width: 4, height: 4)
+                context.fill(Path(ellipseIn: dot), with: .color(color))
+            }
             previous = point
         }
     }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            Text(title).font(.callout).foregroundStyle(.secondary)
-            Text(value).font(.title2.weight(.semibold)).monospacedDigit()
+            Text(title).font(.chat(12)).foregroundStyle(.secondary)
+            Text(value).font(.chat(21, weight: .medium)).monospacedDigit()
             Canvas { context, size in draw(&context, size) }
-                .frame(height: 32).background(color.opacity(0.055), in: RoundedRectangle(cornerRadius: 6))
+                .frame(height: 32).accessibilityHidden(true)
         }.tile().accessibilityElement(children: .combine)
     }
 }
@@ -300,10 +302,10 @@ struct LiveMonitor: View {
     }
 
     private func graph(_ title: String, _ key: KeyPath<MonitorPoint, Double?>, _ unit: String,
-                       _ maxValue: Double, _ color: Color) -> some View {
+                       _ maxValue: Double) -> some View {
         let value = points.last?[keyPath: key]
         return MonitorGraph(title: title, value: value.map { $0.formatted(.number.precision(.fractionLength(1))) + unit } ?? "—",
-                            samples: points.map { $0[keyPath: key] }, ceiling: maxValue, color: color)
+                            samples: points.map { $0[keyPath: key] }, ceiling: maxValue)
     }
 
     private var speed: some View {
@@ -314,7 +316,7 @@ struct LiveMonitor: View {
         }
         let value = (rates.last ?? nil).flatMap { replies.last?.info?.rateText($0) }
         return MonitorGraph(title: text("Current chat · speed per reply", "Текущий чат · скорость по ответам"),
-                            value: value ?? "—", samples: rates, ceiling: max(1, rates.compactMap { $0 }.max() ?? 1), color: .purple)
+                            value: value ?? "—", samples: rates, ceiling: max(1, rates.compactMap { $0 }.max() ?? 1))
     }
 
     var body: some View {
@@ -329,15 +331,16 @@ struct LiveMonitor: View {
                 VStack(spacing: 10) {
                     StatRow(model, value: state).font(.headline)
                     StatRow(text("Thermal state", "Термосостояние"), value: heat)
+                        .foregroundStyle(thermal == .critical ? Color.red : thermal == .serious ? .orange : .secondary)
                 }.tile()
                 HStack {
-                    graph("CPU", \.cpu, "%", 100, .orange)
-                    graph("GPU", \.gpu, "%", 100, .green)
+                    graph("CPU", \.cpu, "%", 100)
+                    graph("GPU", \.gpu, "%", 100)
                 }
                 HStack {
                     graph(text("Available to ZUN", "Доступно ZUN"), \.available, text(" GiB", " ГиБ"),
-                          Double(ProcessInfo.processInfo.physicalMemory) / Double(gib), .blue)
-                    graph(text("GPU temperature", "Температура GPU"), \.temperature, " °C", 125, .pink)
+                          Double(ProcessInfo.processInfo.physicalMemory) / Double(gib))
+                    graph(text("GPU temperature", "Температура GPU"), \.temperature, " °C", 125)
                 }
                 speed
                 Text(text("Up to 45 Mac readings, about 2 seconds apart. Speed is shown for completed replies. ≈ estimated · — unavailable.",

@@ -1707,30 +1707,49 @@ struct ChatWindow: View {
     }
 
     private var preferences: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Picker(text("Theme", "Тема"), selection: $theme) {
-                Text(text("System", "Системная")).tag("system")
-                Text(text("Light", "Светлая")).tag("light")
-                Text(text("Dark", "Тёмная")).tag("dark")
-            }.pickerStyle(.segmented)
-            Toggle(text("Show ZUN in the Dock", "Показывать ZUN в Dock"),
-                   isOn: Binding(get: { showInDock }, set: { visible in
+        VStack(alignment: .leading, spacing: 16) {
+            interfacePreferences.tile()
+            historyPreferences.tile()
+            modelPreferences.tile()
+        }.font(.chat(13)).toggleStyle(.switch).controlSize(.small)
+            .padding(.horizontal, 22).padding(.bottom, 22).frame(maxWidth: 720, alignment: .leading)
+    }
+
+    private var interfacePreferences: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            LabeledContent(text("Theme", "Тема")) {
+                Picker(text("Theme", "Тема"), selection: $theme) {
+                    Text(text("System", "Системная")).tag("system")
+                    Text(text("Light", "Светлая")).tag("light")
+                    Text(text("Dark", "Тёмная")).tag("dark")
+                }.labelsHidden().pickerStyle(.segmented).frame(maxWidth: 288)
+            }
+            Toggle(isOn: Binding(get: { showInDock }, set: { visible in
                        if DockVisibility.apply(visible) { showInDock = visible }
                        else { NSSound.beep() }
-                   }))
+                   })) {
+                Text(text("Show ZUN in the Dock", "Показывать ZUN в Dock")).frame(maxWidth: .infinity, alignment: .leading)
+            }
             Text(text("When hidden, open ZUN from the menu bar fox. ZUN also disappears from ⌘Tab.",
                       "Если скрыть значок, ZUN исчезнет и из ⌘Tab. Открыть чат можно через лисёнка в строке меню."))
-                .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                .font(.chat(12)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             QuickPreference()
-            Divider()
-            Toggle(text("Show chat history in the browser", "Показывать историю чатов в браузере"), isOn: $browserHistory)
+        }
+    }
+
+    private var historyPreferences: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Toggle(isOn: $browserHistory) {
+                Text(text("Show chat history in the browser", "Показывать историю чатов в браузере")).frame(maxWidth: .infinity, alignment: .leading)
+            }
             Text(text("Connected ZUN tabs can list and reopen chats, including imports.",
                       "Подключённые вкладки ZUN смогут видеть названия и открывать чаты, включая импортированные."))
-                .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-            Toggle(text("Save chats on this Mac", "Сохранять чаты на этом Mac"),
-                   isOn: Binding(get: { runtime.storesHistory }, set: { enabled in
+                .font(.chat(12)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            Toggle(isOn: Binding(get: { runtime.storesHistory }, set: { enabled in
                        if enabled { confirmStorage = true } else { runtime.storeHistory(false) }
-                   }))
+                   })) {
+                Text(text("Save chats on this Mac", "Сохранять чаты на этом Mac")).frame(maxWidth: .infinity, alignment: .leading)
+            }
                 .alert(text("Save all chats?", "Сохранить все чаты?"), isPresented: $confirmStorage) {
                     Button(text("Save", "Сохранить")) { runtime.storeHistory(true) }
                     Button(text("Cancel", "Отменить"), role: .cancel) {}
@@ -1740,7 +1759,7 @@ struct ChatWindow: View {
                 }
             Text(text("Unencrypted JSON, up to 8 MiB. Includes imports, excludes reasoning. Turning off keeps the file.",
                       "JSON без шифрования, до 8 МиБ. С импортом, без размышлений. При отключении файл останется."))
-                .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                .font(.chat(12)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             if !runtime.historyWarning.isEmpty { Text(runtime.historyWarning).foregroundStyle(.orange) }
             if runtime.storesHistory {
                 Button(text("Show folder", "Показать папку")) { NSWorkspace.shared.open(ChatStorage.folder) }
@@ -1754,23 +1773,30 @@ struct ChatWindow: View {
                 }.disabled(runtime.history.isEmpty && runtime.messages.isEmpty)
             }
             if !transferError.isEmpty { Text(transferError).foregroundStyle(.orange) }
-            Divider()
+        }
+    }
+
+    private var modelPreferences: some View {
+        VStack(alignment: .leading, spacing: 10) {
             if !catalog.optimized {
-            if catalog.hasPowerMode {
-                LabeledContent(text("Mode", "Режим")) { PowerModeMenu(runtime: runtime, catalog: catalog) }
-                if let choice = runtime.launchChoice {
-                    Text(text("Auto at launch: ", "Авто при запуске: ") + choice.mode.compactTitle + " · " + choice.reason)
-                        .font(.caption).foregroundStyle(.secondary)
+                if catalog.hasPowerMode {
+                    LabeledContent(text("Mode", "Режим")) { PowerModeMenu(runtime: runtime, catalog: catalog) }
+                    if let choice = runtime.launchChoice {
+                        Text(text("Auto at launch: ", "Авто при запуске: ") + choice.mode.compactTitle + " · " + choice.reason)
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
+                }
+                LabeledContent(text("Unload idle model", "Выгрузка при простое")) {
+                    Picker(text("Unload idle model", "Выгрузка при простое"), selection: $idle) {
+                        Text(text("Never", "Никогда")).tag(0)
+                        ForEach([5, 15, 30, 60], id: \.self) { n in Text("\(n) " + text("min", "мин")).tag(n) }
+                    }.labelsHidden().help(text("Only for GGUF, Qwen4 and MLX models started by ZUN.", "Только для моделей GGUF, Qwen4 и MLX, запущенных в ZUN."))
                 }
             }
-            Picker(text("Unload idle model", "Выгрузка при простое"), selection: $idle) {
-                Text(text("Never", "Никогда")).tag(0)
-                ForEach([5, 15, 30, 60], id: \.self) { n in Text("\(n) " + text("min", "мин")).tag(n) }
-            }.help(text("Only for GGUF, Qwen4 and MLX models started by ZUN.", "Только для моделей GGUF, Qwen4 и MLX, запущенных в ZUN."))
-            Divider()
+            Toggle(isOn: $expert) {
+                Text(text("Expert controls", "Экспертные настройки")).frame(maxWidth: .infinity, alignment: .leading)
             }
-            Toggle(text("Expert controls", "Экспертные настройки"), isOn: $expert)
-        }.toggleStyle(.switch).padding(.horizontal, 22).padding(.bottom, 28).frame(maxWidth: 590, alignment: .leading)
+        }
     }
 
 }
@@ -2248,7 +2274,7 @@ private struct ComposerLayout: Layout {
     }
 }
 
-private struct ChatIconStyle: ButtonStyle {
+struct ChatIconStyle: ButtonStyle {
     var compact = false
     @Environment(\.accessibilityReduceMotion) private var reduced
     @ViewState private var hovered = false
