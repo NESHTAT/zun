@@ -774,18 +774,25 @@ enum WorkspaceSmoke {
             }
             menuView.cacheDisplay(in: menuView.bounds, to: image)
             try image.representation(using: .png, properties: [:])!.write(to: folder.appendingPathComponent("canvas-project.png"))
-            // Popover margins and arrow placement differ across macOS versions.
-            func projectButton(_ node: NSView) -> NSView? {
-                if node is ProjectButtonProbe.Marker, node.identifier?.rawValue == project.id.uuidString { return node }
+            // AppKit control sizes and popover margins vary between macOS releases.
+            func canvasTarget(_ target: CanvasProbe.Target, in node: NSView) -> NSView? {
+                if let marker = node as? CanvasProbe.Marker, marker.target == target { return marker }
                 for child in node.subviews {
-                    if let button = projectButton(child) { return button }
+                    if let button = canvasTarget(target, in: child) { return button }
                 }
                 return nil
             }
-            guard let button = projectButton(menuView) else { fatalError("Missing project button") }
-            let hit = button.convert(button.bounds, to: nil)
-            precondition(!hit.isEmpty)
-            clickChat(hit.midX, menuView.bounds.height - hit.midY, target: projectMenu)
+            func clickCanvas(_ target: CanvasProbe.Target, in recipient: NSWindow, line: Int = #line) {
+                guard let root = recipient.contentView, let button = canvasTarget(target, in: root) else {
+                    fatalError("Missing Canvas control at line \(line)")
+                }
+                let hit = button.convert(button.bounds, to: nil)
+                precondition(!hit.isEmpty, "Hidden Canvas control at line \(line)")
+                step("Canvas click \(hit.midX), \(hit.midY)", line: line)
+                click(recipient, at: NSPoint(x: hit.midX, y: hit.midY))
+                RunLoop.main.run(until: Date().addingTimeInterval(0.35))
+            }
+            clickCanvas(.project(project.id), in: projectMenu)
             let copiedProject = try LocalProject.read(route.projectFile)[0]
             precondition(copiedProject.notes.count == project.notes.count + 1)
             precondition(copiedProject.notes[0].content.utf8.elementsEqual(originalText.utf8))
@@ -794,15 +801,16 @@ enum WorkspaceSmoke {
             route.document.checkpoint()
             route.document.content = originalText
             try capture("canvas-before-compare")
-            clickChat(1090, 77)
+            clickCanvas(.compare, in: window)
             try capture("canvas-compare-light")
             window.appearance = NSAppearance(named: .darkAqua)
             try capture("canvas-compare-dark")
             precondition(route.document.versions.count == 1 && route.document.content == originalText)
             let previousText = route.document.versions[0].body
-            clickChat(994, 157)
+            clickCanvas(.filter(false), in: window)
             try capture("canvas-changes-only")
-            clickChat(712, 621)
+            precondition(canvasTarget(.filter(true), in: host.view) != nil)
+            clickCanvas(.restore, in: window)
             precondition(route.document.content == previousText && route.document.versions.count == 2)
             precondition(route.document.versions[0].body == originalText)
             route.document.restore(route.document.versions[0])
@@ -821,27 +829,27 @@ enum WorkspaceSmoke {
             RunLoop.main.run(until: Date().addingTimeInterval(0.2))
             canvasEditor.setSelectedRange((originalText as NSString).range(of: "return sum(items) # сумма"))
             try capture("canvas-selection")
-            clickChat(1070, 696)
+            clickCanvas(.attach, in: window)
             precondition(runtime.pendingExcerpt == "return sum(items) # сумма" && runtime.canvasID != nil)
             let beforeEdit = runtime.messages
             runtime.messages += [Message(role: "user", content: runtime.draft, canvasID: runtime.canvasID),
                                  Message(role: "assistant", content: "return sum(items, start=0)")]
             runtime.draft = ""
             try capture("canvas-reply")
-            clickChat(725, 723)
+            clickCanvas(.review, in: window)
             try capture("canvas-review-dark")
             window.appearance = NSAppearance(named: .aqua)
             try capture("canvas-review-light")
             precondition(route.document.content == originalText)
-            clickChat(1085, 125)
+            clickCanvas(.dismiss, in: window)
             precondition(route.document.proposal(in: runtime.messages) == nil && route.document.content == originalText)
             let selectedCode = (originalText as NSString).range(of: "return sum(items) # сумма")
             precondition(route.document.attach(selectedCode, to: runtime))
             runtime.messages[runtime.messages.count - 2].canvasID = runtime.canvasID
             runtime.draft = ""
             try capture("canvas-retry")
-            clickChat(725, 723)
-            clickChat(719, 715)
+            clickCanvas(.review, in: window)
+            clickCanvas(.accept, in: window)
             precondition(route.document.content == originalText.replacingOccurrences(of: "return sum(items) # сумма", with: "return sum(items, start=0)"))
             precondition(route.document.versions[0].body == originalText)
             route.document.restore(route.document.versions[0])
