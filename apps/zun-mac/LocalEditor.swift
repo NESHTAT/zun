@@ -4,7 +4,61 @@ import UniformTypeIdentifiers
 // Kept outside Runtime: the editor is not part of browser state or chat history.
 @MainActor final class LocalDocument: ObservableObject {
     nonisolated static let maxInput = 1 << 20
-    @Published var content = ""
+    @Published var content = "" {
+        didSet { target = nil }
+    }
+    private struct Target {
+        let range: NSRange
+        let id: UUID
+    }
+    @Published private var target: Target?
+
+    func fragment(_ range: NSRange) -> String? {
+        guard range.length > 0, let bounds = Range(range, in: content) else { return nil }
+        return String(content[bounds])
+    }
+
+    func attach(_ range: NSRange, to runtime: Runtime) -> Bool {
+        let id = UUID()
+        guard let value = fragment(range), runtime.insertExcerpt(value, canvas: id) else { return false }
+        target = Target(range: range, id: id)
+        if runtime.composerQuestion.isEmpty {
+            runtime.composerQuestion = text("Revise this passage. Return only the replacement text.",
+                                            "Отредактируй фрагмент. Верни только текст для замены.")
+        }
+        return true
+    }
+
+    struct Proposal {
+        let before, after: String
+        let reply: UUID
+        fileprivate let range: NSRange
+    }
+
+    func proposal(in messages: [Message]) -> Proposal? {
+        guard let target, messages.count >= 2,
+              let reply = messages.last, reply.role == "assistant",
+              let question = messages.dropLast().last, question.role == "user",
+              let value = fragment(target.range),
+              question.canvasID == target.id,
+              !reply.content.isEmpty, !reply.content.utf8.elementsEqual(value.utf8),
+              content.utf8.count <= Self.maxInput,
+              content.utf8.count - value.utf8.count + reply.content.utf8.count <= Self.maxInput else { return nil }
+        return Proposal(before: value, after: reply.content, reply: reply.id, range: target.range)
+    }
+
+    func rejectEdit() { target = nil }
+
+    @discardableResult
+    func accept(_ proposal: Proposal, in messages: [Message]) -> Bool {
+        guard let active = self.proposal(in: messages), active.reply == proposal.reply,
+              active.range == proposal.range, active.after.utf8.elementsEqual(proposal.after.utf8),
+              let bounds = Range(active.range, in: content) else { return false }
+        checkpoint()
+        content.replaceSubrange(bounds, with: active.after)
+        revision = UUID()
+        return true
+    }
     @Published var preview = false
     var supportsPreview: Bool {
         content.utf8.count <= Self.maxInput
@@ -108,9 +162,10 @@ struct CanvasDiff {
         return result
     }
 
-    init?(_ previous: String, _ current: String) {
+    init?(_ previous: String, _ current: String, fragment: Bool = false) {
         guard let old = Self.lines(previous), let new = Self.lines(current) else { return nil }
         let changes = new.difference(from: old)
+        let showEnd = !fragment || (previous.last?.isNewline == true) != (current.last?.isNewline == true)
         var deletes = Set<Int>(), inserts = Set<Int>()
         for change in changes {
             switch change {
@@ -139,7 +194,7 @@ struct CanvasDiff {
             if let end = value.last, end.isNewline {
                 value.removeLast()
                 if end != "\n" { value += end == "\r\n" ? " ⟨CRLF⟩" : " ⟨\(end.debugDescription)⟩" }
-            } else if kind != .same { value += " ⟨EOF⟩" }
+            } else if kind != .same && showEnd { value += " ⟨EOF⟩" }
             result.append(Row(kind: kind, number: number, value: value))
         }
         rows = result
@@ -147,7 +202,7 @@ struct CanvasDiff {
 }
 
 private struct CanvasComparison: View {
-    let version: LocalDocument.Version
+    let version: LocalDocument.Version?
     let diff: CanvasDiff?
     let muted: Color
     let restore: () -> Void
@@ -157,10 +212,12 @@ private struct CanvasComparison: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack {
-                Text(text("Since ", "С версии ") + version.date.formatted(date: .omitted, time: .standard))
+                Text(version.map { text("Since ", "С версии ") + $0.date.formatted(date: .omitted, time: .standard) }
+                     ?? text("Selected text", "Выделенный текст"))
                     .font(.chat(14, weight: .semibold))
                 Spacer()
-                Button(text("Done", "Готово"), action: close).keyboardShortcut(.cancelAction)
+                Button(version == nil ? text("Reject", "Отклонить") : text("Done", "Готово"), action: close)
+                    .keyboardShortcut(.cancelAction)
             }
             if let diff {
                 HStack {
@@ -188,10 +245,11 @@ private struct CanvasComparison: View {
                         }
                     }
                 }
-                Button(text("Restore this version", "Вернуть эту версию"), action: restore)
+                Button(version == nil ? text("Accept replacement", "Принять замену") :
+                       text("Restore this version", "Вернуть эту версию"), action: restore)
             } else {
-                Text(text("Compare up to 128 KiB, 1,000 lines and 4 KiB per line. Restore from Versions.",
-                          "Сравнение доступно до 128 КиБ, 1000 строк и 4 КиБ на строку. Восстановление — в меню версий."))
+                Text(text("Compare up to 128 KiB, 1,000 lines and 4 KiB per line.",
+                          "Сравнение доступно до 128 КиБ, 1000 строк и 4 КиБ на строку."))
                     .foregroundStyle(muted)
                 Spacer()
             }
@@ -199,11 +257,26 @@ private struct CanvasComparison: View {
     }
 }
 
+#if ZUN_WORKSPACE_TEST
+// Measure the actual hit target without relying on popover chrome or screen scale.
+struct ProjectButtonProbe: NSViewRepresentable {
+    let id: UUID
+    final class Marker: NSView {
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
+    }
+    func makeNSView(context: Context) -> Marker { Marker() }
+    func updateNSView(_ view: Marker, context: Context) {
+        view.identifier = NSUserInterfaceItemIdentifier(id.uuidString)
+    }
+}
+#endif
+
 struct LocalEditor: View {
     @ObservedObject var document: LocalDocument
     @ObservedObject var runtime: Runtime
     let projectFile: URL
     let inserted: () -> Void
+    let selectionInserted: () -> Void
     let close: () -> Void
     @ViewState private var error = ""
     @FocusState private var editing: Bool
@@ -213,6 +286,9 @@ struct LocalEditor: View {
         let diff: CanvasDiff?
     }
     @ViewState private var comparison: Comparison?
+    @ViewState private var selectedRange: NSRange?
+    @ViewState private var replacement: LocalDocument.Proposal?
+    @ViewState private var replacementDiff: CanvasDiff?
 
     private func compare(_ version: LocalDocument.Version) {
         history = false
@@ -304,6 +380,41 @@ struct LocalEditor: View {
         }
     }
 
+    private var reviewing: Bool { comparison != nil || replacement != nil }
+
+    @ViewBuilder private var draftActions: some View {
+        let selection = document.preview || reviewing ? nil : selectedRange
+        let value = selection.flatMap(document.fragment) ?? document.content
+        let large = value.utf8.count > DocumentExcerpts.draftLimit
+        let busy = runtime.asking || runtime.pendingQuestion != nil || runtime.dictating
+        if !reviewing, let offer = document.proposal(in: runtime.messages) {
+            Button(text("Review reply as replacement", "Проверить замену из ответа")) {
+                editing = false
+                replacementDiff = CanvasDiff(offer.before, offer.after, fragment: true)
+                replacement = offer
+            }.disabled(busy)
+        } else if replacement == nil {
+            HStack {
+                Text((selection == nil ? document.codeLanguage ?? "UTF-8" : text("Selection", "Выделено")) +
+                     " · " + value.utf8.count.formatted() + text(" B", " Б"))
+                    .font(.chat(12)).monospacedDigit().foregroundStyle(muted)
+                Spacer()
+                Button(selection == nil ? text("Add to draft", "В черновик") : text("Edit in chat", "Править в чате")) {
+                    if let selection {
+                        if document.attach(selection, to: runtime) {
+                            selectedRange = nil
+                            selectionInserted()
+                        }
+                    } else if runtime.insertExcerpt(document.content) { inserted(); close() }
+                }.disabled(large || !value.contains { !$0.isWhitespace } || busy)
+            }
+            Text(large ? text("Select up to 8 KiB for chat.", "Выделите до 8 КиБ для чата.") :
+                 text("Adding to the draft turns off web search. Send separately.",
+                      "При вставке веб-поиск выключится. Отправка — отдельное действие."))
+                .font(.chat(12)).foregroundStyle(muted).fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 5) {
@@ -317,7 +428,7 @@ struct LocalEditor: View {
                 Spacer()
                 tool("clock.arrow.circlepath", text("Versions", "Версии")) { history = true }
                     .popover(isPresented: $history) { versions }
-                    .disabled(comparison != nil)
+                    .disabled(reviewing)
                 tool("folder.badge.plus", text("Save copy to project", "Сохранить копию в проект")) {
                     do {
                         choices = ProjectChoices(projects: try LocalProject.read(projectFile))
@@ -337,6 +448,9 @@ struct LocalEditor: View {
                                                 Label(project.title, systemImage: "folder").lineLimit(1)
                                                     .frame(maxWidth: .infinity, minHeight: 32, alignment: .leading)
                                                     .contentShape(Rectangle())
+                                                    #if ZUN_WORKSPACE_TEST
+                                                    .background(ProjectButtonProbe(id: project.id))
+                                                    #endif
                                             }.buttonStyle(ChatIconStyle(compact: true))
                                         }
                                     }
@@ -359,8 +473,9 @@ struct LocalEditor: View {
             }
             let available = document.supportsPreview
             let previewing = available && document.preview
-            if comparison != nil {
-                Text(text("Version comparison", "Сравнение версий")).font(.chat(14, weight: .semibold))
+            if reviewing {
+                Text(replacement == nil ? text("Version comparison", "Сравнение версий") :
+                     text("Proposed replacement", "Предложенная замена")).font(.chat(14, weight: .semibold))
                     .frame(height: 24).accessibilityAddTraits(.isHeader)
             } else {
                 HStack {
@@ -392,9 +507,28 @@ struct LocalEditor: View {
                             .foregroundStyle(.secondary).padding(.leading, 5).allowsHitTesting(false)
                     }
                 }
-                .opacity(previewing || comparison != nil ? 0 : 1)
-                .disabled(previewing || comparison != nil).accessibilityHidden(previewing || comparison != nil)
-            if let selection = comparison {
+                .onReceive(NotificationCenter.default.publisher(for: NSTextView.didChangeSelectionNotification)) { event in
+                    guard editing, !previewing, !reviewing, let view = event.object as? NSTextView,
+                          !view.isFieldEditor, view.window?.firstResponder === view,
+                          view.string.utf8.elementsEqual(document.content.utf8) else { return }
+                    let range = view.selectedRange()
+                    selectedRange = view.selectedRanges.count == 1 && range.length > 0 ? range : nil
+                }
+                .opacity(previewing || reviewing ? 0 : 1)
+                .disabled(previewing || reviewing).accessibilityHidden(previewing || reviewing)
+            if let offer = replacement {
+                CanvasComparison(version: nil, diff: replacementDiff, muted: muted) {
+                    if !document.accept(offer, in: runtime.messages) {
+                        error = text("The reply changed. Review it again.", "Ответ изменился. Проверьте его заново.")
+                    }
+                    replacement = nil
+                    replacementDiff = nil
+                } close: {
+                    document.rejectEdit()
+                    replacement = nil
+                    replacementDiff = nil
+                }
+            } else if let selection = comparison {
                 CanvasComparison(version: selection.version, diff: selection.diff, muted: muted) {
                     document.restore(selection.version)
                     comparison = nil
@@ -412,25 +546,13 @@ struct LocalEditor: View {
                 .animation(reduced ? nil : .easeOut(duration: 0.14), value: editing)
                 .onChange(of: available, initial: true) { if !available { document.preview = false } }
                 .onChange(of: document.preview) { editing = !document.preview }
-                .onChange(of: document.content) { copied = ""; comparison = nil }
-                .onChange(of: document.revision) { comparison = nil }
+                .onChange(of: document.content) {
+                    copied = ""; comparison = nil; selectedRange = nil; replacement = nil; replacementDiff = nil
+                }
+                .onChange(of: document.revision) { comparison = nil; selectedRange = nil; replacement = nil; replacementDiff = nil }
             if !error.isEmpty { Text(error).font(.caption).foregroundStyle(.orange) }
             else if !copied.isEmpty { Text(verbatim: copied).lineLimit(1).foregroundStyle(muted) }
-            let bytes = document.content.utf8.count
-            let large = bytes > DocumentExcerpts.draftLimit
-            HStack {
-                Text((document.codeLanguage ?? "UTF-8") + " · " + bytes.formatted() + text(" B", " Б"))
-                    .font(.chat(12)).monospacedDigit().foregroundStyle(muted)
-                Spacer()
-                Button(text("Add to draft", "В черновик")) {
-                    if runtime.insertExcerpt(document.content) { inserted(); close() }
-                }.disabled(large || document.content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ||
-                           runtime.asking || runtime.pendingQuestion != nil || runtime.dictating)
-            }
-            Text(large ? text("Shorten to 8 KiB to add to chat.", "Для вставки в чат сократите текст до 8 КиБ.") :
-                 text("Adding to the draft turns off web search. Send separately.",
-                      "При вставке веб-поиск выключится. Отправка — отдельное действие."))
-                .font(.chat(12)).foregroundStyle(muted).fixedSize(horizontal: false, vertical: true)
+            draftActions
         }.padding(16).onAppear { editing = !document.preview }
     }
 }
