@@ -2038,17 +2038,7 @@ struct ChatWindow: View {
                 sectionTitle(text("Saved chat", "Сохранённый чат"), "archivebox")
             }
             if let info = messages.last(where: { $0.role == "assistant" })?.info, !info.rows.isEmpty {
-                VStack(alignment: .leading, spacing: 10) {
-                    sectionTitle(text("Last answer", "Последний ответ"), "chart.bar")
-                    if let rate = info.rate {
-                        Text(info.rateText(rate)).font(.chat(21, weight: .semibold))
-                    }
-                    DisclosureGroup(text("Details", "Подробности")) {
-                        ForEach(info.rows, id: \.label) { row in
-                            LabeledContent(row.label, value: row.value).padding(.top, 5)
-                        }
-                    }
-                }
+                lastAnswer(info)
             }
             if archive == nil {
                 DisclosureGroup(text("Session totals", "За весь сеанс")) {
@@ -2059,6 +2049,38 @@ struct ChatWindow: View {
                 Label(text("Projects", "Проекты"), systemImage: "folder")
             }.buttonStyle(.plain)
         }.font(.chat(13)).monospacedDigit()
+    }
+
+    private func lastAnswer(_ info: AnswerInfo) -> some View {
+        let details = info.rows(includingSummary: false)
+        return VStack(alignment: .leading, spacing: 10) {
+            sectionTitle(text("Last answer", "Последний ответ"), "chart.bar")
+            if let rate = info.rate {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(info.rateText(rate)).font(.chat(21, weight: .semibold))
+                    if info.rateEstimated == true {
+                        Text(text("Estimated speed", "Оценка скорости"))
+                            .font(.chat(12)).foregroundStyle(neutral(168, 98))
+                    }
+                }.accessibilityElement(children: .combine)
+            }
+            if let first = info.first {
+                LabeledContent(text("First text", "До первого текста"), value: info.duration(first))
+            }
+            if let seconds = info.seconds {
+                LabeledContent(text("Total time", "Общее время"), value: info.duration(seconds))
+            }
+            if let output = info.output {
+                LabeledContent(text("Output tokens", "Токенов в ответе"), value: output.formatted())
+            }
+            if !details.isEmpty {
+                DisclosureGroup(text("Details", "Подробности")) {
+                    ForEach(details, id: \.label) { row in
+                        LabeledContent(row.label, value: row.value).padding(.top, 5)
+                    }
+                }
+            }
+        }
     }
 
     private var sessionTotals: some View {
