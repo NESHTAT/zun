@@ -2120,24 +2120,21 @@ struct ChatWindow: View {
                         if let reason = metal.shortNotice {
                             Label(reason, systemImage: "exclamationmark.circle").font(.chat(12))
                         }
-                        if metal.ready, let ram = metal.ram, ram.isFinite, ram >= 0 {
-                            LabeledContent(text("Model RAM", "Память модели")) {
-                                Text(ram.formatted(.number.precision(.fractionLength(1))) + text(" GiB", " ГиБ"))
-                            }
-                        }
                     } else {
                         Text(text("Workspace · No data", "Workspace · Нет данных")).foregroundStyle(neutral(168, 98))
                     }
-                    DisclosureGroup("Возможности") {
+                    DisclosureGroup(text("Capabilities", "Возможности")) {
                         VStack(alignment: .leading, spacing: 9) {
-                            Label("Текст, код и перевод", systemImage: "text.alignleft")
-                            Label("Фото и скриншоты · бета", systemImage: "photo")
-                            Text("Одно изображение на вопрос. Для повторного анализа прикрепите его снова.")
-                            Label("Диктовка и озвучка macOS", systemImage: "speaker.wave.2")
-                            Text("Аудиофайлы, видео и генерация изображений недоступны.")
+                            Label(text("Text, code and translation", "Текст, код и перевод"), systemImage: "text.alignleft")
+                            Label(text("Photos and screenshots · beta", "Фото и скриншоты · бета"), systemImage: "photo")
+                            Text(text("One image per question. Attach it again to repeat the analysis.",
+                                      "Одно изображение на вопрос. Для повторного анализа прикрепите его снова."))
+                            Label(text("macOS dictation and speech", "Диктовка и озвучка macOS"), systemImage: "speaker.wave.2")
+                            Text(text("Audio files, video and image generation are unavailable.",
+                                      "Аудиофайлы, видео и генерация изображений недоступны."))
                         }.font(.callout).foregroundStyle(.secondary).padding(.top, 6)
                     }
-                    Button("Центр управления") { show(.workspace) }
+                    Button(text("Control Center", "Центр управления")) { show(.workspace) }
                 } else if external || catalog.serverMode {
                     if !expert && !external && runtime.canStart(catalog) {
                         Button(text("Check memory", "Проверить память")) { runtime.start(catalog, checkOnly: true) }
