@@ -444,7 +444,8 @@ enum WorkspaceSmoke {
         let quick = QuickPanel(contentRect: NSRect(x: 0, y: 0, width: 580, height: QuickPanel.compactHeight),
                                styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
         quick.isReleasedWhenClosed = false
-        let quickView = QuickChat(catalog: catalog, runtime: runtime, expand: {}, close: {}) { [weak quick] height in
+        var expandedQuick = false
+        let quickView = QuickChat(catalog: catalog, runtime: runtime, expand: { expandedQuick = true }, close: {}) { [weak quick] height in
             quick?.setContentSize(NSSize(width: 580, height: height))
         }
         quick.contentViewController = NSHostingController(rootView: quickView)
@@ -565,6 +566,22 @@ enum WorkspaceSmoke {
             RunLoop.main.run(until: Date().addingTimeInterval(0.35))
             view.cacheDisplay(in: view.bounds, to: bitmap)
             try bitmap.representation(using: .png, properties: [:])!.write(to: folder.appendingPathComponent("quick-empty.png"))
+            let quickSelection = UUID()
+            let excerpt = "let answer = 42"
+            runtime.draft = draft
+            precondition(runtime.insertExcerpt(excerpt, canvas: quickSelection))
+            RunLoop.main.run(until: Date().addingTimeInterval(0.35))
+            click(quick, at: NSPoint(x: 140, y: 29))
+            RunLoop.main.run(until: Date().addingTimeInterval(0.35))
+            precondition(runtime.composerQuestion == QuickAction.shorten.prepare(draft))
+            precondition(runtime.pendingExcerpt == excerpt && runtime.canvasID == quickSelection)
+            precondition(runtime.draft == runtime.composerQuestion + "\n\n" + excerpt && !runtime.asking)
+            let attached = view.bitmapImageRepForCachingDisplay(in: view.bounds)!
+            view.cacheDisplay(in: view.bounds, to: attached)
+            try attached.representation(using: .png, properties: [:])!.write(to: folder.appendingPathComponent("quick-canvas.png"))
+            click(quick, at: NSPoint(x: 418, y: view.bounds.height - 24))
+            precondition(expandedQuick && runtime.pendingExcerpt == excerpt && runtime.canvasID == quickSelection)
+            runtime.removeExcerpt()
             runtime.draft = draft
             catalog.optimized = false
             let standard = NSHostingController(rootView: StudioPanel(runtime: runtime, catalog: catalog,

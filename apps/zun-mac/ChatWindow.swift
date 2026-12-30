@@ -177,13 +177,7 @@ struct ChatWindow: View {
     @ViewState private var changingMetal = false
     @ViewState private var engineSettingsOpen = false
     private var ended: Bool { !catalog.optimized && runtime.child == nil && !runtime.messages.isEmpty }
-    private var model: String {
-        if catalog.optimized { return "Qwen4 35B · A3B" }
-        if catalog.serverMode { return catalog.serverTitle }
-        if let name = runtime.status.model, external { return name }
-        return catalog.localModel != nil
-            ? runtime.persona?.name ?? catalog.localTitle : text("Choose model", "Выбрать модель")
-    }
+    private var model: String { runtime.chatModelTitle(catalog) }
     private var canSend: Bool {
         !voice.active && archive == nil && !runtime.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty &&
             runtime.canSubmit(catalog)
