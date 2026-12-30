@@ -111,22 +111,25 @@ struct AnswerInfo: Codable {
         else if let seconds { fields.append(duration(seconds)) }
         return fields.joined(separator: " · ")
     }
-    private func duration(_ value: Double) -> String {
+    func duration(_ value: Double) -> String {
         value.formatted(.number.precision(.fractionLength(2))) + text(" s", " с")
     }
     func rateText(_ value: Double) -> String {
         (rateEstimated == true ? "≈ " : "") + value.formatted(.number.precision(.fractionLength(1))) + text(" tok/s", " ток/с")
     }
     var rows: [(label: String, value: String)] {
+        rows(includingSummary: true)
+    }
+    func rows(includingSummary: Bool) -> [(label: String, value: String)] {
         var result: [(String, String)] = []
         if let input { result.append((text("Input tokens", "Входные токены"), "\(input)")) }
         if let cached { result.append((text("Reused tokens", "Из кеша"), "\(cached)")) }
-        if let output { result.append((text("Output tokens", "Токенов в ответе"), "\(output)")) }
-        if let first { result.append((text("First text", "До первого текста"), duration(first))) }
+        if includingSummary, let output { result.append((text("Output tokens", "Токенов в ответе"), "\(output)")) }
+        if includingSummary, let first { result.append((text("First text", "До первого текста"), duration(first))) }
         if let engineFirst { result.append((text("First engine token", "Первый токен ядра"), duration(engineFirst))) }
         if let prefillRate { result.append((text("Prompt processing", "Обработка ввода"), prefillRate.formatted(.number.precision(.fractionLength(1))) + text(" tok/s", " ток/с"))) }
-        if let seconds { result.append((text("Total time", "Всего"), duration(seconds))) }
-        if let rate { result.append((text("Generation", "Генерация"), rateText(rate))) }
+        if includingSummary, let seconds { result.append((text("Total time", "Всего"), duration(seconds))) }
+        if includingSummary, let rate { result.append((text("Generation", "Генерация"), rateText(rate))) }
         if let verificationPasses { result.append((text("DFlash checks", "Проверок DFlash"), "\(verificationPasses)")) }
         if let gpuPeak { result.append((text("GPU peak", "Пик GPU"), gpuPeak.formatted(.number.precision(.fractionLength(1))) + " °C")) }
         return result
