@@ -361,8 +361,18 @@ function codeBlock(language, text) {
   button.title = 'Скопировать код';
   button.setAttribute('aria-label', button.title);
   button.onclick = () => copyText(button, text);
+  const label = document.createElement('span'), wrap = document.createElement('button');
+  label.textContent = language.trim() || 'Код';
+  label.title = label.textContent;
+  wrap.type = 'button';
+  wrap.textContent = 'Перенос';
+  wrap.title = 'Перенос длинных строк';
+  wrap.setAttribute('aria-pressed', 'false');
+  wrap.onclick = () => {
+    wrap.setAttribute('aria-pressed', String(pre.classList.toggle('wrapped')));
+  };
   box.className = 'snippet';
-  bar.append(language.trim() || 'Код', button);
+  bar.append(label, wrap, button);
   code.textContent = text;
   pre.append(code);
   box.append(bar, pre);
