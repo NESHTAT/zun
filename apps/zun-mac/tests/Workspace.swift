@@ -614,8 +614,16 @@ enum WorkspaceSmoke {
             try branchesShot.representation(using: .png, properties: [:])!.write(to: folder.appendingPathComponent("branches-dark.png"))
             let low = try snapshot(#""ready":false,"window":131072,"guard":"Qwen4: доступно 16,20 из 22 ГиБ.","launch_memory":{"available":17394617549,"required":23622320128}"#)
             let ready = try snapshot(#""ready":true,"window":131072,"speed":30.5,"gpu":42"#)
-            for (name, state) in [("menu-compact", low), ("menu-ready", ready), ("menu-omlx", mlxState)] {
-                let menuHost = NSHostingController(rootView: WorkspaceMenu(chat: .shared, fixture: state) { _ in }
+            let loadedMetal = try snapshot("\"ready\":true,\"model\":\"\(metalID)\",\"speed\":105.3,\"gpu\":52")
+            let menuStates: [(String, WorkspaceMenu.Snapshot?)] = [
+                ("menu-offline", nil), ("menu-idle", idle), ("menu-compact", low),
+                ("menu-ready", ready), ("menu-omlx", mlxState), ("menu-metal", loadedMetal)
+            ]
+            for (name, state) in menuStates {
+                var opened = false
+                let menuHost = NSHostingController(rootView: WorkspaceMenu(chat: .shared, fixture: state, offlineFixture: state == nil) { action in
+                    if case .workspace = action { opened = true }
+                }
                     .background(Color(nsColor: .windowBackgroundColor)))
                 quick.contentViewController = menuHost
                 quick.setContentSize(menuHost.view.fittingSize)
@@ -623,10 +631,12 @@ enum WorkspaceSmoke {
                 quick.setContentSize(menuHost.view.fittingSize)
                 menuHost.view.layoutSubtreeIfNeeded()
                 let bounds = menuHost.view.bounds
-                precondition(bounds.width == 304 && bounds.height < 270 && bounds.height > 150)
+                precondition(bounds.width == 304 && bounds.height < 270 && bounds.height > 150, "\(name): \(bounds)")
                 let bitmap = menuHost.view.bitmapImageRepForCachingDisplay(in: bounds)!
                 menuHost.view.cacheDisplay(in: bounds, to: bitmap)
                 try bitmap.representation(using: .png, properties: [:])!.write(to: folder.appendingPathComponent(name + ".png"))
+                click(quick, at: NSPoint(x: 90, y: 31))
+                precondition(opened && runtime.draft == draft && !runtime.asking, name)
             }
             quick.orderOut(nil)
             catalog.optimized = false
