@@ -5,6 +5,7 @@ private typealias CopyState<Value> = SwiftUI.State<Value>
 struct CopyButton: View {
     let value: String
     let title: String
+    var labeled = false
     @CopyState private var feedback: UUID?
     @CopyState private var failed = false
     @Environment(\.accessibilityReduceMotion) private var reducedMotion
@@ -17,10 +18,16 @@ struct CopyButton: View {
             failed = !board.setString(value, forType: .string)
             feedback = UUID()
         } label: {
-            Image(systemName: feedback == nil ? "doc.on.doc" : (failed ? "exclamationmark.triangle" : "checkmark"))
-                .font(.system(size: 14, weight: .medium))
-                .foregroundStyle(feedback == nil ? Color.secondary : (failed ? Color.orange : Color.green))
-                .frame(width: 30, height: 30).contentShape(Rectangle())
+            HStack(spacing: 5) {
+                Image(systemName: feedback == nil ? "doc.on.doc" : (failed ? "exclamationmark.triangle" : "checkmark"))
+                    .font(.system(size: 14, weight: .medium))
+                    .foregroundStyle(feedback == nil ? (labeled ? Color.primary.opacity(0.8) : Color.secondary)
+                                     : (failed ? Color.orange : Color.green))
+                    .frame(width: labeled ? 16 : 30, height: 30)
+                if labeled {
+                    Text(text("Copy", "Копировать")).font(.chat(12, weight: .medium)).fixedSize()
+                }
+            }.padding(.horizontal, labeled ? 7 : 0).contentShape(Rectangle())
         }
         .buttonStyle(.plain).help(feedback == nil ? title : result)
         .accessibilityLabel(title).accessibilityValue(feedback == nil ? "" : result)
@@ -82,14 +89,19 @@ private struct MarkupBlock: View, Equatable {
         case .table(let table):
             let rows = table.rows
             VStack(alignment: .leading, spacing: 2) {
-                HStack(spacing: 5) {
-                    CopyButton(value: rows.map { $0.joined(separator: "\t") }.joined(separator: "\n"),
-                               title: paginated ? text("Copy table on this page", "Скопировать таблицу на этой странице")
-                                   : text("Copy table", "Скопировать таблицу"))
+                HStack(spacing: 6) {
+                    Image(systemName: "tablecells").accessibilityHidden(true)
                     Text(paginated ? text("Table on this page", "Таблица на странице") : text("Table", "Таблица"))
-                        .font(.chat(12, weight: .medium))
+                        .font(.chat(12, weight: .medium)).lineLimit(1)
                     Text("\(rows.count - 1) × \(table.columns.count)").font(.chat(12)).monospacedDigit()
                         .foregroundStyle(.primary.opacity(0.75))
+                    let value = rows.map { $0.joined(separator: "\t") }.joined(separator: "\n")
+                    let title = paginated ? text("Copy table on this page", "Скопировать таблицу на этой странице")
+                        : text("Copy table", "Скопировать таблицу")
+                    ViewThatFits(in: .horizontal) {
+                        CopyButton(value: value, title: title, labeled: true)
+                        CopyButton(value: value, title: title)
+                    }
                 }
                 ScrollView(.horizontal) {
                     Grid(alignment: .leading, horizontalSpacing: 0, verticalSpacing: 0) {
@@ -165,14 +177,13 @@ private struct CodeBlock: View {
         let snippet = Text(value).font(.system(size: 14, design: .monospaced)).lineSpacing(5)
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 6) {
-                Image(systemName: "chevron.left.forwardslash.chevron.right")
+                Image(systemName: "chevron.left.forwardslash.chevron.right").accessibilityHidden(true)
                 Text(verbatim: language.isEmpty ? text("Code", "Код") : language).lineLimit(1)
                 Spacer()
-                Toggle(isOn: $wrap) { Image(systemName: "return").frame(width: 28, height: 30) }
-                    .toggleStyle(.button).buttonStyle(.borderless)
-                    .foregroundStyle(wrap ? Color.primary : Color.secondary)
-                    .accessibilityLabel(label).help(label)
-                CopyButton(value: code, title: text("Copy code", "Скопировать код"))
+                ViewThatFits(in: .horizontal) {
+                    actions(label, labeled: true)
+                    actions(label, labeled: false)
+                }
             }.font(.chat(12, weight: .medium)).padding(.leading, 15).padding(.trailing, 7)
                 .padding(.vertical, 3).background(.primary.opacity(0.04))
             if wrap {
@@ -183,6 +194,21 @@ private struct CodeBlock: View {
             }
         }.background(Color(white: scheme == .dark ? 0.065 : 0.956))
             .clipShape(RoundedRectangle(cornerRadius: 14)).padding(.vertical, 6)
+    }
+
+    private func actions(_ label: String, labeled: Bool) -> some View {
+        HStack(spacing: 4) {
+            Toggle(isOn: $wrap) {
+                HStack(spacing: 5) {
+                    Image(systemName: "arrow.turn.down.left").frame(width: 16)
+                    if labeled { Text(text("Wrap", "Перенос")) }
+                }.padding(.horizontal, 7).frame(height: 30)
+                    .background(.primary.opacity(wrap ? 0.13 : 0), in: RoundedRectangle(cornerRadius: 8))
+                    .contentShape(Rectangle())
+            }.toggleStyle(.button).buttonStyle(.plain)
+                .accessibilityLabel(label).help(label)
+            CopyButton(value: code, title: text("Copy code", "Скопировать код"), labeled: labeled)
+        }.fixedSize()
     }
 }
 
