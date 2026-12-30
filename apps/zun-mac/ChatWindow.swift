@@ -175,6 +175,7 @@ struct ChatWindow: View {
         metal?.engine(for: workspacePreference) ?? WorkspaceEngine(rawValue: workspacePreference) ?? .metal
     }
     @ViewState private var changingMetal = false
+    @ViewState private var engineSettingsOpen = false
     private var ended: Bool { !catalog.optimized && runtime.child == nil && !runtime.messages.isEmpty }
     private var model: String {
         if catalog.optimized { return "Qwen4 35B · A3B" }
@@ -677,7 +678,20 @@ struct ChatWindow: View {
             if catalog.optimized {
                 if let metal {
                     ChatStatus(reply: runtime.liveReply, snapshot: metal, asking: runtime.asking,
-                               searching: !runtime.lookupQuery.isEmpty, changing: changingMetal)
+                               searching: !runtime.lookupQuery.isEmpty, changing: changingMetal,
+                               engine: workspaceEngine) { engineSettingsOpen = true }
+                        .popover(isPresented: $engineSettingsOpen, arrowEdge: .top) {
+                            VStack(alignment: .leading, spacing: 12) {
+                                Text(text("Model settings", "Настройки модели"))
+                                    .font(.chat(15, weight: .semibold)).accessibilityAddTraits(.isHeader)
+                                WorkspaceEngineMenu(state: metal, action: metalAction, expanded: true)
+                                    .disabled(runtime.asking || changingMetal || route.memoryWait != nil)
+                                if let notice = metal.shortNotice {
+                                    Label(notice, systemImage: "exclamationmark.circle")
+                                        .font(.chat(12)).fixedSize(horizontal: false, vertical: true)
+                                }
+                            }.padding(16).frame(width: 304)
+                        }
                 }
             }
             if !choosing && !messages.isEmpty && !route.editorOpen {
@@ -2518,34 +2532,48 @@ private struct ChatStatus: View {
     @ObservedObject var reply: LiveReply
     let snapshot: WorkspaceMenu.Snapshot
     let asking, searching, changing: Bool
+    let engine: WorkspaceEngine
+    let openSettings: () -> Void
     @Environment(\.accessibilityReduceMotion) private var reduced
 
     private var phase: String {
-        if searching { return "Ищу источники" }
-        if changing { return "Подготовка…" }
+        if searching { return text("Finding sources", "Ищу источники") }
+        if changing { return text("Preparing…", "Подготовка…") }
         if asking {
-            if !reply.frame.characters.isEmpty { return "Пишу ответ" }
-            if !reply.reasoning.isEmpty { return "Размышляю" }
-            return snapshot.busy && !snapshot.ready ? "Загрузка модели" : ""
+            if !reply.frame.characters.isEmpty { return text("Writing reply", "Пишу ответ") }
+            if !reply.reasoning.isEmpty { return text("Reasoning", "Размышляю") }
+            return snapshot.busy && !snapshot.ready ? text("Loading model", "Загрузка модели") :
+                text("Waiting for reply", "Жду ответ")
         }
         return snapshot.status
     }
 
     var body: some View {
-        let working = asking || changing || snapshot.busy
-        let hue: Color = working || snapshot.guard != nil ? .orange : snapshot.ready ? .green : .secondary
-        HStack(spacing: 7) {
-            Circle().fill(hue).frame(width: 7, height: 7)
-                .overlay { Circle().stroke(hue.opacity(0.16), lineWidth: 3) }
-            Text(phase).font(.chat(12, weight: .medium)).lineLimit(1)
-                .contentTransition(reduced ? .identity : .opacity)
-        }.padding(.horizontal, 12).frame(height: 29)
-            .background(hue.opacity(0.09), in: Capsule())
-            .opacity(phase.isEmpty ? 0 : 1)
-            .accessibilityHidden(phase.isEmpty)
-            .allowsHitTesting(!phase.isEmpty)
+        let working = asking || changing || searching || snapshot.busy
+        let hue: Color = working || snapshot.guard != nil || !snapshot.supports(engine) ? .orange : snapshot.ready ? .green : .secondary
+        let pending = !working && snapshot.supports(engine) && snapshot.loadedEngine.map { $0 != engine } == true
+        let settings = text("Model settings", "Настройки модели")
+        Button(action: openSettings) {
+            HStack(spacing: 7) {
+                Circle().fill(hue).frame(width: 7, height: 7)
+                    .overlay { Circle().stroke(hue.opacity(0.16), lineWidth: 3) }
+                if pending, let loaded = snapshot.loadedEngine {
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(text("Loaded: ", "В памяти: ") + loaded.title)
+                        Text(text("Next: ", "Далее: ") + engine.title).foregroundStyle(.primary.opacity(0.76))
+                    }
+                } else {
+                    Text(phase).contentTransition(reduced ? .identity : .opacity)
+                }
+                Image(systemName: "chevron.down").font(.caption2).accessibilityHidden(true)
+            }.font(.chat(12, weight: .medium)).lineLimit(1)
+                .padding(.horizontal, 12).frame(height: pending ? 42 : 30)
+                .background(hue.opacity(0.09), in: RoundedRectangle(cornerRadius: 15))
+                .contentShape(Rectangle())
+        }.buttonStyle(.plain)
             .animation(reduced ? nil : .easeOut(duration: 0.18), value: phase)
-            .help(snapshot.guard ?? phase)
+            .accessibilityHint(settings)
+            .help([settings, snapshot.guard ?? phase].joined(separator: "\n"))
     }
 }
 
