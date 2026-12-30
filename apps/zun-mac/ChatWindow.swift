@@ -420,7 +420,7 @@ struct ChatWindow: View {
         }
     }
 
-    private var conversation: some View {
+    private var conversationLayout: some View {
         GeometryReader { geo in
             let split = route.editorOpen && geo.size.width >= 1020
             let left = sidebar && (!inspector || geo.size.width >= 1050) && (!split || geo.size.width >= 1220)
@@ -465,6 +465,10 @@ struct ChatWindow: View {
         .ignoresSafeArea()
         .foregroundStyle(neutral(245, 26))
         .tint(accent)
+    }
+
+    private var conversationSheets: some View {
+        conversationLayout
         .overlay(alignment: .top) {
             if let name = catalog.completedDownload, !directChat {
                 HStack {
@@ -506,6 +510,10 @@ struct ChatWindow: View {
                 }
             }.padding(20).frame(width: 520, height: 380)
         }
+    }
+
+    private var conversation: some View {
+        conversationSheets
         .onAppear {
             applyTheme()
             focused = true
