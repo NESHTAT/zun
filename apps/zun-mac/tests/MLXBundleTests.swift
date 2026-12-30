@@ -787,7 +787,9 @@ enum MLXBundleTests {
         readings.record(nil)
         precondition(readings.recent() == nil && readings.sessionPeak == 58)
         let point = MonitorPoint(cpu: 0, gpu: 100, available: 2 * gib, temperature: 47.5)
-        precondition(Page.system.matchesSettings("температура GPU") && Page.preferences.matchesSettings("история"))
+        precondition(Page.system.matchesSettings("температура GPU") && Page.privacy.matchesSettings("история браузер"))
+        precondition(Page.privacy.matchesSettings("export chats") && !Page.preferences.matchesSettings("история"))
+        precondition(Page.preferences.matchesSettings("внешний вид") && Page.preferences.matchesSettings("dark theme"))
         precondition(Page.status.matchesSettings("кэш") && !Page.logs.matchesSettings("GPU температура"))
         let sampleChat = [
             Message(role: "assistant", content: "a", info: AnswerInfo(rate: 23, rateEstimated: false)),

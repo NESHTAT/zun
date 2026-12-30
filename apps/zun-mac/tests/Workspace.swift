@@ -720,6 +720,10 @@ enum WorkspaceSmoke {
             let visible = Set(NSApp.windows.filter(\.isVisible).map(\.windowNumber))
             route.page = .preferences
             try capture("settings-compact-dark")
+            let settingsDraft = runtime.draft
+            click(window, at: NSPoint(x: 86, y: host.view.bounds.height - 210))
+            try capture("privacy-compact-dark")
+            precondition(route.page == .privacy && runtime.draft == settingsDraft && !runtime.storesHistory)
             // Press the third settings row in the fixed 820 × 540 fixture.
             let point = NSPoint(x: 86, y: host.view.bounds.height - 246)
             click(window, at: point)
@@ -1228,6 +1232,12 @@ enum WorkspaceSmoke {
             route.page = .preferences
             try capture("settings-light")
             precondition(route.page == .preferences)
+            route.search = "история"
+            try capture("privacy-result-light")
+            clickChat(86, 174)
+            try capture("privacy-search-light")
+            precondition(route.page == .privacy && !runtime.storesHistory)
+            route.page = .preferences
             route.search = "температура"
             try capture("settings-search-light")
             route.search = ""

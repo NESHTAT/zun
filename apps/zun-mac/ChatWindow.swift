@@ -2207,9 +2207,14 @@ struct ChatWindow: View {
 
     private var preferences: some View {
         VStack(alignment: .leading, spacing: 18) {
-            preferenceSection(text("Interface & shortcuts", "Интерфейс и клавиши"), "macwindow") { interfacePreferences }
-            preferenceSection(text("History & privacy", "История и приватность"), "lock") { historyPreferences }
-            preferenceSection(text("Model behavior", "Работа модели"), "cpu") { modelPreferences }
+            if route.page == .privacy {
+                preferenceSection(text("Local storage", "Хранение на Mac"), "internaldrive") { historyPreferences }
+                preferenceSection(text("Browser access", "Доступ из браузера"), "globe") { browserPreferences }
+                preferenceSection(text("Import & export", "Импорт и экспорт"), "arrow.left.arrow.right") { transferPreferences }
+            } else {
+                preferenceSection(text("Interface & shortcuts", "Интерфейс и клавиши"), "macwindow") { interfacePreferences }
+                preferenceSection(text("Model behavior", "Работа модели"), "cpu") { modelPreferences }
+            }
         }.font(.chat(13)).toggleStyle(.switch).controlSize(.small)
             .padding(.horizontal, 22).padding(.bottom, 22).frame(maxWidth: 800, alignment: .leading)
     }
@@ -2244,14 +2249,22 @@ struct ChatWindow: View {
         }
     }
 
-    private var historyPreferences: some View {
+    private var browserPreferences: some View {
         VStack(alignment: .leading, spacing: 10) {
             Toggle(isOn: $browserHistory) {
                 Text(text("Show chat history in the browser", "Показывать историю чатов в браузере")).frame(maxWidth: .infinity, alignment: .leading)
             }
-            Text(text("Connected ZUN tabs can list and reopen chats, including imports.",
-                      "Подключённые вкладки ZUN смогут видеть названия и открывать чаты, включая импортированные."))
+            Text(browserHistory ?
+                 text("Connected ZUN tabs can list and reopen chats, including imports, even when local saving is off.",
+                      "Вкладки ZUN видят список чатов и могут открывать переписки, включая импортированные, даже если сохранение на Mac выключено.") :
+                 text("Connected ZUN tabs still show the current chat, but cannot browse history.",
+                      "Вкладки ZUN по-прежнему показывают текущий чат, но не дают просматривать историю."))
                 .font(.chat(12)).foregroundStyle(neutral(174, 92)).fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    private var historyPreferences: some View {
+        VStack(alignment: .leading, spacing: 10) {
             Toggle(isOn: Binding(get: { runtime.storesHistory }, set: { enabled in
                        if enabled { confirmStorage = true } else { runtime.storeHistory(false) }
                    })) {
@@ -2264,13 +2277,21 @@ struct ChatWindow: View {
                     Text(text("Includes imported chats and conversations from this session while saving was off. Plain text, not encrypted.",
                               "Включая импорт и разговоры этой сессии, когда запись была выключена. Данные не шифруются."))
                 }
-            Text(text("Unencrypted JSON, up to 8 MiB. Includes imports, excludes reasoning. Turning off keeps the file.",
-                      "JSON без шифрования, до 8 МиБ. С импортом, без размышлений. При отключении файл останется."))
+            Text(runtime.storesHistory ?
+                 text("ZUN saves chats and imports without reasoning in an unencrypted JSON file (up to 8 MiB). Turning this off keeps the file.",
+                      "ZUN сохраняет чаты и импортированные переписки без рассуждений в JSON без шифрования, до 8 МиБ. При отключении файл останется.") :
+                 text("ZUN does not automatically save new messages. Previously saved chats remain on disk.",
+                      "ZUN не сохраняет новые сообщения автоматически. Ранее сохранённые чаты остаются на диске."))
                 .font(.chat(12)).foregroundStyle(neutral(174, 92)).fixedSize(horizontal: false, vertical: true)
             if !runtime.historyWarning.isEmpty { Text(runtime.historyWarning).foregroundStyle(.orange) }
             if runtime.storesHistory {
                 Button(text("Show folder", "Показать папку")) { NSWorkspace.shared.open(ChatStorage.folder) }
             }
+        }
+    }
+
+    private var transferPreferences: some View {
+        VStack(alignment: .leading, spacing: 10) {
             HStack {
                 Button { transfer(importing: true) } label: {
                     Label(text("Import…", "Импорт…"), systemImage: "square.and.arrow.down")
