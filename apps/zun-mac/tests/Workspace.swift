@@ -211,8 +211,15 @@ enum WorkspaceSmoke {
             let browser = WebChat(runtime: runtime, catalog: catalog)
             var packets = [UUID: Data]()
             browser.testDelivery = { packets[$0] = $1 }
+            let info = AnswerInfo(output: 0, seconds: 2, first: 0.1, rate: 42, rateEstimated: true)
+            runtime.messages = [Message(role: "assistant", content: "fixture", info: info)]
             browser.simulateUpdate(all)
             precondition(browser.encodedSnapshots == 1 && packets.count == 4 && Set(packets.values).count == 1)
+            let initial = try JSONSerialization.jsonObject(with: packets[slow]!) as! [String: Any]
+            let summary = initial["lastAnswer"] as! [String: Any]
+            precondition(summary["speed"] as? String == info.rateText(42) && summary["estimated"] as? Bool == true)
+            precondition(summary["output"] as? String == "0" && summary["first"] as? String == info.duration(0.1))
+            precondition(summary["total"] as? String == info.duration(2))
             runtime.messages = [Message(role: "user", content: "intermediate")]
             browser.simulateUpdate(all)
             runtime.messages = [Message(role: "user", content: "latest")]
@@ -224,6 +231,7 @@ enum WorkspaceSmoke {
             precondition(data.last == 10)
             let state = try JSONSerialization.jsonObject(with: data) as! [String: Any]
             let messages = state["messages"] as! [[String: Any]]
+            precondition(state["lastAnswer"] == nil)
             precondition(messages.count == 1 && messages[0]["content"] as? String == "latest")
             runtime.messages = []
         }

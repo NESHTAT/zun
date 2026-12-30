@@ -481,7 +481,7 @@ final class WebChat: ObservableObject {
         let chats = historyEnabled ? runtime.history.map {
             ["id": $0.id.uuidString, "title": String($0.title.prefix(100))]
         } : []
-        let state: [String:Any] = [
+        var state: [String:Any] = [
             "appearance": appearance, "saved": runtime.storesHistory,
             "historyEnabled": historyEnabled, "chats": chats,
             "canResume": historyEnabled && (catalog.optimized || runtime.ready) && runtime.canBranch && available && runtime.interrupted.isEmpty,
@@ -519,6 +519,17 @@ final class WebChat: ObservableObject {
             "ended": !catalog.optimized && runtime.child == nil && !runtime.messages.isEmpty,
             "note": starting ? runtime.label : (external ? "" : runtime.localNote), "error": runtime.problem
         ]
+        if let info = runtime.messages.last(where: { $0.role == "assistant" })?.info {
+            var summary: [String:Any] = [:]
+            if let rate = info.rate {
+                summary["speed"] = info.rateText(rate)
+                summary["estimated"] = info.rateEstimated == true
+            }
+            if let first = info.first { summary["first"] = info.duration(first) }
+            if let seconds = info.seconds { summary["total"] = info.duration(seconds) }
+            if let output = info.output { summary["output"] = output.formatted() }
+            if !summary.isEmpty { state["lastAnswer"] = summary }
+        }
         guard var packet = try? JSONSerialization.data(withJSONObject: state) else { return nil }
         packet.append(10)
         return packet

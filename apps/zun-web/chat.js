@@ -707,8 +707,18 @@ function sessionInfo(next, phase) {
   put($('#planned'), next?.plannedEngine || '—');
   put($('#context'), next?.contextWindow === 1048576 ? '1M' : next?.contextWindow ? `${next.contextWindow / 1024}K` : '—');
   const reply = next?.messages.findLast(row => row.role === 'assistant');
-  $('#lastReply').hidden = !reply?.stats;
-  put($('#lastReply span'), reply?.stats || '');
+  const summary = reply && next.lastAnswer;
+  $('#answerSummary').hidden = !summary && !reply?.stats;
+  $('#lastReply').classList.toggle('hasSpeed', !!summary?.speed);
+  put($('#lastReply span'), summary ? summary.speed || '' : reply?.stats || '');
+  put($('#estimate'), summary?.speed && summary.estimated ? 'Оценка скорости' : '');
+  const times = [['#firstText', summary?.first], ['#totalTime', summary?.total], ['#outputTokens', summary?.output]];
+  $('#replyTimes').hidden = times.every(([, value]) => value == null);
+  for (const [selector, value] of times) {
+    const cell = $(selector);
+    cell.hidden = value == null;
+    put(cell, value ?? '');
+  }
   put($('#replyDetails'), reply?.details || reply?.stats || (reply ? 'Нет данных об ответе' : 'Здесь появятся показатели после ответа.'));
 }
 
