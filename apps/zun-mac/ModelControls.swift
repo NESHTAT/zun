@@ -95,7 +95,7 @@ struct AnswerMetrics: View {
             Grid(alignment: .leading, horizontalSpacing: 18, verticalSpacing: 8) {
                 ForEach(info.rows, id: \.label) { row in
                     GridRow {
-                        Text(row.label).foregroundStyle(.secondary)
+                        Text(row.label).foregroundStyle(.primary.opacity(0.75))
                         Text(row.value).monospacedDigit().gridColumnAlignment(.trailing)
                     }
                 }
