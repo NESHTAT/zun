@@ -376,6 +376,14 @@ struct ProjectLibrary: View {
                         }.frame(maxWidth: .infinity, alignment: .leading).padding(.vertical, 7).padding(.horizontal, 6)
                             .contentShape(Rectangle())
                     }.buttonStyle(ChatIconStyle(compact: true)).help(text("Edit project copy", "Изменить копию в проекте"))
+                    Button {
+                        if document.openCopy(note) { finish(.editor) }
+                    } label: {
+                        Text("Canvas").font(.chat(12, weight: .medium)).fixedSize()
+                            .padding(.horizontal, 6).frame(height: 30).contentShape(Rectangle())
+                    }.buttonStyle(ChatIconStyle(compact: true))
+                        .help(text("Open a copy in Canvas", "Открыть копию в Canvas"))
+                        .accessibilityLabel(text("Open a copy in Canvas: ", "Открыть копию в Canvas: ") + note.name)
                     let short = note.content.utf8.count <= runtime.remainingExcerptBytes
                     Button {
                         if !short { reviewing = Review(notes: [note]) }
@@ -386,7 +394,7 @@ struct ProjectLibrary: View {
                         .help(short ? text("Add to draft", "В черновик") : text("Select passages", "Выбрать фрагменты"))
                         .accessibilityLabel(short ? text("Add to draft", "В черновик") : text("Select passages", "Выбрать фрагменты"))
                     Menu {
-                        Button(text("Append to editor", "Добавить в редактор"), systemImage: "square.and.pencil") {
+                        Button(text("Append to Canvas", "Добавить в конец Canvas"), systemImage: "square.and.pencil") {
                             document.append(note.content)
                             finish(.editor)
                         }

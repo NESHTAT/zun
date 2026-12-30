@@ -783,6 +783,27 @@ enum WorkspaceSmoke {
             try capture("project-wide-dark")
             window.appearance = NSAppearance(named: .aqua)
             try capture("project-wide-light")
+            clickChat(975, 266)
+            precondition(!route.projectsOpen && route.editorOpen && route.document.projectCopy)
+            precondition(route.document.name == project.notes[0].name && route.document.content == project.notes[0].content)
+            precondition(!route.document.changed && runtime.draft == "Сохрани мой вопрос")
+            try capture("project-copy-light")
+            route.document.checkpoint()
+            route.document.append("Canvas only")
+            let currentRevision = route.document.revision
+            let cancel = Timer(timeInterval: 0.2, repeats: false) { _ in
+                MainActor.assumeIsolated { NSApp.stopModal(withCode: .alertFirstButtonReturn) }
+            }
+            RunLoop.main.add(cancel, forMode: .modalPanel)
+            precondition(!route.document.openCopy(project.notes[1]))
+            precondition(route.document.revision == currentRevision && route.document.content.hasSuffix("Canvas only"))
+            precondition(route.document.versions.first?.body == project.notes[0].content)
+            let unchanged = try LocalProject.read(route.projectFile)
+            precondition(unchanged.first?.notes.first?.content == project.notes[0].content)
+            try route.document.load(nil)
+            route.editorOpen = false
+            route.projectsOpen = true
+            RunLoop.main.run(until: Date().addingTimeInterval(0.35))
             clickChat(440, 96)
             guard let searchField = window.firstResponder as? NSTextView, searchField.isFieldEditor else {
                 fatalError("Project search did not receive focus")
