@@ -67,6 +67,8 @@ struct ChatWindow: View {
     private enum InspectorTab { case profile, activity, session }
     @ViewState private var inspectorTab = InspectorTab.session
     @ViewState private var search = ""
+    @ViewState private var projectFilter: ChatProjectChoice?
+    @ViewState private var filteringProjects = false
     @ViewState private var historyDay = Date.now
     @ViewState private var archive: ChatRecord?
     private enum RenameTarget { case active(UUID), saved(UUID) }
@@ -513,6 +515,9 @@ struct ChatWindow: View {
             if catalog.selection != nil { smartOpen = false }
         }
         .onChange(of: canChoose) { if !canChoose { smartOpen = false } }
+        .onChange(of: route.projectsOpen) {
+            if route.projectsOpen { projectFilter = nil; filteringProjects = false }
+        }
         .onChange(of: route.visible && showingChat && choosing && noModels && catalog.progress != nil,
                   initial: true) { _, preparing in
             if directChat {
@@ -575,6 +580,7 @@ struct ChatWindow: View {
         searchingChats = false
         archive = nil
         search = ""
+        projectFilter = nil
         runtime.newChat()
         focused = true
     }
@@ -784,17 +790,31 @@ struct ChatWindow: View {
                 .background(surface.opacity(searchingChats || !search.isEmpty ? 1 : 0), in: RoundedRectangle(cornerRadius: 9))
                 .overlay(RoundedRectangle(cornerRadius: 9).strokeBorder(accent.opacity(searchingChats ? 0.45 : 0)).allowsHitTesting(false))
             VStack(spacing: 1) {
-                shortcut(text("Projects", "Проекты"), "folder", expanded: expanded) {
-                    catalog.libraryOpen = false
-                    if let id = archive?.id {
-                        if let project = runtime.history.first(where: { $0.id == id })?.projectID {
+                HStack(spacing: 0) {
+                    shortcut(text("Projects", "Проекты"), "folder", expanded: expanded) {
+                        catalog.libraryOpen = false
+                        if let project = projectFilter?.id {
+                            route.selectedProject = project
+                        } else if let id = archive?.id {
+                            if let project = runtime.history.first(where: { $0.id == id })?.projectID {
+                                route.selectedProject = project
+                            }
+                        } else if let project = runtime.activeProject {
                             route.selectedProject = project
                         }
-                    } else if let project = runtime.activeProject {
-                        route.selectedProject = project
+                        route.projectsOpen = true
+                    }.keyboardShortcut("p", modifiers: [.command, .shift])
+                    if expanded {
+                        icon(projectFilter == nil ? "line.3.horizontal.decrease.circle" : "line.3.horizontal.decrease.circle.fill",
+                             text("Filter chats by project", "Фильтр чатов по проекту")) { filteringProjects = true }
+                            .popover(isPresented: $filteringProjects, arrowEdge: .trailing) {
+                                ChatProjectPicker(file: route.projectFile, selection: projectFilter?.id) { choice in
+                                    filteringProjects = false
+                                    withAnimation(motion) { projectFilter = choice }
+                                }
+                            }
                     }
-                    route.projectsOpen = true
-                }.keyboardShortcut("p", modifiers: [.command, .shift])
+                }
                 shortcut(text("Models", "Модели"), "cube", expanded: expanded) {
                     catalog.openLocalModels = true
                     catalog.libraryOpen = true
@@ -889,13 +909,39 @@ struct ChatWindow: View {
 
     private var chatHistory: some View {
         let query = search.trimmingCharacters(in: .whitespacesAndNewlines)
-        let current = !runtime.messages.isEmpty && (query.isEmpty || runtime.activeTitle.localizedCaseInsensitiveContains(query)
+        let project = projectFilter?.id
+        let current = !runtime.messages.isEmpty && (project == nil || runtime.activeProject == project)
+            && (query.isEmpty || runtime.activeTitle.localizedCaseInsensitiveContains(query)
             || runtime.messages.contains { $0.content.localizedCaseInsensitiveContains(query) })
-        let results = runtime.history.filter { $0.matches(query) }.sorted {
+        let results = runtime.history.filter { (project == nil || $0.projectID == project) && $0.matches(query) }.sorted {
             if $0.isPinned != $1.isPinned { return $0.isPinned }
             return ($0.lastReplyAt ?? .distantPast) > ($1.lastReplyAt ?? .distantPast)
         }
-        return ScrollView {
+        return VStack(spacing: 0) {
+            if let filter = projectFilter {
+                Button {
+                    withAnimation(motion) { projectFilter = nil }
+                } label: {
+                    HStack(spacing: 7) {
+                        Image(systemName: "folder")
+                        Text(verbatim: filter.title).lineLimit(1)
+                        Spacer(minLength: 0)
+                        Image(systemName: "xmark")
+                    }.font(.chat(12, weight: .medium)).padding(.horizontal, 10).frame(height: 30)
+                        .background(.primary.opacity(0.08), in: RoundedRectangle(cornerRadius: 9))
+                }.buttonStyle(ChatIconStyle(compact: true))
+                    .accessibilityLabel(text("Clear project filter", "Сбросить фильтр проекта") + ": " + filter.title)
+                    .help(filter.title + " · " + text("Show all chats", "Показать все чаты"))
+                if query.isEmpty && !current && results.isEmpty {
+                    historyHeading(text("No chats in this project", "В проекте пока нет чатов"))
+                }
+            }
+            historyList(query: query, current: current, results: results).id(project)
+        }
+    }
+
+    private func historyList(query: String, current: Bool, results: [ChatRecord]) -> some View {
+        ScrollView {
             LazyVStack(alignment: .leading, spacing: 2) {
                 if !query.isEmpty {
                     historyHeading(text("Results", "Результаты") + " · \(results.count + (current ? 1 : 0))")
