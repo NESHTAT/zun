@@ -2636,13 +2636,32 @@ private struct AnswerBar: View {
     @ViewState private var branches = false
     @Environment(\.accessibilityReduceMotion) private var reduced
 
-    private func tool(_ symbol: String, _ title: String,
+    private func tool(_ symbol: String, _ title: String, active: Bool = false, enabled: Bool = true,
                       action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Image(systemName: symbol).font(.system(size: 14, weight: .medium))
-                .foregroundStyle(.secondary)
-                .frame(width: 29, height: 30).contentShape(Rectangle())
-        }.buttonStyle(ChatIconStyle()).help(title).accessibilityLabel(title)
+                .foregroundStyle(.primary.opacity(active ? 1 : 0.72))
+                .frame(width: 30, height: 30)
+                .background(.primary.opacity(active ? 0.10 : 0), in: Circle())
+                .contentShape(Rectangle())
+        }.buttonStyle(ChatIconStyle()).disabled(!enabled).opacity(enabled ? 1 : 0.4)
+            .help(title).accessibilityLabel(title)
+    }
+
+    private var retryTitle: String {
+        if message.info?.image == true {
+            return text("Reattach the image to retry", "Для повтора прикрепите фото заново")
+        }
+        if runtime.asking || runtime.pendingQuestion != nil {
+            return text("Wait for the current reply", "Дождитесь текущего ответа")
+        }
+        if !runtime.interrupted.isEmpty {
+            return text("Resolve the interrupted reply first", "Сначала завершите работу с прерванным ответом")
+        }
+        if runtime.hasDraft {
+            return text("Finish your draft before retrying", "Перед повтором завершите черновик")
+        }
+        return text("Retry in a new branch", "Повторить в новой ветке")
     }
 
     private func change(_ op: String) {
@@ -2660,8 +2679,8 @@ private struct AnswerBar: View {
             HStack(spacing: 1) {
                 if (ids.count > 1 || summary.fork), let pos = ids.firstIndex(of: message.id) {
                     if ids.count > 1 {
-                        tool("chevron.left", "Предыдущая ветка") { change("previous") }
-                            .disabled(pos == 0 || !runtime.canBranch)
+                        tool("chevron.left", text("Previous version", "Предыдущая версия"),
+                             enabled: pos > 0 && runtime.canBranch) { change("previous") }
                     }
                     Button { branches = true } label: {
                         HStack(spacing: 3) {
@@ -2674,6 +2693,7 @@ private struct AnswerBar: View {
                         }.frame(minHeight: 28).contentShape(Rectangle())
                     }.buttonStyle(.plain).help(text("Show branches", "Показать ветки"))
                         .accessibilityLabel(text("Show branches", "Показать ветки"))
+                        .accessibilityValue(ids.count > 1 ? "\(pos + 1) / \(ids.count)" : "")
                         .popover(isPresented: $branches) {
                             BranchNavigator(answerID: message.id, runtime: runtime) { target in
                                 if runtime.selectContinuation(target, from: message.id, catalog: catalog) {
@@ -2684,34 +2704,31 @@ private struct AnswerBar: View {
                             } close: { branches = false }
                         }
                     if ids.count > 1 {
-                        tool("chevron.right", "Следующая ветка") { change("next") }
-                            .disabled(pos == ids.count - 1 || !runtime.canBranch)
+                        tool("chevron.right", text("Next version", "Следующая версия"),
+                             enabled: pos < ids.count - 1 && runtime.canBranch) { change("next") }
                     }
                 }
                 CopyButton(value: message.content, title: text("Copy reply", "Скопировать ответ"))
                 if canEdit {
-                    tool("arrow.clockwise", info?.image == true ? "Для повтора прикрепите фото заново" : "Повторить в новой ветке") {
+                    tool("arrow.clockwise", retryTitle, enabled: runtime.canBranch && info?.image != true) {
                         change("regenerate")
-                    }.disabled(!runtime.canBranch || info?.image == true)
+                    }
                 }
-                if playing {
-                    tool("stop.circle", text("Stop speaking", "Остановить озвучку")) { speech.stop() }
-                }
+                tool(playing ? "stop.fill" : "speaker.wave.2",
+                     playing ? text("Stop speaking", "Остановить озвучку") : text("Read aloud", "Озвучить ответ"),
+                     active: playing) {
+                    speech.toggle(id: message.id, text: message.content)
+                }.animation(reduced ? nil : .easeOut(duration: 0.14), value: playing)
                 Menu {
                     Button(text("Append to Canvas", "Добавить в Canvas"), systemImage: "doc.text", action: editDocument)
                     Button(text("Save reply to project", "Сохранить ответ в проект"), systemImage: "folder.badge.plus", action: saveProject)
-                    if !playing {
-                        Button(text("Read aloud", "Озвучить ответ"), systemImage: "speaker.wave.2") {
-                            speech.toggle(id: message.id, text: message.content)
-                        }
-                    }
                     if canEdit {
                         Button(text("Continue in a new branch", "Продолжить в новой ветке"), systemImage: "arrow.triangle.branch") {
                             change("branch")
                         }.disabled(!runtime.canBranch)
                     }
                 } label: {
-                    Image(systemName: "ellipsis").frame(width: 29, height: 30).contentShape(Rectangle())
+                    Image(systemName: "ellipsis").frame(width: 30, height: 30).contentShape(Rectangle())
                 }.menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
                     .accessibilityLabel(text("More actions", "Ещё действия")).help(text("More actions", "Ещё действия"))
                 if !inOverview, let info, !info.summary.isEmpty {
@@ -2736,7 +2753,8 @@ private struct AnswerBar: View {
                     .transition(.opacity.combined(with: .offset(y: -3)))
             }
             if speech.unavailable == message.id {
-                Text("Установите голос в настройках macOS.").font(.caption).foregroundStyle(.secondary)
+                Text(text("Install a voice in macOS settings.", "Установите голос в настройках macOS."))
+                    .font(.caption).foregroundStyle(.secondary)
             }
         }.animation(reduced ? nil : .easeOut(duration: 0.18), value: details)
     }
