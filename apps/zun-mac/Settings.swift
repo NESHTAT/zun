@@ -451,7 +451,7 @@ struct SettingsWindow<Preferences: View>: View {
                 if let command = runtime.terminalExample {
                     heading(text("Connect an app", "Подключение приложений"))
                     VStack(spacing: 12) {
-                        apiField("Base URL", Runtime.endpoint)
+                        apiField("Base URL", runtime.clientEndpoint)
                         apiField("Model ID", alias)
                         apiField("API key", "••••••••••••", secret: true)
                         Text(text("The key clears from the clipboard after 60 seconds.",
@@ -511,7 +511,7 @@ struct SettingsWindow<Preferences: View>: View {
 
     private var endpoints: some View {
         VStack(spacing: 12) {
-            ForEach([Runtime.endpoint, Runtime.endpoint + "/chat/completions"], id: \.self) { value in
+            ForEach([runtime.clientEndpoint, runtime.clientEndpoint + "/chat/completions"], id: \.self) { value in
                 HStack {
                     Text(value).font(.callout.monospaced()).textSelection(.enabled)
                     Spacer()
@@ -526,7 +526,9 @@ struct SettingsWindow<Preferences: View>: View {
     }
 
     @ViewBuilder private var profile: some View {
-        if catalog.hasPowerMode {
+        if runtime.usingFermion {
+            LabeledContent(text("Context", "Контекст"), value: runtime.status.context.map { "\($0 / 1024)K" } ?? "—").tile()
+        } else if catalog.hasPowerMode {
             LabeledContent(text("Profile", "Профиль")) {
                 PowerModeMenu(runtime: runtime, catalog: catalog)
             }.tile()
@@ -540,13 +542,15 @@ struct SettingsWindow<Preferences: View>: View {
     }
 
     private var reasoning: some View {
-        Picker(text("Reasoning", "Рассуждения"), selection: catalog.mirai ? $runtime.miraiEffort : $runtime.effort) {
-            if !catalog.mirai { Text(text("Auto", "Авто")).tag("default") }
+        let limited = runtime.usingFermion || catalog.mirai
+        let selection = runtime.usingFermion ? $runtime.fermionEffort : catalog.mirai ? $runtime.miraiEffort : $runtime.effort
+        return Picker(text("Reasoning", "Рассуждения"), selection: selection) {
+            if !limited { Text(text("Auto", "Авто")).tag("default") }
             Text(text("Off", "Выключены")).tag("disabled")
             Text(text("Low", "Низкий")).tag("low")
-            if !catalog.mirai { Text(text("Medium", "Средний")).tag("medium") }
+            if !limited { Text(text("Medium", "Средний")).tag("medium") }
             Text(text("High", "Высокий")).tag("high")
-            if catalog.mirai { Text(text("Extra high", "Предельный")).tag("xhigh") }
+            if limited { Text(text("Extra high", "Предельный")).tag("xhigh") }
         }.disabled(runtime.asking)
     }
 

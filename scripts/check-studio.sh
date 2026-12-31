@@ -2,6 +2,7 @@
 # Offline Studio tests: temporary fixtures and URLProtocol, no model or GPU.
 set -eu
 cd "$(dirname "$0")/.."
+python3 -I apps/zun-mac/tests/fermion_worker_test.py
 mkdir -p target
 stage=$(mktemp -d target/check-studio.XXXXXXXX)
 trap 'rm -rf "$stage"' EXIT
