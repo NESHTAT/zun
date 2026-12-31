@@ -524,6 +524,7 @@ final class Catalog: ObservableObject {
     }
 
     func refresh(directory: URL? = nil, opening: (item: ModelImport, runtime: Runtime)? = nil) {
+        guard opening?.item.neutrino == nil else { return }
         if opening == nil, let directory, directory != root {
             installed = nil
             suspended = nil
