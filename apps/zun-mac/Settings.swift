@@ -451,7 +451,7 @@ struct SettingsWindow<Preferences: View>: View {
                 if let command = runtime.terminalExample {
                     heading(text("Connect an app", "Подключение приложений"))
                     VStack(spacing: 12) {
-                        apiField("Base URL", Runtime.endpoint)
+                        apiField("Base URL", runtime.clientEndpoint)
                         apiField("Model ID", alias)
                         apiField("API key", "••••••••••••", secret: true)
                         Text(text("The key clears from the clipboard after 60 seconds.",
@@ -511,7 +511,7 @@ struct SettingsWindow<Preferences: View>: View {
 
     private var endpoints: some View {
         VStack(spacing: 12) {
-            ForEach([Runtime.endpoint, Runtime.endpoint + "/chat/completions"], id: \.self) { value in
+            ForEach([runtime.clientEndpoint, runtime.clientEndpoint + "/chat/completions"], id: \.self) { value in
                 HStack {
                     Text(value).font(.callout.monospaced()).textSelection(.enabled)
                     Spacer()
