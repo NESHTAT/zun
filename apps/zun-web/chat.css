@@ -160,6 +160,9 @@ footer { position:relative; padding:6px 0 max(14px,env(safe-area-inset-bottom)) 
 #bottom[hidden] { opacity:0; pointer-events:none; transition-duration:.1s }
 @starting-style { #bottom:not([hidden]) { opacity:0 } }
 #bottom svg { width:20px; height:20px; transform:rotate(180deg) }
+@media(pointer:coarse) {
+  #bottom { width:44px; height:44px; top:-50px; left:calc(50% - 22px); justify-content:center }
+}
 form { padding:8px; background:var(--panel); border:1px solid var(--line); border-radius:28px;
   display:grid; grid-template-columns:minmax(0,1fr) auto; align-items:center; gap:0 8px; min-height:56px;
   transition:padding .32s cubic-bezier(.22,1,.36,1),min-height .32s cubic-bezier(.22,1,.36,1),border-color .14s; animation:arrive .4s both }
