@@ -1042,7 +1042,10 @@ enum MLXBundleTests {
                                           Message(role: "assistant", content: "Привет!"), question] : [question]
                 let usage = try await channel.send(turns, limit: 2048, effort: size == 23 ? "high" : "none") { answer += $0 }
                 precondition(usage.completion_tokens == (size == 23 ? 4 : 2))
-                precondition(channel.lastBalance?["first_token_s"] != nil)
+                guard let first = channel.lastBalance?["first_token_s"],
+                      let visible = channel.lastBalance?["first_visible_s"] else { fatalError("Missing worker timings") }
+                // The virtual clock advances for two hidden tokens on the follow-up.
+                precondition(size == 23 ? visible > first : visible == first)
                 precondition(size != 30720 && usage.prompt_tokens == size && answer == "Привет!")
                 precondition(samples >= (size + 511) / 512 && channel.lastBalance?["gpu_peak_c"] == 50)
             } catch is ModelCLI.Failure {
