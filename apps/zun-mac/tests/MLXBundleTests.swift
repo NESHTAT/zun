@@ -1034,6 +1034,11 @@ enum MLXBundleTests {
         try process.run()
         defer { if process.isRunning { process.terminate() } }
         try await channel.waitReady(backend: "metal", version: FermionSession.version, verifyContext: true)
+        do {
+            let oversized = Message(role: "user", content: String(repeating: "/", count: 256 * 1024))
+            _ = try await channel.send([oversized], limit: 8) { _ in fatalError("Oversized frame sent") }
+            fatalError("Missing wire limit")
+        } catch let error as URLError where error.code == .dataLengthExceedsMaximum {}
         for size in [20659, 30720, 23] {
             var answer = ""
             let question = Message(role: "user", content: String(repeating: "x", count: size))
@@ -1135,6 +1140,16 @@ enum MLXBundleTests {
         precondition(!api.hasTurn)
         let next = try await query(body)
         precondition(next.contains("Привет!") && calls == 4)
+        // Fill the HTTP budget exactly. Escaping each slash would exceed the 256 KiB pipe limit.
+        let padding = 192 * 1024 - body.utf8.count + "hello".utf8.count
+        let large = body.replacingOccurrences(of: "hello", with: String(repeating: "/", count: padding))
+        let result = try await query(large)
+        precondition(result.contains("Привет!") && calls == 5)
+        let response = try JSONSerialization.jsonObject(with: Data(result.utf8)) as? [String: Any]
+        let usage = response?["usage"] as? [String: Int]
+        precondition(usage?["prompt_tokens"] == (padding + 15) / 16)
+        let followUp = try await query(body)
+        precondition(followUp.contains("Привет!") && calls == 6)
         print("Fermion API: authenticated loopback, JSON, SSE, busy, disconnect and reconnect passed")
     }
 

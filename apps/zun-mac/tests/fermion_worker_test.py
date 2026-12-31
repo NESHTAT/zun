@@ -323,6 +323,10 @@ def pipe_fixture():
 
         def encode_messages_with_prefix(self, messages, reasoning_effort):
             self.effort = reasoning_effort
+            # Simulate compression of repeated delimiters without loading a tokenizer.
+            content = messages[-1]["content"]
+            if content and not content.strip("/"):
+                return ["/"] * ((len(content) + 15) // 16), 0
             return super().encode_messages_with_prefix(messages, reasoning_effort)
 
         def _apple_prefill(self, tokens, need_logits):
