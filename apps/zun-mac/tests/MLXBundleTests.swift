@@ -1057,6 +1057,12 @@ enum MLXBundleTests {
     @MainActor static func checkFermionAPI(_ channel: FermionSession) async throws {
         var calls = 0
         let api = try FermionAPI(context: channel.context) { request, emit in
+            if let prompt = request.messages.last?.content, ["blank", "indent"].contains(prompt) {
+                emit("\n")
+                emit(" \t")
+                if prompt == "indent" { emit("return 1"); emit("\n") }
+                return Completion.Usage(prompt_tokens: 1, completion_tokens: 4, prompt_tokens_details: nil)
+            }
             calls += 1
             if request.messages.last?.content == "hold" {
                 try await Task.sleep(for: .seconds(5))
@@ -1086,6 +1092,24 @@ enum MLXBundleTests {
             let (data, response) = try await session.data(for: request)
             precondition((response as? HTTPURLResponse)?.statusCode == expected)
             return String(decoding: data, as: UTF8.self)
+        }
+        for streaming in [false, true] {
+            let request = #"{"model":"neutrino-2","messages":[{"role":"user","content":"blank"}],"stream":\#(streaming)}"#
+            let error = try await query(request, expected: 502)
+            precondition(error.contains("Bad Gateway") && !error.contains("data:"))
+            let reply = try await query(request.replacingOccurrences(of: "blank", with: "indent"))
+            let records = streaming ? reply.components(separatedBy: "\n\n").compactMap {
+                $0.hasPrefix("data: {") ? String($0.dropFirst(6)) : nil
+            } : [reply]
+            var content = ""
+            for record in records {
+                let json = try JSONSerialization.jsonObject(with: Data(record.utf8)) as? [String: Any]
+                let choices = json?["choices"] as? [[String: Any]]
+                let part = choices?.first?[streaming ? "delta" : "message"] as? [String: String]
+                content += part?["content"] ?? ""
+            }
+            precondition(content == "\n \treturn 1\n")
+            precondition(!streaming || reply.hasSuffix("data: [DONE]\n\n"))
         }
         let models = try await query()
         precondition(models.contains("neutrino-2") && models.contains("32768"))
