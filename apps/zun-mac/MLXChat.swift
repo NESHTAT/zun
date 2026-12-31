@@ -133,7 +133,10 @@ class PipeChat {
     }
 
     private func write(_ frame: some Encodable) async throws {
-        var data = try JSONEncoder().encode(frame)
+        // This is newline-delimited JSON, not HTML. Keep slash-heavy input within the wire budget.
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = .withoutEscapingSlashes
+        var data = try encoder.encode(frame)
         data.append(10)
         guard data.count <= 256 * 1024 else { throw URLError(.dataLengthExceedsMaximum) }
         let writer = input.fileHandleForWriting
