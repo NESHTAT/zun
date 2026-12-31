@@ -3,12 +3,14 @@ import argparse
 import json
 import os
 from pathlib import Path
+import select
 import signal
 import sys
 import time
 
 VERSION = "0.3.46"
 WINDOWS = (4096, 8192, 16384, 32768)
+SAMPLE_TIMEOUT = 2.0
 
 
 class Balance:
@@ -26,12 +28,14 @@ class Balance:
             return
         cooling_since = None
         while True:
+            timeout = SAMPLE_TIMEOUT
             if cooling_since is not None:
                 elapsed = self.clock() - cooling_since
                 if elapsed >= 60:
                     self.cooling += elapsed
                     raise TimeoutError("Cooling timeout")
-            pair = self.sample()
+                timeout = min(timeout, 60 - elapsed)
+            pair = self.sample(timeout)
             cpu, gpu = pair["cpu"], pair["gpu"]
             if not all(type(v) in (float, int) and 0 < v < 125 for v in (cpu, gpu)):
                 raise ValueError("Invalid thermal sample")
@@ -146,10 +150,28 @@ class AnswerStream:
             yield "<"
 
 
-def serve(runtime, source, emit, controller=Balance, budget=None):
-    def sample():
+def thermal_frame(source, deadline):
+    # The owner sends exactly one line in response to each sample request.
+    # A readable pipe may contain only part of it; readline could still block.
+    frame = bytearray()
+    while len(frame) < 256 and not frame.endswith(b"\n"):
+        remaining = deadline - time.monotonic()
+        if remaining <= 0 or not select.select([source], [], [], remaining)[0]:
+            raise TimeoutError("Thermal sample timeout")
+        chunk = source.read1(256 - len(frame))
+        if not chunk:
+            break
+        if time.monotonic() >= deadline:
+            raise TimeoutError("Thermal sample timeout")
+        frame.extend(chunk)
+    return frame
+
+
+def serve(runtime, source, emit, controller=Balance, budget=None, read_sample=thermal_frame):
+    def sample(timeout):
+        deadline = time.monotonic() + timeout
         emit(dict(sample=True))
-        frame = source.readline(257)
+        frame = read_sample(source, deadline)
         if not frame.endswith(b"\n") or len(frame) > 256:
             raise ValueError("Missing thermal sample")
         return json.loads(frame)
