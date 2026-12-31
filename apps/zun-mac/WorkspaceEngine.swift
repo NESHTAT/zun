@@ -39,6 +39,7 @@ struct WorkspaceEngineMenu: View {
     let state: WorkspaceMenu.Snapshot
     let action: (String, [String:Any]) -> Void
     var expanded = false
+    var showsModelRAM = true
     @AppStorage(WorkspaceEngine.key) private var preference = "auto"
     @AppStorage(WorkspaceEngine.effortKey) private var effort = "disabled"
 
@@ -96,7 +97,7 @@ struct WorkspaceEngineMenu: View {
                 VStack(alignment: .leading, spacing: 10) {
                     row(text("Loaded", "В памяти"), state.loadedEngine?.title ??
                         (state.ready ? text("Unknown", "Неизвестно") : text("None", "Нет")))
-                    if state.ready, let ram = state.ram, ram.isFinite, ram >= 0 {
+                    if showsModelRAM, state.ready, let ram = state.ram, ram.isFinite, ram >= 0 {
                         row(text("Model RAM", "Память модели"),
                             ram.formatted(.number.precision(.fractionLength(1))) + text(" GiB", " ГиБ"))
                     }
