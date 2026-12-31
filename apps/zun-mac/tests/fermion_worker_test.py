@@ -59,6 +59,50 @@ class BalanceTests(unittest.TestCase):
         self.control.check(force=True)
         self.assertEqual(self.control.cooling, 60.5)
 
+    def test_late_cool_sample_cannot_resume_generation(self):
+        def delayed():
+            if not self.now:
+                return dict(cpu=75, gpu=50)
+            self.advance(59.8)
+            return dict(cpu=60, gpu=50)
+        self.control.sample = delayed
+        with self.assertRaises(TimeoutError):
+            self.control.check()
+        self.assertAlmostEqual(self.control.cooling, 60.05)
+
+    def test_cooling_includes_sensor_wait(self):
+        def sample():
+            if not self.now:
+                return dict(cpu=50, gpu=65)
+            self.advance(.1)
+            return dict(cpu=50, gpu=61)
+        self.control.sample = sample
+        self.control.check()
+        self.assertAlmostEqual(self.control.cooling, .35)
+
+    def test_hot_after_backpressure_stops_before_next_decode(self):
+        calls = []
+
+        class Fake:
+            def generate_stream(self):
+                try:
+                    for token in range(2):
+                        calls.append(token)
+                        yield token
+                finally:
+                    calls.append("closed")
+
+        class Model(worker["BalancedMetal"], Fake):
+            balance = self.control
+
+        stream = Model().generate_stream()
+        self.assertEqual(next(stream), 0)
+        self.advance(.3)
+        self.pair["gpu"] = 70
+        with self.assertRaisesRegex(RuntimeError, "Temperature limit"):
+            next(stream)
+        self.assertEqual(calls, [0, "closed"])
+
     def test_cancel_during_cooling(self):
         self.pair["gpu"] = 65
         def cancel(_):
