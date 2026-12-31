@@ -254,6 +254,38 @@ runpy.run_path(sys.argv[0], run_name='__main__')
         self.assertEqual(self.events, [])
         self.assertTrue(self.runtime.closed)
 
+    def test_visible_time_ignores_hidden_and_blank_output_and_resets(self):
+        class Fake(Fixture):
+            def generate_stream(self, ids, **kwargs):
+                yield 1, "<|content_thinking|>secret", {}
+                yield 2, "<|content_text|> \n", {}
+                if ids == ["a"]:
+                    yield 3, "<", {}  # Only released by finish().
+
+        class Metal(worker["BalancedMetal"], Fake):
+            pass
+
+        now = [0.0]
+        def advance(seconds):
+            now[0] += seconds
+        def emit(event):
+            self.events.append(event)
+            if event.get("delta") == "<":
+                advance(.1)
+
+        data = b""
+        for content in ("a", "b"):
+            turn = dict(messages=[dict(role="user", content=content)], max_tokens=4)
+            data += json.dumps(turn).encode() + b'\n{"cpu":50,"gpu":50}\n'
+        worker["serve"](Metal(), io.BytesIO(data), emit,
+                        controller=lambda sample: worker["Balance"](sample, lambda: now[0], advance),
+                        read_sample=lambda source, deadline: source.readline(257))
+        first, second = [e["balance"] for e in self.events if "balance" in e]
+        self.assertEqual(first["first_token_s"], 0)
+        self.assertAlmostEqual(first["first_visible_s"], 2 / 90)
+        self.assertNotIn("first_visible_s", second)
+        self.assertEqual([e["delta"] for e in self.events if "delta" in e], [" \n", "<", " \n"])
+
     def test_worker_requests_fresh_samples_and_reports_turn(self):
         class Fake(Fixture):
             def _apple_prefill(self, tokens, need_logits):

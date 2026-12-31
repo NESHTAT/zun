@@ -22,6 +22,7 @@ class Balance:
         self.cpu = self.gpu = self.cooling = self.pacing = 0
         self.prefill = self.tokens = 0
         self.start = clock()
+        self.first_visible = None
 
     def check(self, force=False):
         if not force and self.clock() < self.next_read:
@@ -73,12 +74,21 @@ class Balance:
             self.sleep(min(.25, remaining))
             self.pacing += self.clock() - now
 
+    def emit_text(self, text, emit):
+        # Timestamp filtered content before pipe I/O, not delivery to the Mac UI.
+        if self.first_visible is None and text.strip():
+            self.first_visible = self.clock()
+        emit(dict(delta=text))
+
     def report(self, first, count):
         decode = self.clock() - first
-        return dict(cpu_peak_c=self.cpu, gpu_peak_c=self.gpu, cooling_s=self.cooling,
-                    pacing_s=self.pacing, prefill_s=self.prefill, first_token_s=first-self.start,
-                    prefill_tps=self.tokens/self.prefill if self.prefill else 0,
-                    decode_tps=(count-1)/decode if decode and count > 1 else 0)
+        report = dict(cpu_peak_c=self.cpu, gpu_peak_c=self.gpu, cooling_s=self.cooling,
+                      pacing_s=self.pacing, prefill_s=self.prefill, first_token_s=first-self.start,
+                      prefill_tps=self.tokens/self.prefill if self.prefill else 0,
+                      decode_tps=(count-1)/decode if decode and count > 1 else 0)
+        if self.first_visible is not None:
+            report["first_visible_s"] = self.first_visible - self.start
+        return report
 
 
 class BalancedMetal:
@@ -220,9 +230,9 @@ def serve(runtime, source, emit, controller=Balance, budget=None, read_sample=th
                     if count > limit:
                         raise ValueError("Worker exceeded output limit")
                     for text in answer.feed(delta or ""):
-                        emit(dict(delta=text))
+                        runtime.balance.emit_text(text, emit)
                 for text in answer.finish():
-                    emit(dict(delta=text))
+                    runtime.balance.emit_text(text, emit)
             finally:
                 stream.close()
             result = dict(prompt_tokens=len(ids), completion_tokens=count)
