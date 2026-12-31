@@ -54,6 +54,35 @@ function fixture(connected = false) {
     newChat: () => context.act('new'), element, fadingWords: context.fadingWords, context};
 }
 
+test('copy feedback follows the latest attempt and preserves unrelated notices', async () => {
+  const {context, element, notice} = fixture();
+  const button = element('.copy'), timers = [];
+  let icon, late;
+  button.querySelector('use').setAttribute = (_, value) => { icon = value; };
+  context.setTimeout = callback => timers.push(callback);
+  context.navigator = {clipboard: {writeText: async value => {
+    if (value === 'denied') throw Error('denied');
+    if (value === 'pending') await new Promise(resolve => { late = resolve; });
+  }}};
+  await context.copyText(button, 'first');
+  assert.equal(icon, '#tick');
+  const pending = context.copyText(button, 'pending');
+  await context.copyText(button, 'denied');
+  late();
+  await pending;
+  assert.equal(icon, '#copy');
+  assert.match(notice.textContent, /⌘C/);
+  await context.copyText(button, 'retry');
+  assert.equal(notice.textContent, '');
+  timers[0]();
+  assert.equal(icon, '#tick');
+  notice.textContent = 'offline';
+  await context.copyText(button, 'another');
+  assert.equal(notice.textContent, 'offline');
+  timers.at(-1)();
+  assert.equal(icon, '#copy');
+});
+
 test('a late cancellation cannot stop the next reading of the same answer', () => {
   const {context, element} = fixture();
   const spoken = [];
