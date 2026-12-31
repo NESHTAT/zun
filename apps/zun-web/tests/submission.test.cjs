@@ -51,8 +51,26 @@ function fixture(connected = false) {
   }
   return {watch, input, warns, notice: element('#notice'), commands, send: () => context.act('send'),
     start: key => element('#starters').onclick({target: {dataset: {start: key}}}),
-    newChat: () => context.act('new'), element, fadingWords: context.fadingWords};
+    newChat: () => context.act('new'), element, fadingWords: context.fadingWords, context};
 }
+
+test('a late cancellation cannot stop the next reading of the same answer', () => {
+  const {context, element} = fixture();
+  const spoken = [];
+  let stops = 0;
+  context.SpeechSynthesisUtterance = class {};
+  context.speechSynthesis = {
+    getVoices: () => [{lang:'ru-RU', localService:true}],
+    speak: u => spoken.push(u), cancel: () => stops++
+  };
+  const button = element('.read');
+  for (let i = 0; i < 3; i++) context.readAnswer(button, 'Пример');
+  spoken[0].onerror();
+  assert.equal(stops, 1);
+  assert.equal(button.title, 'Остановить озвучку');
+  spoken[1].onend();
+  assert.equal(button.title, 'Озвучить ответ');
+});
 
 const flush = () => new Promise(resolve => setImmediate(resolve));
 for (const accepted of [true, false]) {

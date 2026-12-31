@@ -78,13 +78,14 @@ input.onpaste = event => {
   }
 };
 
-let speaking;
+let speaking, activeUtterance;
 function stopVoice() {
   if (!speaking) return;
   speaking.querySelector('use').setAttribute('href','#speaker');
   speaking.title = 'Озвучить ответ';
   speaking.setAttribute('aria-label', speaking.title);
   speaking = null;
+  activeUtterance = null;
   speechSynthesis.cancel();
 }
 function readAnswer(button, value) {
@@ -98,10 +99,11 @@ function readAnswer(button, value) {
   utterance.voice = voice;
   utterance.lang = voice.lang;
   speaking = button;
+  activeUtterance = utterance;
   button.querySelector('use').setAttribute('href','#square');
   button.title = 'Остановить озвучку';
   button.setAttribute('aria-label',button.title);
-  utterance.onend = utterance.onerror = () => { if (speaking === button) stopVoice(); };
+  utterance.onend = utterance.onerror = () => { if (activeUtterance === utterance) stopVoice(); };
   speechSynthesis.speak(utterance);
 }
 window.addEventListener('pagehide',stopVoice);
@@ -548,22 +550,27 @@ function message(index, row) {
       panel.hidden = !panel.hidden;
       stats.setAttribute('aria-expanded',String(!panel.hidden));
     };
+    const hint = node.querySelector('.actionHint');
     for (const button of node.querySelectorAll('[data-op]')) {
       button.onclick = async () => {
+        if (button.dataset.reason) {
+          put(hint, button.dataset.reason);
+          return;
+        }
         if (button.disabled || sending || !node.dataset.id) return;
+        put(hint, '');
         const op = button.dataset.op;
         stopVoice();
         sending = true;
         controls();
         try {
           await post('answer','',op,node.dataset.id);
-          if (op === 'branch') input.focus();
-        } catch { put($('#notice'),'Ответ изменился или в ZUN есть черновик.'); }
+        } catch { put($('#notice'),'Ответ изменился или в ZUN есть черновик.'); return; }
         finally { sending = false; controls(); }
+        if (op === 'branch') input.focus();
       };
     }
     const read = node.querySelector('.read');
-    read.hidden = !('speechSynthesis' in window);
     const original = () => originals.get(node.querySelector('.answer')) ?? node.querySelector('.answer').textContent;
     read.onclick = () => readAnswer(read, original());
     copy.onclick = () => copyText(copy, original());
@@ -618,11 +625,13 @@ function message(index, row) {
   if (node.dataset.id !== (row.id || '')) {
     if (node.contains(speaking)) stopVoice();
     node.dataset.id = row.id || '';
+    put(node.querySelector('.actionHint'), '');
     node.querySelector('.turnStats').hidden = true;
     node.querySelector('.stats').setAttribute('aria-expanded','false');
     node.querySelector('details').open = false;
   }
   node.querySelector('.author .copy').hidden = !row.content;
+  node.querySelector('.read').hidden = !row.content || !('speechSynthesis' in window);
   const stats = node.querySelector('.stats');
   stats.hidden = !row.stats;
   put(stats.querySelector('span'), row.stats || '');
@@ -632,13 +641,12 @@ function message(index, row) {
   put(contextNote, row.contextNote || '');
   stats.title = row.details || '';
   node.querySelector('.versions').hidden = !(row.count > 1);
-  put(node.querySelector('.versions span'),`${row.position}/${row.count}`);
+  put(node.querySelector('.versions span'),row.count > 1 ? `${row.position}/${row.count}` : '');
   for (const button of node.querySelectorAll('[data-op]')) {
     const op = button.dataset.op;
     button.hidden = !row.id || !state.branchable;
-    button.dataset.locked = String((op === 'previous' && row.position <= 1) ||
-      (op === 'next' && row.position >= row.count) || (op === 'regenerate' && !!row.image));
-    if (op === 'regenerate') button.title = row.image ? 'Для повтора прикрепите фото заново' : 'Повторить в новой ветке';
+    button.disabled = (op === 'previous' && row.position <= 1) || (op === 'next' && row.position >= row.count);
+    button.dataset.photo = String(op === 'regenerate' && !!row.image);
   }
   put(node.querySelector('.author small'), row.live ? (row.reasoning && !row.content ? 'размышляет' : 'отвечает') :
     row.partial ? 'неполный ответ' : '');
@@ -733,8 +741,20 @@ function controls() {
   for (const button of $('#chats').querySelectorAll('[data-chat]')) {
     button.disabled = !state?.canResume || occupied || sending || !!submitted;
   }
+  const reason = state?.draft ? 'Сначала отправьте или очистите черновик в ZUN на Mac.' :
+    occupied ? 'Сначала отправьте или очистите черновик в этой вкладке.' :
+    sending || submitted || state?.busy || requestingMode ? 'Дождитесь завершения запроса.' :
+    !idle ? 'Проверьте подключение и доступность модели в ZUN.' : '';
   for (const button of feed.querySelectorAll('[data-op]')) {
-    button.disabled = !idle || state.busy || occupied || button.dataset.locked === 'true';
+    const explain = button.disabled ? '' : reason || (button.dataset.photo === 'true' ? 'Для повтора прикрепите фото заново.' : '');
+    const disabled = String(button.disabled || !!explain);
+    if (button.dataset.reason === explain && button.getAttribute('aria-disabled') === disabled) continue;
+    const hint = button.closest('article').querySelector('.actionHint');
+    if (hint.textContent === button.dataset.reason) put(hint, '');
+    button.dataset.reason = explain;
+    button.setAttribute('aria-disabled', disabled);
+    button.title = explain || button.getAttribute('aria-label');
+    button.setAttribute('aria-description', explain);
   }
   $('#profile').disabled = !state;
   resizeInput();
