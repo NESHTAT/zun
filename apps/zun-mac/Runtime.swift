@@ -879,10 +879,14 @@ final class Runtime: ObservableObject {
                 }
             }
         } catch {
-            if apiTurn == id && !(error is ModelCLI.Failure) &&
-                (error as? URLError)?.code != .dataLengthExceedsMaximum { stop() }
+            if apiTurn == id && !Self.recoverablePipeError(error) { stop() }
             throw error
         }
+    }
+
+    private static func recoverablePipeError(_ error: Error) -> Bool {
+        // A request rejected before writing or a complete context refusal leaves the pipe aligned.
+        error is ModelCLI.Failure || (error as? URLError)?.code == .dataLengthExceedsMaximum
     }
 
     private func admitClientTurn() async throws {
@@ -2263,15 +2267,21 @@ final class Runtime: ObservableObject {
                 log(text("Chat response received", "Ответ получен"))
             } catch {
                 if token == id {
-                    turnActivity.cancel(failed: !Task.isCancelled)
-                    interrupted = liveReply.interruptedText
-                    liveReply.stop()
-                    problem = protectionMessage(error)
-                    if let failure = error as? InferenceGuard.Failure, failure != .cooldown { stop() }
-                    else if error is MetalProfile.Failure { stop() }
-                    else if pipeSession != nil && !(error is ModelCLI.Failure) && !(error is InferenceGuard.Failure) { stop() }
+                    handleTurnFailure(error)
                 }
             }
+        }
+    }
+
+    func handleTurnFailure(_ error: Error) {
+        turnActivity.cancel(failed: !Task.isCancelled)
+        interrupted = liveReply.interruptedText
+        liveReply.stop()
+        problem = protectionMessage(error)
+        if let failure = error as? InferenceGuard.Failure {
+            if failure != .cooldown { stop() }
+        } else if error is MetalProfile.Failure || (pipeSession != nil && !Self.recoverablePipeError(error)) {
+            stop()
         }
     }
 }
