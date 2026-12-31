@@ -1078,6 +1078,30 @@ enum MLXBundleTests {
     }
 
     @MainActor static func checkFermionLifecycle() async throws {
+        let selection = Catalog()
+        selection.useWorkspaceFixture(server: true, miraiFree: 26 * gib)
+        let original = selection.selection
+        let owner = Runtime()
+        owner.draft = "unsent"
+        let item = ModelImport(url: FileManager.default.temporaryDirectory, gguf: nil,
+                               inspection: nil, format: "Neutrino-2", size: 6, neutrino: .absent)
+        for optimized in [true, false] {
+            selection.optimized = optimized
+            let previous = selection.selectionID
+            precondition(!owner.startFermion(item, catalog: selection, expected: previous))
+            precondition(owner.child == nil && owner.draft == "unsent" && previous == selection.selectionID)
+            precondition(selection.beginFermion(expected: UUID()) == nil)
+            let active = selection.beginFermion(expected: previous)!
+            precondition(!selection.optimized && selection.serverMode && selection.fermionSelected)
+            precondition(!selection.mirai && owner.chatModelTitle(selection) == "Neutrino-2")
+            precondition(selection.beginFermion(expected: active) == nil)
+            selection.endFermion(previous)
+            precondition(selection.selectionID == active)
+            selection.endFermion(active)
+            precondition(!selection.fermionSelected && selection.optimized == optimized && selection.selection == original)
+            precondition(selection.mirai && selection.selectionID != previous && selection.selectionID != active)
+        }
+        print("Fermion catalog: unavailable helper, stale selection, exclusive session and restoration passed")
         typealias Window = FermionSession.Window
         func fit(_ free: Int64?, physical: UInt64 = 32 << 30, metal: UInt64 = 24 << 30,
                  draft: Bool = true) -> Window? {
@@ -1106,7 +1130,9 @@ enum MLXBundleTests {
         var revoked: String?
         for mode in ["pending", "wrong", "mismatch", "stream", "api", "api", "ready"] {
             let folder = FileManager.default.temporaryDirectory.appendingPathComponent(mode)
-            let channel = try runtime.startFermionFixture(folder)
+            selection.optimized = true
+            let channel = try runtime.startFermionFixture(folder, catalog: selection)
+            precondition(!selection.optimized && selection.fermionSelected && runtime.chatModelTitle(selection) == "Neutrino-2")
             let process = runtime.child!
             precondition(!runtime.ready && runtime.status.port == nil)
             do { try runtime.startFermionFixture(folder); fatalError("second child accepted") }
@@ -1173,6 +1199,7 @@ enum MLXBundleTests {
             }
             if mode == "ready" || mode == "pending" { runtime.stop() }
             try await wait { runtime.child == nil }
+            precondition(selection.optimized && selection.restoredFromFermion && selection.selection == original)
             precondition(!process.isRunning && !runtime.ready && runtime.draft == "keep this draft")
             if mode == "wrong" || mode == "mismatch" { precondition(!runtime.problem.isEmpty) }
         }

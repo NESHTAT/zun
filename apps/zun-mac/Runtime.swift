@@ -1186,26 +1186,33 @@ final class Runtime: ObservableObject {
         return RuntimeStatus(state: "ready", model: model, port: 8003, profile: miraiPipe == nil ? "GGUF" : "Metal")
     }
 
-    // The catalog stays inspection-only until the bundled helper is approved for distribution.
-    func startFermion(_ item: ModelImport, catalog: Catalog) {
-        guard item.neutrino != nil, let helper = FermionSession.helper,
+    private var restoreFermionSelection: (() -> Void)?
+
+    func startFermion(_ item: ModelImport, catalog: Catalog, expected: UUID) -> Bool {
+        guard item.neutrino != nil, let helper = FermionSession.launchCandidate,
               child == nil, !asking, pendingQuestion == nil, local == nil, !catalog.busy,
-              catalog.progress == nil, !catalog.optimized, !dictating, editing == nil, photo == nil else { return }
-        let selection = catalog.selectionID
-        let process = Self.process(helper, [])
+              !dictating, editing == nil, photo == nil, interrupted.isEmpty,
+              let selection = catalog.beginFermion(expected: expected) else { return false }
+        restoreFermionSelection = { [weak catalog] in catalog?.endFermion(selection) }
+        let process = Self.process(helper.url, [])
+        serverNote = ""
         child = process
         problem = ""
         status = RuntimeStatus(state: "checking", model: FermionSession.model, profile: "Fermion Metal")
         monitor = Task {
             do {
                 try Task.checkCancellation()
-                let check = Task.detached(priority: .utility) { try ModelImport.inspect(item.url) }
+                let check = Task.detached(priority: .utility) {
+                    try helper.asset.verify(helper.url)
+                    return try ModelImport.inspect(item.url)
+                }
                 let current = try await withTaskCancellationHandler {
                     try await check.value
                 } onCancel: { check.cancel() }
                 guard child === process, !Task.isCancelled else { return }
                 guard current.neutrino == item.neutrino, current.size == item.size,
-                      catalog.selectionID == selection else { throw InklingSource.Failure.integrity }
+                      catalog.selectionID == selection, FermionSession.launchCandidate?.url == helper.url
+                else { throw InklingSource.Failure.integrity }
                 if WorkspaceChat.shared.ownsServer { try await WorkspaceChat.shared.yieldToLocalModel() }
                 guard child === process, !Task.isCancelled else { return }
                 let guardrail = try ServerGuard(stable: true, fermion: true)
@@ -1213,9 +1220,15 @@ final class Runtime: ObservableObject {
                 try await guardrail.awaitCold()
                 guard child === process, !Task.isCancelled else { return }
                 guard catalog.selectionID == selection, !catalog.busy, catalog.progress == nil,
-                      !catalog.optimized, !WorkspaceChat.shared.blocksRestart else { reset(); return }
+                      !catalog.optimized, !WorkspaceChat.shared.blocksRestart, !dictating, editing == nil,
+                      photo == nil, FermionSession.launchCandidate?.url == helper.url else { reset(); return }
                 let draft = current.neutrino == .verified
-                let window = try FermionSession.checkAdmission(draft: draft)
+                let window: FermionSession.Window
+                do { window = try FermionSession.checkAdmission(draft: draft) }
+                catch InferenceGuard.Failure.memory {
+                    throw ModelCLI.Failure(error: text("Fermion Metal needs at least 22 GiB available and enough Metal memory.",
+                                                      "Для Fermion Metal нужны минимум 22 ГиБ доступной памяти и достаточный бюджет Metal."))
+                }
                 safety = guardrail
                 try launchFermion(process, folder: current.url, draft: draft, window: window) {
                     catalog.selectionID == selection && !catalog.optimized && !WorkspaceChat.shared.blocksRestart
@@ -1226,6 +1239,7 @@ final class Runtime: ObservableObject {
                 stop()
             }
         }
+        return true
     }
 
     private func launchFermion(_ process: Process, folder: URL, draft: Bool, window: FermionSession.Window,
@@ -1275,8 +1289,12 @@ final class Runtime: ObservableObject {
 
     #if ZUN_WORKSPACE_TEST
     var fixtureAPIKey: String? { fermionAPI?.key }
-    @discardableResult func startFermionFixture(_ folder: URL) throws -> PipeChat {
+    @discardableResult func startFermionFixture(_ folder: URL, catalog: Catalog? = nil) throws -> PipeChat {
         guard child == nil else { throw InklingSource.Failure.exists }
+        if let catalog {
+            guard let id = catalog.beginFermion(expected: catalog.selectionID) else { throw InklingSource.Failure.exists }
+            restoreFermionSelection = { [weak catalog] in catalog?.endFermion(id) }
+        }
         let process = Self.process(Bundle.main.executableURL!, [])
         child = process
         try launchFermion(process, folder: folder, draft: false, window: .extended) { true }
@@ -1658,6 +1676,8 @@ final class Runtime: ObservableObject {
         monitor = nil
         child = nil
         status = RuntimeStatus(state: "stopped")
+        restoreFermionSelection?()
+        restoreFermionSelection = nil
         log(problem.isEmpty ? label : problem)
         if asking { cancelAnswer() }
     }

@@ -282,7 +282,7 @@ struct ChatWindow: View {
             archive = nil
             smartOpen = false
             runtime.photo = nil
-            runtime.clearServerNote()
+            if !catalog.restoredFromFermion { runtime.clearServerNote() }
         }
         .onChange(of: waitEligible) { if !waitEligible { route.memoryWait = nil } }
         .onChange(of: catalog.selectionID) { route.memoryWait = nil }
@@ -526,12 +526,12 @@ struct ChatWindow: View {
         }
         .onChange(of: choosing) { if showingChat && !choosing && canChoose && !searchingChats { focused = true } }
         .onChange(of: catalog.selection) {
-            runtime.clearServerNote()
+            if !catalog.restoredFromFermion { runtime.clearServerNote() }
             if let selected = catalog.selection, selected != InklingSource.folder, runtime.persona?.lora != nil {
                 runtime.apply(nil)
             }
         }
-        .onChange(of: catalog.serverMode) { runtime.clearServerNote() }
+        .onChange(of: catalog.serverMode) { if !catalog.restoredFromFermion { runtime.clearServerNote() } }
         .onChange(of: runtime.asking) {
             if runtime.asking { speech.stop(); voice.cancel() }
             if showingChat && !route.editorOpen && !runtime.asking && !searchingChats && archive == nil && !choosing { focused = true }
