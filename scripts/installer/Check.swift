@@ -3,18 +3,43 @@ import CryptoKit
 
 enum Payload {
     static let tag = "v0.1.0-alpha.16"
-    static let build = 22
-    static let sha = "9b7217712746a9022fa0e50c8936af4424e85c011567709c2042b9d7e7755e2b"
+    static let pins = [
+        16: "6b0e5de2bed5fe5e0c920329acae6834b491da5e7cd7e45b4b67e7c3466ab548",
+        20: "a4d32983cdc6a15ca61fb0b410a12f001500132361748edc070061c7e2dfe4e9",
+        21: "e9d37375321424fbdeb039cdb0c8604b740ff8340b68adf9a1f691c9d190876d",
+        22: "9b7217712746a9022fa0e50c8936af4424e85c011567709c2042b9d7e7755e2b",
+        23: "54d84fc9fb13cb2916ef72484fa251457078987e6e37201c1c852179903a9893"
+    ]
+    // Keep the original two-archive invocation pinned to build 22.
+    static let build = CommandLine.arguments.count == 3 ? 22 : Int(CommandLine.arguments[3]) ?? 0
+    static var sha: String { pins[build]! }
+
+    static func digest(_ data: Data) -> String {
+        SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+    }
 }
 
 @main enum Check {
     static func main() throws {
+        guard (3...4).contains(CommandLine.arguments.count), Payload.build >= 22,
+              Payload.pins[Payload.build] != nil else {
+            FileHandle.standardError.write(Data("Usage: check NEW.zip OLD.zip [pinned target build]\n".utf8))
+            exit(2)
+        }
+        let zip = URL(fileURLWithPath: CommandLine.arguments[1])
+        let bytes = try Data(contentsOf: URL(fileURLWithPath: CommandLine.arguments[2]))
+        let digest = Payload.digest(bytes)
+        guard try Payload.digest(Data(contentsOf: zip)) == Payload.sha,
+              let build = Payload.pins.first(where: { $0.value == digest })?.key,
+              build < Payload.build else {
+            FileHandle.standardError.write(Data("Expected pinned target ZIP and an older pinned archive\n".utf8))
+            exit(2)
+        }
         let fs = FileManager.default
         let home = fs.temporaryDirectory.resolvingSymlinksInPath().appendingPathComponent("\(UUID()).noindex")
         try fs.createDirectory(at: home, withIntermediateDirectories: false)
         defer { try? fs.removeItem(at: home) }
         let other = home.appendingPathComponent("global")
-        let zip = URL(fileURLWithPath: CommandLine.arguments[1])
         func operation(_ payload: URL, running: Bool = false) -> Install {
             Install(home: home, systemApp: other, archive: payload, running: { running })
         }
@@ -63,15 +88,9 @@ enum Payload {
         try fs.createSymbolicLink(at: installer.app, withDestinationURL: corrupt)
         reject { _ = try installer.inspect() }
         try fs.removeItem(at: installer.app)
-        let old = URL(fileURLWithPath: CommandLine.arguments[2])
-        let bytes = try Data(contentsOf: old)
-        let pins = [
-            "6b0e5de2bed5fe5e0c920329acae6834b491da5e7cd7e45b4b67e7c3466ab548": 16,
-            "a4d32983cdc6a15ca61fb0b410a12f001500132361748edc070061c7e2dfe4e9": 20,
-            "e9d37375321424fbdeb039cdb0c8604b740ff8340b68adf9a1f691c9d190876d": 21
-        ]
-        let digest = SHA256.hash(data: bytes).map { String(format:"%02x", $0) }.joined()
-        guard let build = pins[digest] else { fatalError("Unknown previous archive") }
+        // Extract the exact bytes verified above, even if the input path was replaced.
+        let old = home.appendingPathComponent("previous.zip")
+        try bytes.write(to: old)
         func run(_ tool: String, _ arguments: [String]) throws {
             let process = Process()
             process.executableURL = URL(fileURLWithPath: tool)

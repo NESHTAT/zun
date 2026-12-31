@@ -879,10 +879,14 @@ final class Runtime: ObservableObject {
                 }
             }
         } catch {
-            if apiTurn == id && !(error is ModelCLI.Failure) &&
-                (error as? URLError)?.code != .dataLengthExceedsMaximum { stop() }
+            if apiTurn == id && !Self.recoverablePipeError(error) { stop() }
             throw error
         }
+    }
+
+    private static func recoverablePipeError(_ error: Error) -> Bool {
+        // A request rejected before writing or a complete context refusal leaves the pipe aligned.
+        error is ModelCLI.Failure || (error as? URLError)?.code == .dataLengthExceedsMaximum
     }
 
     private func admitClientTurn() async throws {
@@ -2069,8 +2073,13 @@ final class Runtime: ObservableObject {
         let effortSetting = WorkspaceEngine.effort
         let pipeEffort = usingFermion ? (fermionEffort == "disabled" ? "none" : fermionEffort) : nil
         let localModel = status.model
+        #if ZUN_WORKSPACE_TEST
+        let fixture = usingFermion && child?.executableURL == Bundle.main.executableURL && safety == nil
+        #else
+        let fixture = false
+        #endif
         if workspace == nil {
-            guard ready, child?.executableURL != nil, safety != nil else { return }
+            guard ready, child?.executableURL != nil, safety != nil || fixture else { return }
         } else if child != nil { return }
         let id = UUID()
         token = id
@@ -2122,7 +2131,7 @@ final class Runtime: ObservableObject {
                     }
                     input = try await workspace.context(input, model: model, photo: picture)
                     guard token == id, !Task.isCancelled else { return }
-                } else {
+                } else if !fixture {
                 guard let url = child?.executableURL, let safety else { return }
                 cooling = true
                 if pipeSession == nil && metalSession == nil {
@@ -2207,7 +2216,13 @@ final class Runtime: ObservableObject {
                     usage = stream.usage
                     serverTimings = stream.timings
                 }
-                guard id == token, liveReply.hasAnswerText else { throw URLError(.badServerResponse) }
+                guard id == token, !Task.isCancelled else { return }
+                if usingFermion && !liveReply.hasAnswerText {
+                    // The worker returned a valid final frame. Retrying does not require reloading it.
+                    throw ModelCLI.Failure(error: text("No visible answer. Try again or increase the reply limit.",
+                                                       "В ответе нет текста. Повторите запрос или увеличьте лимит ответа."))
+                }
+                guard liveReply.hasAnswerText else { throw URLError(.badServerResponse) }
                 let seconds = ContinuousClock.now.seconds(since: start)
                 // A short pipe reply may finish before the first display frame.
                 if usingFermion {
@@ -2267,15 +2282,21 @@ final class Runtime: ObservableObject {
                 log(text("Chat response received", "Ответ получен"))
             } catch {
                 if token == id {
-                    turnActivity.cancel(failed: !Task.isCancelled)
-                    interrupted = liveReply.interruptedText
-                    liveReply.stop()
-                    problem = protectionMessage(error)
-                    if let failure = error as? InferenceGuard.Failure, failure != .cooldown { stop() }
-                    else if error is MetalProfile.Failure { stop() }
-                    else if pipeSession != nil && !(error is ModelCLI.Failure) && !(error is InferenceGuard.Failure) { stop() }
+                    handleTurnFailure(error)
                 }
             }
+        }
+    }
+
+    func handleTurnFailure(_ error: Error) {
+        turnActivity.cancel(failed: !Task.isCancelled)
+        interrupted = liveReply.interruptedText
+        liveReply.stop()
+        problem = protectionMessage(error)
+        if let failure = error as? InferenceGuard.Failure {
+            if failure != .cooldown { stop() }
+        } else if error is MetalProfile.Failure || (pipeSession != nil && !Self.recoverablePipeError(error)) {
+            stop()
         }
     }
 }

@@ -990,6 +990,27 @@ enum MLXBundleTests {
     }
 
     static func checkSensorDeadline() async throws {
+        try await ServerGuard.awaitFermionCold { true }
+        do {
+            try await ServerGuard.awaitFermionCold(until: .now) { fatalError("Read after cooldown deadline") }
+            fatalError("Expired cooldown accepted")
+        } catch InferenceGuard.Failure.cooldown {}
+        do {
+            try await ServerGuard.awaitFermionCold(until: .now + .milliseconds(100)) {
+                try await Task.sleep(for: .seconds(3))
+                return true
+            }
+            fatalError("Late cold sample accepted")
+        } catch InferenceGuard.Failure.cooldown {}
+        do {
+            try await ServerGuard.awaitFermionCold { throw InferenceGuard.Failure.sensors }
+            fatalError("Lost sensor failure")
+        } catch InferenceGuard.Failure.sensors {}
+        let cooling = Task { try await ServerGuard.awaitFermionCold { false } }
+        cooling.cancel()
+        do { try await cooling.value; fatalError("Ignored cooldown cancellation") }
+        catch is CancellationError {}
+        print("Fermion cooldown: timely, expired, slow, unavailable and cancelled samples passed")
         let value = try await ServerGuard.boundedRead { 47 }
         precondition(value == 47)
         do {
@@ -1023,7 +1044,44 @@ enum MLXBundleTests {
         print("Fermion sensor: sample, pressure, timeout and cancellation passed")
     }
 
+    @MainActor static func checkInvalidPipeReplies() async throws {
+        let cases: [(String, String, Int)] = [
+            (#"{"error":"context","delta":"bad"}"#, "", 0),
+            (#"{"sample":true,"delta":"bad"}"#, "", 0),
+            (#"{"error":"unexpected","prompt_tokens":1,"completion_tokens":1}"#, "", 0),
+            (#"{"delta":"bad","prompt_tokens":1,"completion_tokens":1}"#, "", 0),
+            (#"{"ready":true,"delta":"bad"}"#, "", 0),
+            (#"{"delta":"partial"}"# + "\n" + #"{"error":"context"}"#, "partial", 0),
+            (#"{"sample":true}"# + "\n" + #"{"error":"context"}"#, "", 1)
+        ]
+        for (frames, expected, samples) in cases {
+            let process = Process()
+            process.executableURL = URL(fileURLWithPath: "/usr/bin/env")
+            process.arguments = ["python3", "-I", "-c", """
+                import sys
+                input()
+                print(sys.argv[1], flush=True)
+                if sys.argv[1].startswith('{"sample":true}'):
+                    input()
+                print('{"prompt_tokens":1,"completion_tokens":1}', flush=True)
+                """, frames]
+            let channel = FermionSession(context: 32768)
+            channel.attach(process)
+            var reads = 0, answer = ""
+            channel.sample = { reads += 1; return ["cpu": 55, "gpu": 50] }
+            try process.run()
+            defer { if process.isRunning { process.terminate() } }
+            do {
+                _ = try await channel.send([Message(role: "user", content: "fixture")], limit: 8) { answer += $0 }
+                fatalError("Accepted invalid reply")
+            } catch let error as URLError where error.code == .cannotDecodeContentData {}
+            precondition(answer == expected && reads == samples && channel.lastBalance == nil)
+        }
+        print("Pipe: mixed frames and late context refusals rejected")
+    }
+
     @MainActor static func checkFermionPipe() async throws {
+        try await checkInvalidPipeReplies()
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/usr/bin/env")
         process.arguments = ["python3", "-I", "apps/zun-mac/tests/fermion_worker_test.py", "--pipe-fixture"]
@@ -1204,7 +1262,7 @@ enum MLXBundleTests {
             fatalError("Fermion fixture timed out")
         }
         var revoked: String?
-        for mode in ["pending", "wrong", "mismatch", "stream", "api", "api-disconnect", "api", "ready"] {
+        for mode in ["pending", "wrong", "mismatch", "stream", "api", "api-disconnect", "api", "blank", "ready"] {
             let folder = FileManager.default.temporaryDirectory.appendingPathComponent(mode)
             selection.optimized = true
             let channel = try runtime.startFermionFixture(folder, catalog: selection)
@@ -1261,6 +1319,20 @@ enum MLXBundleTests {
                 precondition(runtime.messages.isEmpty && runtime.draft == "keep this draft")
                 revoked = key
                 precondition(runtime.fixtureAPIKey == nil && !runtime.servingClients && runtime.terminalExample == nil)
+            } else if mode == "blank" {
+                try await wait { runtime.ready }
+                runtime.limit = 8
+                runtime.send(localOnly: true)
+                precondition(runtime.asking)
+                try await wait { !runtime.asking }
+                precondition(runtime.ready && runtime.child === process && !runtime.problem.isEmpty)
+                precondition(runtime.draft == "keep this draft" && runtime.messages.isEmpty)
+                channel.sample = { ["cpu": 71, "gpu": 58] }
+                var answer = ""
+                _ = try await channel.send([Message(role: "user", content: "fixture")], limit: 8) { answer += $0 }
+                precondition(answer == "Привет" && runtime.child === process)
+                print("Fermion: completed blank reply preserved draft and allowed same-process retry")
+                runtime.stop()
             } else if mode == "ready" || mode == "stream" {
                 try await wait { runtime.ready }
                 precondition(runtime.status.context == 32768)
@@ -1281,6 +1353,21 @@ enum MLXBundleTests {
                 precondition(runtime.apiModel == "neutrino-2" && !runtime.servingClients && runtime.status.model == "Neutrino-2")
                 var output = ""
                 channel.sample = { ["cpu": 71, "gpu": 58] }
+                if mode == "ready" {
+                    let oversized = String(repeating: "x", count: 256 * 1024)
+                    runtime.draft = oversized
+                    do {
+                        _ = try await channel.send([Message(role: "user", content: runtime.draft)], limit: 8) { _ in
+                            fatalError("Rejected request reached the worker")
+                        }
+                        fatalError("Oversized request accepted")
+                    } catch let error as URLError where error.code == .dataLengthExceedsMaximum {
+                        runtime.handleTurnFailure(error)
+                    }
+                    precondition(runtime.ready && runtime.child === process && process.isRunning)
+                    precondition(runtime.draft == oversized && runtime.messages.isEmpty && !runtime.problem.isEmpty)
+                    runtime.draft = "keep this draft"
+                }
                 do {
                     let usage = try await channel.send([Message(role: "user", content: "fixture")], limit: 8) { delta in
                         output += delta
@@ -1292,8 +1379,14 @@ enum MLXBundleTests {
                     guard mode == "stream" else { throw error }
                 }
                 precondition(output == "Привет")
+                if mode == "ready" {
+                    precondition(runtime.child === process && process.isRunning)
+                    runtime.handleTurnFailure(URLError(.networkConnectionLost))
+                    precondition(!runtime.ready)
+                    print("Fermion: oversized draft preserved, same-process retry and transport failure passed")
+                }
             }
-            if mode == "ready" || mode == "pending" { runtime.stop() }
+            if mode == "pending" { runtime.stop() }
             try await wait { runtime.child == nil }
             precondition(selection.optimized && selection.restoredFromFermion && selection.selection == original)
             precondition(!process.isRunning && !runtime.ready && runtime.draft == "keep this draft")
@@ -1316,6 +1409,13 @@ enum MLXBundleTests {
                 print(#"{"ready":true,"backend":"metal","version":"\#(version)","context":\#(context)}"#)
                 fflush(stdout)
             }
+            if mode == "blank" {
+                let request = try JSONSerialization.jsonObject(with: Data(readLine()!.utf8)) as! [String: Any]
+                precondition(request["messages"] as? [[String: String]] == [["role":"user", "content":"keep this draft"]])
+                print(#"{"delta":" \n\t"}"#)
+                print(#"{"prompt_tokens":3,"completion_tokens":8}"#)
+                fflush(stdout)
+            }
             if let line = readLine() {
                 let request = try JSONSerialization.jsonObject(with: Data(line.utf8)) as! [String: Any]
                 precondition(request["max_tokens"] as? Int == 8)
@@ -1325,7 +1425,7 @@ enum MLXBundleTests {
                 let pair = try JSONDecoder().decode([String: Float].self, from: Data(readLine()!.utf8))
                 precondition(pair == ["cpu": 71, "gpu": 58])
                 print(#"{"delta":"Привет"}"#)
-                if mode == "ready" || mode == "api" { print(#"{"prompt_tokens":20659,"completion_tokens":1,"balance":{"cpu_peak_c":71,"gpu_peak_c":58}}"#) }
+                if ["ready", "api", "blank"].contains(mode) { print(#"{"prompt_tokens":20659,"completion_tokens":1,"balance":{"cpu_peak_c":71,"gpu_peak_c":58}}"#) }
                 fflush(stdout)
                 _ = readLine()
             }
