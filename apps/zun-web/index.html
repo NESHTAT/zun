@@ -119,7 +119,18 @@
         <dt>Далее</dt><dd id="planned"></dd>
         <dt>Контекст</dt><dd id="context"></dd>
       </dl>
-      <button id="lastReply" hidden><svg><use href="#bars"/></svg><span></span></button>
+      <div id="answerSummary" hidden>
+        <h3><svg aria-hidden="true"><use href="#bars"/></svg>Последний ответ</h3>
+        <button id="lastReply" aria-controls="replyInfo">
+          <span></span><small>Подробности</small>
+        </button>
+        <p id="estimate"></p>
+        <dl id="replyTimes">
+          <dt>До первого текста</dt><dd id="firstText"></dd>
+          <dt>Общее время</dt><dd id="totalTime"></dd>
+          <dt>Токенов в ответе</dt><dd id="outputTokens"></dd>
+        </dl>
+      </div>
       <h3>За сеанс</h3>
       <dl>
         <dt>Запросы</dt><dd id="requests"></dd>
