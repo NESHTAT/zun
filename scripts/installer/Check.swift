@@ -66,6 +66,7 @@ enum Payload {
         let old = URL(fileURLWithPath: CommandLine.arguments[2])
         let bytes = try Data(contentsOf: old)
         let pins = [
+            "6b0e5de2bed5fe5e0c920329acae6834b491da5e7cd7e45b4b67e7c3466ab548": 16,
             "a4d32983cdc6a15ca61fb0b410a12f001500132361748edc070061c7e2dfe4e9": 20,
             "e9d37375321424fbdeb039cdb0c8604b740ff8340b68adf9a1f691c9d190876d": 21
         ]
@@ -84,6 +85,7 @@ enum Payload {
         try run("/usr/bin/ditto", [installer.app.path, reference.path])
         let previous = try installer.inspect()
         precondition(previous?.build == build)
+        precondition(previous?.tag == (build == 16 ? "v0.1.0-alpha.15" : Payload.tag))
         reject { try installer.install(expected: nil, report: skip) }
         try checkRollback(previous)
         try run("/usr/bin/diff", ["-qr", reference.path, installer.app.path])
