@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Models for Mac — ZUN</title>
+  <meta name="description" content="Compare local models for Apple Silicon by weight size, format, context window and availability. See MLX and Fermion measurements on M5 Max.">
+  <link rel="canonical" href="https://zun.neshtat.ru/models/">
+  <link rel="icon" href="../favicon.svg">
+  <link rel="stylesheet" href="../style.css?v=ribbon">
+  <link rel="stylesheet" href="models.css">
+  <script src="models.js" defer></script>
+</head>
+<body>
+  <header>
+    <nav class="page">
+      <a class="wordmark" href="../">zun</a>
+      <div class="sections">
+        <a href="../#tools"><span lang="en">Get started</span><span lang="ru">Как начать</span></a>
+        <a href="./" aria-current="page"><span lang="en">Models</span><span lang="ru">Модели</span></a>
+        <a href="../#benchmarks"><span lang="en">Benchmarks</span><span lang="ru">Замеры</span></a>
+        <a href="../#engine"><span lang="en">Core</span><span lang="ru">Ядро</span></a>
+        <a href="../#start"><span lang="en">Download</span><span lang="ru">Скачать</span></a>
+      </div>
+      <div class="external">
+        <a lang="en" href="?lang=ru" hreflang="ru" aria-label="Русский">RU</a>
+        <a lang="ru" href="?lang=en" hreflang="en" aria-label="English">EN</a>
+        <a href="https://github.com/NESHTAT/zun">GitHub</a>
+      </div>
+    </nav>
+  </header>
+  <main class="page">
+    <div class="mast">
+      <div>
+        <small>ZUN &nbsp; / &nbsp; Apple Silicon</small>
+        <h1 lang="en">Models for Mac.</h1><h1 lang="ru">Модели для Mac.</h1>
+        <p lang="en">Compare weights, context and availability. Open a row for test conditions and sources.</p>
+        <p lang="ru">Сравните размеры весов, контекст и доступность. Откройте строку для просмотра замеров и источников.</p>
+        <a href="../#memory"><span lang="en">Estimate Mac memory</span><span lang="ru">Рассчитать память Mac</span></a>
+      </div>
+      <svg viewBox="0 0 400 220" id="layers" aria-hidden="true" fill="none" stroke="currentColor"></svg>
+    </div>
+    <noscript>Enable JavaScript to filter models. <a href="../#models">ZUN catalogue</a></noscript>
+    <div class="controls" hidden>
+      <div id="types"></div>
+      <input id="query" type="search" autocomplete="off">
+      <select id="sort"></select>
+    </div>
+    <div class="head grid" aria-hidden="true"></div>
+    <div id="list"></div>
+    <div class="notes">
+      <span role="status" id="count"></span>
+      <button id="reset" hidden></button>
+    </div>
+    <p lang="ru">Скорость — один короткий прогон на M5 Max, 36 ГБ. Для Neutrino-2 показан результат при 32K. Движки и настройки различаются, прочерк означает отсутствие замера.</p>
+    <p lang="en">Speed is from one short run on an M5 Max with 36 GB. Neutrino-2 uses the 32K result. Runtimes and settings differ. A dash means no measurement.</p>
+    <p lang="ru">Размер весов на диске указан в десятичных ГБ, без токенизатора и дополнительных файлов. Это не требование к оперативной памяти. Окно включает запрос и ответ.</p>
+    <p lang="en">Weights use decimal GB on disk, excluding tokenizers and extra files. This is not a RAM requirement. Context includes both prompt and reply.</p>
+    <hr>
+    <h2 lang="ru">Инструменты NESHTAT</h2><h2 lang="en">NESHTAT tools</h2>
+    <h3>Qwen4 35B A3B · ExpertPack</h3>
+    <p lang="ru">Экспериментальная упаковка экспертов для трёх слоёв Qwen4. Доступны конвертер, методика и измерения. Веса в комплект не входят.</p>
+    <p lang="en">Experimental expert packing for three Qwen4 layers. Includes the converter, methods and measurements. No model weights.</p>
+    <a href="https://huggingface.co/neshtat/Qwen4-35B-A3B-ZUN-Q4-ExpertPack">ExpertPack · Hugging Face</a>
+  </main>
+  <footer class="page"><a class="wordmark" href="../">zun</a><a href="https://huggingface.co/neshtat">NESHTAT · Hugging Face</a></footer>
+</body>
+</html>
