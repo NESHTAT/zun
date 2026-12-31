@@ -1212,6 +1212,7 @@ enum MLXBundleTests {
             let env = ProcessInfo.processInfo.environment
             precondition(env["FERMION_BACKEND"] == "metal" && env["HF_HUB_OFFLINE"] == "1")
             precondition(env["COLLIDER_NO_PREFIX_CACHE"] == "1" && env["PYTHONPATH"] == nil)
+            precondition(env["FERMION_CONV_SPILL_GB"] == "0")
             if mode != "pending" {
                 let version = mode == "wrong" ? "0.0" : "0.3.46"
                 precondition(Array(CommandLine.arguments.suffix(2)) == ["--context", "32768"])

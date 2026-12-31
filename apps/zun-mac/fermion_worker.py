@@ -212,8 +212,10 @@ def main():
     # Keep native diagnostics off the protocol stream, including during imports.
     output = os.fdopen(os.dup(1), "w", encoding="utf-8")
     os.dup2(2, 1)
+    # Fermion 0.3.46 spills evicted conversation snapshots independently of the prefix cache.
     os.environ.update(FERMION_BACKEND="metal", HF_HUB_OFFLINE="1",
-                      COLLIDER_NO_PREFIX_CACHE="1", HF_HUB_DISABLE_TELEMETRY="1")
+                      COLLIDER_NO_PREFIX_CACHE="1", FERMION_CONV_SPILL_GB="0",
+                      HF_HUB_DISABLE_TELEMETRY="1")
     from importlib.metadata import version
     if version("fermion-research") != VERSION:
         raise SystemExit("Unsupported Fermion version")

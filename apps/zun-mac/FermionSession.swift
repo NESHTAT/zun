@@ -76,7 +76,8 @@ final class FermionSession: PipeChat {
         process.arguments = ["--model-dir", folder.path, "--context", String(context)] + (draft ? ["--draft-v4"] : [])
         process.currentDirectoryURL = Bundle.main.bundleURL
         process.environment = ["FERMION_BACKEND": "metal", "HF_HUB_OFFLINE": "1",
-                               "COLLIDER_NO_PREFIX_CACHE": "1", "HF_HUB_DISABLE_TELEMETRY": "1"]
+                               "COLLIDER_NO_PREFIX_CACHE": "1", "FERMION_CONV_SPILL_GB": "0",
+                               "HF_HUB_DISABLE_TELEMETRY": "1"]
         process.standardError = FileHandle.nullDevice
         attach(process)
     }
