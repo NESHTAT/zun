@@ -367,13 +367,27 @@ function inlineText(el, text) {
   }
   el.append(text.slice(start));
 }
+const copyHint = 'Выделите текст и нажмите ⌘C.';
+let copyAttempt = 0, copiedIcon = null;
 async function copyText(button, value) {
+  const attempt = ++copyAttempt;
+  copiedIcon?.setAttribute('href', '#copy');
+  copiedIcon = null;
   try {
     await navigator.clipboard.writeText(value);
-    const icon = button.querySelector('use');
-    icon.setAttribute('href', '#tick');
-    setTimeout(() => icon.setAttribute('href', '#copy'), 1300);
-  } catch { put($('#notice'), 'Выделите текст и нажмите ⌘C.'); }
+  } catch {
+    if (attempt === copyAttempt) put($('#notice'), copyHint);
+    return;
+  }
+  if (attempt !== copyAttempt) return;
+  if ($('#notice').textContent === copyHint) put($('#notice'), '');
+  copiedIcon = button.querySelector('use');
+  copiedIcon.setAttribute('href', '#tick');
+  setTimeout(() => {
+    if (attempt !== copyAttempt) return;
+    copiedIcon.setAttribute('href', '#copy');
+    copiedIcon = null;
+  }, 1300);
 }
 function codeBlock(language, text) {
   const box = document.createElement('section'), bar = document.createElement('div');
