@@ -989,13 +989,232 @@ enum MLXBundleTests {
         print("Fresh process: project link, note retry, exact document bytes and draft isolation passed")
     }
 
+    @MainActor static func checkFermionPipe() async throws {
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/usr/bin/env")
+        process.arguments = ["python3", "-I", "apps/zun-mac/tests/fermion_worker_test.py", "--pipe-fixture"]
+        let channel = FermionSession(context: 32768)
+        channel.attach(process)
+        var samples = 0
+        channel.sample = { samples += 1; return ["cpu": 55, "gpu": 50] }
+        try process.run()
+        defer { if process.isRunning { process.terminate() } }
+        try await channel.waitReady(backend: "metal", version: FermionSession.version, verifyContext: true)
+        for size in [20659, 30720, 23] {
+            var answer = ""
+            let question = Message(role: "user", content: String(repeating: "x", count: size))
+            do {
+                let turns = size == 23 ? [Message(role: "user", content: "first"),
+                                          Message(role: "assistant", content: "Привет!"), question] : [question]
+                let usage = try await channel.send(turns, limit: 2048, effort: size == 23 ? "high" : "none") { answer += $0 }
+                precondition(usage.completion_tokens == (size == 23 ? 4 : 2))
+                precondition(channel.lastBalance?["first_token_s"] != nil)
+                precondition(size != 30720 && usage.prompt_tokens == size && answer == "Привет!")
+                precondition(samples >= (size + 511) / 512 && channel.lastBalance?["gpu_peak_c"] == 50)
+            } catch is ModelCLI.Failure {
+                precondition(size == 30720 && answer.isEmpty && channel.lastBalance == nil && samples == 0)
+            }
+            samples = 0
+        }
+        try await checkFermionAPI(channel)
+        print("Fermion Swift/Python: synthetic 20659 tokens, overflow and follow-up passed")
+    }
+
+    @MainActor static func checkFermionAPI(_ channel: FermionSession) async throws {
+        var calls = 0
+        let api = try FermionAPI(context: channel.context) { request, emit in
+            calls += 1
+            if request.messages.last?.content == "hold" {
+                try await Task.sleep(for: .seconds(5))
+            }
+            return try await channel.send(request.messages, limit: request.limit, effort: request.effort, delta: emit)
+        }
+        defer { api.stop() }
+        api.start { precondition($0) }
+        for _ in 0..<300 where api.host.isEmpty { try await Task.sleep(for: .milliseconds(10)) }
+        precondition(api.host.hasPrefix("127.0.0.1:"))
+        let config = URLSessionConfiguration.ephemeral
+        config.connectionProxyDictionary = [:]
+        config.timeoutIntervalForRequest = 4
+        let session = URLSession(configuration: config)
+        defer { session.invalidateAndCancel() }
+        func query(_ body: String? = nil, key: String? = nil, origin: Bool = false,
+                   expected: Int = 200) async throws -> String {
+            let path = body == nil ? "models" : "chat/completions"
+            var request = URLRequest(url: URL(string: "http://\(api.host)/v1/\(path)")!)
+            request.setValue("Bearer " + (key ?? api.key), forHTTPHeaderField: "Authorization")
+            if origin { request.setValue("https://example.invalid", forHTTPHeaderField: "Origin") }
+            if let body {
+                request.httpMethod = "POST"
+                request.httpBody = Data(body.utf8)
+                request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            }
+            let (data, response) = try await session.data(for: request)
+            precondition((response as? HTTPURLResponse)?.statusCode == expected)
+            return String(decoding: data, as: UTF8.self)
+        }
+        let models = try await query()
+        precondition(models.contains("neutrino-2") && models.contains("32768"))
+        _ = try await query(key: "invalid", expected: 401)
+        _ = try await query(origin: true, expected: 401)
+        let body = #"{"model":"neutrino-2","messages":[{"role":"user","content":"hello"}],"stream":false}"#
+        _ = try await query(body.replacingOccurrences(of: "user", with: "system"), expected: 400)
+        precondition(calls == 0)
+        let json = try await query(body)
+        precondition(json.contains("Привет!") && json.contains("total_tokens"))
+        let sse = try await query(body.replacingOccurrences(of: "false", with: "true"))
+        precondition(sse.contains("chat.completion.chunk") && sse.contains("Привет") && sse.hasSuffix("data: [DONE]\n\n"))
+        let pending = Task { try await query(body.replacingOccurrences(of: "hello", with: "hold")) }
+        for _ in 0..<100 where calls < 3 { try await Task.sleep(for: .milliseconds(10)) }
+        precondition(calls == 3)
+        _ = try await query(body, expected: 409)
+        pending.cancel()
+        _ = try? await pending.value
+        for _ in 0..<100 where api.hasTurn { try await Task.sleep(for: .milliseconds(10)) }
+        precondition(!api.hasTurn)
+        let next = try await query(body)
+        precondition(next.contains("Привет!") && calls == 4)
+        print("Fermion API: authenticated loopback, JSON, SSE, busy, disconnect and reconnect passed")
+    }
+
+    @MainActor static func checkFermionLifecycle() async throws {
+        typealias Window = FermionSession.Window
+        func fit(_ free: Int64?, physical: UInt64 = 32 << 30, metal: UInt64 = 24 << 30,
+                 draft: Bool = true) -> Window? {
+            try? Window.fit(physical: physical, free: free, metal: metal, draft: draft)
+        }
+        let floor = Mirai.minimumAvailable
+        precondition(fit(nil) == nil && fit(floor - 1) == nil && fit(floor) == .compact)
+        precondition(fit(26 * gib, physical: 31 << 30) == nil && fit(26 * gib, metal: 0) == nil)
+        for (extraMiB, window) in [(384, Window.medium), (1152, .large), (2560, .extended)] {
+            let threshold = floor + (Int64(extraMiB) << 20)
+            precondition(fit(threshold) == window && fit(threshold - 1) != window)
+        }
+        let budget = UInt64(Window.extended.workingSet(draft: false) / 85 + 1) * 100
+        precondition(fit(26 * gib, metal: budget, draft: false) == .extended)
+        precondition(fit(26 * gib, metal: budget) == .large)
+        precondition(MLXChat().context == 4096)
+        let runtime = Runtime()
+        runtime.draft = "keep this draft"
+        func wait(_ condition: () -> Bool) async throws {
+            for _ in 0..<500 {
+                if condition() { return }
+                try await Task.sleep(for: .milliseconds(10))
+            }
+            fatalError("Fermion fixture timed out")
+        }
+        var revoked: String?
+        for mode in ["pending", "wrong", "mismatch", "stream", "api", "api", "ready"] {
+            let folder = FileManager.default.temporaryDirectory.appendingPathComponent(mode)
+            let channel = try runtime.startFermionFixture(folder)
+            let process = runtime.child!
+            precondition(!runtime.ready && runtime.status.port == nil)
+            do { try runtime.startFermionFixture(folder); fatalError("second child accepted") }
+            catch InklingSource.Failure.exists {}
+            if mode == "api" {
+                try await wait { runtime.ready }
+                channel.sample = { ["cpu": 71, "gpu": 58] }
+                precondition(runtime.fixtureAPIKey == nil)
+                runtime.keepForClients()
+                try await wait { runtime.servingClients }
+                let key = runtime.fixtureAPIKey!
+                precondition(key != revoked && runtime.clientEndpoint.hasPrefix("http://127.0.0.1:"))
+                precondition(runtime.terminalExample?.contains(key) == false)
+                var request = URLRequest(url: URL(string: runtime.clientEndpoint + "/chat/completions")!, timeoutInterval: 5)
+                request.httpMethod = "POST"
+                request.httpBody = Data(#"{"model":"neutrino-2","max_tokens":8,"messages":[{"role":"user","content":"fixture"}]}"#.utf8)
+                request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+                let session = URLSession(configuration: .ephemeral)
+                defer { session.invalidateAndCancel() }
+                if let revoked {
+                    request.setValue("Bearer " + revoked, forHTTPHeaderField: "Authorization")
+                    let (_, denied) = try await session.data(for: request)
+                    precondition((denied as! HTTPURLResponse).statusCode == 401)
+                }
+                request.setValue("Bearer " + key, forHTTPHeaderField: "Authorization")
+                let (data, response) = try await session.data(for: request)
+                precondition((response as! HTTPURLResponse).statusCode == 200)
+                precondition(String(decoding: data, as: UTF8.self).contains("Привет"))
+                precondition(runtime.messages.isEmpty && runtime.draft == "keep this draft" && runtime.ready)
+                revoked = key
+                runtime.stop()
+                precondition(runtime.fixtureAPIKey == nil && !runtime.servingClients && runtime.terminalExample == nil)
+            } else if mode == "ready" || mode == "stream" {
+                try await wait { runtime.ready }
+                precondition(runtime.status.context == 32768)
+                let catalog = Catalog()
+                catalog.useWorkspaceFixture(server: true, miraiFree: 26 * gib)
+                let web = WebChat(runtime: runtime, catalog: catalog)
+                runtime.fermionEffort = "high"
+                var snapshots = 0
+                web.testDelivery = { _, data in
+                    let state = try! JSONSerialization.jsonObject(with: data) as! [String: Any]
+                    precondition(state["contextWindow"] as? Int == 32768 && state["model"] as? String == "Neutrino-2")
+                    precondition(state["effort"] as? String == "high" && state["profile"] as? String == "")
+                    precondition(state["vision"] as? Bool == false && state["loadedEngine"] as? String == "Fermion Metal")
+                    snapshots += 1
+                }
+                web.simulateUpdate([UUID(), UUID()])
+                precondition(snapshots == 2)
+                precondition(runtime.apiModel == "neutrino-2" && !runtime.servingClients && runtime.status.model == "Neutrino-2")
+                var output = ""
+                channel.sample = { ["cpu": 71, "gpu": 58] }
+                do {
+                    let usage = try await channel.send([Message(role: "user", content: "fixture")], limit: 8) { delta in
+                        output += delta
+                        if mode == "stream" { runtime.stop() }
+                    }
+                    precondition(mode == "ready" && usage.completion_tokens == 1 && usage.prompt_tokens == 20659)
+                    precondition(channel.lastBalance?["cpu_peak_c"] == 71 && channel.lastBalance?["gpu_peak_c"] == 58)
+                } catch {
+                    guard mode == "stream" else { throw error }
+                }
+                precondition(output == "Привет")
+            }
+            if mode == "ready" || mode == "pending" { runtime.stop() }
+            try await wait { runtime.child == nil }
+            precondition(!process.isRunning && !runtime.ready && runtime.draft == "keep this draft")
+            if mode == "wrong" || mode == "mismatch" { precondition(!runtime.problem.isEmpty) }
+        }
+        print("Fermion: offline process, cancellation, incompatible version, exclusive ownership and restart passed")
+    }
+
     @MainActor static func main() async throws {
+        if CommandLine.arguments.dropFirst().first == "--model-dir" {
+            let mode = URL(fileURLWithPath: CommandLine.arguments[2]).lastPathComponent
+            let env = ProcessInfo.processInfo.environment
+            precondition(env["FERMION_BACKEND"] == "metal" && env["HF_HUB_OFFLINE"] == "1")
+            precondition(env["COLLIDER_NO_PREFIX_CACHE"] == "1" && env["PYTHONPATH"] == nil)
+            if mode != "pending" {
+                let version = mode == "wrong" ? "0.0" : "0.3.46"
+                precondition(Array(CommandLine.arguments.suffix(2)) == ["--context", "32768"])
+                let context = mode == "mismatch" ? 4096 : 32768
+                print(#"{"ready":true,"backend":"metal","version":"\#(version)","context":\#(context)}"#)
+                fflush(stdout)
+            }
+            if let line = readLine() {
+                let request = try JSONSerialization.jsonObject(with: Data(line.utf8)) as! [String: Any]
+                precondition(request["max_tokens"] as? Int == 8)
+                precondition(request["messages"] as? [[String: String]] == [["role": "user", "content": "fixture"]])
+                print(#"{"sample":true}"#)
+                fflush(stdout)
+                let pair = try JSONDecoder().decode([String: Float].self, from: Data(readLine()!.utf8))
+                precondition(pair == ["cpu": 71, "gpu": 58])
+                print(#"{"delta":"Привет"}"#)
+                if mode == "ready" || mode == "api" { print(#"{"prompt_tokens":20659,"completion_tokens":1,"balance":{"cpu_peak_c":71,"gpu_peak_c":58}}"#) }
+                fflush(stdout)
+                _ = readLine()
+            }
+            return
+        }
         if CommandLine.arguments.dropFirst().first == "--project-restart" {
             precondition(CommandLine.arguments.count == 4)
             let root = URL(fileURLWithPath: CommandLine.arguments[3], isDirectory: true).resolvingSymlinksInPath()
             try checkProjectRestart(CommandLine.arguments[2], in: root)
             return
         }
+        try await checkFermionLifecycle()
+        try await checkFermionPipe()
         try checkLoadedSessions()
         try await checkStream()
         try checkExperience()
@@ -1170,6 +1389,10 @@ enum MLXBundleTests {
         precondition((try? blob.verify(tmp.appendingPathComponent(blob.name))) == nil)
         print("Shared GGUF/MLX manifest, pinned selection, metadata gate and Git blob checks passed")
         try await checkResume(tmp)
+        let neutrino = tmp.appendingPathComponent("neutrino")
+        try fs.createDirectory(at: neutrino, withIntermediateDirectories: false)
+        try await checkResume(neutrino, name: NeutrinoBundle.weights.name)
+        try checkNeutrino(neutrino.resolvingSymlinksInPath())
     }
 
     static func checkPortReuse() {
@@ -1548,12 +1771,43 @@ enum MLXBundleTests {
         precondition(visionArgs.contains("--mmproj") && visionArgs[visionArgs.firstIndex(of: "--ctx-size")! + 1] == "8192")
     }
 
-    static func checkResume(_ tmp: URL) async throws {
+    static func checkNeutrino(_ folder: URL) throws {
+        let base = NeutrinoBundle.weights
+        let draft = NeutrinoBundle.accelerator
+        precondition(base.resumable && draft.resumable && base.hash != draft.hash)
+        let total = (NeutrinoBundle.mac.base + NeutrinoBundle.mac.draft).reduce(Int64(0)) { $0 + $1.size }
+        do {
+            try InklingSource.checkSpace(free: total + (2 << 30), remaining: total)
+            preconditionFailure("missing disk reserve")
+        } catch InklingSource.Failure.space {}
+        try InklingSource.checkSpace(free: total + (2 << 30) + 1, remaining: total)
+        let hash = "5891b5b522d5df086d0ff0b110fbd9d21bb4fc7163af34d08286a2e846f6be03"
+        let fixture = NeutrinoBundle(base: [.init(name: base.name, size: 6, hash: hash)],
+                                     draft: [.init(name: draft.name, size: 6, hash: hash)])
+        let main = folder.appendingPathComponent(base.name)
+        let extra = folder.appendingPathComponent(draft.name)
+        let valid = Data("hello\n".utf8)
+        try valid.write(to: main)
+        precondition((try? fixture.inspect(folder)) == .absent)
+        try valid.write(to: extra)
+        precondition((try? fixture.inspect(folder)) == .verified)
+        try Data("wrong\n".utf8).write(to: extra)
+        precondition((try? fixture.inspect(folder)) == .invalid)
+        try FileManager.default.removeItem(at: extra)
+        try FileManager.default.createSymbolicLink(at: extra, withDestinationURL: main)
+        precondition((try? fixture.inspect(folder)) == .invalid)
+        try Data("wrong\n".utf8).write(to: main)
+        precondition((try? fixture.inspect(folder)) == nil)
+        precondition((try? ModelImport.inspect(folder)) == nil)
+        print("Neutrino: base, optional Draft, corruption, symlink and disk reserve passed")
+    }
+
+    static func checkResume(_ tmp: URL, name: String = "tiny.gguf") async throws {
         let config = URLSessionConfiguration.ephemeral
         config.protocolClasses = [WeightProtocol.self]
         let session = URLSession(configuration: config)
         defer { session.invalidateAndCancel() }
-        let asset = InklingSource.Asset(name: "tiny.gguf", size: 6,
+        let asset = InklingSource.Asset(name: name, size: 6,
             hash: "5891b5b522d5df086d0ff0b110fbd9d21bb4fc7163af34d08286a2e846f6be03")
         let partial = WeightTransfer.path(tmp, asset)
         func fetch(_ route: String, retries: Int = 0) async throws {

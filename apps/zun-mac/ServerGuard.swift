@@ -57,17 +57,22 @@ actor ServerGuard {
     private let guardrail: InferenceGuard
     private let policy: AdaptiveMemory?
 
-    init(stable: Bool, daily: Bool = false, adaptive: Bool = false) throws {
+    init(stable: Bool, daily: Bool = false, adaptive: Bool = false, fermion: Bool = false) throws {
         let policy = adaptive && !daily ? AdaptiveMemory() : nil
         self.policy = policy
         let memory = policy?.gate() ?? .init(stableSwap: stable)
-        guardrail = try InferenceGuard(memory: memory, gpuLimit: daily ? 68 : 80)
+        guardrail = try InferenceGuard(memory: memory, gpuLimit: daily ? 68 : (fermion ? 70 : 80))
         if daily, (memory.previous ?? .max) > 262144 { throw InferenceGuard.Failure.swapLimit }
     }
 
     func markResident() { policy?.resident = true }
 
     func sample() throws -> Bool { try guardrail.idleSample() }
+    func balancedSample() throws -> [String: Float] {
+        _ = try sample()
+        guard let pair = guardrail.temperatures else { throw InferenceGuard.Failure.sensors }
+        return ["cpu": pair.cpu, "gpu": pair.gpu]
+    }
     func beginTurn() { guardrail.beginTurn() }
     var gpu: InferenceGuard.GPUReadings { guardrail.gpu }
 

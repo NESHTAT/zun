@@ -284,6 +284,11 @@ final class WebChat: ObservableObject {
             UserDefaults.standard.set(value, forKey: "appearance")
         case "settings": navigate?(.preferences)
         case "control" where catalog.optimized: navigate?(.workspace)
+        case "effort" where runtime.usingFermion:
+            guard runtime.ready, !busy, !catalog.busy, command["selection"] == catalog.selectionID.uuidString,
+                  let value = command["value"], WorkspaceEngine.efforts.contains(value)
+            else { reply(id, "409 Conflict"); return }
+            runtime.fermionEffort = value
         case "effort" where !catalog.optimized && catalog.mirai:
             guard !busy, !catalog.busy, catalog.progress == nil,
                   command["selection"] == catalog.selectionID.uuidString,
@@ -478,6 +483,8 @@ final class WebChat: ObservableObject {
         let external = catalog.optimized || catalog.serverMode || (runtime.child != nil && runtime.local == nil)
         let starting = runtime.pendingQuestion != nil
         let historyEnabled = sharesHistory
+        let fermion = runtime.usingFermion
+        let power = !fermion && catalog.hasPowerMode
         let chats = historyEnabled ? runtime.history.map {
             ["id": $0.id.uuidString, "title": String($0.title.prefix(100))]
         } : []
@@ -492,14 +499,15 @@ final class WebChat: ObservableObject {
             "startable": !catalog.optimized && catalog.serverMode && runtime.canStart(catalog),
             "vision": catalog.optimized,
             "engine": catalog.optimized ? WorkspaceEngine.preference : "",
-            "loadedEngine": catalog.optimized ? loadedEngine?.title ?? "" : "",
+            "loadedEngine": fermion && runtime.ready ? "Fermion Metal" : catalog.optimized ? loadedEngine?.title ?? "" : "",
             "plannedEngine": catalog.optimized && contextWindow > 0 ? activeEngine.detail : "",
-            "contextWindow": catalog.optimized ? contextWindow : 0,
-            "effort": catalog.optimized ? WorkspaceEngine.effort : catalog.mirai ? runtime.miraiEffort : "",
+            "contextWindow": fermion ? (runtime.ready ? runtime.status.context ?? 0 : 0) : catalog.optimized ? contextWindow : 0,
+            "effort": fermion ? (runtime.ready ? runtime.fermionEffort : "") :
+                catalog.optimized ? WorkspaceEngine.effort : catalog.mirai ? runtime.miraiEffort : "",
             "hasOMLX": catalog.optimized && hasOMLX,
             "hasMetal": catalog.optimized && hasMetal,
-            "profile": catalog.hasPowerMode ? (runtime.activeMode ?? SmartSelect.Mode.selected).wireName : catalog.optimized ? profile : "",
-            "launchProfile": catalog.hasPowerMode,
+            "profile": power ? (runtime.activeMode ?? SmartSelect.Mode.selected).wireName : catalog.optimized ? profile : "",
+            "launchProfile": power,
             "modelStatus": catalog.optimized ? modelStatus : "",
             "profileReason": runtime.launchChoice?.reason ?? "",
             "profileLocked": catalog.hasPowerMode ? runtime.child != nil || catalog.busy || catalog.progress != nil : profileLocked,
@@ -510,7 +518,7 @@ final class WebChat: ObservableObject {
             "answer": active ? runtime.liveReply.visible : "", "reasoning": active ? runtime.liveReply.reasoning : "",
             "model": catalog.optimized ? "Qwen4 35B · A3B" : external ? (runtime.status.model ?? catalog.serverTitle) :
                 (catalog.localModel != nil ? runtime.persona?.name ?? catalog.localTitle : ""),
-            "limit": catalog.optimized ? 4096 : external ? (runtime.metalTarget(catalog)?.max_tokens ?? runtime.effectiveLimit) : runtime.replyBudget, "external": external,
+            "limit": fermion ? runtime.limit : catalog.optimized ? 4096 : external ? (runtime.metalTarget(catalog)?.max_tokens ?? runtime.effectiveLimit) : runtime.replyBudget, "external": external,
             "thinking": !external && runtime.localThinking,
             "adjustable": !external && runtime.child == nil && !busy,
             "requests": runtime.session.requests, "input": runtime.session.prompt, "output": runtime.session.generated,

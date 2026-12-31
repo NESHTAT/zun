@@ -1757,7 +1757,8 @@ struct ChatWindow: View {
     }
 
     private func reasoningMenu(muse: Bool) -> some View {
-        let selection = muse ? $runtime.museEffort : catalog.mirai ? $runtime.miraiEffort : $runtime.effort
+        let selection = runtime.usingFermion ? $runtime.fermionEffort :
+            (muse ? $runtime.museEffort : catalog.mirai ? $runtime.miraiEffort : $runtime.effort)
         let title = text("Reasoning", "Рассуждения")
         let levels: [(id: String, name: String)] = [
             ("default", text("Auto", "Авто")), ("disabled", text("Off", "Выкл.")),
@@ -1766,7 +1767,7 @@ struct ChatWindow: View {
         ]
         let choices = levels.filter { level in
             if muse { return level.id != "disabled" && level.id != "default" }
-            if catalog.mirai { return WorkspaceEngine.efforts.contains(level.id) }
+            if runtime.usingFermion || catalog.mirai { return WorkspaceEngine.efforts.contains(level.id) }
             return level.id != "xhigh"
         }
         let current = choices.first { $0.id == selection.wrappedValue }?.name ?? title
@@ -1935,6 +1936,8 @@ struct ChatWindow: View {
                         WorkspaceEngineMenu(state: metal, action: metalAction)
                             .disabled(changingMetal || runtime.asking || route.memoryWait != nil)
                     }
+                } else if runtime.usingFermion {
+                    if runtime.ready { reasoningMenu(muse: false) }
                 } else if catalog.hasPowerMode {
                     PowerModeMenu(runtime: runtime, catalog: catalog)
                     if catalog.gguf?.museGlimmer == true { reasoningMenu(muse: true) }
