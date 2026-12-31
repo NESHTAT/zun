@@ -5,6 +5,7 @@ const main = $('main'), feed = $('#feed'), input = $('textarea'), send = $('#sen
 const key = location.hash.slice(1);
 history.replaceState(null, '', '/');
 let state, sending = false, submitted = '', transaction = '', prior = '';
+let watchController, offlineSelection;
 const reduced = matchMedia('(prefers-reduced-motion: reduce)');
 const form = $('form');
 const measure = document.createElement('canvas').getContext('2d');
@@ -695,7 +696,7 @@ function controls() {
   if (occupied || submitted) window.addEventListener('beforeunload', warnBeforeLeaving);
   else window.removeEventListener('beforeunload', warnBeforeLeaving);
   $('#starters').hidden = !idle || occupied || state.draft || state.busy;
-  $('#quickNew').disabled = $('#new').disabled = !state || sending || state.busy || state.draft || occupied;
+  $('#quickNew').disabled = $('#new').disabled = !state || sending || !!submitted || state.busy || state.draft || occupied;
   $('#cancelEdit').disabled = sending || !!submitted;
   for (const edit of feed.querySelectorAll('.editQuestion')) edit.disabled = !idle || occupied;
   $('#chooseModel').disabled = $('#library').disabled = $('#preferences').disabled = appearance.disabled = !state;
@@ -727,7 +728,8 @@ function sessionInfo(next, phase) {
 
 function update(next) {
   const previous = state;
-  if (previous?.selection !== next.selection || !next.vision && jpeg) removePhoto();
+  const selection = previous?.selection ?? offlineSelection;
+  if (selection !== next.selection || !next.vision && jpeg) removePhoto();
   if (next.busy || next.messages.length !== previous?.messages.length) stopVoice();
   state = next;
   syncTheme();
@@ -754,7 +756,7 @@ function update(next) {
     else { removePhoto(); endEdit(); }
     submitted = '';
   }
-  if (editTarget && !submitted && (!rows.some(row => row.id === editTarget) || previous?.selection !== next.selection)) endEdit();
+  if (editTarget && !submitted && (!rows.some(row => row.id === editTarget) || selection !== next.selection)) endEdit();
   put($('#activeModel'), next.model || 'Выберите модель в ZUN');
   $('#profile').title = 'Параметры чата';
   $('#thinking').hidden = next.external;
@@ -813,16 +815,17 @@ function update(next) {
 async function post(action, prompt = '', value = '', target = '') {
   const result = await fetch('/chat', {
     method:'POST', headers:{'X-ZUN':key,'Content-Type':'application/json'},
+    signal:action === 'watch' ? watchController.signal : undefined,
     body:JSON.stringify({action,prompt,value,target,selection:state?.selection,transaction,lookup:state?.lookup,
       jpeg:action === 'send' && jpeg ? jpeg : undefined}), credentials:'omit', redirect:'error'
   });
-  if (!result.ok) throw new Error(String(result.status));
+  if (!result.ok) throw Object.assign(new Error(String(result.status)), {status:result.status});
   return result;
 }
 
 async function act(action) {
   if (sending || !state) return;
-  if (action === 'new' && (input.value || jpeg || readingPhoto || editTarget || state.draft || state.busy)) return;
+  if (action === 'new' && (submitted || input.value || jpeg || readingPhoto || editTarget || state.draft || state.busy)) return;
   const prompt = input.value.trim();
   if (action === 'send' || action === 'check') {
     if (!prompt || !state.ready || submitted || readingPhoto) return;
@@ -843,9 +846,14 @@ async function act(action) {
   try {
     await post(action, action === 'send' || action === 'check' ? prompt : '', '', action === 'send' ? editTarget : '');
     if (action === 'new') { input.value = ''; submitted = ''; }
-  } catch {
+  } catch (error) {
     // The watch stream may confirm this command before its POST response is lost.
     if (action === 'send' && (!submitted || state?.transaction === transaction)) return;
+    if (action === 'send' && !error.status && key) {
+      // Resolve an ambiguous delivery against a fresh snapshot, never replay the POST.
+      watchController?.abort();
+      return;
+    }
     if (action === 'send') { input.value = prompt; submitted = ''; }
     put($('#notice'), 'Команда не выполнена. Проверьте состояние ZUN.');
   } finally {
@@ -905,30 +913,58 @@ $('#limits').onclick = async event => {
   catch { put($('#notice'), 'Не удалось изменить лимит ответа.'); }
 };
 
+function disconnected(retry) {
+  if (state) offlineSelection = state.selection;
+  state = null;
+  chatList({messages:[],historyEnabled:false});
+  sessionInfo(null, 'Нет связи');
+  $('#metrics').hidden = true;
+  for (const id of ['requests','usage','timing']) put($('#' + id), '—');
+  if (!retry && submitted) {
+    input.value = submitted;
+    submitted = '';
+  }
+  controls();
+  if (!retry) input.disabled = false;
+  $('#status').dataset.phase = 'warning';
+  $('#status').title = 'Нет связи';
+  put($('#status'), 'Нет связи');
+  put($('#notice'), retry ? 'Восстанавливаем связь с ZUN…' : 'Откройте «Чат в браузере» из меню ZUN.');
+}
+
 async function connect() {
-  try {
-    if (!key) return;
-    const response = await post('watch');
-    const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
-    let tail = '';
-    while (true) {
-      const {value, done} = await reader.read();
-      if (done) break;
-      const lines = (tail + value).split('\n');
-      tail = lines.pop();
-      for (const line of lines) update(JSON.parse(line));
+  if (!key) return disconnected(false);
+  let failures = 0;
+  while (true) {
+    watchController = new AbortController();
+    try {
+      const response = await post('watch');
+      const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
+      let tail = '';
+      while (true) {
+        const {value, done} = await reader.read();
+        if (done) break;
+        const lines = (tail + value).split('\n');
+        tail = lines.pop();
+        for (const line of lines) {
+          const next = JSON.parse(line);
+          if (!state && submitted && !sending && next.transaction === prior) {
+            input.value = submitted;
+            submitted = '';
+          }
+          update(next);
+          failures = 0;
+        }
+      }
+    } catch (error) {
+      if (error.status === 401 || error.status === 403) return disconnected(false);
+    } finally {
+      watchController.abort();
+      watchController = null;
     }
-  } finally {
-    state = null;
-    sessionInfo(null, 'Нет связи');
-    $('#metrics').hidden = true;
-    for (const id of ['requests','usage','timing']) put($('#' + id), '—');
-    if (submitted) input.value = submitted;
-    controls();
-    $('#status').dataset.phase = 'warning';
-    $('#status').title = 'Нет связи';
-    put($('#status'), 'Нет связи');
-    put($('#notice'), 'Откройте «Чат в браузере» из меню ZUN.');
+    if (++failures > 5) return disconnected(false);
+    disconnected(true);
+    await new Promise(resolve => setTimeout(resolve, 500 * 2 ** (failures - 1)));
   }
 }
 connect().catch(() => {});
