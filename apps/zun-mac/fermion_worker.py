@@ -24,8 +24,13 @@ class Balance:
     def check(self, force=False):
         if not force and self.clock() < self.next_read:
             return
-        deadline = None
+        cooling_since = None
         while True:
+            if cooling_since is not None:
+                elapsed = self.clock() - cooling_since
+                if elapsed >= 60:
+                    self.cooling += elapsed
+                    raise TimeoutError("Cooling timeout")
             pair = self.sample()
             cpu, gpu = pair["cpu"], pair["gpu"]
             if not all(type(v) in (float, int) and 0 < v < 125 for v in (cpu, gpu)):
@@ -41,15 +46,18 @@ class Balance:
             else:
                 self.band = 0
             now = self.clock()
-            self.next_read = now + .25
-            if heat < (62 if deadline is not None else 65):
-                return
-            if deadline is None:
-                deadline = now + 60
-            if now >= deadline:
+            if cooling_since is None and heat >= 65:
+                cooling_since = now
+            elapsed = now - cooling_since if cooling_since is not None else 0
+            # A sensor round trip may itself cross the deadline.
+            if elapsed >= 60:
+                self.cooling += elapsed
                 raise TimeoutError("Cooling timeout")
-            self.sleep(.25)
-            self.cooling += self.clock() - now
+            if cooling_since is None or heat < 62:
+                self.cooling += elapsed
+                self.next_read = now + .25
+                return
+            self.sleep(min(.25, 60 - elapsed))
 
     def pace(self, start, count, phase):
         while True:
@@ -96,6 +104,8 @@ class BalancedMetal:
                     controller.pace(previous, 1, 1)
                 previous = controller.clock()
                 yield item
+                # The consumer may have blocked on stdout since the last sample.
+                controller.check()
         finally:
             stream.close()
 
