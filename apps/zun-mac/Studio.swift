@@ -428,12 +428,23 @@ final class Studio: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDel
         }
         // AppKit sets the destructive title during layout. Keep the system role and bezel.
         alert.layout()
-        // Graphite uses a mid-gray default button in both appearances.
-        if NSColor.currentControlTint == .graphiteControlTint {
-            cancel.attributedTitle = NSAttributedString(string: cancel.title, attributes: [.foregroundColor: NSColor.black])
-        }
+        cancel.attributedTitle = NSAttributedString(string: cancel.title, attributes: [.foregroundColor: cancelTitleColor])
         quit.attributedTitle = NSAttributedString(string: quit.title, attributes: [.foregroundColor: warning])
         return alert
+    }
+
+    private static let cancelTitleColor = NSColor(name: nil) { appearance in
+        var title = NSColor.alternateSelectedControlTextColor
+        appearance.performAsCurrentDrawingAppearance {
+            guard let space = CGColorSpace(name: CGColorSpace.linearSRGB),
+                  let rgb = NSColor.controlAccentColor.cgColor.converted(to: space, intent: .relativeColorimetric,
+                                                                        options: nil)?.components,
+                  rgb.count >= 3 else { return }
+            // Choose the higher contrast ratio against the default button's accent.
+            let luminance = 0.2126 * rgb[0] + 0.7152 * rgb[1] + 0.0722 * rgb[2]
+            title = (luminance + 0.05) / 0.05 >= 1.05 / (luminance + 0.05) ? .black : .white
+        }
+        return title
     }
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
