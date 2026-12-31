@@ -22,10 +22,15 @@ Run the relevant checks from the repository root. Use stable Rust with rustfmt a
 sh scripts/check-fast.sh
 node --test --test-concurrency=1 apps/zun-web/tests/submission.test.cjs
 python3 -I scripts/check-site.py
-sh scripts/check-studio.sh
-sh scripts/check-workspace.sh
-sh apps/zun-mac/build.sh
 ```
+
+Both macOS checks use the same ZUN sources and run temporary test executables. Only the build command creates `target/ZUN.app`.
+
+| Purpose | Command |
+| --- | --- |
+| Functional checks: model files, history, local API and updates | `sh scripts/check-studio.sh` |
+| Interface checks: chat, settings, navigation and draft preservation | `sh scripts/check-workspace.sh` |
+| Build ZUN for Mac | `sh apps/zun-mac/build.sh` |
 
 Set `CARGO_NET_OFFLINE=true` with a populated dependency cache. Baseline tests use synthetic data. See [engine notes](ENGINE.md) for opt-in Metal tests. Report maximum error against CPU, chip, RAM, revision, model, quantization and token counts. Separate prefill from generation and document the sampling interval for energy measurements.
 
