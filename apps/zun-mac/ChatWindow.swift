@@ -282,7 +282,7 @@ struct ChatWindow: View {
             archive = nil
             smartOpen = false
             runtime.photo = nil
-            runtime.clearServerNote()
+            if !catalog.restoredFromFermion { runtime.clearServerNote() }
         }
         .onChange(of: waitEligible) { if !waitEligible { route.memoryWait = nil } }
         .onChange(of: catalog.selectionID) { route.memoryWait = nil }
@@ -414,7 +414,7 @@ struct ChatWindow: View {
         }
     }
 
-    private var conversation: some View {
+    private var conversationLayout: some View {
         GeometryReader { geo in
             let split = route.editorOpen && geo.size.width >= 1020
             let left = sidebar && (!inspector || geo.size.width >= 1050) && (!split || geo.size.width >= 1220)
@@ -459,6 +459,10 @@ struct ChatWindow: View {
         .ignoresSafeArea()
         .foregroundStyle(neutral(245, 26))
         .tint(accent)
+    }
+
+    private var conversationSheets: some View {
+        conversationLayout
         .overlay(alignment: .top) {
             if let name = catalog.completedDownload, !directChat {
                 HStack {
@@ -500,6 +504,10 @@ struct ChatWindow: View {
                 }
             }.padding(20).frame(width: 520, height: 380)
         }
+    }
+
+    private var conversation: some View {
+        conversationSheets
         .onAppear {
             applyTheme()
             focused = true
@@ -526,12 +534,12 @@ struct ChatWindow: View {
         }
         .onChange(of: choosing) { if showingChat && !choosing && canChoose && !searchingChats { focused = true } }
         .onChange(of: catalog.selection) {
-            runtime.clearServerNote()
+            if !catalog.restoredFromFermion { runtime.clearServerNote() }
             if let selected = catalog.selection, selected != InklingSource.folder, runtime.persona?.lora != nil {
                 runtime.apply(nil)
             }
         }
-        .onChange(of: catalog.serverMode) { runtime.clearServerNote() }
+        .onChange(of: catalog.serverMode) { if !catalog.restoredFromFermion { runtime.clearServerNote() } }
         .onChange(of: runtime.asking) {
             if runtime.asking { speech.stop(); voice.cancel() }
             if showingChat && !route.editorOpen && !runtime.asking && !searchingChats && archive == nil && !choosing { focused = true }

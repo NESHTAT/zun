@@ -181,6 +181,7 @@ wide.onchange = () => showSession(wide.matches);
 let questions = [];
 function sidebar(open) {
   const wasOpen = !$('#shade').hidden;
+  const hadFocus = document.activeElement && rail.contains(document.activeElement);
   const drawer = mobile.matches && open;
   document.body.classList.toggle('folded', !open);
   rail.inert = mobile.matches && !open;
@@ -194,7 +195,8 @@ function sidebar(open) {
     query.hidden = true;
     query.value = '';
     filterQuestions();
-    if (mobile.matches && wasOpen) $('#mobileMenu').focus();
+    if (mobile.matches && (wasOpen || hadFocus)) $('#mobileMenu').focus();
+    else if (hadFocus) $('#fold').focus({preventScroll:true});
   }
 }
 function filterQuestions() {
@@ -307,10 +309,22 @@ appearance.onchange = async () => {
 };
 
 function bottom() {
-  main.scrollTo({top:main.scrollHeight,behavior:reduced.matches?'instant':'smooth'});
+  // A smooth scroll would aim at an obsolete end while more text arrives.
+  main.scrollTo({top:main.scrollHeight,behavior:reduced.matches || state?.busy ? 'instant' : 'smooth'});
+}
+function distanceToEnd() {
+  return main.scrollHeight - main.clientHeight - main.scrollTop;
+}
+function coversReplyActions() {
+  // The floating shortcut sits just above the footer. Probe its footprint
+  // even when hidden, without walking every message in a long conversation.
+  const {left, width, top} = $('footer').getBoundingClientRect();
+  return [7, 28, 49].some(offset =>
+    document.elementsFromPoint(left + width / 2, top - offset)
+      .some(element => element.matches('.author')));
 }
 main.onscroll = () => {
-  $('#bottom').hidden = main.scrollHeight - main.clientHeight - main.scrollTop < 50;
+  $('#bottom').hidden = distanceToEnd() <= 2 || coversReplyActions();
   const active = questions.findLastIndex(({i}) => feed.children[i]?.offsetTop <= main.scrollTop + 40);
   const current = turns.children[Math.max(0,active)];
   const previous = turns.querySelector('[aria-current]');
@@ -320,13 +334,17 @@ main.onscroll = () => {
   }
 };
 $('#bottom').onclick = bottom;
-function positionTurn(pin = false) {
-  if (feed.hidden) { $('#bottom').hidden = true; return; }
+function questionTop() {
   const question = feed.querySelector('.user:last-of-type');
-  if (!question) return;
-  const target = question.offsetTop - 12;
+  return question ? question.offsetTop - 12 : null;
+}
+function positionTurn(pin = false, follow = false) {
+  if (feed.hidden) { $('#bottom').hidden = true; return; }
+  const target = questionTop();
+  if (target === null) return;
   feed.style.minHeight = `${target + main.clientHeight}px`;
   if (pin) main.scrollTo({top:target,behavior:reduced.matches?'instant':'smooth'});
+  else if (follow) main.scrollTop = main.scrollHeight;
   main.onscroll();
 }
 const resizeChat = new ResizeObserver(() => positionTurn());
@@ -364,8 +382,18 @@ function codeBlock(language, text) {
   button.title = 'Скопировать код';
   button.setAttribute('aria-label', button.title);
   button.onclick = () => copyText(button, text);
+  const label = document.createElement('span'), wrap = document.createElement('button');
+  label.textContent = language.trim() || 'Код';
+  label.title = label.textContent;
+  wrap.type = 'button';
+  wrap.textContent = 'Перенос';
+  wrap.title = 'Перенос длинных строк';
+  wrap.setAttribute('aria-pressed', 'false');
+  wrap.onclick = () => {
+    wrap.setAttribute('aria-pressed', String(pre.classList.toggle('wrapped')));
+  };
   box.className = 'snippet';
-  bar.append(language.trim() || 'Код', button);
+  bar.append(label, wrap, button);
   code.textContent = text;
   pre.append(code);
   box.append(bar, pre);
@@ -748,6 +776,11 @@ function sessionInfo(next, phase) {
 
 function update(next) {
   const previous = state;
+  // Only follow after the reader has moved past the pinned question to the end.
+  // Measure before rendering: both streaming and final Markdown change the height.
+  const live = previous?.busy && !previous.starting && !previous.checking;
+  const target = live ? questionTop() : null;
+  const follow = target !== null && main.scrollTop > target + 2 && distanceToEnd() <= 2;
   const selection = previous?.selection ?? offlineSelection;
   if (selection !== next.selection || !next.vision && jpeg) removePhoto();
   if (next.busy || next.messages.length !== previous?.messages.length) stopVoice();
@@ -829,7 +862,8 @@ function update(next) {
   }
   if (next.ready && !previous?.ready && !sending && !mobile.matches && document.activeElement === document.body) input.focus({preventScroll:true});
   const switched = !previous?.busy && previous?.messages.at(-1)?.id !== next.messages.at(-1)?.id;
-  positionTurn(!previous || (!previous.busy && next.busy) || switched);
+  const started = next.busy && !next.starting && !next.checking && !live;
+  positionTurn(!previous || started || switched, follow);
 }
 
 async function post(action, prompt = '', value = '', target = '') {

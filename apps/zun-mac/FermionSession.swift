@@ -7,8 +7,30 @@ final class FermionSession: PipeChat {
     static let version = "0.3.46"
     static let model = "Neutrino-2"
 
-    static var helper: URL? {
-        guard #available(macOS 27, *), MTLCreateSystemDefaultDevice() != nil else { return nil }
+    // Populate only after redistribution approval and a clean-Mac packaging check.
+    // Neither a user preference nor an executable dropped into Helpers is a pin.
+    private static let approved: InklingSource.Asset? = nil
+
+    enum Availability: Equatable {
+        case unsupported, missing, unverified, available
+    }
+
+    static let availability: Availability = {
+        guard #available(macOS 27, *), MTLCreateSystemDefaultDevice() != nil,
+              ProcessInfo.processInfo.physicalMemory >= 32 << 30 else { return .unsupported }
+        guard let helper else { return .missing }
+        guard let approved, approved.hash.count == 64,
+              (try? helper.resourceValues(forKeys: [.fileSizeKey]).fileSize) == Int(approved.size)
+        else { return .unverified }
+        return .available
+    }()
+
+    static var launchCandidate: (url: URL, asset: InklingSource.Asset)? {
+        guard availability == .available, let helper, let approved else { return nil }
+        return (helper, approved)
+    }
+
+    private static var helper: URL? {
         let bundle = Bundle.main.bundleURL.resolvingSymlinksInPath()
         let url = bundle.appendingPathComponent("Contents/Helpers/zun-fermion")
         guard bundle.pathExtension == "app", url.resolvingSymlinksInPath().path == url.path,
