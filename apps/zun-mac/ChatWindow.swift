@@ -969,7 +969,8 @@ struct ChatWindow: View {
                     }
                 }
                 if current, let first = runtime.messages.first {
-                    row(runtime.activeTitle, selected: archive == nil && !catalog.libraryOpen, pinned: runtime.activePinned) {
+                    row(runtime.activeTitle, selected: archive == nil && !catalog.libraryOpen, pinned: runtime.activePinned,
+                        query: query, messages: runtime.messages) {
                         catalog.libraryOpen = false; route.editorOpen = false; archive = nil; focused = !runtime.asking
                     }.accessibilityHint(text("Current chat", "Текущий чат"))
                     .contextMenu {
@@ -989,7 +990,7 @@ struct ChatWindow: View {
                         }
                     }
                 } else {
-                    ForEach(results) { savedRow($0) }
+                    ForEach(results) { savedRow($0, query: query) }
                 }
             }
         }.id(query)
@@ -998,8 +999,9 @@ struct ChatWindow: View {
             .onReceive(NotificationCenter.default.publisher(for: .NSSystemTimeZoneDidChange)) { _ in historyDay = .now }
     }
 
-    private func savedRow(_ item: ChatRecord) -> some View {
-        row(item.title, selected: archive?.id == item.id && !catalog.libraryOpen, pinned: item.isPinned) {
+    private func savedRow(_ item: ChatRecord, query: String = "") -> some View {
+        row(item.title, selected: archive?.id == item.id && !catalog.libraryOpen, pinned: item.isPinned,
+            query: query, messages: item.messages) {
             catalog.libraryOpen = false; route.editorOpen = false; archive = item
         }.contextMenu {
             Button(item.isPinned ? text("Unpin", "Открепить") : text("Pin", "Закрепить")) {
@@ -1013,18 +1015,31 @@ struct ChatWindow: View {
         }
     }
 
-    private func row(_ title: String, selected: Bool, pinned: Bool = false, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
+    private func row(_ title: String, selected: Bool, pinned: Bool, query: String,
+                     messages: [Message], action: @escaping () -> Void) -> some View {
+        let hit = SidebarHit(title: title, messages: messages, query: query)
+        let preview = hit?.inTitle == false
+        let label = (pinned ? text("Pinned: ", "Закреплено: ") : "") + title
+        return Button(action: action) {
             HStack(spacing: 8) {
                 Image(systemName: pinned ? "pin.fill" : selected ? "bubble.left.fill" : "bubble.left")
                     .font(.system(size: 12)).foregroundStyle(neutral(168, 98)).frame(width: 14)
-                Text(verbatim: title).font(.chat(13)).lineLimit(1)
+                VStack(alignment: .leading, spacing: 3) {
+                    if let hit, hit.inTitle {
+                        hit.highlighted.font(.chat(13))
+                    } else {
+                        Text(verbatim: title).font(.chat(13))
+                        if let hit {
+                            hit.highlighted.font(.chat(12)).foregroundStyle(neutral(186, 90))
+                        }
+                    }
+                }.lineLimit(1)
                 Spacer(minLength: 0)
-            }.padding(.horizontal, 10).frame(height: 33)
+            }.padding(.horizontal, 10).frame(height: preview ? 49 : 33)
                 .background(.primary.opacity(selected ? 0.10 : 0), in: RoundedRectangle(cornerRadius: 9))
                 .contentShape(Rectangle())
         }.buttonStyle(ChatIconStyle(compact: true)).accessibilityAddTraits(selected ? .isSelected : [])
-            .accessibilityLabel((pinned ? text("Pinned: ", "Закреплено: ") : "") + title).help(title)
+            .accessibilityLabel(preview ? label + ". " + (hit?.summary ?? "") : label).help(title)
     }
 
     private func showRecommendation() {
@@ -2838,6 +2853,47 @@ private final class AnswerSpeech: NSObject, ObservableObject, AVSpeechSynthesize
         Task { @MainActor in
             if let active, ObjectIdentifier(active) == ended { self.active = nil; current = nil }
         }
+    }
+}
+
+private struct SidebarHit {
+    let inTitle: Bool
+    let summary: String
+    let highlighted: Text
+
+    init?(title: String, messages: [Message], query: String) {
+        guard !query.isEmpty else { return nil }
+        let source: String
+        let match: Range<String.Index>
+        if let range = title.range(of: query, options: .caseInsensitive, locale: .current) {
+            inTitle = true
+            source = title
+            match = range
+        } else {
+            guard let (body, range) = messages.lazy.compactMap({ message in
+                message.content.range(of: query, options: .caseInsensitive, locale: .current).map { (message.content, $0) }
+            }).first else { return nil }
+            inTitle = false
+            source = body
+            match = range
+        }
+        // Bound the text before normalizing whitespace, even for long pasted documents.
+        func compact(_ value: Substring) -> String {
+            value.map { $0.isWhitespace ? " " : String($0) }.joined()
+        }
+        var before = source[..<match.lowerBound].suffix(13)
+        if before.startIndex != source.startIndex {
+            before = before.suffix(9)
+            if let space = before.dropLast().firstIndex(where: \.isWhitespace) {
+                before = before[before.index(after: space)...]
+            }
+        }
+        let after = source[match.upperBound...].prefix(48)
+        let prefix = (before.startIndex == source.startIndex ? "" : "…") + compact(before)
+        let word = compact(source[match].prefix(48))
+        let suffix = compact(after) + (after.endIndex == source.endIndex ? "" : "…")
+        summary = prefix + word + suffix
+        highlighted = Text(verbatim: prefix) + Text(verbatim: word).bold() + Text(verbatim: suffix)
     }
 }
 
