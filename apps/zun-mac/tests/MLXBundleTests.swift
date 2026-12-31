@@ -990,6 +990,27 @@ enum MLXBundleTests {
     }
 
     static func checkSensorDeadline() async throws {
+        try await ServerGuard.awaitFermionCold { true }
+        do {
+            try await ServerGuard.awaitFermionCold(until: .now) { fatalError("Read after cooldown deadline") }
+            fatalError("Expired cooldown accepted")
+        } catch InferenceGuard.Failure.cooldown {}
+        do {
+            try await ServerGuard.awaitFermionCold(until: .now + .milliseconds(100)) {
+                try await Task.sleep(for: .seconds(3))
+                return true
+            }
+            fatalError("Late cold sample accepted")
+        } catch InferenceGuard.Failure.cooldown {}
+        do {
+            try await ServerGuard.awaitFermionCold { throw InferenceGuard.Failure.sensors }
+            fatalError("Lost sensor failure")
+        } catch InferenceGuard.Failure.sensors {}
+        let cooling = Task { try await ServerGuard.awaitFermionCold { false } }
+        cooling.cancel()
+        do { try await cooling.value; fatalError("Ignored cooldown cancellation") }
+        catch is CancellationError {}
+        print("Fermion cooldown: timely, expired, slow, unavailable and cancelled samples passed")
         let value = try await ServerGuard.boundedRead { 47 }
         precondition(value == 47)
         do {
