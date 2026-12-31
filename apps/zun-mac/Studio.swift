@@ -417,7 +417,8 @@ final class Studio: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDel
             alert.informativeText += "\n\n" + text("Unsaved Canvas edits and temporary versions will also be lost.",
                                                     "Несохранённые правки и временные версии Canvas тоже будут потеряны.")
         }
-        alert.addButton(withTitle: text("Cancel", "Отмена")).keyEquivalent = "\r"
+        let cancel = alert.addButton(withTitle: text("Cancel", "Отмена"))
+        cancel.keyEquivalent = "\r"
         let quit = alert.addButton(withTitle: text("Quit without saving", "Выйти без сохранения"))
         quit.hasDestructiveAction = true
         let warning = NSColor(name: nil) { appearance in
@@ -427,6 +428,10 @@ final class Studio: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDel
         }
         // AppKit sets the destructive title during layout. Keep the system role and bezel.
         alert.layout()
+        // Graphite uses a mid-gray default button in both appearances.
+        if NSColor.currentControlTint == .graphiteControlTint {
+            cancel.attributedTitle = NSAttributedString(string: cancel.title, attributes: [.foregroundColor: NSColor.black])
+        }
         quit.attributedTitle = NSAttributedString(string: quit.title, attributes: [.foregroundColor: warning])
         return alert
     }
