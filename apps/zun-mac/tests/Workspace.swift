@@ -444,7 +444,8 @@ enum WorkspaceSmoke {
         let quick = QuickPanel(contentRect: NSRect(x: 0, y: 0, width: 580, height: QuickPanel.compactHeight),
                                styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
         quick.isReleasedWhenClosed = false
-        let quickView = QuickChat(catalog: catalog, runtime: runtime, expand: {}, close: {}) { [weak quick] height in
+        var expandedQuick = false
+        let quickView = QuickChat(catalog: catalog, runtime: runtime, expand: { expandedQuick = true }, close: {}) { [weak quick] height in
             quick?.setContentSize(NSSize(width: 580, height: height))
         }
         quick.contentViewController = NSHostingController(rootView: quickView)
@@ -565,6 +566,22 @@ enum WorkspaceSmoke {
             RunLoop.main.run(until: Date().addingTimeInterval(0.35))
             view.cacheDisplay(in: view.bounds, to: bitmap)
             try bitmap.representation(using: .png, properties: [:])!.write(to: folder.appendingPathComponent("quick-empty.png"))
+            let quickSelection = UUID()
+            let excerpt = "let answer = 42"
+            runtime.draft = draft
+            precondition(runtime.insertExcerpt(excerpt, canvas: quickSelection))
+            RunLoop.main.run(until: Date().addingTimeInterval(0.35))
+            click(quick, at: NSPoint(x: 140, y: 29))
+            RunLoop.main.run(until: Date().addingTimeInterval(0.35))
+            precondition(runtime.composerQuestion == QuickAction.shorten.prepare(draft))
+            precondition(runtime.pendingExcerpt == excerpt && runtime.canvasID == quickSelection)
+            precondition(runtime.draft == runtime.composerQuestion + "\n\n" + excerpt && !runtime.asking)
+            let attached = view.bitmapImageRepForCachingDisplay(in: view.bounds)!
+            view.cacheDisplay(in: view.bounds, to: attached)
+            try attached.representation(using: .png, properties: [:])!.write(to: folder.appendingPathComponent("quick-canvas.png"))
+            click(quick, at: NSPoint(x: 418, y: view.bounds.height - 24))
+            precondition(expandedQuick && runtime.pendingExcerpt == excerpt && runtime.canvasID == quickSelection)
+            runtime.removeExcerpt()
             runtime.draft = draft
             catalog.optimized = false
             let standard = NSHostingController(rootView: StudioPanel(runtime: runtime, catalog: catalog,
@@ -614,8 +631,16 @@ enum WorkspaceSmoke {
             try branchesShot.representation(using: .png, properties: [:])!.write(to: folder.appendingPathComponent("branches-dark.png"))
             let low = try snapshot(#""ready":false,"window":131072,"guard":"Qwen4: доступно 16,20 из 22 ГиБ.","launch_memory":{"available":17394617549,"required":23622320128}"#)
             let ready = try snapshot(#""ready":true,"window":131072,"speed":30.5,"gpu":42"#)
-            for (name, state) in [("menu-compact", low), ("menu-ready", ready), ("menu-omlx", mlxState)] {
-                let menuHost = NSHostingController(rootView: WorkspaceMenu(chat: .shared, fixture: state) { _ in }
+            let loadedMetal = try snapshot("\"ready\":true,\"model\":\"\(metalID)\",\"speed\":105.3,\"gpu\":52")
+            let menuStates: [(String, WorkspaceMenu.Snapshot?)] = [
+                ("menu-offline", nil), ("menu-idle", idle), ("menu-compact", low),
+                ("menu-ready", ready), ("menu-omlx", mlxState), ("menu-metal", loadedMetal)
+            ]
+            for (name, state) in menuStates {
+                var opened = false
+                let menuHost = NSHostingController(rootView: WorkspaceMenu(chat: .shared, fixture: state, offlineFixture: state == nil) { action in
+                    if case .workspace = action { opened = true }
+                }
                     .background(Color(nsColor: .windowBackgroundColor)))
                 quick.contentViewController = menuHost
                 quick.setContentSize(menuHost.view.fittingSize)
@@ -623,10 +648,12 @@ enum WorkspaceSmoke {
                 quick.setContentSize(menuHost.view.fittingSize)
                 menuHost.view.layoutSubtreeIfNeeded()
                 let bounds = menuHost.view.bounds
-                precondition(bounds.width == 304 && bounds.height < 270 && bounds.height > 150)
+                precondition(bounds.width == 304 && bounds.height < 270 && bounds.height > 150, "\(name): \(bounds)")
                 let bitmap = menuHost.view.bitmapImageRepForCachingDisplay(in: bounds)!
                 menuHost.view.cacheDisplay(in: bounds, to: bitmap)
                 try bitmap.representation(using: .png, properties: [:])!.write(to: folder.appendingPathComponent(name + ".png"))
+                click(quick, at: NSPoint(x: 90, y: 31))
+                precondition(opened && runtime.draft == draft && !runtime.asking, name)
             }
             quick.orderOut(nil)
             catalog.optimized = false
@@ -720,6 +747,10 @@ enum WorkspaceSmoke {
             let visible = Set(NSApp.windows.filter(\.isVisible).map(\.windowNumber))
             route.page = .preferences
             try capture("settings-compact-dark")
+            let settingsDraft = runtime.draft
+            click(window, at: NSPoint(x: 86, y: host.view.bounds.height - 210))
+            try capture("privacy-compact-dark")
+            precondition(route.page == .privacy && runtime.draft == settingsDraft && !runtime.storesHistory)
             // Press the third settings row in the fixed 820 × 540 fixture.
             let point = NSPoint(x: 86, y: host.view.bounds.height - 246)
             click(window, at: point)
@@ -752,6 +783,27 @@ enum WorkspaceSmoke {
             try capture("project-wide-dark")
             window.appearance = NSAppearance(named: .aqua)
             try capture("project-wide-light")
+            clickChat(975, 266)
+            precondition(!route.projectsOpen && route.editorOpen && route.document.projectCopy)
+            precondition(route.document.name == project.notes[0].name && route.document.content == project.notes[0].content)
+            precondition(!route.document.changed && runtime.draft == "Сохрани мой вопрос")
+            try capture("project-copy-light")
+            route.document.checkpoint()
+            route.document.append("Canvas only")
+            let currentRevision = route.document.revision
+            let cancel = Timer(timeInterval: 0.2, repeats: false) { _ in
+                MainActor.assumeIsolated { NSApp.stopModal(withCode: .alertFirstButtonReturn) }
+            }
+            RunLoop.main.add(cancel, forMode: .modalPanel)
+            precondition(!route.document.openCopy(project.notes[1]))
+            precondition(route.document.revision == currentRevision && route.document.content.hasSuffix("Canvas only"))
+            precondition(route.document.versions.first?.body == project.notes[0].content)
+            let unchanged = try LocalProject.read(route.projectFile)
+            precondition(unchanged.first?.notes.first?.content == project.notes[0].content)
+            try route.document.load(nil)
+            route.editorOpen = false
+            route.projectsOpen = true
+            RunLoop.main.run(until: Date().addingTimeInterval(0.35))
             clickChat(440, 96)
             guard let searchField = window.firstResponder as? NSTextView, searchField.isFieldEditor else {
                 fatalError("Project search did not receive focus")
@@ -1228,6 +1280,12 @@ enum WorkspaceSmoke {
             route.page = .preferences
             try capture("settings-light")
             precondition(route.page == .preferences)
+            route.search = "история"
+            try capture("privacy-result-light")
+            clickChat(86, 174)
+            try capture("privacy-search-light")
+            precondition(route.page == .privacy && !runtime.storesHistory)
+            route.page = .preferences
             route.search = "температура"
             try capture("settings-search-light")
             route.search = ""

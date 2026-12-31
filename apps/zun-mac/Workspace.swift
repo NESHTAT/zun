@@ -429,6 +429,7 @@ struct WorkspaceMenu: View {
     @AppStorage(WorkspaceEngine.key) private var preference = "auto"
     #if ZUN_WORKSPACE_TEST
     var fixture: Snapshot?
+    var offlineFixture = false
     #endif
     let action: (StudioPanel.Action) -> Void
     @ObservedObject private var transfer = UpdateTransfer.shared
@@ -460,8 +461,8 @@ struct WorkspaceMenu: View {
                         if !chat.ownsServer { break }
                         try await Task.sleep(for: .milliseconds(150))
                     }
-                    if chat.ownsServer { problem = "Сервер завершает работу…" }
-                } catch { problem = "Сервер занят или недоступен. Повторите позже." }
+                    if chat.ownsServer { problem = text("Server shutting down…", "Сервер завершает работу…") }
+                } catch { problem = text("Server busy or unavailable. Try again later.", "Сервер занят или недоступен. Повторите позже.") }
             } else {
                 await withCheckedContinuation { done in
                     chat.open(serverOnly: true) { done.resume() }
@@ -482,7 +483,10 @@ struct WorkspaceMenu: View {
                 await refresh()
             } catch {
                 await refresh()
-                if live?.guard == nil { problem = "Не удалось выполнить команду. Проверьте сервер и повторите." }
+                if live?.guard == nil {
+                    problem = text("Command failed. Check the server and try again.",
+                                   "Не удалось выполнить команду. Проверьте сервер и повторите.")
+                }
             }
         }
     }
@@ -494,16 +498,57 @@ struct WorkspaceMenu: View {
         }.buttonStyle(PanelButton()).help(title).accessibilityLabel(title)
     }
 
+    private var serverStatus: String {
+        if !checked { return text("Checking…", "Проверка…") }
+        if switching { return online ? text("Stopping…", "Выключение…") : text("Starting…", "Запуск…") }
+        if online && !chat.ownsServer { return text("External server", "Внешний сервер") }
+        return online ? text("Server running", "Сервер работает") : text("Server off", "Сервер выключен")
+    }
+
+    private func modelStatus(_ state: Snapshot) -> some View {
+        let title = state.ready ? text("Unload model", "Выгрузить модель") : text("Load model", "Загрузить модель")
+        return VStack(alignment: .leading, spacing: 5) {
+            HStack(spacing: 4) {
+                Text(state.status).foregroundStyle(PanelStyle.muted)
+                    .fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: 0)
+                Button {
+                    run(state.ready ? "stop" : "warmup")
+                } label: {
+                    Label(state.ready ? text("Unload", "Выгрузить") : text("Load", "Загрузить"),
+                          systemImage: state.ready ? "stop.fill" : "play.fill")
+                        .font(.chat(12, weight: .medium)).fixedSize().padding(.horizontal, 6).frame(height: 27)
+                }.buttonStyle(PanelButton()).help(title).accessibilityLabel(title)
+                    .disabled(changing || switching || !(state.canLoad || state.canUnload))
+            }
+            if let reason = state.shortNotice {
+                Label(reason, systemImage: "exclamationmark.circle").fixedSize(horizontal: false, vertical: true)
+                    .help(state.guard ?? reason)
+            } else if state.ready {
+                HStack {
+                    if let speed = state.speed, speed.isFinite, speed > 0 {
+                        Text(text("Last reply: ", "Последний ответ: ") +
+                             speed.formatted(.number.precision(.fractionLength(1))) + text(" tok/s", " ток/с"))
+                    }
+                    if let gpu = state.gpu, gpu.isFinite, gpu >= 0 {
+                        Spacer(minLength: 0)
+                        Text("GPU \(gpu, specifier: "%.0f") °C")
+                    }
+                }.monospacedDigit().foregroundStyle(PanelStyle.muted)
+            }
+        }.font(.chat(12))
+    }
+
     var body: some View {
         VStack(spacing: 10) {
             HStack(spacing: 8) {
                 PanelFox()
                 Text("ZUN").font(.chat(14, weight: .semibold))
-                Text(!checked ? "Проверка…" : switching ? (online ? "Выключение…" : "Запуск…") :
-                     online ? "Сервер · 8001" : "Сервер выключен")
+                Text(serverStatus)
                     .font(.chat(12)).foregroundStyle(PanelStyle.muted).lineLimit(1)
+                    .help("Workspace · 127.0.0.1:8001")
                 Spacer()
-                let power = online ? "Выключить сервер" : "Включить сервер"
+                let power = online ? text("Stop server", "Выключить сервер") : text("Start server", "Включить сервер")
                 Button(action: toggleServer) {
                     ZStack {
                         if switching || !checked { ProgressView().controlSize(.small) }
@@ -512,8 +557,9 @@ struct WorkspaceMenu: View {
                 }.buttonStyle(PanelButton())
                     .disabled(!checked || switching || changing || (online && (!chat.ownsServer || live == nil || live?.busy == true || (live?.waiting ?? 0) > 0)))
                     .accessibilityLabel(power)
-                    .help(online && !chat.ownsServer ? "Сервер запущен вне ZUN" : live?.busy == true ? "Дождитесь окончания генерации" : power)
-                icon("ellipsis", "Все команды ZUN") { action(.more) }
+                    .help(online && !chat.ownsServer ? text("Server started outside ZUN", "Сервер запущен вне ZUN") :
+                          live?.busy == true || (live?.waiting ?? 0) > 0 ? text("Wait for requests to finish", "Дождитесь завершения запросов") : power)
+                icon("ellipsis", text("All commands", "Все команды ZUN")) { action(.more) }
                     .overlay(alignment: .topTrailing) {
                         if transfer.release != nil { Circle().fill(.white).frame(width: 6, height: 6).allowsHitTesting(false) }
                     }
@@ -525,32 +571,17 @@ struct WorkspaceMenu: View {
                         Text("Qwen4 35B · A3B").font(.chat(13, weight: .semibold))
                         Image(systemName: "chevron.down").font(.caption2).foregroundStyle(.secondary)
                     }
-                }.buttonStyle(.plain).help("Модели").accessibilityLabel("Модели · Qwen4 35B A3B")
+                }.buttonStyle(.plain).help(text("Models", "Модели"))
+                    .accessibilityLabel(text("Models", "Модели")).accessibilityValue("Qwen4 35B A3B")
                 Spacer(minLength: 0)
                 if let live {
                     WorkspaceEngineMenu(state: live, action: run).disabled(changing || switching)
-                    icon(live.ready ? "stop.fill" : "play.fill", live.ready ? "Выгрузить модель" : "Загрузить модель") {
-                        run(live.ready ? "stop" : "warmup")
-                    }.disabled(switching || changing || !(live.canLoad || live.canUnload))
-                        .opacity(live.canLoad || live.canUnload ? 1 : 0.4)
                 }
             }
             if let live {
                 VStack(spacing: 9) {
-                    if let reason = live.shortNotice {
-                        Label(reason, systemImage: "exclamationmark.circle").fixedSize(horizontal: false, vertical: true)
-                            .frame(maxWidth: .infinity, alignment: .leading).help(live.guard ?? reason)
-                    } else {
-                        HStack(spacing: 8) {
-                            Text(live.status)
-                            Spacer(minLength: 0)
-                            if let speed = live.speed, live.ready {
-                                Text("\(speed, specifier: "%.1f") ток/с").help("Последний ответ в чате")
-                            }
-                            if let gpu = live.gpu { Text("\(gpu, specifier: "%.0f") °C").help("GPU") }
-                        }.monospacedDigit().foregroundStyle(PanelStyle.muted)
-                    }
-                    if let waiting = live.waiting, waiting > 0 { Text("В очереди: \(waiting)") }
+                    modelStatus(live)
+                    if let waiting = live.waiting, waiting > 0 { Text(text("Queued: \(waiting)", "В очереди: \(waiting)")) }
                     if live.engine(for: preference) == .metal && live.supports(.metal) && (!live.ready || live.loadedEngine == .metal) {
                     HStack(spacing: 2) {
                         ForEach(SmartSelect.Mode.allCases, id: \.self) { mode in
@@ -572,19 +603,25 @@ struct WorkspaceMenu: View {
                         Text(live.contextLabel).foregroundStyle(.secondary)
                     }
                 }.font(.caption).controlSize(.small).disabled(switching)
+            } else if checked && !switching {
+                Text(online ? text("Model status unavailable", "Нет данных о модели") :
+                     text("Opening chat starts the local server.", "При открытии чата запустится локальный сервер."))
+                    .font(.chat(12)).foregroundStyle(PanelStyle.muted)
+                    .frame(maxWidth: .infinity, alignment: .leading).fixedSize(horizontal: false, vertical: true)
             }
             HStack(spacing: 8) {
                 Button { action(.workspace) } label: {
-                    Label("Открыть чат", systemImage: "bubble.left").frame(maxWidth: .infinity, minHeight: 34)
+                    Label(text("Open chat", "Открыть чат"), systemImage: "bubble.left").frame(maxWidth: .infinity, minHeight: 34)
                 }.buttonStyle(PanelButton(primary: true)).keyboardShortcut("o")
-                icon("globe", "Веб-чат") { action(.browser) }
-                icon("gearshape", "Настройки") { action(.settings) }
+                icon("globe", text("Web chat", "Веб-чат")) { action(.browser) }
+                icon("gearshape", text("Settings", "Настройки")) { action(.settings) }
             }
             if transfer.percent != nil { UpdateRow() }
             if !problem.isEmpty { Label(problem, systemImage: "exclamationmark.circle").font(.caption) }
         }.menuSurface()
         .task {
             #if ZUN_WORKSPACE_TEST
+            if offlineFixture { checked = true; return }
             if let fixture { live = fixture; online = true; checked = true; return }
             #endif
             while !Task.isCancelled {

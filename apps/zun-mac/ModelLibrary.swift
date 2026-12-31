@@ -191,7 +191,7 @@ struct ModelLibrary: View {
         !catalog.hasPausedTransfer && catalog.pendingSource == nil
     }
 
-    private func examine(_ urls: [URL]) -> Bool {
+    private func examine(_ urls: [URL], neutrinoOnly: Bool = false) -> Bool {
         guard canOpen, checking == nil, reviewing == nil else { return false }
         guard urls.count == 1, let url = urls.first, url.isFileURL else {
             importError = text("Choose one local model.", "Выберите одну локальную модель.")
@@ -200,10 +200,18 @@ struct ModelLibrary: View {
         importError = ""
         let selection = catalog.selectionID
         checking = Task {
-            let result = await Task.detached(priority: .userInitiated) { try? ModelImport.inspect(url) }.value
+            let inspection = Task.detached(priority: .userInitiated) { try? ModelImport.inspect(url) }
+            let result = await withTaskCancellationHandler {
+                await inspection.value
+            } onCancel: { inspection.cancel() }
             guard !Task.isCancelled else { return }
             checking = nil
             guard tab == 0, canOpen, catalog.selectionID == selection else { return }
+            if neutrinoOnly && result?.neutrino == nil {
+                importError = text("Check the Neutrino-2 Mac weights, tokenizer, template, config and license files. Draft v4 is optional.",
+                                   "Проверьте веса Neutrino-2 для Mac, токенизатор, шаблон, конфигурацию и файлы лицензии. Draft v4 необязателен.")
+                return
+            }
             guard let result else {
                 importError = text("Check the model: choose a complete standalone GGUF or a supported model folder, without symlinks.",
                                    "Проверьте модель: нужен целый одиночный GGUF или поддерживаемая папка модели без символьных ссылок.")
@@ -215,13 +223,13 @@ struct ModelLibrary: View {
         return true
     }
 
-    private func pickModel() {
+    private func pickModel(neutrinoOnly: Bool = false) {
         let panel = NSOpenPanel()
         panel.canChooseDirectories = true
-        panel.canChooseFiles = true
+        panel.canChooseFiles = !neutrinoOnly
         panel.allowedContentTypes = [.folder, UTType(filenameExtension: "gguf") ?? .data]
         panel.directoryURL = catalog.root
-        if panel.runModal() == .OK { _ = examine(panel.urls) }
+        if panel.runModal() == .OK { _ = examine(panel.urls, neutrinoOnly: neutrinoOnly) }
     }
 
     private func review(_ item: ModelImport) -> some View {
@@ -376,7 +384,25 @@ struct ModelLibrary: View {
         .onChange(of: catalog.openSearch) { openRequestedTab() }
         .onChange(of: catalog.openWorkshop) { openRequestedTab() }
         .onChange(of: catalog.openLocalModels) { openRequestedTab() }
-        .sheet(item: $reviewing) { review($0) }
+        .sheet(item: $reviewing) { item in
+            if let draft = item.neutrino {
+                NeutrinoReview(draft: draft, size: item.size, availability: FermionSession.availability,
+                    canStart: canOpen && catalog.selectionID == reviewSelection && !runtime.dictating &&
+                        runtime.editing == nil && runtime.photo == nil && runtime.interrupted.isEmpty,
+                    start: {
+                        guard canOpen, let expected = reviewSelection,
+                              runtime.startFermion(item, catalog: catalog, expected: expected) else {
+                            reviewing = nil
+                            importError = text("Check the folder and engine again.", "Повторите проверку папки и движка.")
+                            return
+                        }
+                        reviewing = nil
+                        returnToChat()
+                    }, close: { reviewing = nil })
+            } else {
+                review(item)
+            }
+        }
         .sheet(item: $tune) { model in
             VStack(alignment: .leading, spacing: 14) {
                 Text(model.title).font(.chat(18, weight: .semibold)).lineLimit(2).truncationMode(.middle)
@@ -871,7 +897,9 @@ struct ModelLibrary: View {
         let folders = visibleFolders
         let offerMuse = !installedOnly && !catalog.ggufs.contains(where: { $0.museGlimmer || $0.file.lastPathComponent == GGUFModel.museRelease.path }) &&
             localMatch(GGUFModel.museRelease.path + " " + GGUFModel.museTitle + " GGUF")
-        let count = files.count + bundles.count + folders.count + (optimized ? 1 : 0) + (offerMuse ? 1 : 0)
+        let offerNeutrino = !installedOnly && localMatch("Neutrino-2 Fermion Metal Draft v4")
+        let count = files.count + bundles.count + folders.count + (optimized ? 1 : 0)
+            + (offerMuse ? 1 : 0) + (offerNeutrino ? 1 : 0)
         return VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 10) {
                 LibraryTabs(titles: [text("All", "Все"), text("On this Mac", "На Mac")],
@@ -893,7 +921,7 @@ struct ModelLibrary: View {
                         .labelStyle(.iconOnly).frame(width: 34, height: 34).contentShape(Circle())
                 }.buttonStyle(ComposerCircle()).help(text("Refresh models", "Обновить список моделей"))
                     .disabled(locked || catalog.busy || catalog.progress != nil)
-                Button(action: pickModel) {
+                Button { pickModel() } label: {
                     Label(text("Open model…", "Открыть модель…"), systemImage: "plus")
                 }.buttonStyle(LibraryButton(primary: true)).disabled(!canOpen || checking != nil).fixedSize()
             }
@@ -954,6 +982,17 @@ struct ModelLibrary: View {
                         if !folders.isEmpty {
                             sectionTitle("ZUN", count: folders.count)
                             standardModels(folders)
+                        }
+                        if offerNeutrino {
+                            modelRow("Neutrino-2 · Mac", selected: catalog.fermionSelected) {
+                                Text(FermionSession.availability == .available
+                                    ? text("Fermion Metal · Draft v4 optional", "Fermion Metal · Draft v4 по желанию")
+                                    : text("File check only · Draft v4 optional", "Только проверка файлов · Draft v4 по желанию"))
+                                    .font(.caption).foregroundStyle(.secondary)
+                            } actions: {
+                                Button(text("Check folder…", "Проверить папку…")) { pickModel(neutrinoOnly: true) }
+                                    .disabled(!canOpen || checking != nil)
+                            }
                         }
                     }
                     if let message = catalog.message {

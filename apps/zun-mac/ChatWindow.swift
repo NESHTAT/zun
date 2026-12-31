@@ -177,13 +177,7 @@ struct ChatWindow: View {
     @ViewState private var changingMetal = false
     @ViewState private var engineSettingsOpen = false
     private var ended: Bool { !catalog.optimized && runtime.child == nil && !runtime.messages.isEmpty }
-    private var model: String {
-        if catalog.optimized { return "Qwen4 35B · A3B" }
-        if catalog.serverMode { return catalog.serverTitle }
-        if let name = runtime.status.model, external { return name }
-        return catalog.localModel != nil
-            ? runtime.persona?.name ?? catalog.localTitle : text("Choose model", "Выбрать модель")
-    }
+    private var model: String { runtime.chatModelTitle(catalog) }
     private var canSend: Bool {
         !voice.active && archive == nil && !runtime.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty &&
             runtime.canSubmit(catalog)
@@ -288,7 +282,7 @@ struct ChatWindow: View {
             archive = nil
             smartOpen = false
             runtime.photo = nil
-            runtime.clearServerNote()
+            if !catalog.restoredFromFermion { runtime.clearServerNote() }
         }
         .onChange(of: waitEligible) { if !waitEligible { route.memoryWait = nil } }
         .onChange(of: catalog.selectionID) { route.memoryWait = nil }
@@ -420,7 +414,7 @@ struct ChatWindow: View {
         }
     }
 
-    private var conversation: some View {
+    private var conversationLayout: some View {
         GeometryReader { geo in
             let split = route.editorOpen && geo.size.width >= 1020
             let left = sidebar && (!inspector || geo.size.width >= 1050) && (!split || geo.size.width >= 1220)
@@ -465,6 +459,10 @@ struct ChatWindow: View {
         .ignoresSafeArea()
         .foregroundStyle(neutral(245, 26))
         .tint(accent)
+    }
+
+    private var conversationSheets: some View {
+        conversationLayout
         .overlay(alignment: .top) {
             if let name = catalog.completedDownload, !directChat {
                 HStack {
@@ -506,6 +504,10 @@ struct ChatWindow: View {
                 }
             }.padding(20).frame(width: 520, height: 380)
         }
+    }
+
+    private var conversation: some View {
+        conversationSheets
         .onAppear {
             applyTheme()
             focused = true
@@ -532,12 +534,12 @@ struct ChatWindow: View {
         }
         .onChange(of: choosing) { if showingChat && !choosing && canChoose && !searchingChats { focused = true } }
         .onChange(of: catalog.selection) {
-            runtime.clearServerNote()
+            if !catalog.restoredFromFermion { runtime.clearServerNote() }
             if let selected = catalog.selection, selected != InklingSource.folder, runtime.persona?.lora != nil {
                 runtime.apply(nil)
             }
         }
-        .onChange(of: catalog.serverMode) { runtime.clearServerNote() }
+        .onChange(of: catalog.serverMode) { if !catalog.restoredFromFermion { runtime.clearServerNote() } }
         .onChange(of: runtime.asking) {
             if runtime.asking { speech.stop(); voice.cancel() }
             if showingChat && !route.editorOpen && !runtime.asking && !searchingChats && archive == nil && !choosing { focused = true }
@@ -1763,7 +1765,8 @@ struct ChatWindow: View {
     }
 
     private func reasoningMenu(muse: Bool) -> some View {
-        let selection = muse ? $runtime.museEffort : catalog.mirai ? $runtime.miraiEffort : $runtime.effort
+        let selection = runtime.usingFermion ? $runtime.fermionEffort :
+            (muse ? $runtime.museEffort : catalog.mirai ? $runtime.miraiEffort : $runtime.effort)
         let title = text("Reasoning", "Рассуждения")
         let levels: [(id: String, name: String)] = [
             ("default", text("Auto", "Авто")), ("disabled", text("Off", "Выкл.")),
@@ -1772,7 +1775,7 @@ struct ChatWindow: View {
         ]
         let choices = levels.filter { level in
             if muse { return level.id != "disabled" && level.id != "default" }
-            if catalog.mirai { return WorkspaceEngine.efforts.contains(level.id) }
+            if runtime.usingFermion || catalog.mirai { return WorkspaceEngine.efforts.contains(level.id) }
             return level.id != "xhigh"
         }
         let current = choices.first { $0.id == selection.wrappedValue }?.name ?? title
@@ -1941,6 +1944,8 @@ struct ChatWindow: View {
                         WorkspaceEngineMenu(state: metal, action: metalAction)
                             .disabled(changingMetal || runtime.asking || route.memoryWait != nil)
                     }
+                } else if runtime.usingFermion {
+                    if runtime.ready { reasoningMenu(muse: false) }
                 } else if catalog.hasPowerMode {
                     PowerModeMenu(runtime: runtime, catalog: catalog)
                     if catalog.gguf?.museGlimmer == true { reasoningMenu(muse: true) }
@@ -2207,9 +2212,14 @@ struct ChatWindow: View {
 
     private var preferences: some View {
         VStack(alignment: .leading, spacing: 18) {
-            preferenceSection(text("Interface & shortcuts", "Интерфейс и клавиши"), "macwindow") { interfacePreferences }
-            preferenceSection(text("History & privacy", "История и приватность"), "lock") { historyPreferences }
-            preferenceSection(text("Model behavior", "Работа модели"), "cpu") { modelPreferences }
+            if route.page == .privacy {
+                preferenceSection(text("Local storage", "Хранение на Mac"), "internaldrive") { historyPreferences }
+                preferenceSection(text("Browser access", "Доступ из браузера"), "globe") { browserPreferences }
+                preferenceSection(text("Import & export", "Импорт и экспорт"), "arrow.left.arrow.right") { transferPreferences }
+            } else {
+                preferenceSection(text("Interface & shortcuts", "Интерфейс и клавиши"), "macwindow") { interfacePreferences }
+                preferenceSection(text("Model behavior", "Работа модели"), "cpu") { modelPreferences }
+            }
         }.font(.chat(13)).toggleStyle(.switch).controlSize(.small)
             .padding(.horizontal, 22).padding(.bottom, 22).frame(maxWidth: 800, alignment: .leading)
     }
@@ -2244,14 +2254,22 @@ struct ChatWindow: View {
         }
     }
 
-    private var historyPreferences: some View {
+    private var browserPreferences: some View {
         VStack(alignment: .leading, spacing: 10) {
             Toggle(isOn: $browserHistory) {
                 Text(text("Show chat history in the browser", "Показывать историю чатов в браузере")).frame(maxWidth: .infinity, alignment: .leading)
             }
-            Text(text("Connected ZUN tabs can list and reopen chats, including imports.",
-                      "Подключённые вкладки ZUN смогут видеть названия и открывать чаты, включая импортированные."))
+            Text(browserHistory ?
+                 text("Connected ZUN tabs can list and reopen chats, including imports, even when local saving is off.",
+                      "Вкладки ZUN видят список чатов и могут открывать переписки, включая импортированные, даже если сохранение на Mac выключено.") :
+                 text("Connected ZUN tabs still show the current chat, but cannot browse history.",
+                      "Вкладки ZUN по-прежнему показывают текущий чат, но не дают просматривать историю."))
                 .font(.chat(12)).foregroundStyle(neutral(174, 92)).fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    private var historyPreferences: some View {
+        VStack(alignment: .leading, spacing: 10) {
             Toggle(isOn: Binding(get: { runtime.storesHistory }, set: { enabled in
                        if enabled { confirmStorage = true } else { runtime.storeHistory(false) }
                    })) {
@@ -2264,13 +2282,21 @@ struct ChatWindow: View {
                     Text(text("Includes imported chats and conversations from this session while saving was off. Plain text, not encrypted.",
                               "Включая импорт и разговоры этой сессии, когда запись была выключена. Данные не шифруются."))
                 }
-            Text(text("Unencrypted JSON, up to 8 MiB. Includes imports, excludes reasoning. Turning off keeps the file.",
-                      "JSON без шифрования, до 8 МиБ. С импортом, без размышлений. При отключении файл останется."))
+            Text(runtime.storesHistory ?
+                 text("ZUN saves chats and imports without reasoning in an unencrypted JSON file (up to 8 MiB). Turning this off keeps the file.",
+                      "ZUN сохраняет чаты и импортированные переписки без рассуждений в JSON без шифрования, до 8 МиБ. При отключении файл останется.") :
+                 text("ZUN does not automatically save new messages. Previously saved chats remain on disk.",
+                      "ZUN не сохраняет новые сообщения автоматически. Ранее сохранённые чаты остаются на диске."))
                 .font(.chat(12)).foregroundStyle(neutral(174, 92)).fixedSize(horizontal: false, vertical: true)
             if !runtime.historyWarning.isEmpty { Text(runtime.historyWarning).foregroundStyle(.orange) }
             if runtime.storesHistory {
                 Button(text("Show folder", "Показать папку")) { NSWorkspace.shared.open(ChatStorage.folder) }
             }
+        }
+    }
+
+    private var transferPreferences: some View {
+        VStack(alignment: .leading, spacing: 10) {
             HStack {
                 Button { transfer(importing: true) } label: {
                     Label(text("Import…", "Импорт…"), systemImage: "square.and.arrow.down")

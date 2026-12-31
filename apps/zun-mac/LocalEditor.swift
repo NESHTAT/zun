@@ -72,6 +72,7 @@ import UniformTypeIdentifiers
         }
     }
     @Published private(set) var name = "ZUN.md"
+    @Published private(set) var projectCopy = false
     @Published private var saved = ""
     @Published private(set) var revision = UUID()
     var changed: Bool { !content.utf8.elementsEqual(saved.utf8) }
@@ -106,17 +107,29 @@ import UniformTypeIdentifiers
 
     func load(_ file: URL?) throws {
         let value = try file.map { try ChatStorage.readText($0, limit: Self.maxInput, allowEmpty: true) } ?? ""
+        replace(value, name: file?.lastPathComponent ?? "ZUN.md", projectCopy: false)
+    }
+
+    func openCopy(_ note: LocalProject.Note) -> Bool {
+        guard note.content.utf8.count <= Self.maxInput, confirmDiscard() else { return false }
+        replace(note.content, name: note.name, projectCopy: true)
+        return true
+    }
+
+    private func replace(_ value: String, name: String, projectCopy: Bool) {
         preview = false
         versions.removeAll()
         content = value
         saved = value
-        name = file?.lastPathComponent ?? "ZUN.md"
+        self.name = name
+        self.projectCopy = projectCopy
         revision = UUID()
     }
 
     func export(to url: URL) throws {
         try Data(content.utf8).write(to: url, options: .atomic)
         name = url.lastPathComponent
+        projectCopy = false
         saved = content
     }
 
@@ -125,12 +138,16 @@ import UniformTypeIdentifiers
         let alert = NSAlert()
         alert.messageText = text("Discard unsaved changes?", "Удалить несохранённые изменения?")
         alert.informativeText = text("Your edits to \(name) are only in ZUN.", "Изменения в \(name) есть только в ZUN.")
-        if !versions.isEmpty {
+        if !versions.isEmpty && !changed {
+            alert.messageText = text("Discard Canvas versions?", "Удалить версии Canvas?")
+            alert.informativeText = text("Only the temporary versions of \(name) will be lost.",
+                                         "Будут удалены только временные версии \(name).")
+        } else if !versions.isEmpty {
             alert.messageText = text("Discard Canvas versions and unsaved edits?", "Удалить версии Canvas и несохранённые правки?")
             alert.informativeText = text("Temporary versions of \(name) will be lost.", "Временные версии \(name) будут удалены.")
         }
         alert.addButton(withTitle: text("Cancel", "Отмена"))
-        alert.addButton(withTitle: text("Discard", "Удалить изменения"))
+        alert.addButton(withTitle: changed ? text("Discard edits", "Удалить правки") : text("Discard versions", "Удалить версии"))
         return alert.runModal() == .alertSecondButtonReturn
     }
 }
@@ -442,6 +459,11 @@ struct LocalEditor: View {
                 Text("Canvas").font(.chat(16, weight: .semibold))
                 Text(verbatim: document.name).font(.chat(13)).foregroundStyle(muted)
                     .lineLimit(1).truncationMode(.middle).help(document.name)
+                if document.projectCopy {
+                    Text(text("Copy", "Копия")).font(.chat(12)).foregroundStyle(muted).fixedSize()
+                        .help(text("Editing here does not change the project document.",
+                                   "Правки в Canvas не меняют документ в проекте."))
+                }
                 if document.changed {
                     Circle().fill(.primary).frame(width: 6, height: 6)
                         .accessibilityLabel(text("Unsaved", "Не сохранено"))
@@ -573,7 +595,7 @@ struct LocalEditor: View {
                 .onChange(of: document.content) {
                     copied = ""; comparison = nil; selectedRange = nil; replacement = nil; replacementDiff = nil
                 }
-                .onChange(of: document.revision) { comparison = nil; selectedRange = nil; replacement = nil; replacementDiff = nil }
+                .onChange(of: document.revision) { copied = ""; comparison = nil; selectedRange = nil; replacement = nil; replacementDiff = nil }
             if !error.isEmpty { Text(error).font(.caption).foregroundStyle(.orange) }
             else if !copied.isEmpty { Text(verbatim: copied).lineLimit(1).foregroundStyle(muted) }
             draftActions
