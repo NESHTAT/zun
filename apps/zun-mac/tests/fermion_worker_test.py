@@ -34,7 +34,7 @@ class BalanceTests(unittest.TestCase):
     def setUp(self):
         self.now = 0
         self.pair = dict(cpu=50, gpu=50)
-        self.control = worker["Balance"](lambda: self.pair, lambda: self.now, self.advance)
+        self.control = worker["Balance"](lambda timeout: self.pair, lambda: self.now, self.advance)
 
     def advance(self, seconds):
         self.now += seconds
@@ -57,12 +57,12 @@ class BalanceTests(unittest.TestCase):
             self.control.check()
         self.assertEqual(self.now, 60)
         readings = iter([65, 62, 61])
-        self.control.sample = lambda: dict(cpu=50, gpu=next(readings))
+        self.control.sample = lambda timeout: dict(cpu=50, gpu=next(readings))
         self.control.check(force=True)
         self.assertEqual(self.control.cooling, 60.5)
 
     def test_late_cool_sample_cannot_resume_generation(self):
-        def delayed():
+        def delayed(timeout):
             if not self.now:
                 return dict(cpu=75, gpu=50)
             self.advance(59.8)
@@ -73,7 +73,7 @@ class BalanceTests(unittest.TestCase):
         self.assertAlmostEqual(self.control.cooling, 60.05)
 
     def test_cooling_includes_sensor_wait(self):
-        def sample():
+        def sample(timeout):
             if not self.now:
                 return dict(cpu=50, gpu=65)
             self.advance(.1)
@@ -81,6 +81,18 @@ class BalanceTests(unittest.TestCase):
         self.control.sample = sample
         self.control.check()
         self.assertAlmostEqual(self.control.cooling, .35)
+
+    def test_sensor_wait_uses_remaining_cooling_budget(self):
+        def sample(timeout):
+            if self.now == 0:
+                self.assertEqual(timeout, 2)
+                return dict(cpu=50, gpu=65)
+            self.assertAlmostEqual(timeout, .05)
+            raise TimeoutError("Thermal sample timeout")
+        self.control.sample = sample
+        self.control.sleep = lambda _: self.advance(59.95)
+        with self.assertRaisesRegex(TimeoutError, "Thermal sample timeout"):
+            self.control.check()
 
     def test_hot_after_backpressure_stops_before_next_decode(self):
         calls = []
@@ -141,6 +153,28 @@ class BalanceTests(unittest.TestCase):
 
 
 class WorkerTests(unittest.TestCase):
+    def test_stalled_sensor_releases_worker(self):
+        turn = dict(messages=[dict(role="user", content="abc")], max_tokens=4)
+        for partial in (b"", b'{"cpu":50,"gpu":50}'):
+            with self.subTest(partial=partial), subprocess.Popen(
+                    [sys.executable, "-I", __file__, "--pipe-fixture"],
+                    stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE) as child:
+                try:
+                    self.assertTrue(json.loads(child.stdout.readline())["ready"])
+                    child.stdin.write(json.dumps(turn).encode() + b"\n")
+                    child.stdin.flush()
+                    self.assertEqual(json.loads(child.stdout.readline()), {"sample": True})
+                    child.stdin.write(partial)
+                    child.stdin.flush()
+                    # Keep stdin open: EOF must not be the reason the worker exits.
+                    self.assertNotEqual(child.wait(timeout=4), 0)
+                    self.assertEqual(child.stdout.read(), b"")
+                    self.assertIn(b"TimeoutError: Thermal sample timeout", child.stderr.read())
+                finally:
+                    if child.poll() is None:
+                        child.kill()
+                        child.wait()
+
     def test_disk_caches_disabled_before_runtime_import(self):
         # Stop at the version check, before any Fermion code or weights are loaded.
         probe = """
@@ -183,7 +217,8 @@ runpy.run_path(sys.argv[0], run_name='__main__')
 
     def run_frames(self, *frames):
         data = b"".join(json.dumps(frame).encode() + b"\n" for frame in frames)
-        worker["serve"](self.runtime, io.BytesIO(data), self.events.append)
+        worker["serve"](self.runtime, io.BytesIO(data), self.events.append,
+                        read_sample=lambda source, deadline: source.readline(257))
 
     def test_context_then_reply_and_eof(self):
         def turn(content):
