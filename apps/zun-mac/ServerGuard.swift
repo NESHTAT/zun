@@ -56,8 +56,10 @@ final class AdaptiveMemory {
 actor ServerGuard {
     private let guardrail: InferenceGuard
     private let policy: AdaptiveMemory?
+    private nonisolated let fermion: Bool
 
     init(stable: Bool, daily: Bool = false, adaptive: Bool = false, fermion: Bool = false) throws {
+        self.fermion = fermion
         let policy = adaptive && !daily ? AdaptiveMemory() : nil
         self.policy = policy
         let memory = policy?.gate() ?? .init(stableSwap: stable)
@@ -67,19 +69,56 @@ actor ServerGuard {
 
     func markResident() { policy?.resident = true }
 
-    func sample() throws -> Bool { try guardrail.idleSample() }
-    func balancedSample() throws -> [String: Float] {
-        _ = try sample()
+    // Race outside the actor: a blocked sensor call can also prevent entry to it.
+    // A task group would wait for that call even after cancelling its child.
+    nonisolated static func boundedRead<T: Sendable>(
+        timeout: Duration = .seconds(2), read: @escaping @Sendable () async throws -> T
+    ) async throws -> T {
+        try Task.checkCancellation()
+        let deadline = ContinuousClock.now + timeout
+        let (values, result) = AsyncThrowingStream<T, Error>.makeStream()
+        let timer = Task {
+            try await Task.sleep(until: deadline, clock: .continuous)
+            result.finish(throwing: InferenceGuard.Failure.sensors)
+        }
+        let reader = Task {
+            do { result.yield(try await read()); result.finish() }
+            catch { result.finish(throwing: error) }
+        }
+        defer { timer.cancel(); reader.cancel(); result.finish() }
+        var iterator = values.makeAsyncIterator()
+        let value = try await iterator.next()
+        try Task.checkCancellation()
+        guard let value, ContinuousClock.now < deadline else { throw InferenceGuard.Failure.sensors }
+        return value
+    }
+
+    private func readSample() throws -> Bool {
+        try Task.checkCancellation()
+        return try guardrail.idleSample()
+    }
+
+    nonisolated func sample() async throws -> Bool {
+        guard fermion else { return try await readSample() }
+        return try await Self.boundedRead { try await self.readSample() }
+    }
+
+    nonisolated func balancedSample() async throws -> [String: Float] {
+        try await Self.boundedRead { try await self.readTemperatures() }
+    }
+
+    private func readTemperatures() throws -> [String: Float] {
+        _ = try readSample()
         guard let pair = guardrail.temperatures else { throw InferenceGuard.Failure.sensors }
         return ["cpu": pair.cpu, "gpu": pair.gpu]
     }
     func beginTurn() { guardrail.beginTurn() }
     var gpu: InferenceGuard.GPUReadings { guardrail.gpu }
 
-    func awaitCold() async throws {
+    nonisolated func awaitCold() async throws {
         for _ in 0..<300 {
             try Task.checkCancellation()
-            if try sample() { return }
+            if try await sample() { return }
             try await Task.sleep(for: .milliseconds(200))
         }
         throw InferenceGuard.Failure.cooldown

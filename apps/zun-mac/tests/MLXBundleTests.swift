@@ -989,6 +989,40 @@ enum MLXBundleTests {
         print("Fresh process: project link, note retry, exact document bytes and draft isolation passed")
     }
 
+    static func checkSensorDeadline() async throws {
+        let value = try await ServerGuard.boundedRead { 47 }
+        precondition(value == 47)
+        do {
+            let _: Int = try await ServerGuard.boundedRead { throw InferenceGuard.Failure.pressure }
+            fatalError("Lost pressure failure")
+        } catch InferenceGuard.Failure.pressure {}
+
+        for cancel in [false, true] {
+            // Simulate a system read that ignores cancellation until explicitly released.
+            let (started, signal) = AsyncStream<CheckedContinuation<Int, Never>>.makeStream()
+            let request = Task {
+                try await ServerGuard.boundedRead(timeout: cancel ? .seconds(2) : .milliseconds(100)) {
+                    await withCheckedContinuation { pending in
+                        signal.yield(pending)
+                        signal.finish()
+                    }
+                }
+            }
+            var iterator = started.makeAsyncIterator()
+            guard let pending = await iterator.next() else { fatalError("Missing read") }
+            let fallback = Task {
+                try await Task.sleep(for: .seconds(3))
+                fatalError("Sensor wait did not return")
+            }
+            defer { fallback.cancel(); pending.resume(returning: 50) }
+            if cancel { request.cancel() }
+            do { _ = try await request.value; fatalError("Accepted stalled sensor") }
+            catch is CancellationError where cancel {}
+            catch InferenceGuard.Failure.sensors where !cancel {}
+        }
+        print("Fermion sensor: sample, pressure, timeout and cancellation passed")
+    }
+
     @MainActor static func checkFermionPipe() async throws {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/usr/bin/env")
@@ -1261,6 +1295,7 @@ enum MLXBundleTests {
             try checkProjectRestart(CommandLine.arguments[2], in: root)
             return
         }
+        try await checkSensorDeadline()
         try await checkFermionLifecycle()
         try await checkFermionPipe()
         try checkLoadedSessions()
