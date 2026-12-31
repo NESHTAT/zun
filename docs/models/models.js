@@ -26,12 +26,13 @@ const launch = t("In ZUN", "В ZUN");
 const rows = [
   {
     name: "Qwen3 4B Instruct", variant: "2507 · ZUN Q4 / NESHTAT", type: "MLX", size: 2.263,
-    context: 256, speed: 150.2, status: t("Local preview", "Локальный тест"),
-    note: t("ZUN Q4 is an unpublished MLX-LM conversion of Qwen’s BF16 model. Affine 4-bit, groups of 64. 256K is the configuration limit, not a tested window.",
-      "ZUN Q4 — локальная сборка NESHTAT из BF16-весов Qwen для MLX-LM. 4 бита, группы по 64. Сборка ещё не опубликована. 256K — предел конфигурации, не проверенное окно."),
+    context: 256, speed: 150.2, status: "Hugging Face",
+    note: t("NESHTAT converted Qwen’s BF16 model to MLX using affine 4-bit quantization in groups of 64. Run it with MLX-LM. 256K is the configuration limit, not a tested window.",
+      "NESHTAT преобразовала BF16-веса Qwen в MLX Q4: 4 бита, группы по 64. Для запуска нужен MLX-LM. 256K — предел конфигурации, не проверенное окно."),
     result: t("M5 Max · 36 GB · One 64-token run: 150.2 tok/s vs 48.1 for BF16. Peak MLX memory: 2.49 vs 8.11 GB. Both passed 4 of 6 short checks, missing arithmetic and Python.",
       "M5 Max · 36 ГБ · Один прогон на 64 токена: 150,2 ток/с против 48,1 у BF16. Пик памяти MLX: 2,49 против 8,11 ГБ. Обе версии прошли 4 из 6 коротких проверок, не справились с арифметикой и Python."),
-    links: [[source + " · BF16", hf + "Qwen/Qwen3-4B-Instruct-2507"]]
+    links: [[t("Download ZUN Q4", "Скачать ZUN Q4"), hf + "neshtat/Qwen3-4B-Instruct-2507-ZUN-MLX-Q4"],
+            [source + " · BF16", hf + "Qwen/Qwen3-4B-Instruct-2507"]]
   },
   {
     name: "Neutrino-2", variant: "26.4B · Fermion Research", type: "Fermion", size: 4.842,
