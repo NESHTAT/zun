@@ -100,7 +100,43 @@ class BalancedMetal:
             stream.close()
 
 
-def serve(runtime, source, emit, controller=Balance):
+class AnswerStream:
+    """Keep control frames, tool payloads and private thinking out of visible text."""
+    def __init__(self, direct):
+        self.visible = direct
+        self.pending = ""
+        self.ended = False
+
+    def feed(self, delta):
+        if self.ended:
+            return
+        self.pending += delta
+        while self.pending and not self.ended:
+            start = self.pending.find("<|")
+            if start < 0:
+                start = len(self.pending) - int(self.pending.endswith("<"))
+            if start:
+                text, self.pending = self.pending[:start], self.pending[start:]
+                if self.visible:
+                    yield text
+            if not self.pending or self.pending == "<":
+                return
+            end = self.pending.find("|>", 2)
+            if end < 0:
+                if len(self.pending) > 128:
+                    raise ValueError("Invalid control frame")
+                return
+            tag = self.pending[2:end]
+            self.pending = self.pending[end+2:]
+            self.visible = tag == "content_text"
+            self.ended = tag in ("end_turn", "content_model_end_sampling")
+
+    def finish(self):
+        if self.visible and self.pending == "<":
+            yield "<"
+
+
+def serve(runtime, source, emit, controller=Balance, budget=None):
     def sample():
         emit(dict(sample=True))
         frame = source.readline(257)
@@ -122,6 +158,9 @@ def serve(runtime, source, emit, controller=Balance):
             if len(line) > 256 * 1024 or not line.endswith(b"\n"):
                 raise ValueError("Invalid frame")
             request = json.loads(line)
+            effort = request.get("reasoning_effort", "none")
+            if effort not in ("none", "low", "high", "xhigh"):
+                raise ValueError("Invalid effort")
             messages, limit = request["messages"], request["max_tokens"]
             if (not isinstance(messages, list) or not messages or type(limit) is not int
                     or not 1 <= limit < context or not all(
@@ -130,12 +169,15 @@ def serve(runtime, source, emit, controller=Balance):
                         for m in messages) or messages[-1]["role"] != "user"):
                 raise ValueError("Invalid request")
             runtime.balance = controller(sample)
-            ids, prefix = runtime.tok.encode_messages_with_prefix(messages, reasoning_effort="none")
+            ids, prefix = runtime.tok.encode_messages_with_prefix(messages, reasoning_effort=effort)
             if not ids or len(ids) + limit >= context:
                 emit(dict(error="context"))
                 continue
+            direct = effort == "none"
+            answer = AnswerStream(direct)
+            thinking = 0 if direct else budget(limit, effort)
             stream = runtime.generate_stream(ids, max_tokens=limit, temperature=0.0, top_p=1.0,
-                                             thinking_budget=0, sys_prefix_len=prefix)
+                                             thinking_budget=thinking, sys_prefix_len=prefix)
             count = 0
             first = None
             try:
@@ -145,8 +187,10 @@ def serve(runtime, source, emit, controller=Balance):
                     count += 1
                     if count > limit:
                         raise ValueError("Worker exceeded output limit")
-                    if delta:
-                        emit(dict(delta=delta.replace("<|end_message|>", "")))
+                    for text in answer.feed(delta or ""):
+                        emit(dict(delta=text))
+                for text in answer.finish():
+                    emit(dict(delta=text))
             finally:
                 stream.close()
             result = dict(prompt_tokens=len(ids), completion_tokens=count)
@@ -174,7 +218,7 @@ def main():
     if version("fermion-research") != VERSION:
         raise SystemExit("Unsupported Fermion version")
     from fermion._neutrino2.brand import TOKENIZER_DIR
-    from fermion._neutrino2.runtime import ColliderRuntime
+    from fermion._neutrino2.runtime import ColliderRuntime, default_thinking_budget
 
     def stop(*_):
         raise SystemExit(0)
@@ -191,7 +235,8 @@ def main():
     runtime = BalancedRuntime(model_path=base, tok_dir=TOKENIZER_DIR, backend="metal",
                               max_seq=args.context, spec_path=draft, enable_spec=args.draft_v4,
                               spec_mode="tree", kv_mode="fp16", quiet=True)
-    serve(runtime, sys.stdin.buffer, lambda record: print(json.dumps(record), file=output, flush=True))
+    serve(runtime, sys.stdin.buffer, lambda record: print(json.dumps(record), file=output, flush=True),
+          budget=default_thinking_budget)
 
 
 if __name__ == "__main__":

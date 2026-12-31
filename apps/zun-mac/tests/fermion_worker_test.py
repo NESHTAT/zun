@@ -95,6 +95,24 @@ class BalanceTests(unittest.TestCase):
 
 
 class WorkerTests(unittest.TestCase):
+    def test_control_frames_at_every_split(self):
+        raw = ("<|message_model|><|content_thinking|>private<|end_message|>"
+               "<|message_model|><|content_invoke_tool_json|>payload<|end_message|>"
+               "<|message_model|><|content_text|>a < b > c<|end_turn|>ignored")
+        for split in range(len(raw) + 1):
+            stream = worker["AnswerStream"](False)
+            parts = [*stream.feed(raw[:split]), *stream.feed(raw[split:]), *stream.finish()]
+            self.assertEqual("".join(parts), "a < b > c")
+        stream = worker["AnswerStream"](True)
+        parts = [piece for c in "1<2<|content_thinking|>hidden<|end_mess" for piece in stream.feed(c)]
+        self.assertEqual("".join(parts + list(stream.finish())), "1<2")
+
+    def test_invalid_effort(self):
+        with self.assertRaises(ValueError):
+            self.run_frames(dict(messages=[dict(role="user", content="abc")], max_tokens=8,
+                                 reasoning_effort="unlimited"))
+        self.assertTrue(self.runtime.closed)
+
     def setUp(self):
         self.runtime = Fixture()
         self.events = []
@@ -172,11 +190,21 @@ def pipe_fixture():
     class Engine(Fixture):
         max_seq = 32768
 
+        def encode_messages_with_prefix(self, messages, reasoning_effort):
+            self.effort = reasoning_effort
+            return super().encode_messages_with_prefix(messages, reasoning_effort)
+
         def _apple_prefill(self, tokens, need_logits):
             return None
 
         def generate_stream(self, ids, **kwargs):
             self._apple_prefill(ids, True)
+            if self.effort == "high":
+                assert kwargs["thinking_budget"] == 256
+                yield 3, "<|content_think", {}
+                yield 4, "ing|>hidden<|end_message|><|message_model|><|content_text|>", {}
+            else:
+                assert kwargs["thinking_budget"] == 0
             yield from super().generate_stream(ids, **kwargs)
 
     class Metal(worker["BalancedMetal"], Engine):
@@ -187,7 +215,8 @@ def pipe_fixture():
     def advance(seconds):
         clock[0] += seconds
     worker["serve"](Metal(), sys.stdin.buffer, lambda record: print(json.dumps(record), flush=True),
-                    controller=lambda sample: worker["Balance"](sample, lambda: clock[0], advance))
+                    controller=lambda sample: worker["Balance"](sample, lambda: clock[0], advance),
+                    budget=lambda limit, effort: 256)
 
 
 if __name__ == "__main__" and sys.argv[1:] == ["--pipe-fixture"]:

@@ -638,7 +638,7 @@ for (const key of ['engine', 'effort']) {
     requestingMode = true;
     controls();
     try { await post(key, '', value); }
-    catch { put($('#notice'), 'Не удалось изменить параметры Qwen4. Проверьте состояние сервера.'); }
+    catch { put($('#notice'), 'Не удалось изменить параметры модели. Проверьте состояние сервера.'); }
     finally { requestingMode = false; controls(); }
   };
 }

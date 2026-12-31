@@ -1004,7 +1004,11 @@ enum MLXBundleTests {
             var answer = ""
             let question = Message(role: "user", content: String(repeating: "x", count: size))
             do {
-                let usage = try await channel.send([question], limit: 2048) { answer += $0 }
+                let turns = size == 23 ? [Message(role: "user", content: "first"),
+                                          Message(role: "assistant", content: "Привет!"), question] : [question]
+                let usage = try await channel.send(turns, limit: 2048, effort: size == 23 ? "high" : "none") { answer += $0 }
+                precondition(usage.completion_tokens == (size == 23 ? 4 : 2))
+                precondition(channel.lastBalance?["first_token_s"] != nil)
                 precondition(size != 30720 && usage.prompt_tokens == size && answer == "Привет!")
                 precondition(samples >= (size + 511) / 512 && channel.lastBalance?["gpu_peak_c"] == 50)
             } catch is ModelCLI.Failure {
@@ -1051,6 +1055,20 @@ enum MLXBundleTests {
             if mode == "ready" || mode == "stream" {
                 try await wait { runtime.ready }
                 precondition(runtime.status.context == 32768)
+                let catalog = Catalog()
+                catalog.useWorkspaceFixture(server: true, miraiFree: 26 * gib)
+                let web = WebChat(runtime: runtime, catalog: catalog)
+                runtime.fermionEffort = "high"
+                var snapshots = 0
+                web.testDelivery = { _, data in
+                    let state = try! JSONSerialization.jsonObject(with: data) as! [String: Any]
+                    precondition(state["contextWindow"] as? Int == 32768 && state["model"] as? String == "Neutrino-2")
+                    precondition(state["effort"] as? String == "high" && state["profile"] as? String == "")
+                    precondition(state["vision"] as? Bool == false && state["loadedEngine"] as? String == "Fermion Metal")
+                    snapshots += 1
+                }
+                web.simulateUpdate([UUID(), UUID()])
+                precondition(snapshots == 2)
                 precondition(runtime.apiModel == nil && runtime.status.model == "Neutrino-2")
                 var output = ""
                 channel.sample = { ["cpu": 71, "gpu": 58] }
