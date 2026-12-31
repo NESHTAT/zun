@@ -119,7 +119,11 @@ final class InferenceGuard {
         }
     }
 
+    private(set) var temperatures: (cpu: Float, gpu: Float)?
     private func sample() throws -> Float {
+        temperatures = nil
+        var cpu: Float = 0
+        var graphics: Float?
         try memory.check()
         var readings = ThermalSample()
         for (index, request) in requests.enumerated() {
@@ -127,10 +131,15 @@ final class InferenceGuard {
             if index == gpuIndex, let value {
                 if value >= gpuLimit { throw Failure.temperature }
                 gpu.record(value)
+                graphics = value
+            } else if let value {
+                cpu = max(cpu, value)
             }
             readings.record(value)
         }
-        return try readings.hottest(adaptive: memory.adaptiveSession)
+        let hottest = try readings.hottest(adaptive: memory.adaptiveSession)
+        if !memory.adaptiveSession, cpu > 0, let graphics { temperatures = (cpu, graphics) }
+        return hottest
     }
 
     struct ThermalSample {
