@@ -1016,7 +1016,65 @@ enum MLXBundleTests {
             }
             samples = 0
         }
+        try await checkFermionAPI(channel)
         print("Fermion Swift/Python: synthetic 20659 tokens, overflow and follow-up passed")
+    }
+
+    @MainActor static func checkFermionAPI(_ channel: FermionSession) async throws {
+        var calls = 0
+        let api = try FermionAPI(context: channel.context) { request, emit in
+            calls += 1
+            if request.messages.last?.content == "hold" {
+                try await Task.sleep(for: .seconds(5))
+            }
+            return try await channel.send(request.messages, limit: request.limit, effort: request.effort, delta: emit)
+        }
+        defer { api.stop() }
+        api.start { precondition($0) }
+        for _ in 0..<300 where api.host.isEmpty { try await Task.sleep(for: .milliseconds(10)) }
+        precondition(api.host.hasPrefix("127.0.0.1:"))
+        let config = URLSessionConfiguration.ephemeral
+        config.connectionProxyDictionary = [:]
+        config.timeoutIntervalForRequest = 4
+        let session = URLSession(configuration: config)
+        defer { session.invalidateAndCancel() }
+        func query(_ body: String? = nil, key: String? = nil, origin: Bool = false,
+                   expected: Int = 200) async throws -> String {
+            let path = body == nil ? "models" : "chat/completions"
+            var request = URLRequest(url: URL(string: "http://\(api.host)/v1/\(path)")!)
+            request.setValue("Bearer " + (key ?? api.key), forHTTPHeaderField: "Authorization")
+            if origin { request.setValue("https://example.invalid", forHTTPHeaderField: "Origin") }
+            if let body {
+                request.httpMethod = "POST"
+                request.httpBody = Data(body.utf8)
+                request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            }
+            let (data, response) = try await session.data(for: request)
+            precondition((response as? HTTPURLResponse)?.statusCode == expected)
+            return String(decoding: data, as: UTF8.self)
+        }
+        let models = try await query()
+        precondition(models.contains("neutrino-2") && models.contains("32768"))
+        _ = try await query(key: "invalid", expected: 401)
+        _ = try await query(origin: true, expected: 401)
+        let body = #"{"model":"neutrino-2","messages":[{"role":"user","content":"hello"}],"stream":false}"#
+        _ = try await query(body.replacingOccurrences(of: "user", with: "system"), expected: 400)
+        precondition(calls == 0)
+        let json = try await query(body)
+        precondition(json.contains("Привет!") && json.contains("total_tokens"))
+        let sse = try await query(body.replacingOccurrences(of: "false", with: "true"))
+        precondition(sse.contains("chat.completion.chunk") && sse.contains("Привет") && sse.hasSuffix("data: [DONE]\n\n"))
+        let pending = Task { try await query(body.replacingOccurrences(of: "hello", with: "hold")) }
+        for _ in 0..<100 where calls < 3 { try await Task.sleep(for: .milliseconds(10)) }
+        precondition(calls == 3)
+        _ = try await query(body, expected: 409)
+        pending.cancel()
+        _ = try? await pending.value
+        for _ in 0..<100 where api.hasTurn { try await Task.sleep(for: .milliseconds(10)) }
+        precondition(!api.hasTurn)
+        let next = try await query(body)
+        precondition(next.contains("Привет!") && calls == 4)
+        print("Fermion API: authenticated loopback, JSON, SSE, busy, disconnect and reconnect passed")
     }
 
     @MainActor static func checkFermionLifecycle() async throws {
@@ -1045,14 +1103,43 @@ enum MLXBundleTests {
             }
             fatalError("Fermion fixture timed out")
         }
-        for mode in ["pending", "wrong", "mismatch", "stream", "ready"] {
+        var revoked: String?
+        for mode in ["pending", "wrong", "mismatch", "stream", "api", "api", "ready"] {
             let folder = FileManager.default.temporaryDirectory.appendingPathComponent(mode)
             let channel = try runtime.startFermionFixture(folder)
             let process = runtime.child!
             precondition(!runtime.ready && runtime.status.port == nil)
             do { try runtime.startFermionFixture(folder); fatalError("second child accepted") }
             catch InklingSource.Failure.exists {}
-            if mode == "ready" || mode == "stream" {
+            if mode == "api" {
+                try await wait { runtime.ready }
+                channel.sample = { ["cpu": 71, "gpu": 58] }
+                precondition(runtime.fixtureAPIKey == nil)
+                runtime.keepForClients()
+                try await wait { runtime.servingClients }
+                let key = runtime.fixtureAPIKey!
+                precondition(key != revoked && runtime.clientEndpoint.hasPrefix("http://127.0.0.1:"))
+                precondition(runtime.terminalExample?.contains(key) == false)
+                var request = URLRequest(url: URL(string: runtime.clientEndpoint + "/chat/completions")!, timeoutInterval: 5)
+                request.httpMethod = "POST"
+                request.httpBody = Data(#"{"model":"neutrino-2","max_tokens":8,"messages":[{"role":"user","content":"fixture"}]}"#.utf8)
+                request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+                let session = URLSession(configuration: .ephemeral)
+                defer { session.invalidateAndCancel() }
+                if let revoked {
+                    request.setValue("Bearer " + revoked, forHTTPHeaderField: "Authorization")
+                    let (_, denied) = try await session.data(for: request)
+                    precondition((denied as! HTTPURLResponse).statusCode == 401)
+                }
+                request.setValue("Bearer " + key, forHTTPHeaderField: "Authorization")
+                let (data, response) = try await session.data(for: request)
+                precondition((response as! HTTPURLResponse).statusCode == 200)
+                precondition(String(decoding: data, as: UTF8.self).contains("Привет"))
+                precondition(runtime.messages.isEmpty && runtime.draft == "keep this draft" && runtime.ready)
+                revoked = key
+                runtime.stop()
+                precondition(runtime.fixtureAPIKey == nil && !runtime.servingClients && runtime.terminalExample == nil)
+            } else if mode == "ready" || mode == "stream" {
                 try await wait { runtime.ready }
                 precondition(runtime.status.context == 32768)
                 let catalog = Catalog()
@@ -1069,7 +1156,7 @@ enum MLXBundleTests {
                 }
                 web.simulateUpdate([UUID(), UUID()])
                 precondition(snapshots == 2)
-                precondition(runtime.apiModel == nil && runtime.status.model == "Neutrino-2")
+                precondition(runtime.apiModel == "neutrino-2" && !runtime.servingClients && runtime.status.model == "Neutrino-2")
                 var output = ""
                 channel.sample = { ["cpu": 71, "gpu": 58] }
                 do {
@@ -1114,7 +1201,7 @@ enum MLXBundleTests {
                 let pair = try JSONDecoder().decode([String: Float].self, from: Data(readLine()!.utf8))
                 precondition(pair == ["cpu": 71, "gpu": 58])
                 print(#"{"delta":"Привет"}"#)
-                if mode == "ready" { print(#"{"prompt_tokens":20659,"completion_tokens":1,"balance":{"cpu_peak_c":71,"gpu_peak_c":58}}"#) }
+                if mode == "ready" || mode == "api" { print(#"{"prompt_tokens":20659,"completion_tokens":1,"balance":{"cpu_peak_c":71,"gpu_peak_c":58}}"#) }
                 fflush(stdout)
                 _ = readLine()
             }

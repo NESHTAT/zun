@@ -799,11 +799,17 @@ final class Runtime: ObservableObject {
         clearServerNote()
     }
     @Published private(set) var servingClients = false
-    var apiModel: String? { ready ? apiSession?.alias : nil }
+    private var fermionAPI: FermionAPI?
+    @Published private var apiTurn: UUID?
+    var apiModel: String? { ready ? (usingFermion ? FermionAPI.model : apiSession?.alias) : nil }
+    var clientEndpoint: String {
+        if let fermionAPI, !fermionAPI.host.isEmpty { return "http://\(fermionAPI.host)/v1" }
+        return Self.endpoint
+    }
     private var clipboardRevision: Int?
 
     func copySessionKey() {
-        guard ready, servingClients, let key = apiSession?.key else { return }
+        guard ready, servingClients, let key = fermionAPI?.key ?? apiSession?.key else { return }
         let board = NSPasteboard.general
         board.clearContents()
         board.setData(Data(), forType: .init("org.nspasteboard.ConcealedType"))
@@ -826,8 +832,76 @@ final class Runtime: ObservableObject {
 
     func keepForClients() {
         guard apiModel != nil else { return }
+        if let channel = pipeSession as? FermionSession {
+            guard fermionAPI == nil else { return }
+            do {
+                let api = try FermionAPI(context: channel.context) { [weak self, weak channel] request, emit in
+                    guard let self, let channel else { throw FermionAPI.Failure.unavailable }
+                    return try await self.generateForClient(request, channel: channel, emit: emit)
+                }
+                fermionAPI = api
+                api.start { [weak self, weak api] active in
+                    guard let self, let api, self.fermionAPI === api else { return }
+                    self.servingClients = active
+                    if active { self.cancelIdleChecks() }
+                    else {
+                        self.fermionAPI = nil
+                        self.clearSessionKey()
+                        self.problem = text("Local API unavailable.", "Локальный API недоступен.")
+                        if let child = self.child { self.startIdleChecks(for: child) }
+                    }
+                }
+            } catch { problem = text("Local API unavailable.", "Локальный API недоступен.") }
+            return
+        }
         servingClients = true
         cancelIdleChecks()
+    }
+
+    // API clients own their transcripts. Only the model and admission guards
+    // are shared with the foreground chat, never the draft or saved messages.
+    private func generateForClient(_ request: FermionAPI.Request, channel: FermionSession,
+                                   emit: @escaping (String) -> Void) async throws -> Completion.Usage {
+        guard servingClients, ready, pipeSession === channel else { throw FermionAPI.Failure.unavailable }
+        guard apiTurn == nil, !asking, pendingQuestion == nil else { throw FermionAPI.Failure.busy }
+        let id = UUID()
+        apiTurn = id
+        defer { if apiTurn == id { apiTurn = nil } }
+        try await admitClientTurn()
+        try Task.checkCancellation()
+        guard ready, pipeSession === channel, apiTurn == id else { throw FermionAPI.Failure.unavailable }
+        do {
+            return try await withTaskCancellationHandler {
+                try await channel.send(request.messages, limit: request.limit, effort: request.effort, delta: emit)
+            } onCancel: { [weak self] in
+                Task { @MainActor in
+                    if self?.apiTurn == id { self?.stop() }
+                }
+            }
+        } catch {
+            if apiTurn == id && !(error is ModelCLI.Failure) &&
+                (error as? URLError)?.code != .dataLengthExceedsMaximum { stop() }
+            throw error
+        }
+    }
+
+    private func admitClientTurn() async throws {
+        #if ZUN_WORKSPACE_TEST
+        if child?.executableURL == Bundle.main.executableURL, safety == nil { return }
+        #endif
+        guard let safety else { throw FermionAPI.Failure.unavailable }
+        try await safety.awaitCold()
+        try Task.checkCancellation()
+        try TurnAdmission.check(available: estimatedFreeRAM(), physical: Int64(ProcessInfo.processInfo.physicalMemory))
+        await safety.beginTurn()
+    }
+
+    private func revokeFermionAPI() {
+        guard let api = fermionAPI else { return }
+        fermionAPI = nil
+        apiTurn = nil
+        servingClients = false
+        api.stop()
     }
 
     // The shell history and curl's arguments contain no session credential.
@@ -837,7 +911,7 @@ final class Runtime: ObservableObject {
         (printf 'ZUN API key: '; IFS= read -rs zun_key && printf '\\n' && \
         printf 'Authorization: Bearer %s\\n' "$zun_key" | \
         /usr/bin/curl -q --noproxy '*' -sS -H @- -H 'Content-Type: application/json' \
-        '\(Self.endpoint)/chat/completions' \
+        '\(clientEndpoint)/chat/completions' \
         -d '{"model":"\(alias)","messages":[{"role":"user","content":"Hello!"}],"max_tokens":512}'); echo
         """
     }
@@ -1200,6 +1274,7 @@ final class Runtime: ObservableObject {
     }
 
     #if ZUN_WORKSPACE_TEST
+    var fixtureAPIKey: String? { fermionAPI?.key }
     @discardableResult func startFermionFixture(_ folder: URL) throws -> PipeChat {
         guard child == nil else { throw InklingSource.Failure.exists }
         let process = Self.process(Bundle.main.executableURL!, [])
@@ -1561,6 +1636,7 @@ final class Runtime: ObservableObject {
     }
 
     private func reset() {
+        revokeFermionAPI()
         cancelIdleChecks()
         pendingQuestion = nil
         pipeSession = nil
@@ -1587,6 +1663,7 @@ final class Runtime: ObservableObject {
     }
 
     func stop() {
+        revokeFermionAPI()
         cancelIdleChecks()
         clearSessionKey()
         guard let p = child else { return }
@@ -1917,7 +1994,7 @@ final class Runtime: ObservableObject {
 
     func canSubmit(_ catalog: Catalog) -> Bool {
         guard !asking, pendingQuestion == nil else { return false }
-        if usingFermion { return ready && photo == nil && !catalog.optimized }
+        if usingFermion { return ready && apiTurn == nil && photo == nil && !catalog.optimized }
         if catalog.optimized { return child == nil && local == nil && (photo == nil || photo?.selection == catalog.selectionID) }
         if let photo, photo.selection != catalog.selectionID || catalog.gguf?.daily != true { return false }
         if ready { return true }
@@ -1963,7 +2040,7 @@ final class Runtime: ObservableObject {
 
     func send(coldStart: ColdStart? = nil, workspace: WorkspaceChat? = nil, localOnly: Bool = false) {
         let prompt = draft.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !asking, !prompt.isEmpty, workspace != nil || status.model != nil else { return }
+        guard !asking, apiTurn == nil, !prompt.isEmpty, workspace != nil || status.model != nil else { return }
         let preference = WorkspaceEngine.preference
         let effortSetting = WorkspaceEngine.effort
         let pipeEffort = usingFermion ? (fermionEffort == "disabled" ? "none" : fermionEffort) : nil
