@@ -179,6 +179,7 @@ wide.onchange = () => showSession(wide.matches);
 let questions = [];
 function sidebar(open) {
   const wasOpen = !$('#shade').hidden;
+  const hadFocus = document.activeElement && rail.contains(document.activeElement);
   const drawer = mobile.matches && open;
   document.body.classList.toggle('folded', !open);
   rail.inert = mobile.matches && !open;
@@ -192,7 +193,8 @@ function sidebar(open) {
     query.hidden = true;
     query.value = '';
     filterQuestions();
-    if (mobile.matches && wasOpen) $('#mobileMenu').focus();
+    if (mobile.matches && (wasOpen || hadFocus)) $('#mobileMenu').focus();
+    else if (hadFocus) $('#fold').focus({preventScroll:true});
   }
 }
 function filterQuestions() {
