@@ -23,6 +23,31 @@ enum Payload {
         }
         let installer = operation(zip)
         let skip = { (_: Double, _: String) in }
+        func checkRollback(_ previous: Install.Version?) throws {
+            // Corrupt a sealed resource after staging verification, without
+            // changing the bundle inode or version used by the swap guards.
+            var injected = false
+            do {
+                try installer.install(expected: previous) { progress, _ in
+                    guard progress == 0.9 else { return }
+                    do {
+                        let stages = try fs.contentsOfDirectory(at: installer.folder, includingPropertiesForKeys: nil)
+                            .filter { $0.lastPathComponent.hasPrefix(".zun-") && $0.pathExtension == "noindex" }
+                        precondition(stages.count == 1)
+                        let mark = stages[0].appendingPathComponent("ZUN.app/Contents/Resources/Web/mark.svg")
+                        try Data("invalid".utf8).write(to: mark)
+                        injected = true
+                    } catch { fatalError("Cannot inject fixture fault: \(error)") }
+                }
+                fatalError("Accepted damaged bundle")
+            } catch let failure as Install.Failure {
+                precondition(injected && failure.localizedDescription.contains("проверить или скопировать"))
+            }
+            let current = try installer.inspect()
+            let files = try fs.contentsOfDirectory(atPath: installer.folder.path)
+            precondition(current == previous && files == (previous == nil ? [] : ["ZUN.app"]))
+            print("Post-placement signature failure: restored previous state", previous?.build ?? 0)
+        }
         reject { try operation(zip, running: true).install(expected: nil, report: skip) }
         try Data([0]).write(to: other)
         reject { _ = try installer.inspect() }
@@ -30,6 +55,7 @@ enum Payload {
         let corrupt = home.appendingPathComponent("bad.zip")
         try Data([0]).write(to: corrupt)
         reject { try operation(corrupt).install(expected: nil, report: skip) }
+        try checkRollback(nil)
         try installer.install(expected: nil, report: skip)
         try installer.verifyInstalled()
         reject { try installer.install(expected: installer.inspect(), report: skip) }
@@ -40,6 +66,7 @@ enum Payload {
         let old = URL(fileURLWithPath: CommandLine.arguments[2])
         let bytes = try Data(contentsOf: old)
         let pins = [
+            "6b0e5de2bed5fe5e0c920329acae6834b491da5e7cd7e45b4b67e7c3466ab548": 16,
             "a4d32983cdc6a15ca61fb0b410a12f001500132361748edc070061c7e2dfe4e9": 20,
             "e9d37375321424fbdeb039cdb0c8604b740ff8340b68adf9a1f691c9d190876d": 21
         ]
@@ -58,18 +85,26 @@ enum Payload {
         try run("/usr/bin/ditto", [installer.app.path, reference.path])
         let previous = try installer.inspect()
         precondition(previous?.build == build)
+        precondition(previous?.tag == (build == 16 ? "v0.1.0-alpha.15" : Payload.tag))
         reject { try installer.install(expected: nil, report: skip) }
+        try checkRollback(previous)
+        try run("/usr/bin/diff", ["-qr", reference.path, installer.app.path])
+        try run("/usr/bin/codesign", ["--verify", "--deep", "--strict", installer.app.path])
+        let backupFolder = home.appendingPathComponent("Library/Application Support/ZUN/Retired-interfaces.noindex")
+        let beforeRetry = try fs.contentsOfDirectory(atPath: backupFolder.path)
+        precondition(beforeRetry.count == 1 && beforeRetry[0].hasSuffix(".zip"))
         try installer.install(expected: previous, report: skip)
         try installer.verifyInstalled()
-        let backups = try fs.contentsOfDirectory(atPath: home.appendingPathComponent("Library/Application Support/ZUN/Retired-interfaces.noindex").path)
-        precondition(backups.count == 1 && backups[0].hasSuffix(".zip"))
-        let backup = home.appendingPathComponent("Library/Application Support/ZUN/Retired-interfaces.noindex")
-            .appendingPathComponent(backups[0])
-        let restore = home.appendingPathComponent("restore")
-        try run("/usr/bin/ditto", ["-x", "-k", backup.path, restore.path])
-        let restored = restore.appendingPathComponent("ZUN.app")
-        try run("/usr/bin/diff", ["-qr", reference.path, restored.path])
-        try run("/usr/bin/codesign", ["--verify", "--deep", "--strict", restored.path])
+        let backups = try fs.contentsOfDirectory(atPath: backupFolder.path)
+        precondition(backups.count == 2 && backups.contains(beforeRetry[0]))
+        for name in backups {
+            let backup = backupFolder.appendingPathComponent(name)
+            let restore = home.appendingPathComponent(UUID().uuidString)
+            try run("/usr/bin/ditto", ["-x", "-k", backup.path, restore.path])
+            let restored = restore.appendingPathComponent("ZUN.app")
+            try run("/usr/bin/diff", ["-qr", reference.path, restored.path])
+            try run("/usr/bin/codesign", ["--verify", "--deep", "--strict", restored.path])
+        }
         let files = try fs.contentsOfDirectory(atPath: installer.folder.path)
         precondition(files == ["ZUN.app"])
         let info = installer.app.appendingPathComponent("Contents/Info.plist")
