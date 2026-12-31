@@ -1170,6 +1170,10 @@ enum MLXBundleTests {
         precondition((try? blob.verify(tmp.appendingPathComponent(blob.name))) == nil)
         print("Shared GGUF/MLX manifest, pinned selection, metadata gate and Git blob checks passed")
         try await checkResume(tmp)
+        let neutrino = tmp.appendingPathComponent("neutrino")
+        try fs.createDirectory(at: neutrino, withIntermediateDirectories: false)
+        try await checkResume(neutrino, name: NeutrinoBundle.weights.name)
+        try checkNeutrino(neutrino.resolvingSymlinksInPath())
     }
 
     static func checkPortReuse() {
@@ -1548,12 +1552,43 @@ enum MLXBundleTests {
         precondition(visionArgs.contains("--mmproj") && visionArgs[visionArgs.firstIndex(of: "--ctx-size")! + 1] == "8192")
     }
 
-    static func checkResume(_ tmp: URL) async throws {
+    static func checkNeutrino(_ folder: URL) throws {
+        let base = NeutrinoBundle.weights
+        let draft = NeutrinoBundle.accelerator
+        precondition(base.resumable && draft.resumable && base.hash != draft.hash)
+        let total = (NeutrinoBundle.mac.base + NeutrinoBundle.mac.draft).reduce(Int64(0)) { $0 + $1.size }
+        do {
+            try InklingSource.checkSpace(free: total + (2 << 30), remaining: total)
+            preconditionFailure("missing disk reserve")
+        } catch InklingSource.Failure.space {}
+        try InklingSource.checkSpace(free: total + (2 << 30) + 1, remaining: total)
+        let hash = "5891b5b522d5df086d0ff0b110fbd9d21bb4fc7163af34d08286a2e846f6be03"
+        let fixture = NeutrinoBundle(base: [.init(name: base.name, size: 6, hash: hash)],
+                                     draft: [.init(name: draft.name, size: 6, hash: hash)])
+        let main = folder.appendingPathComponent(base.name)
+        let extra = folder.appendingPathComponent(draft.name)
+        let valid = Data("hello\n".utf8)
+        try valid.write(to: main)
+        precondition((try? fixture.inspect(folder)) == .absent)
+        try valid.write(to: extra)
+        precondition((try? fixture.inspect(folder)) == .verified)
+        try Data("wrong\n".utf8).write(to: extra)
+        precondition((try? fixture.inspect(folder)) == .invalid)
+        try FileManager.default.removeItem(at: extra)
+        try FileManager.default.createSymbolicLink(at: extra, withDestinationURL: main)
+        precondition((try? fixture.inspect(folder)) == .invalid)
+        try Data("wrong\n".utf8).write(to: main)
+        precondition((try? fixture.inspect(folder)) == nil)
+        precondition((try? ModelImport.inspect(folder)) == nil)
+        print("Neutrino: base, optional Draft, corruption, symlink and disk reserve passed")
+    }
+
+    static func checkResume(_ tmp: URL, name: String = "tiny.gguf") async throws {
         let config = URLSessionConfiguration.ephemeral
         config.protocolClasses = [WeightProtocol.self]
         let session = URLSession(configuration: config)
         defer { session.invalidateAndCancel() }
-        let asset = InklingSource.Asset(name: "tiny.gguf", size: 6,
+        let asset = InklingSource.Asset(name: name, size: 6,
             hash: "5891b5b522d5df086d0ff0b110fbd9d21bb4fc7163af34d08286a2e846f6be03")
         let partial = WeightTransfer.path(tmp, asset)
         func fetch(_ route: String, retries: Int = 0) async throws {
