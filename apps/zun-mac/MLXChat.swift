@@ -87,11 +87,15 @@ final class MLXChat: PipeChat {
 
 @MainActor
 class PipeChat {
+    var sample: (() async throws -> [String: Float])?
+    private(set) var lastBalance: [String: Double]?
     private let input = Pipe()
     private let output = Pipe()
     private var lines: AsyncLineSequence<FileHandle.AsyncBytes>.AsyncIterator?
     private struct Reply: Decodable {
         let ready: Bool?
+        let sample: Bool?
+        let balance: [String: Double]?
         let delta, error, backend, version: String?
         let prompt_tokens, completion_tokens: Int?
     }
@@ -120,7 +124,13 @@ class PipeChat {
     func send(_ messages: [Message], limit: Int, delta: (String) -> Void) async throws -> Completion.Usage {
         guard (1..<4096).contains(limit) else { throw URLError(.dataLengthExceedsMaximum) }
         struct Request: Encodable { let messages: [Message]; let max_tokens: Int }
-        var data = try JSONEncoder().encode(Request(messages: messages, max_tokens: limit))
+        lastBalance = nil
+        try await write(Request(messages: messages, max_tokens: limit))
+        return try await receive(limit: limit, delta: delta)
+    }
+
+    private func write(_ frame: some Encodable) async throws {
+        var data = try JSONEncoder().encode(frame)
         data.append(10)
         guard data.count <= 256 * 1024 else { throw URLError(.dataLengthExceedsMaximum) }
         let writer = input.fileHandleForWriting
@@ -128,9 +138,18 @@ class PipeChat {
             guard fcntl(writer.fileDescriptor, F_SETNOSIGPIPE, 1) == 0 else { throw CocoaError(.fileWriteUnknown) }
             try writer.write(contentsOf: data)
         }.value
+    }
+
+    private func receive(limit: Int, delta: (String) -> Void) async throws -> Completion.Usage {
         while true {
             let reply = try await next()
             try Task.checkCancellation()
+            if reply.sample == true {
+                guard let sample else { throw URLError(.cannotDecodeContentData) }
+                do { try await write(try await sample()) }
+                catch { try? input.fileHandleForWriting.close(); throw error }
+                continue
+            }
             if reply.error == "context" {
                 throw ModelCLI.Failure(error: text("Context exceeds 4096 tokens.", "Контекст превышает 4096 токенов."))
             }
@@ -138,6 +157,7 @@ class PipeChat {
             guard let prompt = reply.prompt_tokens, let generated = reply.completion_tokens,
                   (1...limit).contains(generated), (1...4096-limit).contains(prompt)
             else { throw URLError(.cannotDecodeContentData) }
+            lastBalance = reply.balance
             return Completion.Usage(prompt_tokens: prompt, completion_tokens: generated, prompt_tokens_details: nil)
         }
     }

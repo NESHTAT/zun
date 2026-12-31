@@ -1010,12 +1010,14 @@ enum MLXBundleTests {
                 try await wait { runtime.ready }
                 precondition(runtime.apiModel == nil && runtime.status.model == "Neutrino-2")
                 var output = ""
+                channel.sample = { ["cpu": 71, "gpu": 58] }
                 do {
                     let usage = try await channel.send([Message(role: "user", content: "fixture")], limit: 8) { delta in
                         output += delta
                         if mode == "stream" { runtime.stop() }
                     }
                     precondition(mode == "ready" && usage.completion_tokens == 1)
+                    precondition(channel.lastBalance?["cpu_peak_c"] == 71 && channel.lastBalance?["gpu_peak_c"] == 58)
                 } catch {
                     guard mode == "stream" else { throw error }
                 }
@@ -1044,8 +1046,12 @@ enum MLXBundleTests {
                 let request = try JSONSerialization.jsonObject(with: Data(line.utf8)) as! [String: Any]
                 precondition(request["max_tokens"] as? Int == 8)
                 precondition(request["messages"] as? [[String: String]] == [["role": "user", "content": "fixture"]])
+                print(#"{"sample":true}"#)
+                fflush(stdout)
+                let pair = try JSONDecoder().decode([String: Float].self, from: Data(readLine()!.utf8))
+                precondition(pair == ["cpu": 71, "gpu": 58])
                 print(#"{"delta":"Привет"}"#)
-                if mode == "ready" { print(#"{"prompt_tokens":2,"completion_tokens":1}"#) }
+                if mode == "ready" { print(#"{"prompt_tokens":2,"completion_tokens":1,"balance":{"cpu_peak_c":71,"gpu_peak_c":58}}"#) }
                 fflush(stdout)
                 _ = readLine()
             }
