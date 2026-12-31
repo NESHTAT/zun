@@ -32,6 +32,14 @@ private extension View {
     }
 }
 
+private func smallAmount(_ bytes: Int64) -> String {
+    bytes > 0 && bytes < gib / 100 ? "< " + memory(gib / 100) : memory(bytes)
+}
+
+private func remainingDownload(_ bytes: Int64) -> String {
+    text("Remaining: ", "Осталось: ") + smallAmount(bytes)
+}
+
 struct ModelTransfer: View {
     @ObservedObject var catalog: Catalog
     let locked: Bool
@@ -102,6 +110,10 @@ struct ModelTransfer: View {
                         .disabled(locked || catalog.busy)
                 }
                 if catalog.downloadSize > 0 {
+                    if saved < catalog.downloadSize {
+                        Text(remainingDownload(catalog.downloadSize - saved))
+                            .font(.chat(12)).monospacedDigit().foregroundStyle(.primary.opacity(0.78))
+                    }
                     ProgressView(value: min(1, Double(saved) / Double(catalog.downloadSize)))
                         .tint(Color.secondary).accessibilityLabel(text("Saved part", "Сохранённая часть"))
                 }
@@ -270,7 +282,7 @@ struct ModelLibrary: View {
         switch tab {
         case 0: return reviewing != nil || !installedOnly || (!locked && (!catalog.ggufs.isEmpty ||
             catalog.models.contains { Mirai.names.contains($0.name) && $0.missing.isEmpty }))
-        case 1: return !variants.isEmpty || (verifiedOnly && repository == nil && pinned.contains { $0.variant != nil })
+        case 1: return !variants.isEmpty || (verifiedOnly && repository == nil && pinned.contains { $0.variant != nil || $0.mirai })
         default: return false
         }
     }
@@ -562,11 +574,15 @@ struct ModelLibrary: View {
                                              action: @escaping () -> Void) -> some View {
         let saved = catalog.savedBytes(assets)
         if saved > 0 {
+            let remaining = assets.reduce(Int64(0)) { $0 + $1.size } - saved
+            let detail = text("Saved: ", "Уже скачано: ") + memory(saved) +
+                (remaining > 0 ? " · " + remainingDownload(remaining) : "")
             Button(text("Resume", "Продолжить"), action: action)
-                .help(text("Saved: ", "Уже скачано: ") + memory(saved))
+                .help(detail).accessibilityValue(detail)
+            let discard = text("Delete partial download", "Удалить недокачанные файлы")
             Button(role: .destructive) { catalog.discardPartial(assets) } label: {
                 Image(systemName: "trash")
-            }.help(text("Delete partial download", "Удалить недокачанные файлы"))
+            }.help(discard).accessibilityLabel(discard)
         } else {
             Button(title, action: action)
         }
@@ -677,6 +693,14 @@ struct ModelLibrary: View {
                     .onChange(of: verifiedOnly) { clearSearch() }
                 Spacer()
                 if verifiedOnly {
+                    if let free = previewRAM, !locked {
+                        ViewThatFits(in: .horizontal) {
+                            Label(text("Available RAM ≈ ", "Доступно ОЗУ ≈ ") + memory(free), systemImage: "memorychip")
+                                .fixedSize()
+                            Text("RAM ≈ " + memory(free)).fixedSize()
+                            EmptyView()
+                        }.font(.chat(12)).monospacedDigit().foregroundStyle(.primary.opacity(0.78))
+                    }
                     Button(action: loadCounters) {
                         Label(text("Hub statistics", "Статистика Hub"), systemImage: "chart.bar")
                     }.buttonStyle(LibraryButton()).disabled(searching || pinned.isEmpty)
@@ -724,11 +748,22 @@ struct ModelLibrary: View {
                     Text(item.id).lineLimit(1).truncationMode(.middle)
                     if let downloads { Label(downloads.formatted() + period, systemImage: "arrow.down") }
                     if let likes = stats?.likes { Label(likes.formatted(), systemImage: "heart") }
-                }.font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+                }.font(.chat(12)).monospacedDigit().foregroundStyle(.primary.opacity(0.72))
                 if item.mirai {
-                    Text("macOS 27+ · Metal · 32 GiB RAM · 34 GB SSD · 128K / 256K β").font(.caption)
+                    Group {
+                        Text(text("macOS 27+ · Metal · 32 GiB RAM · 34 GB SSD · 128K / 256K β",
+                                  "macOS 27+ · Metal · 32 ГиБ ОЗУ · 34 ГБ SSD · 128K / 256K β"))
+                        Text(text("Files: ", "Файлы: ") + memory(Mirai.total) +
+                             text(" · Free RAM required: ", " · Свободное ОЗУ ≥ ") + memory(Mirai.minimumAvailable))
+                        if let free = previewRAM, !locked, free < Mirai.minimumAvailable {
+                            Label(text("RAM shortfall: ", "Не хватает ОЗУ: ") + smallAmount(Mirai.minimumAvailable - free),
+                                  systemImage: "exclamationmark.triangle")
+                        }
+                    }.font(.chat(12)).monospacedDigit()
                 } else if let variant = item.variant {
                     GGUFMemoryLabel(size: variant.asset.size, available: previewRAM)
+                } else {
+                    Text(text("Files: ", "Файлы: ") + memory(InklingSource.total)).font(.chat(12))
                 }
             }
             Spacer()
@@ -1069,11 +1104,13 @@ struct ModelLibrary: View {
 
         var body: some View {
             let budget = required ?? GGUFModel.budget(size)
-            let caption = "GGUF · \(memory(size)) · \(context / 1024)K · RAM ≈ \(memory(budget))"
+            let caption = text("GGUF file: ", "Файл GGUF: ") + memory(size) +
+                text(" · Context: ", " · Контекст: ") + "\(context / 1024)K" +
+                text(" · RAM ≈ ", " · ОЗУ ≈ ") + memory(budget)
             Group {
                 if let available, available < budget {
                     Text(caption).foregroundStyle(.primary.opacity(0.75))
-                    Label(text("Short by ", "Не хватает ") + memory(budget - available), systemImage: "exclamationmark.triangle")
+                    Label(text("RAM shortfall: ", "Не хватает ОЗУ: ") + smallAmount(budget - available), systemImage: "exclamationmark.triangle")
                         .fontWeight(.medium)
                 } else if available != nil {
                     Text(caption).foregroundStyle(.primary.opacity(0.75))

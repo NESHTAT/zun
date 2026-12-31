@@ -399,8 +399,21 @@ function formatReply(node, text) {
       addRow(head,'th');
       while (i < lines.length && !lines[i].startsWith('```') && cells(lines[i]).length === head.length)
         addRow(cells(lines[i++]),'td');
+      const box = document.createElement('section');
+      const copy = $('#response').content.querySelector('.copy').cloneNode(true);
+      box.className = 'tableBlock';
+      copy.title = 'Скопировать таблицу для Numbers или Excel';
+      copy.setAttribute('aria-label', copy.title);
+      copy.append('Копировать таблицу');
+      copy.onclick = () => {
+        const rows = Array.from(table.rows, row => Array.from(row.cells, cell =>
+          cell.textContent.replace(/[\t\r\n]+/g, ' ')
+        ).join('\t'));
+        copyText(copy, rows.join('\n'));
+      };
       wrap.append(table);
-      parts.append(wrap);
+      box.append(copy, wrap);
+      parts.append(box);
       continue;
     }
     const marker = line.match(/^(#{1,3}|[-*]|>) /);
