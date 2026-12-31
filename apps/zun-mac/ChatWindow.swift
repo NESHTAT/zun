@@ -874,7 +874,15 @@ struct ChatWindow: View {
                         Text(text("Dark", "Тёмная")).tag("dark")
                         Text(text("System", "Системная")).tag("system")
                     }
-                } label: { Image(systemName: "circle.lefthalf.filled").frame(width: 28, height: 28) }
+                } label: {
+                    // AppKit also exposes the menu image description to VoiceOver.
+                    if let image = NSImage(systemSymbolName: "circle.lefthalf.filled",
+                                           accessibilityDescription: text("Theme", "Тема")) {
+                        Image(nsImage: image).frame(width: 28, height: 28)
+                    } else {
+                        Text(text("Theme", "Тема"))
+                    }
+                }
                     .menuStyle(.borderlessButton).menuIndicator(.hidden).tint(.secondary).fixedSize()
                     .accessibilityLabel(text("Theme", "Тема")).help(text("Theme", "Тема"))
                 }
