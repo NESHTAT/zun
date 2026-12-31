@@ -989,13 +989,75 @@ enum MLXBundleTests {
         print("Fresh process: project link, note retry, exact document bytes and draft isolation passed")
     }
 
+    @MainActor static func checkFermionLifecycle() async throws {
+        let runtime = Runtime()
+        runtime.draft = "keep this draft"
+        func wait(_ condition: () -> Bool) async throws {
+            for _ in 0..<500 {
+                if condition() { return }
+                try await Task.sleep(for: .milliseconds(10))
+            }
+            fatalError("Fermion fixture timed out")
+        }
+        for mode in ["pending", "wrong", "stream", "ready"] {
+            let folder = FileManager.default.temporaryDirectory.appendingPathComponent(mode)
+            let channel = try runtime.startFermionFixture(folder)
+            let process = runtime.child!
+            precondition(!runtime.ready && runtime.status.port == nil)
+            do { try runtime.startFermionFixture(folder); fatalError("second child accepted") }
+            catch InklingSource.Failure.exists {}
+            if mode == "ready" || mode == "stream" {
+                try await wait { runtime.ready }
+                precondition(runtime.apiModel == nil && runtime.status.model == "Neutrino-2")
+                var output = ""
+                do {
+                    let usage = try await channel.send([Message(role: "user", content: "fixture")], limit: 8) { delta in
+                        output += delta
+                        if mode == "stream" { runtime.stop() }
+                    }
+                    precondition(mode == "ready" && usage.completion_tokens == 1)
+                } catch {
+                    guard mode == "stream" else { throw error }
+                }
+                precondition(output == "Привет")
+            }
+            if mode == "ready" || mode == "pending" { runtime.stop() }
+            try await wait { runtime.child == nil }
+            precondition(!process.isRunning && !runtime.ready && runtime.draft == "keep this draft")
+            if mode == "wrong" { precondition(!runtime.problem.isEmpty) }
+        }
+        print("Fermion: offline process, cancellation, incompatible version, exclusive ownership and restart passed")
+    }
+
     @MainActor static func main() async throws {
+        if CommandLine.arguments.dropFirst().first == "--model-dir" {
+            let mode = URL(fileURLWithPath: CommandLine.arguments[2]).lastPathComponent
+            let env = ProcessInfo.processInfo.environment
+            precondition(env["FERMION_BACKEND"] == "metal" && env["HF_HUB_OFFLINE"] == "1")
+            precondition(env["COLLIDER_NO_PREFIX_CACHE"] == "1" && env["PYTHONPATH"] == nil)
+            if mode != "pending" {
+                let version = mode == "wrong" ? "0.0" : "0.3.46"
+                print(#"{"ready":true,"backend":"metal","version":"\#(version)"}"#)
+                fflush(stdout)
+            }
+            if let line = readLine() {
+                let request = try JSONSerialization.jsonObject(with: Data(line.utf8)) as! [String: Any]
+                precondition(request["max_tokens"] as? Int == 8)
+                precondition(request["messages"] as? [[String: String]] == [["role": "user", "content": "fixture"]])
+                print(#"{"delta":"Привет"}"#)
+                if mode == "ready" { print(#"{"prompt_tokens":2,"completion_tokens":1}"#) }
+                fflush(stdout)
+                _ = readLine()
+            }
+            return
+        }
         if CommandLine.arguments.dropFirst().first == "--project-restart" {
             precondition(CommandLine.arguments.count == 4)
             let root = URL(fileURLWithPath: CommandLine.arguments[3], isDirectory: true).resolvingSymlinksInPath()
             try checkProjectRestart(CommandLine.arguments[2], in: root)
             return
         }
+        try await checkFermionLifecycle()
         try checkLoadedSessions()
         try await checkStream()
         try checkExperience()

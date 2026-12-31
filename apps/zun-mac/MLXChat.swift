@@ -2,7 +2,7 @@ import Foundation
 import Darwin
 
 @MainActor
-final class MLXChat {
+final class MLXChat: PipeChat {
     static let museQAD = "Muse-Glimmer-1.5-30B-Uncensored-QAD-Q4-MLX"
     static func inspect(root: URL, name: String) async throws -> Inspection {
         try await Task.detached(priority: .utility) {
@@ -37,15 +37,6 @@ final class MLXChat {
     static var executable: URL? {
         let url = URL(fileURLWithPath: "/Applications/oMLX.app/Contents/Resources/Python/cpython-3.11/bin/python3")
         return FileManager.default.isExecutableFile(atPath: url.path) ? url : nil
-    }
-
-    private let input = Pipe()
-    private let output = Pipe()
-    private var lines: AsyncLineSequence<FileHandle.AsyncBytes>.AsyncIterator?
-    private struct Reply: Decodable {
-        let ready: Bool?
-        let delta, error: String?
-        let prompt_tokens, completion_tokens: Int?
     }
 
     private struct Check: Decodable {
@@ -90,6 +81,22 @@ final class MLXChat {
     func configure(_ p: Process, folder: URL) {
         let script = Bundle.main.bundleURL.appendingPathComponent("Contents/Resources/mlx_worker.py")
         p.arguments = ["-I", "-S", "-B", "-u", script.path, folder.path]
+        attach(p)
+    }
+}
+
+@MainActor
+class PipeChat {
+    private let input = Pipe()
+    private let output = Pipe()
+    private var lines: AsyncLineSequence<FileHandle.AsyncBytes>.AsyncIterator?
+    private struct Reply: Decodable {
+        let ready: Bool?
+        let delta, error, backend, version: String?
+        let prompt_tokens, completion_tokens: Int?
+    }
+
+    func attach(_ p: Process) {
         p.standardInput = input
         p.standardOutput = output
         p.qualityOfService = .utility
@@ -104,11 +111,14 @@ final class MLXChat {
         return try JSONDecoder().decode(Reply.self, from: Data(line.utf8))
     }
 
-    func waitReady() async throws {
-        guard try await next().ready == true else { throw URLError(.cannotDecodeContentData) }
+    func waitReady(backend: String? = nil, version: String? = nil) async throws {
+        let reply = try await next()
+        guard reply.ready == true, backend == nil || reply.backend == backend,
+              version == nil || reply.version == version else { throw URLError(.cannotDecodeContentData) }
     }
 
     func send(_ messages: [Message], limit: Int, delta: (String) -> Void) async throws -> Completion.Usage {
+        guard (1..<4096).contains(limit) else { throw URLError(.dataLengthExceedsMaximum) }
         struct Request: Encodable { let messages: [Message]; let max_tokens: Int }
         var data = try JSONEncoder().encode(Request(messages: messages, max_tokens: limit))
         data.append(10)
