@@ -418,7 +418,16 @@ final class Studio: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDel
                                                     "Несохранённые правки и временные версии Canvas тоже будут потеряны.")
         }
         alert.addButton(withTitle: text("Cancel", "Отмена")).keyEquivalent = "\r"
-        alert.addButton(withTitle: text("Quit without saving", "Выйти без сохранения")).hasDestructiveAction = true
+        let quit = alert.addButton(withTitle: text("Quit without saving", "Выйти без сохранения"))
+        quit.hasDestructiveAction = true
+        let warning = NSColor(name: nil) { appearance in
+            appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+                ? NSColor(srgbRed: 1, green: 0.88, blue: 0.86, alpha: 1)
+                : NSColor(srgbRed: 0.32, green: 0.02, blue: 0.01, alpha: 1)
+        }
+        // AppKit sets the destructive title during layout. Keep the system role and bezel.
+        alert.layout()
+        quit.attributedTitle = NSAttributedString(string: quit.title, attributes: [.foregroundColor: warning])
         return alert
     }
 
