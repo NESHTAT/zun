@@ -386,7 +386,19 @@ struct ModelLibrary: View {
         .onChange(of: catalog.openLocalModels) { openRequestedTab() }
         .sheet(item: $reviewing) { item in
             if let draft = item.neutrino {
-                NeutrinoReview(draft: draft) { reviewing = nil }
+                NeutrinoReview(draft: draft, size: item.size, availability: FermionSession.availability,
+                    canStart: canOpen && catalog.selectionID == reviewSelection && !runtime.dictating &&
+                        runtime.editing == nil && runtime.photo == nil && runtime.interrupted.isEmpty,
+                    start: {
+                        guard canOpen, let expected = reviewSelection,
+                              runtime.startFermion(item, catalog: catalog, expected: expected) else {
+                            reviewing = nil
+                            importError = text("Check the folder and engine again.", "Повторите проверку папки и движка.")
+                            return
+                        }
+                        reviewing = nil
+                        returnToChat()
+                    }, close: { reviewing = nil })
             } else {
                 review(item)
             }
@@ -972,8 +984,10 @@ struct ModelLibrary: View {
                             standardModels(folders)
                         }
                         if offerNeutrino {
-                            modelRow("Neutrino-2 · Mac", selected: false) {
-                                Text(text("File check only · Draft v4 optional", "Только проверка файлов · Draft v4 по желанию"))
+                            modelRow("Neutrino-2 · Mac", selected: catalog.fermionSelected) {
+                                Text(FermionSession.availability == .available
+                                    ? text("Fermion Metal · Draft v4 optional", "Fermion Metal · Draft v4 по желанию")
+                                    : text("File check only · Draft v4 optional", "Только проверка файлов · Draft v4 по желанию"))
                                     .font(.caption).foregroundStyle(.secondary)
                             } actions: {
                                 Button(text("Check folder…", "Проверить папку…")) { pickModel(neutrinoOnly: true) }

@@ -190,6 +190,39 @@ final class Catalog: ObservableObject {
     @Published private(set) var serverMode = false
     // Reject browser commands composed against a previous selection, even for identical display names.
     private(set) var selectionID = UUID()
+    private var beforeFermion: (id: UUID, optimized: Bool, server: Bool, name: String?,
+                                gguf: GGUFModel?, inspection: Inspection?)?
+    var fermionSelected: Bool { beforeFermion != nil }
+    private var restoredSelection: UUID?
+    var restoredFromFermion: Bool { selectionID == restoredSelection }
+
+    // A verified external folder is a session selection, never a new library root.
+    func beginFermion(expected: UUID) -> UUID? {
+        guard expected == selectionID, !fermionSelected, !busy, progress == nil,
+              !hasPausedTransfer, pendingSource == nil else { return nil }
+        let id = UUID()
+        beforeFermion = (id, optimized, serverMode, selection, gguf, inspection)
+        optimized = false
+        gguf = nil
+        inspection = nil
+        selection = nil
+        serverMode = true
+        selectionID = id
+        return id
+    }
+
+    func endFermion(_ id: UUID) {
+        guard let prior = beforeFermion, prior.id == id else { return }
+        beforeFermion = nil
+        guard selectionID == id else { return }
+        optimized = prior.optimized
+        serverMode = prior.server
+        selection = prior.name
+        gguf = prior.gguf
+        inspection = prior.inspection
+        selectionID = UUID()
+        restoredSelection = selectionID
+    }
     @Published private(set) var ggufs: [GGUFModel] = []
     @Published private(set) var indexed: [String] = []
     var mlx: Bool { gguf == nil && !mirai && indexed.contains(selection ?? "") }
@@ -202,7 +235,7 @@ final class Catalog: ObservableObject {
     }
     var hasPowerMode: Bool { !optimized && (gguf != nil || mirai) }
     func selectGGUF(_ requested: GGUFModel, remember: Bool = true) {
-        guard !busy, let model = ggufs.first(where: { $0.id == requested.id }) else { return }
+        guard !fermionSelected, !busy, let model = ggufs.first(where: { $0.id == requested.id }) else { return }
         if remember { optimized = false; lastModel.remember(model.file, mode: "gguf") }
         revision += 1
         gguf = model
@@ -213,6 +246,7 @@ final class Catalog: ObservableObject {
         message = nil
     }
     var serverTitle: String {
+        if fermionSelected { return FermionSession.model }
         if mlx { return selection ?? "MLX" }
         return gguf?.title ?? (Mirai.names.contains(selection ?? "") ? "Qwen4 · 35B A3B" : "Inkling Mini · ZUN Q4")
     }
@@ -524,7 +558,7 @@ final class Catalog: ObservableObject {
     }
 
     func refresh(directory: URL? = nil, opening: (item: ModelImport, runtime: Runtime)? = nil) {
-        guard opening?.item.neutrino == nil else { return }
+        guard !fermionSelected, opening?.item.neutrino == nil else { return }
         if opening == nil, let directory, directory != root {
             installed = nil
             suspended = nil
@@ -667,7 +701,7 @@ final class Catalog: ObservableObject {
     }
 
     func select(_ name: String, server: Bool = false, remember: Bool = true) {
-        guard let entry = models.first(where: { $0.name == name }) else { return }
+        guard !fermionSelected, let entry = models.first(where: { $0.name == name }) else { return }
         if remember { optimized = false }
         gguf = nil
         revision += 1
