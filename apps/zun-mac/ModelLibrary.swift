@@ -32,6 +32,14 @@ private extension View {
     }
 }
 
+private func smallAmount(_ bytes: Int64) -> String {
+    bytes > 0 && bytes < gib / 100 ? "< " + memory(gib / 100) : memory(bytes)
+}
+
+private func remainingDownload(_ bytes: Int64) -> String {
+    text("Remaining: ", "Осталось: ") + smallAmount(bytes)
+}
+
 struct ModelTransfer: View {
     @ObservedObject var catalog: Catalog
     let locked: Bool
@@ -102,6 +110,10 @@ struct ModelTransfer: View {
                         .disabled(locked || catalog.busy)
                 }
                 if catalog.downloadSize > 0 {
+                    if saved < catalog.downloadSize {
+                        Text(remainingDownload(catalog.downloadSize - saved))
+                            .font(.chat(12)).monospacedDigit().foregroundStyle(.primary.opacity(0.78))
+                    }
                     ProgressView(value: min(1, Double(saved) / Double(catalog.downloadSize)))
                         .tint(Color.secondary).accessibilityLabel(text("Saved part", "Сохранённая часть"))
                 }
@@ -179,7 +191,7 @@ struct ModelLibrary: View {
         !catalog.hasPausedTransfer && catalog.pendingSource == nil
     }
 
-    private func examine(_ urls: [URL]) -> Bool {
+    private func examine(_ urls: [URL], neutrinoOnly: Bool = false) -> Bool {
         guard canOpen, checking == nil, reviewing == nil else { return false }
         guard urls.count == 1, let url = urls.first, url.isFileURL else {
             importError = text("Choose one local model.", "Выберите одну локальную модель.")
@@ -188,10 +200,18 @@ struct ModelLibrary: View {
         importError = ""
         let selection = catalog.selectionID
         checking = Task {
-            let result = await Task.detached(priority: .userInitiated) { try? ModelImport.inspect(url) }.value
+            let inspection = Task.detached(priority: .userInitiated) { try? ModelImport.inspect(url) }
+            let result = await withTaskCancellationHandler {
+                await inspection.value
+            } onCancel: { inspection.cancel() }
             guard !Task.isCancelled else { return }
             checking = nil
             guard tab == 0, canOpen, catalog.selectionID == selection else { return }
+            if neutrinoOnly && result?.neutrino == nil {
+                importError = text("Check the Neutrino-2 Mac weights, tokenizer, template, config and license files. Draft v4 is optional.",
+                                   "Проверьте веса Neutrino-2 для Mac, токенизатор, шаблон, конфигурацию и файлы лицензии. Draft v4 необязателен.")
+                return
+            }
             guard let result else {
                 importError = text("Check the model: choose a complete standalone GGUF or a supported model folder, without symlinks.",
                                    "Проверьте модель: нужен целый одиночный GGUF или поддерживаемая папка модели без символьных ссылок.")
@@ -203,13 +223,13 @@ struct ModelLibrary: View {
         return true
     }
 
-    private func pickModel() {
+    private func pickModel(neutrinoOnly: Bool = false) {
         let panel = NSOpenPanel()
         panel.canChooseDirectories = true
-        panel.canChooseFiles = true
+        panel.canChooseFiles = !neutrinoOnly
         panel.allowedContentTypes = [.folder, UTType(filenameExtension: "gguf") ?? .data]
         panel.directoryURL = catalog.root
-        if panel.runModal() == .OK { _ = examine(panel.urls) }
+        if panel.runModal() == .OK { _ = examine(panel.urls, neutrinoOnly: neutrinoOnly) }
     }
 
     private func review(_ item: ModelImport) -> some View {
@@ -270,7 +290,7 @@ struct ModelLibrary: View {
         switch tab {
         case 0: return reviewing != nil || !installedOnly || (!locked && (!catalog.ggufs.isEmpty ||
             catalog.models.contains { Mirai.names.contains($0.name) && $0.missing.isEmpty }))
-        case 1: return !variants.isEmpty || (verifiedOnly && repository == nil && pinned.contains { $0.variant != nil })
+        case 1: return !variants.isEmpty || (verifiedOnly && repository == nil && pinned.contains { $0.variant != nil || $0.mirai })
         default: return false
         }
     }
@@ -364,7 +384,25 @@ struct ModelLibrary: View {
         .onChange(of: catalog.openSearch) { openRequestedTab() }
         .onChange(of: catalog.openWorkshop) { openRequestedTab() }
         .onChange(of: catalog.openLocalModels) { openRequestedTab() }
-        .sheet(item: $reviewing) { review($0) }
+        .sheet(item: $reviewing) { item in
+            if let draft = item.neutrino {
+                NeutrinoReview(draft: draft, size: item.size, availability: FermionSession.availability,
+                    canStart: canOpen && catalog.selectionID == reviewSelection && !runtime.dictating &&
+                        runtime.editing == nil && runtime.photo == nil && runtime.interrupted.isEmpty,
+                    start: {
+                        guard canOpen, let expected = reviewSelection,
+                              runtime.startFermion(item, catalog: catalog, expected: expected) else {
+                            reviewing = nil
+                            importError = text("Check the folder and engine again.", "Повторите проверку папки и движка.")
+                            return
+                        }
+                        reviewing = nil
+                        returnToChat()
+                    }, close: { reviewing = nil })
+            } else {
+                review(item)
+            }
+        }
         .sheet(item: $tune) { model in
             VStack(alignment: .leading, spacing: 14) {
                 Text(model.title).font(.chat(18, weight: .semibold)).lineLimit(2).truncationMode(.middle)
@@ -562,11 +600,15 @@ struct ModelLibrary: View {
                                              action: @escaping () -> Void) -> some View {
         let saved = catalog.savedBytes(assets)
         if saved > 0 {
+            let remaining = assets.reduce(Int64(0)) { $0 + $1.size } - saved
+            let detail = text("Saved: ", "Уже скачано: ") + memory(saved) +
+                (remaining > 0 ? " · " + remainingDownload(remaining) : "")
             Button(text("Resume", "Продолжить"), action: action)
-                .help(text("Saved: ", "Уже скачано: ") + memory(saved))
+                .help(detail).accessibilityValue(detail)
+            let discard = text("Delete partial download", "Удалить недокачанные файлы")
             Button(role: .destructive) { catalog.discardPartial(assets) } label: {
                 Image(systemName: "trash")
-            }.help(text("Delete partial download", "Удалить недокачанные файлы"))
+            }.help(discard).accessibilityLabel(discard)
         } else {
             Button(title, action: action)
         }
@@ -677,6 +719,14 @@ struct ModelLibrary: View {
                     .onChange(of: verifiedOnly) { clearSearch() }
                 Spacer()
                 if verifiedOnly {
+                    if let free = previewRAM, !locked {
+                        ViewThatFits(in: .horizontal) {
+                            Label(text("Available RAM ≈ ", "Доступно ОЗУ ≈ ") + memory(free), systemImage: "memorychip")
+                                .fixedSize()
+                            Text("RAM ≈ " + memory(free)).fixedSize()
+                            EmptyView()
+                        }.font(.chat(12)).monospacedDigit().foregroundStyle(.primary.opacity(0.78))
+                    }
                     Button(action: loadCounters) {
                         Label(text("Hub statistics", "Статистика Hub"), systemImage: "chart.bar")
                     }.buttonStyle(LibraryButton()).disabled(searching || pinned.isEmpty)
@@ -724,11 +774,22 @@ struct ModelLibrary: View {
                     Text(item.id).lineLimit(1).truncationMode(.middle)
                     if let downloads { Label(downloads.formatted() + period, systemImage: "arrow.down") }
                     if let likes = stats?.likes { Label(likes.formatted(), systemImage: "heart") }
-                }.font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+                }.font(.chat(12)).monospacedDigit().foregroundStyle(.primary.opacity(0.72))
                 if item.mirai {
-                    Text("macOS 27+ · Metal · 32 GiB RAM · 34 GB SSD · 128K / 256K β").font(.caption)
+                    Group {
+                        Text(text("macOS 27+ · Metal · 32 GiB RAM · 34 GB SSD · 128K / 256K β",
+                                  "macOS 27+ · Metal · 32 ГиБ ОЗУ · 34 ГБ SSD · 128K / 256K β"))
+                        Text(text("Files: ", "Файлы: ") + memory(Mirai.total) +
+                             text(" · Free RAM required: ", " · Свободное ОЗУ ≥ ") + memory(Mirai.minimumAvailable))
+                        if let free = previewRAM, !locked, free < Mirai.minimumAvailable {
+                            Label(text("RAM shortfall: ", "Не хватает ОЗУ: ") + smallAmount(Mirai.minimumAvailable - free),
+                                  systemImage: "exclamationmark.triangle")
+                        }
+                    }.font(.chat(12)).monospacedDigit()
                 } else if let variant = item.variant {
                     GGUFMemoryLabel(size: variant.asset.size, available: previewRAM)
+                } else {
+                    Text(text("Files: ", "Файлы: ") + memory(InklingSource.total)).font(.chat(12))
                 }
             }
             Spacer()
@@ -836,7 +897,9 @@ struct ModelLibrary: View {
         let folders = visibleFolders
         let offerMuse = !installedOnly && !catalog.ggufs.contains(where: { $0.museGlimmer || $0.file.lastPathComponent == GGUFModel.museRelease.path }) &&
             localMatch(GGUFModel.museRelease.path + " " + GGUFModel.museTitle + " GGUF")
-        let count = files.count + bundles.count + folders.count + (optimized ? 1 : 0) + (offerMuse ? 1 : 0)
+        let offerNeutrino = !installedOnly && localMatch("Neutrino-2 Fermion Metal Draft v4")
+        let count = files.count + bundles.count + folders.count + (optimized ? 1 : 0)
+            + (offerMuse ? 1 : 0) + (offerNeutrino ? 1 : 0)
         return VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 10) {
                 LibraryTabs(titles: [text("All", "Все"), text("On this Mac", "На Mac")],
@@ -858,7 +921,7 @@ struct ModelLibrary: View {
                         .labelStyle(.iconOnly).frame(width: 34, height: 34).contentShape(Circle())
                 }.buttonStyle(ComposerCircle()).help(text("Refresh models", "Обновить список моделей"))
                     .disabled(locked || catalog.busy || catalog.progress != nil)
-                Button(action: pickModel) {
+                Button { pickModel() } label: {
                     Label(text("Open model…", "Открыть модель…"), systemImage: "plus")
                 }.buttonStyle(LibraryButton(primary: true)).disabled(!canOpen || checking != nil).fixedSize()
             }
@@ -919,6 +982,17 @@ struct ModelLibrary: View {
                         if !folders.isEmpty {
                             sectionTitle("ZUN", count: folders.count)
                             standardModels(folders)
+                        }
+                        if offerNeutrino {
+                            modelRow("Neutrino-2 · Mac", selected: catalog.fermionSelected) {
+                                Text(FermionSession.availability == .available
+                                    ? text("Fermion Metal · Draft v4 optional", "Fermion Metal · Draft v4 по желанию")
+                                    : text("File check only · Draft v4 optional", "Только проверка файлов · Draft v4 по желанию"))
+                                    .font(.caption).foregroundStyle(.secondary)
+                            } actions: {
+                                Button(text("Check folder…", "Проверить папку…")) { pickModel(neutrinoOnly: true) }
+                                    .disabled(!canOpen || checking != nil)
+                            }
                         }
                     }
                     if let message = catalog.message {
@@ -1069,11 +1143,13 @@ struct ModelLibrary: View {
 
         var body: some View {
             let budget = required ?? GGUFModel.budget(size)
-            let caption = "GGUF · \(memory(size)) · \(context / 1024)K · RAM ≈ \(memory(budget))"
+            let caption = text("GGUF file: ", "Файл GGUF: ") + memory(size) +
+                text(" · Context: ", " · Контекст: ") + "\(context / 1024)K" +
+                text(" · RAM ≈ ", " · ОЗУ ≈ ") + memory(budget)
             Group {
                 if let available, available < budget {
                     Text(caption).foregroundStyle(.primary.opacity(0.75))
-                    Label(text("Short by ", "Не хватает ") + memory(budget - available), systemImage: "exclamationmark.triangle")
+                    Label(text("RAM shortfall: ", "Не хватает ОЗУ: ") + smallAmount(budget - available), systemImage: "exclamationmark.triangle")
                         .fontWeight(.medium)
                 } else if available != nil {
                     Text(caption).foregroundStyle(.primary.opacity(0.75))

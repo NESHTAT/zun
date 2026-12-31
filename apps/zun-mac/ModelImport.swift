@@ -7,6 +7,7 @@ struct ModelImport: Identifiable {
     let inspection: Inspection?
     let format: String
     let size: Int64
+    var neutrino: NeutrinoBundle.Draft?
 
     static func inspect(_ input: URL) throws -> Self {
         let invalid = InklingSource.Failure.integrity
@@ -18,6 +19,11 @@ struct ModelImport: Identifiable {
         let meta = try url.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey])
         guard meta.isSymbolicLink == false else { throw invalid }
         if meta.isDirectory == true {
+            if FileManager.default.fileExists(atPath: url.appendingPathComponent(NeutrinoBundle.weights.name).path) {
+                let draft = try NeutrinoBundle.mac.inspect(url)
+                let size = NeutrinoBundle.weights.size + (draft == .verified ? NeutrinoBundle.accelerator.size : 0)
+                return Self(url: url, gguf: nil, inspection: nil, format: "Neutrino-2 · Mac", size: size, neutrino: draft)
+            }
             let cli = ModelCLI(directory: url.deletingLastPathComponent())
             let info = try cli.inspect(name)
             guard info.weights.fileBytes > 0, info.weights.tensors > 0 else { throw invalid }

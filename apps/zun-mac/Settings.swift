@@ -22,7 +22,7 @@ typealias ViewState<Value> = SwiftUI.State<Value>
 
 enum Page: String, CaseIterable {
     case insights, modelDetails
-    case status, server, network, performance, system, logs, appearance, chat, preferences, models, about, workspace
+    case status, server, network, performance, system, logs, privacy, chat, preferences, models, about, workspace
     var title: String {
         switch self {
         case .status: text("Overview", "Обзор")
@@ -32,7 +32,7 @@ enum Page: String, CaseIterable {
         case .performance: text("Performance", "Производительность")
         case .system: text("Monitoring", "Мониторинг")
         case .logs: text("Logs", "Логи")
-        case .appearance: text("Appearance", "Внешний вид")
+        case .privacy: text("History & privacy", "История и приватность")
         case .chat: text("Chat with ZUN", "Чат с ZUN")
         case .preferences: text("Chat settings", "Настройки чата")
         case .models: text("Models", "Модели")
@@ -43,8 +43,8 @@ enum Page: String, CaseIterable {
     }
     func matchesSettings(_ query: String) -> Bool {
         let keywords: String = switch self {
-        case .preferences: "Dock Quick shortcut theme history browser import export idle expert тема история браузер импорт экспорт простой выгрузка быстрый чат"
-        case .appearance: "theme light dark system тема светлая тёмная системная"
+        case .preferences: "Dock Quick shortcut theme appearance light dark system idle expert тема внешний вид светлая тёмная системная простой выгрузка быстрый чат клавиши интерфейс"
+        case .privacy: "privacy history browser import export local save chats JSON история приватность конфиденциальность браузер импорт экспорт сохранение сохранять чаты переписка на этом Mac"
         case .system: "CPU GPU RAM Mac monitoring temperature thermal speed tokens memory температура нагрев нагрузка скорость токены память ОЗУ"
         case .status: "cache tokens statistics session кеш кэш токены статистика сессия"
         case .performance: "memory budget reasoning limit tokens память бюджет рассуждения лимит токены"
@@ -70,7 +70,7 @@ enum Page: String, CaseIterable {
         case .performance: "bolt.fill"
         case .system: "waveform.path.ecg"
         case .logs: "scroll"
-        case .appearance: "paintbrush"
+        case .privacy: "lock"
         case .chat: "bubble.left.and.bubble.right"
         case .preferences: "slider.horizontal.3"
         case .models, .modelDetails: "cube"
@@ -145,9 +145,9 @@ struct SettingsWindow<Preferences: View>: View {
 
     private var sections: [(String, [Page])] {
         let all: [(String, [Page])] = catalog.optimized ? [
-            ("ZUN", [.preferences, .models, .workspace, .insights, .system, .about])
+            ("ZUN", [.preferences, .privacy, .models, .workspace, .insights, .system, .about])
         ] : [
-            (text("Application", "Приложение"), [.preferences, .appearance, .models]),
+            (text("Application", "Приложение"), [.preferences, .privacy, .models]),
             (text("Activity", "Активность"), [.status, .insights, .system, .performance]),
             (text("Advanced", "Дополнительно"), [.server, .network, .logs]),
             ("ZUN", [.about])
@@ -202,8 +202,9 @@ struct SettingsWindow<Preferences: View>: View {
             VStack(alignment: .leading, spacing: 0) {
                 Text(route.page.title).font(.chat(20, weight: .semibold)).padding(.horizontal, 22).frame(height: 58)
                     .accessibilityAddTraits(.isHeader)
-                if route.page == .preferences {
+                if route.page == .preferences || route.page == .privacy {
                     ScrollView { preferences().frame(maxWidth: .infinity, alignment: .leading) }
+                        .id(route.page)
                 } else if route.page == .models {
                     ModelLibrary(catalog: catalog, runtime: runtime, windowVisible: route.visible,
                                  waiting: route.memoryWait != nil, openChat: openChat)
@@ -426,16 +427,10 @@ struct SettingsWindow<Preferences: View>: View {
         case .logs:
             Button(text("Clear events", "Очистить события")) { runtime.events = [] }
             eventList(80)
-        case .appearance:
-            Picker(text("Theme", "Тема"), selection: $theme) {
-                Text(text("System", "Системная")).tag("system")
-                Text(text("Light", "Светлая")).tag("light")
-                Text(text("Dark", "Тёмная")).tag("dark")
-            }.pickerStyle(.segmented).tile()
         case .about: AboutZUN()
         case .workspace:
             if route.visible { WorkspaceDashboard() }
-        case .chat, .preferences, .models, .modelDetails: EmptyView()
+        case .chat, .preferences, .privacy, .models, .modelDetails: EmptyView()
         }
     }
 
@@ -456,7 +451,7 @@ struct SettingsWindow<Preferences: View>: View {
                 if let command = runtime.terminalExample {
                     heading(text("Connect an app", "Подключение приложений"))
                     VStack(spacing: 12) {
-                        apiField("Base URL", Runtime.endpoint)
+                        apiField("Base URL", runtime.clientEndpoint)
                         apiField("Model ID", alias)
                         apiField("API key", "••••••••••••", secret: true)
                         Text(text("The key clears from the clipboard after 60 seconds.",
@@ -516,7 +511,7 @@ struct SettingsWindow<Preferences: View>: View {
 
     private var endpoints: some View {
         VStack(spacing: 12) {
-            ForEach([Runtime.endpoint, Runtime.endpoint + "/chat/completions"], id: \.self) { value in
+            ForEach([runtime.clientEndpoint, runtime.clientEndpoint + "/chat/completions"], id: \.self) { value in
                 HStack {
                     Text(value).font(.callout.monospaced()).textSelection(.enabled)
                     Spacer()
@@ -531,7 +526,9 @@ struct SettingsWindow<Preferences: View>: View {
     }
 
     @ViewBuilder private var profile: some View {
-        if catalog.hasPowerMode {
+        if runtime.usingFermion {
+            LabeledContent(text("Context", "Контекст"), value: runtime.status.context.map { "\($0 / 1024)K" } ?? "—").tile()
+        } else if catalog.hasPowerMode {
             LabeledContent(text("Profile", "Профиль")) {
                 PowerModeMenu(runtime: runtime, catalog: catalog)
             }.tile()
@@ -545,13 +542,15 @@ struct SettingsWindow<Preferences: View>: View {
     }
 
     private var reasoning: some View {
-        Picker(text("Reasoning", "Рассуждения"), selection: catalog.mirai ? $runtime.miraiEffort : $runtime.effort) {
-            if !catalog.mirai { Text(text("Auto", "Авто")).tag("default") }
+        let limited = runtime.usingFermion || catalog.mirai
+        let selection = runtime.usingFermion ? $runtime.fermionEffort : catalog.mirai ? $runtime.miraiEffort : $runtime.effort
+        return Picker(text("Reasoning", "Рассуждения"), selection: selection) {
+            if !limited { Text(text("Auto", "Авто")).tag("default") }
             Text(text("Off", "Выключены")).tag("disabled")
             Text(text("Low", "Низкий")).tag("low")
-            if !catalog.mirai { Text(text("Medium", "Средний")).tag("medium") }
+            if !limited { Text(text("Medium", "Средний")).tag("medium") }
             Text(text("High", "Высокий")).tag("high")
-            if catalog.mirai { Text(text("Extra high", "Предельный")).tag("xhigh") }
+            if limited { Text(text("Extra high", "Предельный")).tag("xhigh") }
         }.disabled(runtime.asking)
     }
 
