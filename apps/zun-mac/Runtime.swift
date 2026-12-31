@@ -1203,10 +1203,12 @@ final class Runtime: ObservableObject {
             do {
                 try Task.checkCancellation()
                 let check = Task.detached(priority: .utility) {
+                    let files = try NeutrinoBundle.LaunchFiles(bundle: .mac, folder: item.url,
+                                                              draft: item.neutrino == .verified, helper: helper.url)
                     try helper.asset.verify(helper.url)
-                    return try ModelImport.inspect(item.url)
+                    return (try ModelImport.inspect(item.url), files)
                 }
-                let current = try await withTaskCancellationHandler {
+                let (current, files) = try await withTaskCancellationHandler {
                     try await check.value
                 } onCancel: { check.cancel() }
                 guard child === process, !Task.isCancelled else { return }
@@ -1218,6 +1220,8 @@ final class Runtime: ObservableObject {
                 let guardrail = try ServerGuard(stable: true, fermion: true)
                 status.state = "cooling"
                 try await guardrail.awaitCold()
+                guard child === process, !Task.isCancelled else { return }
+                try await Task.detached(priority: .utility) { try files.check() }.value
                 guard child === process, !Task.isCancelled else { return }
                 guard catalog.selectionID == selection, !catalog.busy, catalog.progress == nil,
                       !catalog.optimized, !WorkspaceChat.shared.blocksRestart, !dictating, editing == nil,

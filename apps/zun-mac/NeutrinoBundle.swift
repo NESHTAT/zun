@@ -1,4 +1,5 @@
 import Foundation
+import Darwin
 
 // Mac data only. Verification never loads Fermion libraries or evaluates the template.
 struct NeutrinoBundle {
@@ -26,6 +27,49 @@ struct NeutrinoBundle {
     let base: [Asset]
     let draft: [Asset]
     enum Draft { case absent, verified, invalid }
+
+    // Detect changes across checksum verification and cooldown without hashing weights twice.
+    struct LaunchFiles: Sendable {
+        private struct Stamp: Equatable, Sendable {
+            let device: dev_t
+            let inode: ino_t
+            let size: off_t
+            let changedSeconds, changedNanos, modifiedSeconds, modifiedNanos: Int
+
+            init(_ url: URL) throws {
+                var info = stat()
+                guard url.resolvingSymlinksInPath().path == url.path,
+                      lstat(url.path, &info) == 0, info.st_mode & S_IFMT == S_IFREG
+                else { throw InklingSource.Failure.integrity }
+                device = info.st_dev
+                inode = info.st_ino
+                size = info.st_size
+                changedSeconds = info.st_ctimespec.tv_sec
+                changedNanos = info.st_ctimespec.tv_nsec
+                modifiedSeconds = info.st_mtimespec.tv_sec
+                modifiedNanos = info.st_mtimespec.tv_nsec
+            }
+        }
+
+        private let files: [URL: Stamp]
+
+        init(bundle: NeutrinoBundle, folder: URL, draft: Bool, helper: URL) throws {
+            let assets = bundle.base + (draft ? bundle.draft : [])
+            var files = [helper: try Stamp(helper)]
+            for asset in assets {
+                try Task.checkCancellation()
+                let url = folder.appendingPathComponent(asset.name)
+                files[url] = try Stamp(url)
+            }
+            self.files = files
+        }
+
+        func check() throws {
+            for (url, stamp) in files {
+                guard try Stamp(url) == stamp else { throw InklingSource.Failure.integrity }
+            }
+        }
+    }
 
     func inspect(_ folder: URL) throws -> Draft {
         func verify(_ assets: [Asset]) throws {
