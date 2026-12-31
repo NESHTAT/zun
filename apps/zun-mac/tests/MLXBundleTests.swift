@@ -1128,7 +1128,7 @@ enum MLXBundleTests {
             fatalError("Fermion fixture timed out")
         }
         var revoked: String?
-        for mode in ["pending", "wrong", "mismatch", "stream", "api", "api", "ready"] {
+        for mode in ["pending", "wrong", "mismatch", "stream", "api", "api-disconnect", "api", "ready"] {
             let folder = FileManager.default.temporaryDirectory.appendingPathComponent(mode)
             selection.optimized = true
             let channel = try runtime.startFermionFixture(folder, catalog: selection)
@@ -1137,7 +1137,7 @@ enum MLXBundleTests {
             precondition(!runtime.ready && runtime.status.port == nil)
             do { try runtime.startFermionFixture(folder); fatalError("second child accepted") }
             catch InklingSource.Failure.exists {}
-            if mode == "api" {
+            if mode == "api" || mode == "api-disconnect" {
                 try await wait { runtime.ready }
                 channel.sample = { ["cpu": 71, "gpu": 58] }
                 precondition(runtime.fixtureAPIKey == nil)
@@ -1158,12 +1158,32 @@ enum MLXBundleTests {
                     precondition((denied as! HTTPURLResponse).statusCode == 401)
                 }
                 request.setValue("Bearer " + key, forHTTPHeaderField: "Authorization")
-                let (data, response) = try await session.data(for: request)
-                precondition((response as! HTTPURLResponse).statusCode == 200)
-                precondition(String(decoding: data, as: UTF8.self).contains("Привет"))
-                precondition(runtime.messages.isEmpty && runtime.draft == "keep this draft" && runtime.ready)
+                if mode == "api-disconnect" {
+                    // This worker emits one delta and blocks until the client leaves.
+                    request.httpBody = Data(#"{"model":"neutrino-2","stream":true,"max_tokens":8,"messages":[{"role":"user","content":"fixture"}]}"#.utf8)
+                    let (bytes, response) = try await session.bytes(for: request)
+                    precondition((response as! HTTPURLResponse).statusCode == 200)
+                    precondition(response.mimeType == "text/event-stream")
+                    var received = false
+                    for try await line in bytes.lines where line.contains("Привет") {
+                        precondition(runtime.ready && process.isRunning && runtime.fixtureAPIKey == key)
+                        received = true
+                        bytes.task.cancel()
+                        break
+                    }
+                    precondition(received)
+                    try await wait { runtime.child == nil }
+                    precondition(!process.isRunning && !runtime.ready)
+                    print("Fermion API: SSE disconnect after first content stopped the worker")
+                } else {
+                    let (data, response) = try await session.data(for: request)
+                    precondition((response as! HTTPURLResponse).statusCode == 200)
+                    precondition(String(decoding: data, as: UTF8.self).contains("Привет"))
+                    precondition(runtime.ready)
+                    runtime.stop()
+                }
+                precondition(runtime.messages.isEmpty && runtime.draft == "keep this draft")
                 revoked = key
-                runtime.stop()
                 precondition(runtime.fixtureAPIKey == nil && !runtime.servingClients && runtime.terminalExample == nil)
             } else if mode == "ready" || mode == "stream" {
                 try await wait { runtime.ready }
