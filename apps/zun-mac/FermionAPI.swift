@@ -173,18 +173,22 @@ final class FermionAPI {
             do {
                 let usage = try await generate(request) { value in
                     guard !value.isEmpty else { return }
-                    if stream {
-                        if !started {
-                            self.write(id, self.header("200 OK", "text/event-stream"), final: false)
-                            event(["role":"assistant"])
-                            started = true
-                        }
-                        event(["content":value])
-                    }
+                    guard stream else { answer += value; return }
+                    if started { event(["content":value]); return }
+                    // Delay HTTP success until visible text, preserving leading code indentation.
                     answer += value
+                    guard value.contains(where: { !$0.isWhitespace }) else { return }
+                    self.write(id, self.header("200 OK", "text/event-stream"), final: false)
+                    event(["role":"assistant"])
+                    started = true
+                    event(["content":answer])
+                    answer = ""
                 }
                 try Task.checkCancellation()
-                guard !answer.isEmpty else { fail(id, "502 Bad Gateway"); return }
+                guard started || answer.contains(where: { !$0.isWhitespace }) else {
+                    fail(id, "502 Bad Gateway")
+                    return
+                }
                 let finish = usage.completion_tokens == request.limit ? "length" : "stop"
                 if stream {
                     event([:], finish: finish)
