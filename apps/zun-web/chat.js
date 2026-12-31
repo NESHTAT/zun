@@ -311,8 +311,16 @@ function bottom() {
 function distanceToEnd() {
   return main.scrollHeight - main.clientHeight - main.scrollTop;
 }
+function coversReplyActions() {
+  // The floating shortcut sits just above the footer. Probe its footprint
+  // even when hidden, without walking every message in a long conversation.
+  const {left, width, top} = $('footer').getBoundingClientRect();
+  return [7, 28, 49].some(offset =>
+    document.elementsFromPoint(left + width / 2, top - offset)
+      .some(element => element.matches('.author')));
+}
 main.onscroll = () => {
-  $('#bottom').hidden = distanceToEnd() <= 2;
+  $('#bottom').hidden = distanceToEnd() <= 2 || coversReplyActions();
   const active = questions.findLastIndex(({i}) => feed.children[i]?.offsetTop <= main.scrollTop + 40);
   const current = turns.children[Math.max(0,active)];
   const previous = turns.querySelector('[aria-current]');
