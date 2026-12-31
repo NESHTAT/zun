@@ -30,6 +30,42 @@ struct TurnActivity {
     }
 }
 
+private struct ReplyReasoning: View {
+    let content: String
+    let active: Bool
+    @ViewState private var expanded = false
+
+    var body: some View {
+        ReasoningView(content: content, active: active, expanded: $expanded)
+    }
+}
+
+// Keep display-link updates local to the live status, outside the transcript picker.
+private struct LiveActivity: View {
+    @ObservedObject var reply: LiveReply
+    let phase: TurnActivity.Phase
+
+    private var symbol: String {
+        switch phase {
+        case .searching: "globe"
+        case .context: "doc.text"
+        case .checking: "cpu"
+        case .streaming: "text.alignleft"
+        default: "clock"
+        }
+    }
+
+    var body: some View {
+        let thinking = !reply.reasoning.isEmpty && reply.frame.characters.isEmpty
+        if !thinking {
+            Label(phase.title, systemImage: symbol).font(.callout)
+        }
+        if !reply.reasoning.isEmpty {
+            ReplyReasoning(content: reply.reasoning, active: thinking).id(reply.messageID)
+        }
+    }
+}
+
 struct ChatActivity: View {
     @ObservedObject var runtime: Runtime
     let archive: ChatRecord?
@@ -37,13 +73,12 @@ struct ChatActivity: View {
 
     private var transcript: [Message] { archive?.messages ?? runtime.messages }
 
-    private func step(_ symbol: String, _ label: String, value: String? = nil, active: Bool = false) -> some View {
+    private func step(_ symbol: String, _ label: String, active: Bool = false) -> some View {
         HStack(spacing: 8) {
             Image(systemName: symbol).frame(width: 22, height: 22)
                 .foregroundStyle(active ? Color.orange : .secondary)
             Text(label).font(.callout)
             Spacer(minLength: 0)
-            if let value { Text(value).font(.caption.monospacedDigit()).foregroundStyle(.secondary) }
         }.accessibilityElement(children: .combine)
     }
 
@@ -55,13 +90,15 @@ struct ChatActivity: View {
             if let note = info?.contextNote {
                 Label(note, systemImage: "text.badge.minus").font(.caption).foregroundStyle(.secondary)
             }
-            step("checkmark.circle", text("Reply received", "Ответ получен"),
-                 value: links.isEmpty ? nil : text("Web search", "Веб-поиск"), active: true)
+            step("checkmark.circle", text("Reply received", "Ответ получен"))
+            if !answer.reasoning.isEmpty {
+                ReplyReasoning(content: answer.reasoning, active: false).id(answer.id)
+            }
             if let info, !info.rows.isEmpty {
                 AnswerMetrics(info: info)
             } else {
                 Text(text("No measurements saved for this reply.", "Для этого ответа нет сохранённых замеров."))
-                    .font(.caption).foregroundStyle(.secondary)
+                    .font(.chat(12)).foregroundStyle(.primary.opacity(0.75))
             }
             if !links.isEmpty { SourceCards(sources: links).id(answer.id) }
         }
@@ -79,7 +116,7 @@ struct ChatActivity: View {
                     step("cpu", runtime.label, active: true)
                 } else {
                     let activity = runtime.turnActivity
-                    step("waveform", activity.phase.title, active: true)
+                    LiveActivity(reply: runtime.liveReply, phase: activity.phase)
                     if !activity.sources.isEmpty { SourceCards(sources: activity.sources) }
                 }
             } else {
@@ -108,7 +145,7 @@ struct ChatActivity: View {
                     }
                     if chosen > 0, transcript[chosen - 1].role == "user" {
                         Text(verbatim: String(transcript[chosen - 1].content.prefix(180)))
-                            .lineLimit(3).foregroundStyle(.secondary).font(.callout)
+                            .lineLimit(3).foregroundStyle(.primary.opacity(0.75)).font(.callout)
                     }
                     completed(answer)
                 } else if !stopped {

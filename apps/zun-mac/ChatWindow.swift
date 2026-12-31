@@ -2646,12 +2646,12 @@ struct SourceCards: View {
         if !items.isEmpty {
             VStack(alignment: .leading, spacing: 9) {
                 HStack(spacing: 6) {
-                    Label("Источники", systemImage: "globe").font(.chat(13, weight: .medium))
+                    Label(text("Sources", "Источники"), systemImage: "globe").font(.chat(13, weight: .medium))
                     Text("\(items.count)").font(.chat(11, weight: .medium)).padding(.horizontal, 6)
                         .frame(height: 18).background(.primary.opacity(0.07), in: Capsule())
                     Spacer()
                     if items.count > 2 {
-                        Button(expanded ? "Свернуть" : "Все источники") { expanded.toggle() }
+                        Button(expanded ? text("Collapse", "Свернуть") : text("Show all", "Все источники")) { expanded.toggle() }
                             .buttonStyle(.plain).font(.chat(12))
                     }
                 }.foregroundStyle(.secondary)
