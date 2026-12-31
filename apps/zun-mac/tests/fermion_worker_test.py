@@ -1,7 +1,9 @@
 import io
 import json
+import os
 from pathlib import Path
 import runpy
+import subprocess
 import sys
 import unittest
 
@@ -139,6 +141,24 @@ class BalanceTests(unittest.TestCase):
 
 
 class WorkerTests(unittest.TestCase):
+    def test_disk_caches_disabled_before_runtime_import(self):
+        # Stop at the version check, before any Fermion code or weights are loaded.
+        probe = """
+import importlib.metadata, os, runpy, sys
+def version(name):
+    if name != 'fermion-research':
+        raise SystemExit(2)
+    if os.environ.get('COLLIDER_NO_PREFIX_CACHE') != '1' or os.environ.get('FERMION_CONV_SPILL_GB') != '0':
+        raise SystemExit(3)
+    raise SystemExit(0)
+importlib.metadata.version = version
+sys.frozen = True
+sys.argv = [sys.argv[1], '--model-dir', '.', '--context', '4096']
+runpy.run_path(sys.argv[0], run_name='__main__')
+"""
+        subprocess.run([sys.executable, "-I", "-c", probe, worker["__file__"]], check=True,
+                       env=dict(os.environ, COLLIDER_NO_PREFIX_CACHE="0", FERMION_CONV_SPILL_GB="6"))
+
     def test_control_frames_at_every_split(self):
         raw = ("<|message_model|><|content_thinking|>private<|end_message|>"
                "<|message_model|><|content_invoke_tool_json|>payload<|end_message|>"
