@@ -18,9 +18,12 @@ enum InklingSource {
         let name: String
         let size: Int64
         let hash: String
+        private var isWeight: Bool {
+            name.hasSuffix(".safetensors") || name.lowercased().hasSuffix(".gguf") || name.hasSuffix(".weights")
+        }
         var resumable: Bool {
             hash.count == 64 && hash.allSatisfy({ $0.isASCII && $0.isHexDigit }) &&
-                (name.hasSuffix(".safetensors") || name.lowercased().hasSuffix(".gguf"))
+                isWeight
         }
 
         func verify(_ url: URL) throws {
@@ -32,7 +35,7 @@ enum InklingSource {
             if size >= 1 << 30 { _ = fcntl(file.fileDescriptor, F_NOCACHE, 1) }
             // Hub uses Git blob IDs for small non-LFS metadata, never for weights.
             if hash.count == 40 {
-                guard size <= 64 << 20, !name.hasSuffix(".safetensors"), !name.hasSuffix(".gguf")
+                guard size <= 64 << 20, !isWeight
                 else { throw Failure.integrity }
                 var git = Insecure.SHA1()
                 git.update(data: Data("blob \(size)\0".utf8))
@@ -118,6 +121,10 @@ enum InklingSource {
         }
     }
 
+    static func checkSpace(free: Int64, remaining: Int64) throws {
+        guard remaining >= 0, free > remaining, free - remaining > 2 << 30 else { throw Failure.space }
+    }
+
     static func install(at root: URL, variant: GGUFVariant? = nil, bundle: MLXBundle? = nil, mirai: Bool = false, pause: Pause,
                         progress: @escaping @Sendable (Double) -> Void) async throws {
         guard variant == nil || bundle == nil else { throw Failure.integrity }
@@ -140,7 +147,7 @@ enum InklingSource {
             remaining -= count
         }
         let free = try root.resourceValues(forKeys: [.volumeAvailableCapacityKey]).volumeAvailableCapacity ?? 0
-        guard Int64(free) > remaining + (2 << 30) else { throw Failure.space }
+        try checkSpace(free: Int64(free), remaining: remaining)
         let stagingRoot = root.appendingPathComponent(".zun-\(UUID().uuidString)")
         try fs.createDirectory(at: stagingRoot, withIntermediateDirectories: false)
         defer { try? fs.removeItem(at: stagingRoot) }
