@@ -2065,8 +2065,13 @@ final class Runtime: ObservableObject {
         let effortSetting = WorkspaceEngine.effort
         let pipeEffort = usingFermion ? (fermionEffort == "disabled" ? "none" : fermionEffort) : nil
         let localModel = status.model
+        #if ZUN_WORKSPACE_TEST
+        let fixture = usingFermion && child?.executableURL == Bundle.main.executableURL && safety == nil
+        #else
+        let fixture = false
+        #endif
         if workspace == nil {
-            guard ready, child?.executableURL != nil, safety != nil else { return }
+            guard ready, child?.executableURL != nil, safety != nil || fixture else { return }
         } else if child != nil { return }
         let id = UUID()
         token = id
@@ -2118,7 +2123,7 @@ final class Runtime: ObservableObject {
                     }
                     input = try await workspace.context(input, model: model, photo: picture)
                     guard token == id, !Task.isCancelled else { return }
-                } else {
+                } else if !fixture {
                 guard let url = child?.executableURL, let safety else { return }
                 cooling = true
                 if pipeSession == nil && metalSession == nil {
@@ -2203,7 +2208,13 @@ final class Runtime: ObservableObject {
                     usage = stream.usage
                     serverTimings = stream.timings
                 }
-                guard id == token, liveReply.hasAnswerText else { throw URLError(.badServerResponse) }
+                guard id == token, !Task.isCancelled else { return }
+                if usingFermion && !liveReply.hasAnswerText {
+                    // The worker returned a valid final frame. Retrying does not require reloading it.
+                    throw ModelCLI.Failure(error: text("No visible answer. Try again or increase the reply limit.",
+                                                       "В ответе нет текста. Повторите запрос или увеличьте лимит ответа."))
+                }
+                guard liveReply.hasAnswerText else { throw URLError(.badServerResponse) }
                 let seconds = ContinuousClock.now.seconds(since: start)
                 // A short pipe reply may finish before the first display frame.
                 if usingFermion {
