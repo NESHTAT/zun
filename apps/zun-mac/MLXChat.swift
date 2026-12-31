@@ -101,6 +101,18 @@ class PipeChat {
         let balance: [String: Double]?
         let delta, error, backend, version: String?
         let prompt_tokens, completion_tokens: Int?
+
+        var handshake: Bool { ready != nil || context != nil || backend != nil || version != nil }
+        var usage: Bool { prompt_tokens != nil || completion_tokens != nil || balance != nil }
+        var singleEvent: Bool {
+            // Never act on one part of a mixed frame and silently discard the rest.
+            switch (handshake, sample, delta, error, usage) {
+            case (true, nil, nil, nil, false), (false, true, nil, nil, false),
+                 (false, nil, .some, nil, false), (false, nil, nil, .some, false),
+                 (false, nil, nil, nil, true): return true
+            default: return false
+            }
+        }
     }
 
     func attach(_ p: Process) {
@@ -115,7 +127,9 @@ class PipeChat {
         lines = nil
         guard let line = try await iterator.next() else { throw URLError(.networkConnectionLost) }
         lines = iterator
-        return try JSONDecoder().decode(Reply.self, from: Data(line.utf8))
+        let reply = try JSONDecoder().decode(Reply.self, from: Data(line.utf8))
+        guard reply.singleEvent else { throw URLError(.cannotDecodeContentData) }
+        return reply
     }
 
     func waitReady(backend: String? = nil, version: String? = nil, verifyContext: Bool = false) async throws {
@@ -147,19 +161,25 @@ class PipeChat {
     }
 
     private func receive(limit: Int, delta: (String) -> Void) async throws -> Completion.Usage {
+        var started = false
         while true {
             let reply = try await next()
             try Task.checkCancellation()
             if reply.sample == true {
                 guard let sample else { throw URLError(.cannotDecodeContentData) }
+                started = true
                 do { try await write(try await sample()) }
                 catch { try? input.fileHandleForWriting.close(); throw error }
                 continue
             }
-            if reply.error == "context" {
+            if !started && reply.error == "context" {
                 throw ModelCLI.Failure(error: text("Context exceeds \(context) tokens.", "Контекст превышает \(context) токенов."))
             }
-            if let value = reply.delta { delta(value); continue }
+            if let value = reply.delta {
+                started = true
+                delta(value)
+                continue
+            }
             guard let prompt = reply.prompt_tokens, let generated = reply.completion_tokens,
                   (1...limit).contains(generated), (1...context-limit).contains(prompt)
             else { throw URLError(.cannotDecodeContentData) }

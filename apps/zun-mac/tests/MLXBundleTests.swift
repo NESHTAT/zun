@@ -1023,7 +1023,44 @@ enum MLXBundleTests {
         print("Fermion sensor: sample, pressure, timeout and cancellation passed")
     }
 
+    @MainActor static func checkInvalidPipeReplies() async throws {
+        let cases: [(String, String, Int)] = [
+            (#"{"error":"context","delta":"bad"}"#, "", 0),
+            (#"{"sample":true,"delta":"bad"}"#, "", 0),
+            (#"{"error":"unexpected","prompt_tokens":1,"completion_tokens":1}"#, "", 0),
+            (#"{"delta":"bad","prompt_tokens":1,"completion_tokens":1}"#, "", 0),
+            (#"{"ready":true,"delta":"bad"}"#, "", 0),
+            (#"{"delta":"partial"}"# + "\n" + #"{"error":"context"}"#, "partial", 0),
+            (#"{"sample":true}"# + "\n" + #"{"error":"context"}"#, "", 1)
+        ]
+        for (frames, expected, samples) in cases {
+            let process = Process()
+            process.executableURL = URL(fileURLWithPath: "/usr/bin/env")
+            process.arguments = ["python3", "-I", "-c", """
+                import sys
+                input()
+                print(sys.argv[1], flush=True)
+                if sys.argv[1].startswith('{"sample":true}'):
+                    input()
+                print('{"prompt_tokens":1,"completion_tokens":1}', flush=True)
+                """, frames]
+            let channel = FermionSession(context: 32768)
+            channel.attach(process)
+            var reads = 0, answer = ""
+            channel.sample = { reads += 1; return ["cpu": 55, "gpu": 50] }
+            try process.run()
+            defer { if process.isRunning { process.terminate() } }
+            do {
+                _ = try await channel.send([Message(role: "user", content: "fixture")], limit: 8) { answer += $0 }
+                fatalError("Accepted invalid reply")
+            } catch let error as URLError where error.code == .cannotDecodeContentData {}
+            precondition(answer == expected && reads == samples && channel.lastBalance == nil)
+        }
+        print("Pipe: mixed frames and late context refusals rejected")
+    }
+
     @MainActor static func checkFermionPipe() async throws {
+        try await checkInvalidPipeReplies()
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/usr/bin/env")
         process.arguments = ["python3", "-I", "apps/zun-mac/tests/fermion_worker_test.py", "--pipe-fixture"]
