@@ -1138,9 +1138,10 @@ final class Runtime: ObservableObject {
                 guard child === process, !Task.isCancelled else { return }
                 guard catalog.selectionID == selection, !catalog.busy, catalog.progress == nil,
                       !catalog.optimized, !WorkspaceChat.shared.blocksRestart else { reset(); return }
-                try FermionSession.checkAdmission()
+                let draft = current.neutrino == .verified
+                let window = try FermionSession.checkAdmission(draft: draft)
                 safety = guardrail
-                try launchFermion(process, folder: current.url, draft: current.neutrino == .verified) {
+                try launchFermion(process, folder: current.url, draft: draft, window: window) {
                     catalog.selectionID == selection && !catalog.optimized && !WorkspaceChat.shared.blocksRestart
                 }
             } catch {
@@ -1151,9 +1152,9 @@ final class Runtime: ObservableObject {
         }
     }
 
-    private func launchFermion(_ process: Process, folder: URL, draft: Bool,
+    private func launchFermion(_ process: Process, folder: URL, draft: Bool, window: FermionSession.Window,
                                stillSelected: @escaping @MainActor () -> Bool) throws {
-        let channel = FermionSession()
+        let channel = FermionSession(context: window.rawValue)
         if let safety { channel.sample = { try await safety.balancedSample() } }
         channel.configure(process, folder: folder, draft: draft)
         pipeSession = channel
@@ -1167,7 +1168,7 @@ final class Runtime: ObservableObject {
             }
         }
         try process.run()
-        status = RuntimeStatus(state: "loading", model: FermionSession.model, profile: "Fermion Metal", context: 4096)
+        status = RuntimeStatus(state: "loading", model: FermionSession.model, profile: "Fermion Metal", context: channel.context)
         if let safety { watchSafety(process, guardrail: safety) }
         monitor = Task {
             let timeout = Task {
@@ -1178,7 +1179,7 @@ final class Runtime: ObservableObject {
             }
             defer { timeout.cancel() }
             do {
-                try await channel.waitReady(backend: "metal", version: FermionSession.version)
+                try await channel.waitReady(backend: "metal", version: FermionSession.version, verifyContext: true)
                 guard child === process, !Task.isCancelled else { return }
                 await safety?.markResident()
                 guard child === process, process.isRunning, !Task.isCancelled else { return }
@@ -1201,7 +1202,7 @@ final class Runtime: ObservableObject {
         guard child == nil else { throw InklingSource.Failure.exists }
         let process = Self.process(Bundle.main.executableURL!, [])
         child = process
-        try launchFermion(process, folder: folder, draft: false) { true }
+        try launchFermion(process, folder: folder, draft: false, window: .extended) { true }
         return pipeSession!
     }
     #endif

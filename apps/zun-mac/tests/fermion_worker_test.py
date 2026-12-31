@@ -2,6 +2,7 @@ import io
 import json
 from pathlib import Path
 import runpy
+import sys
 import unittest
 
 worker = runpy.run_path(str(Path(__file__).resolve().parents[1] / "fermion_worker.py"))
@@ -9,6 +10,8 @@ worker = runpy.run_path(str(Path(__file__).resolve().parents[1] / "fermion_worke
 
 class Fixture:
     backend_kind = "metal"
+    max_seq = 4096
+    kv_mode = "fp16"
     closed = False
 
     def __init__(self):
@@ -104,10 +107,28 @@ class WorkerTests(unittest.TestCase):
         def turn(content):
             return dict(messages=[dict(role="user", content=content)], max_tokens=4)
         self.run_frames(turn("x" * 4095), turn("abc"))
-        self.assertEqual(self.events, [dict(ready=True, backend="metal", version="0.3.46"),
+        self.assertEqual(self.events, [dict(ready=True, backend="metal", version="0.3.46", context=4096),
                                       dict(error="context"), dict(delta="Привет"), dict(delta="!"),
                                       dict(prompt_tokens=3, completion_tokens=2)])
         self.assertTrue(self.runtime.closed)
+
+    def test_long_prompt_and_reserved_token(self):
+        self.runtime.max_seq = 32768
+        def turn(size):
+            return dict(messages=[dict(role="user", content="x" * size)], max_tokens=2048)
+        self.run_frames(turn(30720), turn(20659), turn(30719))
+        self.assertEqual(self.events[0]["context"], 32768)
+        self.assertEqual(self.events[1], dict(error="context"))
+        self.assertEqual([e["prompt_tokens"] for e in self.events if "prompt_tokens" in e], [20659, 30719])
+
+    def test_unbudgeted_cache_or_window_rejected(self):
+        for key, value in [("kv_mode", "k4v2"), ("max_seq", 65536)]:
+            self.runtime = Fixture()
+            setattr(self.runtime, key, value)
+            with self.assertRaises(RuntimeError):
+                self.run_frames()
+            self.assertTrue(self.runtime.closed)
+            self.assertFalse(self.events)
 
     def test_no_backend_fallback(self):
         self.runtime.backend_kind = "cpu"
@@ -147,5 +168,29 @@ class WorkerTests(unittest.TestCase):
         self.assertTrue(self.runtime.closed)
 
 
-if __name__ == "__main__":
+def pipe_fixture():
+    class Engine(Fixture):
+        max_seq = 32768
+
+        def _apple_prefill(self, tokens, need_logits):
+            return None
+
+        def generate_stream(self, ids, **kwargs):
+            self._apple_prefill(ids, True)
+            yield from super().generate_stream(ids, **kwargs)
+
+    class Metal(worker["BalancedMetal"], Engine):
+        pass
+
+    # Exercise the actual framing and pacing code with a virtual monotonic clock.
+    clock = [0.0]
+    def advance(seconds):
+        clock[0] += seconds
+    worker["serve"](Metal(), sys.stdin.buffer, lambda record: print(json.dumps(record), flush=True),
+                    controller=lambda sample: worker["Balance"](sample, lambda: clock[0], advance))
+
+
+if __name__ == "__main__" and sys.argv[1:] == ["--pipe-fixture"]:
+    pipe_fixture()
+elif __name__ == "__main__":
     unittest.main()

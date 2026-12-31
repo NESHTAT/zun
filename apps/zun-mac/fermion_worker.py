@@ -8,7 +8,7 @@ import sys
 import time
 
 VERSION = "0.3.46"
-CONTEXT = 4096
+WINDOWS = (4096, 8192, 16384, 32768)
 
 
 class Balance:
@@ -100,7 +100,7 @@ class BalancedMetal:
             stream.close()
 
 
-def serve(runtime, source, emit):
+def serve(runtime, source, emit, controller=Balance):
     def sample():
         emit(dict(sample=True))
         frame = source.readline(257)
@@ -111,7 +111,10 @@ def serve(runtime, source, emit):
     try:
         if runtime.backend_kind != "metal":
             raise RuntimeError("Unexpected backend")
-        emit(dict(ready=True, backend="metal", version=VERSION))
+        context = runtime.max_seq
+        if context not in WINDOWS or runtime.kv_mode != "fp16":
+            raise RuntimeError("Unexpected context or cache mode")
+        emit(dict(ready=True, backend="metal", version=VERSION, context=context))
         while True:
             line = source.readline(256 * 1024 + 1)
             if not line:
@@ -121,14 +124,14 @@ def serve(runtime, source, emit):
             request = json.loads(line)
             messages, limit = request["messages"], request["max_tokens"]
             if (not isinstance(messages, list) or not messages or type(limit) is not int
-                    or not 1 <= limit < CONTEXT or not all(
+                    or not 1 <= limit < context or not all(
                         isinstance(m, dict) and set(m) == {"role", "content"}
                         and m["role"] in ("user", "assistant") and isinstance(m["content"], str)
                         for m in messages) or messages[-1]["role"] != "user"):
                 raise ValueError("Invalid request")
-            runtime.balance = Balance(sample)
+            runtime.balance = controller(sample)
             ids, prefix = runtime.tok.encode_messages_with_prefix(messages, reasoning_effort="none")
-            if not ids or len(ids) + limit >= CONTEXT:
+            if not ids or len(ids) + limit >= context:
                 emit(dict(error="context"))
                 continue
             stream = runtime.generate_stream(ids, max_tokens=limit, temperature=0.0, top_p=1.0,
@@ -159,6 +162,7 @@ def main():
         raise SystemExit("Packaged helper required")
     parser = argparse.ArgumentParser()
     parser.add_argument("--model-dir", required=True, type=Path)
+    parser.add_argument("--context", required=True, type=int, choices=WINDOWS)
     parser.add_argument("--draft-v4", action="store_true")
     args = parser.parse_args()
     # Keep native diagnostics off the protocol stream, including during imports.
@@ -185,7 +189,7 @@ def main():
         pass
 
     runtime = BalancedRuntime(model_path=base, tok_dir=TOKENIZER_DIR, backend="metal",
-                              max_seq=CONTEXT, spec_path=draft, enable_spec=args.draft_v4,
+                              max_seq=args.context, spec_path=draft, enable_spec=args.draft_v4,
                               spec_mode="tree", kv_mode="fp16", quiet=True)
     serve(runtime, sys.stdin.buffer, lambda record: print(json.dumps(record), file=output, flush=True))
 

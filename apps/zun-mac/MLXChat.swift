@@ -87,6 +87,8 @@ final class MLXChat: PipeChat {
 
 @MainActor
 class PipeChat {
+    let context: Int
+    init(context: Int = 4096) { self.context = context }
     var sample: (() async throws -> [String: Float])?
     private(set) var lastBalance: [String: Double]?
     private let input = Pipe()
@@ -94,6 +96,7 @@ class PipeChat {
     private var lines: AsyncLineSequence<FileHandle.AsyncBytes>.AsyncIterator?
     private struct Reply: Decodable {
         let ready: Bool?
+        let context: Int?
         let sample: Bool?
         let balance: [String: Double]?
         let delta, error, backend, version: String?
@@ -115,14 +118,14 @@ class PipeChat {
         return try JSONDecoder().decode(Reply.self, from: Data(line.utf8))
     }
 
-    func waitReady(backend: String? = nil, version: String? = nil) async throws {
+    func waitReady(backend: String? = nil, version: String? = nil, verifyContext: Bool = false) async throws {
         let reply = try await next()
-        guard reply.ready == true, backend == nil || reply.backend == backend,
+        guard reply.ready == true, !verifyContext || reply.context == context, backend == nil || reply.backend == backend,
               version == nil || reply.version == version else { throw URLError(.cannotDecodeContentData) }
     }
 
     func send(_ messages: [Message], limit: Int, delta: (String) -> Void) async throws -> Completion.Usage {
-        guard (1..<4096).contains(limit) else { throw URLError(.dataLengthExceedsMaximum) }
+        guard (1..<context).contains(limit) else { throw URLError(.dataLengthExceedsMaximum) }
         struct Request: Encodable { let messages: [Message]; let max_tokens: Int }
         lastBalance = nil
         try await write(Request(messages: messages, max_tokens: limit))
@@ -151,11 +154,11 @@ class PipeChat {
                 continue
             }
             if reply.error == "context" {
-                throw ModelCLI.Failure(error: text("Context exceeds 4096 tokens.", "Контекст превышает 4096 токенов."))
+                throw ModelCLI.Failure(error: text("Context exceeds \(context) tokens.", "Контекст превышает \(context) токенов."))
             }
             if let value = reply.delta { delta(value); continue }
             guard let prompt = reply.prompt_tokens, let generated = reply.completion_tokens,
-                  (1...limit).contains(generated), (1...4096-limit).contains(prompt)
+                  (1...limit).contains(generated), (1...context-limit).contains(prompt)
             else { throw URLError(.cannotDecodeContentData) }
             lastBalance = reply.balance
             return Completion.Usage(prompt_tokens: prompt, completion_tokens: generated, prompt_tokens_details: nil)

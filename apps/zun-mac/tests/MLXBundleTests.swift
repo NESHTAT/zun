@@ -989,7 +989,49 @@ enum MLXBundleTests {
         print("Fresh process: project link, note retry, exact document bytes and draft isolation passed")
     }
 
+    @MainActor static func checkFermionPipe() async throws {
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/usr/bin/env")
+        process.arguments = ["python3", "-I", "apps/zun-mac/tests/fermion_worker_test.py", "--pipe-fixture"]
+        let channel = FermionSession(context: 32768)
+        channel.attach(process)
+        var samples = 0
+        channel.sample = { samples += 1; return ["cpu": 55, "gpu": 50] }
+        try process.run()
+        defer { if process.isRunning { process.terminate() } }
+        try await channel.waitReady(backend: "metal", version: FermionSession.version, verifyContext: true)
+        for size in [20659, 30720, 23] {
+            var answer = ""
+            let question = Message(role: "user", content: String(repeating: "x", count: size))
+            do {
+                let usage = try await channel.send([question], limit: 2048) { answer += $0 }
+                precondition(size != 30720 && usage.prompt_tokens == size && answer == "Привет!")
+                precondition(samples >= (size + 511) / 512 && channel.lastBalance?["gpu_peak_c"] == 50)
+            } catch is ModelCLI.Failure {
+                precondition(size == 30720 && answer.isEmpty && channel.lastBalance == nil && samples == 0)
+            }
+            samples = 0
+        }
+        print("Fermion Swift/Python: synthetic 20659 tokens, overflow and follow-up passed")
+    }
+
     @MainActor static func checkFermionLifecycle() async throws {
+        typealias Window = FermionSession.Window
+        func fit(_ free: Int64?, physical: UInt64 = 32 << 30, metal: UInt64 = 24 << 30,
+                 draft: Bool = true) -> Window? {
+            try? Window.fit(physical: physical, free: free, metal: metal, draft: draft)
+        }
+        let floor = Mirai.minimumAvailable
+        precondition(fit(nil) == nil && fit(floor - 1) == nil && fit(floor) == .compact)
+        precondition(fit(26 * gib, physical: 31 << 30) == nil && fit(26 * gib, metal: 0) == nil)
+        for (extraMiB, window) in [(384, Window.medium), (1152, .large), (2560, .extended)] {
+            let threshold = floor + (Int64(extraMiB) << 20)
+            precondition(fit(threshold) == window && fit(threshold - 1) != window)
+        }
+        let budget = UInt64(Window.extended.workingSet(draft: false) / 85 + 1) * 100
+        precondition(fit(26 * gib, metal: budget, draft: false) == .extended)
+        precondition(fit(26 * gib, metal: budget) == .large)
+        precondition(MLXChat().context == 4096)
         let runtime = Runtime()
         runtime.draft = "keep this draft"
         func wait(_ condition: () -> Bool) async throws {
@@ -999,7 +1041,7 @@ enum MLXBundleTests {
             }
             fatalError("Fermion fixture timed out")
         }
-        for mode in ["pending", "wrong", "stream", "ready"] {
+        for mode in ["pending", "wrong", "mismatch", "stream", "ready"] {
             let folder = FileManager.default.temporaryDirectory.appendingPathComponent(mode)
             let channel = try runtime.startFermionFixture(folder)
             let process = runtime.child!
@@ -1008,6 +1050,7 @@ enum MLXBundleTests {
             catch InklingSource.Failure.exists {}
             if mode == "ready" || mode == "stream" {
                 try await wait { runtime.ready }
+                precondition(runtime.status.context == 32768)
                 precondition(runtime.apiModel == nil && runtime.status.model == "Neutrino-2")
                 var output = ""
                 channel.sample = { ["cpu": 71, "gpu": 58] }
@@ -1016,7 +1059,7 @@ enum MLXBundleTests {
                         output += delta
                         if mode == "stream" { runtime.stop() }
                     }
-                    precondition(mode == "ready" && usage.completion_tokens == 1)
+                    precondition(mode == "ready" && usage.completion_tokens == 1 && usage.prompt_tokens == 20659)
                     precondition(channel.lastBalance?["cpu_peak_c"] == 71 && channel.lastBalance?["gpu_peak_c"] == 58)
                 } catch {
                     guard mode == "stream" else { throw error }
@@ -1026,7 +1069,7 @@ enum MLXBundleTests {
             if mode == "ready" || mode == "pending" { runtime.stop() }
             try await wait { runtime.child == nil }
             precondition(!process.isRunning && !runtime.ready && runtime.draft == "keep this draft")
-            if mode == "wrong" { precondition(!runtime.problem.isEmpty) }
+            if mode == "wrong" || mode == "mismatch" { precondition(!runtime.problem.isEmpty) }
         }
         print("Fermion: offline process, cancellation, incompatible version, exclusive ownership and restart passed")
     }
@@ -1039,7 +1082,9 @@ enum MLXBundleTests {
             precondition(env["COLLIDER_NO_PREFIX_CACHE"] == "1" && env["PYTHONPATH"] == nil)
             if mode != "pending" {
                 let version = mode == "wrong" ? "0.0" : "0.3.46"
-                print(#"{"ready":true,"backend":"metal","version":"\#(version)"}"#)
+                precondition(Array(CommandLine.arguments.suffix(2)) == ["--context", "32768"])
+                let context = mode == "mismatch" ? 4096 : 32768
+                print(#"{"ready":true,"backend":"metal","version":"\#(version)","context":\#(context)}"#)
                 fflush(stdout)
             }
             if let line = readLine() {
@@ -1051,7 +1096,7 @@ enum MLXBundleTests {
                 let pair = try JSONDecoder().decode([String: Float].self, from: Data(readLine()!.utf8))
                 precondition(pair == ["cpu": 71, "gpu": 58])
                 print(#"{"delta":"Привет"}"#)
-                if mode == "ready" { print(#"{"prompt_tokens":2,"completion_tokens":1,"balance":{"cpu_peak_c":71,"gpu_peak_c":58}}"#) }
+                if mode == "ready" { print(#"{"prompt_tokens":20659,"completion_tokens":1,"balance":{"cpu_peak_c":71,"gpu_peak_c":58}}"#) }
                 fflush(stdout)
                 _ = readLine()
             }
@@ -1064,6 +1109,7 @@ enum MLXBundleTests {
             return
         }
         try await checkFermionLifecycle()
+        try await checkFermionPipe()
         try checkLoadedSessions()
         try await checkStream()
         try checkExperience()
