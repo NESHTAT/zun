@@ -67,6 +67,8 @@ struct ChatWindow: View {
     private enum InspectorTab { case profile, activity, session }
     @ViewState private var inspectorTab = InspectorTab.session
     @ViewState private var search = ""
+    @ViewState private var projectFilter: ChatProjectChoice?
+    @ViewState private var filteringProjects = false
     @ViewState private var historyDay = Date.now
     @ViewState private var archive: ChatRecord?
     private enum RenameTarget { case active(UUID), saved(UUID) }
@@ -173,14 +175,9 @@ struct ChatWindow: View {
         metal?.engine(for: workspacePreference) ?? WorkspaceEngine(rawValue: workspacePreference) ?? .metal
     }
     @ViewState private var changingMetal = false
+    @ViewState private var engineSettingsOpen = false
     private var ended: Bool { !catalog.optimized && runtime.child == nil && !runtime.messages.isEmpty }
-    private var model: String {
-        if catalog.optimized { return "Qwen4 35B · A3B" }
-        if catalog.serverMode { return catalog.serverTitle }
-        if let name = runtime.status.model, external { return name }
-        return catalog.localModel != nil
-            ? runtime.persona?.name ?? catalog.localTitle : text("Choose model", "Выбрать модель")
-    }
+    private var model: String { runtime.chatModelTitle(catalog) }
     private var canSend: Bool {
         !voice.active && archive == nil && !runtime.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty &&
             runtime.canSubmit(catalog)
@@ -285,7 +282,7 @@ struct ChatWindow: View {
             archive = nil
             smartOpen = false
             runtime.photo = nil
-            runtime.clearServerNote()
+            if !catalog.restoredFromFermion { runtime.clearServerNote() }
         }
         .onChange(of: waitEligible) { if !waitEligible { route.memoryWait = nil } }
         .onChange(of: catalog.selectionID) { route.memoryWait = nil }
@@ -417,7 +414,7 @@ struct ChatWindow: View {
         }
     }
 
-    private var conversation: some View {
+    private var conversationLayout: some View {
         GeometryReader { geo in
             let split = route.editorOpen && geo.size.width >= 1020
             let left = sidebar && (!inspector || geo.size.width >= 1050) && (!split || geo.size.width >= 1220)
@@ -462,6 +459,10 @@ struct ChatWindow: View {
         .ignoresSafeArea()
         .foregroundStyle(neutral(245, 26))
         .tint(accent)
+    }
+
+    private var conversationSheets: some View {
+        conversationLayout
         .overlay(alignment: .top) {
             if let name = catalog.completedDownload, !directChat {
                 HStack {
@@ -503,6 +504,10 @@ struct ChatWindow: View {
                 }
             }.padding(20).frame(width: 520, height: 380)
         }
+    }
+
+    private var conversation: some View {
+        conversationSheets
         .onAppear {
             applyTheme()
             focused = true
@@ -513,6 +518,9 @@ struct ChatWindow: View {
             if catalog.selection != nil { smartOpen = false }
         }
         .onChange(of: canChoose) { if !canChoose { smartOpen = false } }
+        .onChange(of: route.projectsOpen) {
+            if route.projectsOpen { projectFilter = nil; filteringProjects = false }
+        }
         .onChange(of: route.visible && showingChat && choosing && noModels && catalog.progress != nil,
                   initial: true) { _, preparing in
             if directChat {
@@ -526,12 +534,12 @@ struct ChatWindow: View {
         }
         .onChange(of: choosing) { if showingChat && !choosing && canChoose && !searchingChats { focused = true } }
         .onChange(of: catalog.selection) {
-            runtime.clearServerNote()
+            if !catalog.restoredFromFermion { runtime.clearServerNote() }
             if let selected = catalog.selection, selected != InklingSource.folder, runtime.persona?.lora != nil {
                 runtime.apply(nil)
             }
         }
-        .onChange(of: catalog.serverMode) { runtime.clearServerNote() }
+        .onChange(of: catalog.serverMode) { if !catalog.restoredFromFermion { runtime.clearServerNote() } }
         .onChange(of: runtime.asking) {
             if runtime.asking { speech.stop(); voice.cancel() }
             if showingChat && !route.editorOpen && !runtime.asking && !searchingChats && archive == nil && !choosing { focused = true }
@@ -575,6 +583,7 @@ struct ChatWindow: View {
         searchingChats = false
         archive = nil
         search = ""
+        projectFilter = nil
         runtime.newChat()
         focused = true
     }
@@ -671,7 +680,20 @@ struct ChatWindow: View {
             if catalog.optimized {
                 if let metal {
                     ChatStatus(reply: runtime.liveReply, snapshot: metal, asking: runtime.asking,
-                               searching: !runtime.lookupQuery.isEmpty, changing: changingMetal)
+                               searching: !runtime.lookupQuery.isEmpty, changing: changingMetal,
+                               engine: workspaceEngine) { engineSettingsOpen = true }
+                        .popover(isPresented: $engineSettingsOpen, arrowEdge: .top) {
+                            VStack(alignment: .leading, spacing: 12) {
+                                Text(text("Model settings", "Настройки модели"))
+                                    .font(.chat(15, weight: .semibold)).accessibilityAddTraits(.isHeader)
+                                WorkspaceEngineMenu(state: metal, action: metalAction, expanded: true)
+                                    .disabled(runtime.asking || changingMetal || route.memoryWait != nil)
+                                if let notice = metal.shortNotice {
+                                    Label(notice, systemImage: "exclamationmark.circle")
+                                        .font(.chat(12)).fixedSize(horizontal: false, vertical: true)
+                                }
+                            }.padding(16).frame(width: 304)
+                        }
                 }
             }
             if !choosing && !messages.isEmpty && !route.editorOpen {
@@ -784,17 +806,31 @@ struct ChatWindow: View {
                 .background(surface.opacity(searchingChats || !search.isEmpty ? 1 : 0), in: RoundedRectangle(cornerRadius: 9))
                 .overlay(RoundedRectangle(cornerRadius: 9).strokeBorder(accent.opacity(searchingChats ? 0.45 : 0)).allowsHitTesting(false))
             VStack(spacing: 1) {
-                shortcut(text("Projects", "Проекты"), "folder", expanded: expanded) {
-                    catalog.libraryOpen = false
-                    if let id = archive?.id {
-                        if let project = runtime.history.first(where: { $0.id == id })?.projectID {
+                HStack(spacing: 0) {
+                    shortcut(text("Projects", "Проекты"), "folder", expanded: expanded) {
+                        catalog.libraryOpen = false
+                        if let project = projectFilter?.id {
+                            route.selectedProject = project
+                        } else if let id = archive?.id {
+                            if let project = runtime.history.first(where: { $0.id == id })?.projectID {
+                                route.selectedProject = project
+                            }
+                        } else if let project = runtime.activeProject {
                             route.selectedProject = project
                         }
-                    } else if let project = runtime.activeProject {
-                        route.selectedProject = project
+                        route.projectsOpen = true
+                    }.keyboardShortcut("p", modifiers: [.command, .shift])
+                    if expanded {
+                        icon(projectFilter == nil ? "line.3.horizontal.decrease.circle" : "line.3.horizontal.decrease.circle.fill",
+                             text("Filter chats by project", "Фильтр чатов по проекту")) { filteringProjects = true }
+                            .popover(isPresented: $filteringProjects, arrowEdge: .trailing) {
+                                ChatProjectPicker(file: route.projectFile, selection: projectFilter?.id) { choice in
+                                    filteringProjects = false
+                                    withAnimation(motion) { projectFilter = choice }
+                                }
+                            }
                     }
-                    route.projectsOpen = true
-                }.keyboardShortcut("p", modifiers: [.command, .shift])
+                }
                 shortcut(text("Models", "Модели"), "cube", expanded: expanded) {
                     catalog.openLocalModels = true
                     catalog.libraryOpen = true
@@ -889,13 +925,39 @@ struct ChatWindow: View {
 
     private var chatHistory: some View {
         let query = search.trimmingCharacters(in: .whitespacesAndNewlines)
-        let current = !runtime.messages.isEmpty && (query.isEmpty || runtime.activeTitle.localizedCaseInsensitiveContains(query)
+        let project = projectFilter?.id
+        let current = !runtime.messages.isEmpty && (project == nil || runtime.activeProject == project)
+            && (query.isEmpty || runtime.activeTitle.localizedCaseInsensitiveContains(query)
             || runtime.messages.contains { $0.content.localizedCaseInsensitiveContains(query) })
-        let results = runtime.history.filter { $0.matches(query) }.sorted {
+        let results = runtime.history.filter { (project == nil || $0.projectID == project) && $0.matches(query) }.sorted {
             if $0.isPinned != $1.isPinned { return $0.isPinned }
             return ($0.lastReplyAt ?? .distantPast) > ($1.lastReplyAt ?? .distantPast)
         }
-        return ScrollView {
+        return VStack(spacing: 0) {
+            if let filter = projectFilter {
+                Button {
+                    withAnimation(motion) { projectFilter = nil }
+                } label: {
+                    HStack(spacing: 7) {
+                        Image(systemName: "folder")
+                        Text(verbatim: filter.title).lineLimit(1)
+                        Spacer(minLength: 0)
+                        Image(systemName: "xmark")
+                    }.font(.chat(12, weight: .medium)).padding(.horizontal, 10).frame(height: 30)
+                        .background(.primary.opacity(0.08), in: RoundedRectangle(cornerRadius: 9))
+                }.buttonStyle(ChatIconStyle(compact: true))
+                    .accessibilityLabel(text("Clear project filter", "Сбросить фильтр проекта") + ": " + filter.title)
+                    .help(filter.title + " · " + text("Show all chats", "Показать все чаты"))
+                if query.isEmpty && !current && results.isEmpty {
+                    historyHeading(text("No chats in this project", "В проекте пока нет чатов"))
+                }
+            }
+            historyList(query: query, current: current, results: results).id(project)
+        }
+    }
+
+    private func historyList(query: String, current: Bool, results: [ChatRecord]) -> some View {
+        ScrollView {
             LazyVStack(alignment: .leading, spacing: 2) {
                 if !query.isEmpty {
                     historyHeading(text("Results", "Результаты") + " · \(results.count + (current ? 1 : 0))")
@@ -1718,7 +1780,8 @@ struct ChatWindow: View {
     }
 
     private func reasoningMenu(muse: Bool) -> some View {
-        let selection = muse ? $runtime.museEffort : catalog.mirai ? $runtime.miraiEffort : $runtime.effort
+        let selection = runtime.usingFermion ? $runtime.fermionEffort :
+            (muse ? $runtime.museEffort : catalog.mirai ? $runtime.miraiEffort : $runtime.effort)
         let title = text("Reasoning", "Рассуждения")
         let levels: [(id: String, name: String)] = [
             ("default", text("Auto", "Авто")), ("disabled", text("Off", "Выкл.")),
@@ -1727,7 +1790,7 @@ struct ChatWindow: View {
         ]
         let choices = levels.filter { level in
             if muse { return level.id != "disabled" && level.id != "default" }
-            if catalog.mirai { return WorkspaceEngine.efforts.contains(level.id) }
+            if runtime.usingFermion || catalog.mirai { return WorkspaceEngine.efforts.contains(level.id) }
             return level.id != "xhigh"
         }
         let current = choices.first { $0.id == selection.wrappedValue }?.name ?? title
@@ -1896,6 +1959,8 @@ struct ChatWindow: View {
                         WorkspaceEngineMenu(state: metal, action: metalAction)
                             .disabled(changingMetal || runtime.asking || route.memoryWait != nil)
                     }
+                } else if runtime.usingFermion {
+                    if runtime.ready { reasoningMenu(muse: false) }
                 } else if catalog.hasPowerMode {
                     PowerModeMenu(runtime: runtime, catalog: catalog)
                     if catalog.gguf?.museGlimmer == true { reasoningMenu(muse: true) }
@@ -1993,17 +2058,7 @@ struct ChatWindow: View {
                 sectionTitle(text("Saved chat", "Сохранённый чат"), "archivebox")
             }
             if let info = messages.last(where: { $0.role == "assistant" })?.info, !info.rows.isEmpty {
-                VStack(alignment: .leading, spacing: 10) {
-                    sectionTitle(text("Last answer", "Последний ответ"), "chart.bar")
-                    if let rate = info.rate {
-                        Text(info.rateText(rate)).font(.chat(21, weight: .semibold))
-                    }
-                    DisclosureGroup(text("Details", "Подробности")) {
-                        ForEach(info.rows, id: \.label) { row in
-                            LabeledContent(row.label, value: row.value).padding(.top, 5)
-                        }
-                    }
-                }
+                lastAnswer(info)
             }
             if archive == nil {
                 DisclosureGroup(text("Session totals", "За весь сеанс")) {
@@ -2014,6 +2069,38 @@ struct ChatWindow: View {
                 Label(text("Projects", "Проекты"), systemImage: "folder")
             }.buttonStyle(.plain)
         }.font(.chat(13)).monospacedDigit()
+    }
+
+    private func lastAnswer(_ info: AnswerInfo) -> some View {
+        let details = info.rows(includingSummary: false)
+        return VStack(alignment: .leading, spacing: 10) {
+            sectionTitle(text("Last answer", "Последний ответ"), "chart.bar")
+            if let rate = info.rate {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(info.rateText(rate)).font(.chat(21, weight: .semibold))
+                    if info.rateEstimated == true {
+                        Text(text("Estimated speed", "Оценка скорости"))
+                            .font(.chat(12)).foregroundStyle(neutral(168, 98))
+                    }
+                }.accessibilityElement(children: .combine)
+            }
+            if let first = info.first {
+                LabeledContent(text("First text", "До первого текста"), value: info.duration(first))
+            }
+            if let seconds = info.seconds {
+                LabeledContent(text("Total time", "Общее время"), value: info.duration(seconds))
+            }
+            if let output = info.output {
+                LabeledContent(text("Output tokens", "Токенов в ответе"), value: output.formatted())
+            }
+            if !details.isEmpty {
+                DisclosureGroup(text("Details", "Подробности")) {
+                    ForEach(details, id: \.label) { row in
+                        LabeledContent(row.label, value: row.value).padding(.top, 5)
+                    }
+                }
+            }
+        }
     }
 
     private var sessionTotals: some View {
@@ -2053,24 +2140,21 @@ struct ChatWindow: View {
                         if let reason = metal.shortNotice {
                             Label(reason, systemImage: "exclamationmark.circle").font(.chat(12))
                         }
-                        if metal.ready, let ram = metal.ram, ram.isFinite, ram >= 0 {
-                            LabeledContent(text("Model RAM", "Память модели")) {
-                                Text(ram.formatted(.number.precision(.fractionLength(1))) + text(" GiB", " ГиБ"))
-                            }
-                        }
                     } else {
                         Text(text("Workspace · No data", "Workspace · Нет данных")).foregroundStyle(neutral(168, 98))
                     }
-                    DisclosureGroup("Возможности") {
+                    DisclosureGroup(text("Capabilities", "Возможности")) {
                         VStack(alignment: .leading, spacing: 9) {
-                            Label("Текст, код и перевод", systemImage: "text.alignleft")
-                            Label("Фото и скриншоты · бета", systemImage: "photo")
-                            Text("Одно изображение на вопрос. Для повторного анализа прикрепите его снова.")
-                            Label("Диктовка и озвучка macOS", systemImage: "speaker.wave.2")
-                            Text("Аудиофайлы, видео и генерация изображений недоступны.")
+                            Label(text("Text, code and translation", "Текст, код и перевод"), systemImage: "text.alignleft")
+                            Label(text("Photos and screenshots · beta", "Фото и скриншоты · бета"), systemImage: "photo")
+                            Text(text("One image per question. Attach it again to repeat the analysis.",
+                                      "Одно изображение на вопрос. Для повторного анализа прикрепите его снова."))
+                            Label(text("macOS dictation and speech", "Диктовка и озвучка macOS"), systemImage: "speaker.wave.2")
+                            Text(text("Audio files, video and image generation are unavailable.",
+                                      "Аудиофайлы, видео и генерация изображений недоступны."))
                         }.font(.callout).foregroundStyle(.secondary).padding(.top, 6)
                     }
-                    Button("Центр управления") { show(.workspace) }
+                    Button(text("Control Center", "Центр управления")) { show(.workspace) }
                 } else if external || catalog.serverMode {
                     if !expert && !external && runtime.canStart(catalog) {
                         Button(text("Check memory", "Проверить память")) { runtime.start(catalog, checkOnly: true) }
@@ -2143,9 +2227,14 @@ struct ChatWindow: View {
 
     private var preferences: some View {
         VStack(alignment: .leading, spacing: 18) {
-            preferenceSection(text("Interface & shortcuts", "Интерфейс и клавиши"), "macwindow") { interfacePreferences }
-            preferenceSection(text("History & privacy", "История и приватность"), "lock") { historyPreferences }
-            preferenceSection(text("Model behavior", "Работа модели"), "cpu") { modelPreferences }
+            if route.page == .privacy {
+                preferenceSection(text("Local storage", "Хранение на Mac"), "internaldrive") { historyPreferences }
+                preferenceSection(text("Browser access", "Доступ из браузера"), "globe") { browserPreferences }
+                preferenceSection(text("Import & export", "Импорт и экспорт"), "arrow.left.arrow.right") { transferPreferences }
+            } else {
+                preferenceSection(text("Interface & shortcuts", "Интерфейс и клавиши"), "macwindow") { interfacePreferences }
+                preferenceSection(text("Model behavior", "Работа модели"), "cpu") { modelPreferences }
+            }
         }.font(.chat(13)).toggleStyle(.switch).controlSize(.small)
             .padding(.horizontal, 22).padding(.bottom, 22).frame(maxWidth: 800, alignment: .leading)
     }
@@ -2180,14 +2269,22 @@ struct ChatWindow: View {
         }
     }
 
-    private var historyPreferences: some View {
+    private var browserPreferences: some View {
         VStack(alignment: .leading, spacing: 10) {
             Toggle(isOn: $browserHistory) {
                 Text(text("Show chat history in the browser", "Показывать историю чатов в браузере")).frame(maxWidth: .infinity, alignment: .leading)
             }
-            Text(text("Connected ZUN tabs can list and reopen chats, including imports.",
-                      "Подключённые вкладки ZUN смогут видеть названия и открывать чаты, включая импортированные."))
+            Text(browserHistory ?
+                 text("Connected ZUN tabs can list and reopen chats, including imports, even when local saving is off.",
+                      "Вкладки ZUN видят список чатов и могут открывать переписки, включая импортированные, даже если сохранение на Mac выключено.") :
+                 text("Connected ZUN tabs still show the current chat, but cannot browse history.",
+                      "Вкладки ZUN по-прежнему показывают текущий чат, но не дают просматривать историю."))
                 .font(.chat(12)).foregroundStyle(neutral(174, 92)).fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    private var historyPreferences: some View {
+        VStack(alignment: .leading, spacing: 10) {
             Toggle(isOn: Binding(get: { runtime.storesHistory }, set: { enabled in
                        if enabled { confirmStorage = true } else { runtime.storeHistory(false) }
                    })) {
@@ -2200,13 +2297,21 @@ struct ChatWindow: View {
                     Text(text("Includes imported chats and conversations from this session while saving was off. Plain text, not encrypted.",
                               "Включая импорт и разговоры этой сессии, когда запись была выключена. Данные не шифруются."))
                 }
-            Text(text("Unencrypted JSON, up to 8 MiB. Includes imports, excludes reasoning. Turning off keeps the file.",
-                      "JSON без шифрования, до 8 МиБ. С импортом, без размышлений. При отключении файл останется."))
+            Text(runtime.storesHistory ?
+                 text("ZUN saves chats and imports without reasoning in an unencrypted JSON file (up to 8 MiB). Turning this off keeps the file.",
+                      "ZUN сохраняет чаты и импортированные переписки без рассуждений в JSON без шифрования, до 8 МиБ. При отключении файл останется.") :
+                 text("ZUN does not automatically save new messages. Previously saved chats remain on disk.",
+                      "ZUN не сохраняет новые сообщения автоматически. Ранее сохранённые чаты остаются на диске."))
                 .font(.chat(12)).foregroundStyle(neutral(174, 92)).fixedSize(horizontal: false, vertical: true)
             if !runtime.historyWarning.isEmpty { Text(runtime.historyWarning).foregroundStyle(.orange) }
             if runtime.storesHistory {
                 Button(text("Show folder", "Показать папку")) { NSWorkspace.shared.open(ChatStorage.folder) }
             }
+        }
+    }
+
+    private var transferPreferences: some View {
+        VStack(alignment: .leading, spacing: 10) {
             HStack {
                 Button { transfer(importing: true) } label: {
                     Label(text("Import…", "Импорт…"), systemImage: "square.and.arrow.down")
@@ -2487,34 +2592,48 @@ private struct ChatStatus: View {
     @ObservedObject var reply: LiveReply
     let snapshot: WorkspaceMenu.Snapshot
     let asking, searching, changing: Bool
+    let engine: WorkspaceEngine
+    let openSettings: () -> Void
     @Environment(\.accessibilityReduceMotion) private var reduced
 
     private var phase: String {
-        if searching { return "Ищу источники" }
-        if changing { return "Подготовка…" }
+        if searching { return text("Finding sources", "Ищу источники") }
+        if changing { return text("Preparing…", "Подготовка…") }
         if asking {
-            if !reply.frame.characters.isEmpty { return "Пишу ответ" }
-            if !reply.reasoning.isEmpty { return "Размышляю" }
-            return snapshot.busy && !snapshot.ready ? "Загрузка модели" : ""
+            if !reply.frame.characters.isEmpty { return text("Writing reply", "Пишу ответ") }
+            if !reply.reasoning.isEmpty { return text("Reasoning", "Размышляю") }
+            return snapshot.busy && !snapshot.ready ? text("Loading model", "Загрузка модели") :
+                text("Waiting for reply", "Жду ответ")
         }
         return snapshot.status
     }
 
     var body: some View {
-        let working = asking || changing || snapshot.busy
-        let hue: Color = working || snapshot.guard != nil ? .orange : snapshot.ready ? .green : .secondary
-        HStack(spacing: 7) {
-            Circle().fill(hue).frame(width: 7, height: 7)
-                .overlay { Circle().stroke(hue.opacity(0.16), lineWidth: 3) }
-            Text(phase).font(.chat(12, weight: .medium)).lineLimit(1)
-                .contentTransition(reduced ? .identity : .opacity)
-        }.padding(.horizontal, 12).frame(height: 29)
-            .background(hue.opacity(0.09), in: Capsule())
-            .opacity(phase.isEmpty ? 0 : 1)
-            .accessibilityHidden(phase.isEmpty)
-            .allowsHitTesting(!phase.isEmpty)
+        let working = asking || changing || searching || snapshot.busy
+        let hue: Color = working || snapshot.guard != nil || !snapshot.supports(engine) ? .orange : snapshot.ready ? .green : .secondary
+        let pending = !working && snapshot.supports(engine) && snapshot.loadedEngine.map { $0 != engine } == true
+        let settings = text("Model settings", "Настройки модели")
+        Button(action: openSettings) {
+            HStack(spacing: 7) {
+                Circle().fill(hue).frame(width: 7, height: 7)
+                    .overlay { Circle().stroke(hue.opacity(0.16), lineWidth: 3) }
+                if pending, let loaded = snapshot.loadedEngine {
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(text("Loaded: ", "В памяти: ") + loaded.title)
+                        Text(text("Next: ", "Далее: ") + engine.title).foregroundStyle(.primary.opacity(0.76))
+                    }
+                } else {
+                    Text(phase).contentTransition(reduced ? .identity : .opacity)
+                }
+                Image(systemName: "chevron.down").font(.caption2).accessibilityHidden(true)
+            }.font(.chat(12, weight: .medium)).lineLimit(1)
+                .padding(.horizontal, 12).frame(height: pending ? 42 : 30)
+                .background(hue.opacity(0.09), in: RoundedRectangle(cornerRadius: 15))
+                .contentShape(Rectangle())
+        }.buttonStyle(.plain)
             .animation(reduced ? nil : .easeOut(duration: 0.18), value: phase)
-            .help(snapshot.guard ?? phase)
+            .accessibilityHint(settings)
+            .help([settings, snapshot.guard ?? phase].joined(separator: "\n"))
     }
 }
 
@@ -2577,13 +2696,32 @@ private struct AnswerBar: View {
     @ViewState private var branches = false
     @Environment(\.accessibilityReduceMotion) private var reduced
 
-    private func tool(_ symbol: String, _ title: String,
+    private func tool(_ symbol: String, _ title: String, active: Bool = false, enabled: Bool = true,
                       action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Image(systemName: symbol).font(.system(size: 14, weight: .medium))
-                .foregroundStyle(.secondary)
-                .frame(width: 29, height: 30).contentShape(Rectangle())
-        }.buttonStyle(ChatIconStyle()).help(title).accessibilityLabel(title)
+                .foregroundStyle(.primary.opacity(active ? 1 : 0.72))
+                .frame(width: 30, height: 30)
+                .background(.primary.opacity(active ? 0.10 : 0), in: Circle())
+                .contentShape(Rectangle())
+        }.buttonStyle(ChatIconStyle()).disabled(!enabled).opacity(enabled ? 1 : 0.4)
+            .help(title).accessibilityLabel(title)
+    }
+
+    private var retryTitle: String {
+        if message.info?.image == true {
+            return text("Reattach the image to retry", "Для повтора прикрепите фото заново")
+        }
+        if runtime.asking || runtime.pendingQuestion != nil {
+            return text("Wait for the current reply", "Дождитесь текущего ответа")
+        }
+        if !runtime.interrupted.isEmpty {
+            return text("Resolve the interrupted reply first", "Сначала завершите работу с прерванным ответом")
+        }
+        if runtime.hasDraft {
+            return text("Finish your draft before retrying", "Перед повтором завершите черновик")
+        }
+        return text("Retry in a new branch", "Повторить в новой ветке")
     }
 
     private func change(_ op: String) {
@@ -2601,8 +2739,8 @@ private struct AnswerBar: View {
             HStack(spacing: 1) {
                 if (ids.count > 1 || summary.fork), let pos = ids.firstIndex(of: message.id) {
                     if ids.count > 1 {
-                        tool("chevron.left", "Предыдущая ветка") { change("previous") }
-                            .disabled(pos == 0 || !runtime.canBranch)
+                        tool("chevron.left", text("Previous version", "Предыдущая версия"),
+                             enabled: pos > 0 && runtime.canBranch) { change("previous") }
                     }
                     Button { branches = true } label: {
                         HStack(spacing: 3) {
@@ -2615,6 +2753,7 @@ private struct AnswerBar: View {
                         }.frame(minHeight: 28).contentShape(Rectangle())
                     }.buttonStyle(.plain).help(text("Show branches", "Показать ветки"))
                         .accessibilityLabel(text("Show branches", "Показать ветки"))
+                        .accessibilityValue(ids.count > 1 ? "\(pos + 1) / \(ids.count)" : "")
                         .popover(isPresented: $branches) {
                             BranchNavigator(answerID: message.id, runtime: runtime) { target in
                                 if runtime.selectContinuation(target, from: message.id, catalog: catalog) {
@@ -2625,34 +2764,31 @@ private struct AnswerBar: View {
                             } close: { branches = false }
                         }
                     if ids.count > 1 {
-                        tool("chevron.right", "Следующая ветка") { change("next") }
-                            .disabled(pos == ids.count - 1 || !runtime.canBranch)
+                        tool("chevron.right", text("Next version", "Следующая версия"),
+                             enabled: pos < ids.count - 1 && runtime.canBranch) { change("next") }
                     }
                 }
                 CopyButton(value: message.content, title: text("Copy reply", "Скопировать ответ"))
                 if canEdit {
-                    tool("arrow.clockwise", info?.image == true ? "Для повтора прикрепите фото заново" : "Повторить в новой ветке") {
+                    tool("arrow.clockwise", retryTitle, enabled: runtime.canBranch && info?.image != true) {
                         change("regenerate")
-                    }.disabled(!runtime.canBranch || info?.image == true)
+                    }
                 }
-                if playing {
-                    tool("stop.circle", text("Stop speaking", "Остановить озвучку")) { speech.stop() }
-                }
+                tool(playing ? "stop.fill" : "speaker.wave.2",
+                     playing ? text("Stop speaking", "Остановить озвучку") : text("Read aloud", "Озвучить ответ"),
+                     active: playing) {
+                    speech.toggle(id: message.id, text: message.content)
+                }.animation(reduced ? nil : .easeOut(duration: 0.14), value: playing)
                 Menu {
                     Button(text("Append to Canvas", "Добавить в Canvas"), systemImage: "doc.text", action: editDocument)
                     Button(text("Save reply to project", "Сохранить ответ в проект"), systemImage: "folder.badge.plus", action: saveProject)
-                    if !playing {
-                        Button(text("Read aloud", "Озвучить ответ"), systemImage: "speaker.wave.2") {
-                            speech.toggle(id: message.id, text: message.content)
-                        }
-                    }
                     if canEdit {
                         Button(text("Continue in a new branch", "Продолжить в новой ветке"), systemImage: "arrow.triangle.branch") {
                             change("branch")
                         }.disabled(!runtime.canBranch)
                     }
                 } label: {
-                    Image(systemName: "ellipsis").frame(width: 29, height: 30).contentShape(Rectangle())
+                    Image(systemName: "ellipsis").frame(width: 30, height: 30).contentShape(Rectangle())
                 }.menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
                     .accessibilityLabel(text("More actions", "Ещё действия")).help(text("More actions", "Ещё действия"))
                 if !inOverview, let info, !info.summary.isEmpty {
@@ -2677,7 +2813,8 @@ private struct AnswerBar: View {
                     .transition(.opacity.combined(with: .offset(y: -3)))
             }
             if speech.unavailable == message.id {
-                Text("Установите голос в настройках macOS.").font(.caption).foregroundStyle(.secondary)
+                Text(text("Install a voice in macOS settings.", "Установите голос в настройках macOS."))
+                    .font(.caption).foregroundStyle(.secondary)
             }
         }.animation(reduced ? nil : .easeOut(duration: 0.18), value: details)
     }

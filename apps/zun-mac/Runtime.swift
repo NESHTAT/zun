@@ -111,22 +111,25 @@ struct AnswerInfo: Codable {
         else if let seconds { fields.append(duration(seconds)) }
         return fields.joined(separator: " · ")
     }
-    private func duration(_ value: Double) -> String {
+    func duration(_ value: Double) -> String {
         value.formatted(.number.precision(.fractionLength(2))) + text(" s", " с")
     }
     func rateText(_ value: Double) -> String {
         (rateEstimated == true ? "≈ " : "") + value.formatted(.number.precision(.fractionLength(1))) + text(" tok/s", " ток/с")
     }
     var rows: [(label: String, value: String)] {
+        rows(includingSummary: true)
+    }
+    func rows(includingSummary: Bool) -> [(label: String, value: String)] {
         var result: [(String, String)] = []
         if let input { result.append((text("Input tokens", "Входные токены"), "\(input)")) }
         if let cached { result.append((text("Reused tokens", "Из кеша"), "\(cached)")) }
-        if let output { result.append((text("Output tokens", "Токенов в ответе"), "\(output)")) }
-        if let first { result.append((text("First text", "До первого текста"), duration(first))) }
+        if includingSummary, let output { result.append((text("Output tokens", "Токенов в ответе"), "\(output)")) }
+        if includingSummary, let first { result.append((text("First text", "До первого текста"), duration(first))) }
         if let engineFirst { result.append((text("First engine token", "Первый токен ядра"), duration(engineFirst))) }
         if let prefillRate { result.append((text("Prompt processing", "Обработка ввода"), prefillRate.formatted(.number.precision(.fractionLength(1))) + text(" tok/s", " ток/с"))) }
-        if let seconds { result.append((text("Total time", "Всего"), duration(seconds))) }
-        if let rate { result.append((text("Generation", "Генерация"), rateText(rate))) }
+        if includingSummary, let seconds { result.append((text("Total time", "Всего"), duration(seconds))) }
+        if includingSummary, let rate { result.append((text("Generation", "Генерация"), rateText(rate))) }
         if let verificationPasses { result.append((text("DFlash checks", "Проверок DFlash"), "\(verificationPasses)")) }
         if let gpuPeak { result.append((text("GPU peak", "Пик GPU"), gpuPeak.formatted(.number.precision(.fractionLength(1))) + " °C")) }
         return result
@@ -438,6 +441,8 @@ final class Runtime: ObservableObject {
         set { if WorkspaceEngine.efforts.contains(newValue) { effort = newValue } }
     }
     @Published var museEffort = "low"
+    @Published var fermionEffort = "disabled"
+    var usingFermion: Bool { pipeSession is FermionSession }
     @Published var limit = 256
     @Published var stableSwap = false
     @Published var localLimit = 32
@@ -794,11 +799,17 @@ final class Runtime: ObservableObject {
         clearServerNote()
     }
     @Published private(set) var servingClients = false
-    var apiModel: String? { ready ? apiSession?.alias : nil }
+    private var fermionAPI: FermionAPI?
+    @Published private var apiTurn: UUID?
+    var apiModel: String? { ready ? (usingFermion ? FermionAPI.model : apiSession?.alias) : nil }
+    var clientEndpoint: String {
+        if let fermionAPI, !fermionAPI.host.isEmpty { return "http://\(fermionAPI.host)/v1" }
+        return Self.endpoint
+    }
     private var clipboardRevision: Int?
 
     func copySessionKey() {
-        guard ready, servingClients, let key = apiSession?.key else { return }
+        guard ready, servingClients, let key = fermionAPI?.key ?? apiSession?.key else { return }
         let board = NSPasteboard.general
         board.clearContents()
         board.setData(Data(), forType: .init("org.nspasteboard.ConcealedType"))
@@ -821,8 +832,76 @@ final class Runtime: ObservableObject {
 
     func keepForClients() {
         guard apiModel != nil else { return }
+        if let channel = pipeSession as? FermionSession {
+            guard fermionAPI == nil else { return }
+            do {
+                let api = try FermionAPI(context: channel.context) { [weak self, weak channel] request, emit in
+                    guard let self, let channel else { throw FermionAPI.Failure.unavailable }
+                    return try await self.generateForClient(request, channel: channel, emit: emit)
+                }
+                fermionAPI = api
+                api.start { [weak self, weak api] active in
+                    guard let self, let api, self.fermionAPI === api else { return }
+                    self.servingClients = active
+                    if active { self.cancelIdleChecks() }
+                    else {
+                        self.fermionAPI = nil
+                        self.clearSessionKey()
+                        self.problem = text("Local API unavailable.", "Локальный API недоступен.")
+                        if let child = self.child { self.startIdleChecks(for: child) }
+                    }
+                }
+            } catch { problem = text("Local API unavailable.", "Локальный API недоступен.") }
+            return
+        }
         servingClients = true
         cancelIdleChecks()
+    }
+
+    // API clients own their transcripts. Only the model and admission guards
+    // are shared with the foreground chat, never the draft or saved messages.
+    private func generateForClient(_ request: FermionAPI.Request, channel: FermionSession,
+                                   emit: @escaping (String) -> Void) async throws -> Completion.Usage {
+        guard servingClients, ready, pipeSession === channel else { throw FermionAPI.Failure.unavailable }
+        guard apiTurn == nil, !asking, pendingQuestion == nil else { throw FermionAPI.Failure.busy }
+        let id = UUID()
+        apiTurn = id
+        defer { if apiTurn == id { apiTurn = nil } }
+        try await admitClientTurn()
+        try Task.checkCancellation()
+        guard ready, pipeSession === channel, apiTurn == id else { throw FermionAPI.Failure.unavailable }
+        do {
+            return try await withTaskCancellationHandler {
+                try await channel.send(request.messages, limit: request.limit, effort: request.effort, delta: emit)
+            } onCancel: { [weak self] in
+                Task { @MainActor in
+                    if self?.apiTurn == id { self?.stop() }
+                }
+            }
+        } catch {
+            if apiTurn == id && !(error is ModelCLI.Failure) &&
+                (error as? URLError)?.code != .dataLengthExceedsMaximum { stop() }
+            throw error
+        }
+    }
+
+    private func admitClientTurn() async throws {
+        #if ZUN_WORKSPACE_TEST
+        if child?.executableURL == Bundle.main.executableURL, safety == nil { return }
+        #endif
+        guard let safety else { throw FermionAPI.Failure.unavailable }
+        try await safety.awaitCold()
+        try Task.checkCancellation()
+        try TurnAdmission.check(available: estimatedFreeRAM(), physical: Int64(ProcessInfo.processInfo.physicalMemory))
+        await safety.beginTurn()
+    }
+
+    private func revokeFermionAPI() {
+        guard let api = fermionAPI else { return }
+        fermionAPI = nil
+        apiTurn = nil
+        servingClients = false
+        api.stop()
     }
 
     // The shell history and curl's arguments contain no session credential.
@@ -832,11 +911,11 @@ final class Runtime: ObservableObject {
         (printf 'ZUN API key: '; IFS= read -rs zun_key && printf '\\n' && \
         printf 'Authorization: Bearer %s\\n' "$zun_key" | \
         /usr/bin/curl -q --noproxy '*' -sS -H @- -H 'Content-Type: application/json' \
-        '\(Self.endpoint)/chat/completions' \
+        '\(clientEndpoint)/chat/completions' \
         -d '{"model":"\(alias)","messages":[{"role":"user","content":"Hello!"}],"max_tokens":512}'); echo
         """
     }
-    private var mlxSession: MLXChat?
+    private var pipeSession: PipeChat?
     private var miraiPipe: Pipe?
     @Published private(set) var miraiWindow = Mirai.Window.selected
     func selectMiraiWindow(_ window: Mirai.Window) {
@@ -862,7 +941,7 @@ final class Runtime: ObservableObject {
 
     private func startIdleChecks(for process: Process) {
         cancelIdleChecks()
-        guard !servingClients, apiSession != nil || mlxSession != nil else { return }
+        guard !servingClients, apiSession != nil || pipeSession != nil else { return }
         idleChecks = Task { [weak self, weak process] in
             while !Task.isCancelled {
                 do { try await Task.sleep(for: .seconds(15)) } catch { return }
@@ -873,7 +952,7 @@ final class Runtime: ObservableObject {
     }
 
     private func checkIdle(minutes: Int) {
-        guard !servingClients, [5, 15, 30, 60].contains(minutes), let child, ready, apiSession != nil || mlxSession != nil,
+        guard !servingClients, [5, 15, 30, 60].contains(minutes), let child, ready, apiSession != nil || pipeSession != nil,
               !asking, pendingQuestion == nil, !cooling, draft.isEmpty else {
             idleChild = nil
             return
@@ -898,9 +977,9 @@ final class Runtime: ObservableObject {
         return URLSession(configuration: config, delegate: LocalOnly(), delegateQueue: nil)
     }()
 
-    var ready: Bool { child?.isRunning == true && status.state == "ready" && (mlxSession != nil || status.port == 8003) }
+    var ready: Bool { child?.isRunning == true && status.state == "ready" && (pipeSession != nil || status.port == 8003) }
     var stopTitle: String {
-        local == nil && mlxSession == nil ? text("Stop server", "Остановить сервер") : text("Stop session", "Остановить сессию")
+        local == nil && pipeSession == nil ? text("Stop server", "Остановить сервер") : text("Stop session", "Остановить сессию")
     }
     var label: String {
         switch status.state {
@@ -1107,6 +1186,122 @@ final class Runtime: ObservableObject {
         return RuntimeStatus(state: "ready", model: model, port: 8003, profile: miraiPipe == nil ? "GGUF" : "Metal")
     }
 
+    private var restoreFermionSelection: (() -> Void)?
+
+    func startFermion(_ item: ModelImport, catalog: Catalog, expected: UUID) -> Bool {
+        guard item.neutrino != nil, let helper = FermionSession.launchCandidate,
+              child == nil, !asking, pendingQuestion == nil, local == nil, !catalog.busy,
+              !dictating, editing == nil, photo == nil, interrupted.isEmpty,
+              let selection = catalog.beginFermion(expected: expected) else { return false }
+        restoreFermionSelection = { [weak catalog] in catalog?.endFermion(selection) }
+        let process = Self.process(helper.url, [])
+        serverNote = ""
+        child = process
+        problem = ""
+        status = RuntimeStatus(state: "checking", model: FermionSession.model, profile: "Fermion Metal")
+        monitor = Task {
+            do {
+                try Task.checkCancellation()
+                let check = Task.detached(priority: .utility) {
+                    try helper.asset.verify(helper.url)
+                    return try ModelImport.inspect(item.url)
+                }
+                let current = try await withTaskCancellationHandler {
+                    try await check.value
+                } onCancel: { check.cancel() }
+                guard child === process, !Task.isCancelled else { return }
+                guard current.neutrino == item.neutrino, current.size == item.size,
+                      catalog.selectionID == selection, FermionSession.launchCandidate?.url == helper.url
+                else { throw InklingSource.Failure.integrity }
+                if WorkspaceChat.shared.ownsServer { try await WorkspaceChat.shared.yieldToLocalModel() }
+                guard child === process, !Task.isCancelled else { return }
+                let guardrail = try ServerGuard(stable: true, fermion: true)
+                status.state = "cooling"
+                try await guardrail.awaitCold()
+                guard child === process, !Task.isCancelled else { return }
+                guard catalog.selectionID == selection, !catalog.busy, catalog.progress == nil,
+                      !catalog.optimized, !WorkspaceChat.shared.blocksRestart, !dictating, editing == nil,
+                      photo == nil, FermionSession.launchCandidate?.url == helper.url else { reset(); return }
+                let draft = current.neutrino == .verified
+                let window: FermionSession.Window
+                do { window = try FermionSession.checkAdmission(draft: draft) }
+                catch InferenceGuard.Failure.memory {
+                    throw ModelCLI.Failure(error: text("Fermion Metal needs at least 22 GiB available and enough Metal memory.",
+                                                      "Для Fermion Metal нужны минимум 22 ГиБ доступной памяти и достаточный бюджет Metal."))
+                }
+                safety = guardrail
+                try launchFermion(process, folder: current.url, draft: draft, window: window) {
+                    catalog.selectionID == selection && !catalog.optimized && !WorkspaceChat.shared.blocksRestart
+                }
+            } catch {
+                guard child === process else { return }
+                problem = protectionMessage(error)
+                stop()
+            }
+        }
+        return true
+    }
+
+    private func launchFermion(_ process: Process, folder: URL, draft: Bool, window: FermionSession.Window,
+                               stillSelected: @escaping @MainActor () -> Bool) throws {
+        let channel = FermionSession(context: window.rawValue)
+        if let safety { channel.sample = { try await safety.balancedSample() } }
+        channel.configure(process, folder: folder, draft: draft)
+        pipeSession = channel
+        process.terminationHandler = { [weak self] finished in
+            Task { @MainActor in
+                guard let self, self.child === finished else { return }
+                if self.status.state != "stopping" {
+                    self.problem = text("Fermion Metal stopped unexpectedly.", "Движок Fermion Metal неожиданно остановился.")
+                }
+                self.reset()
+            }
+        }
+        try process.run()
+        status = RuntimeStatus(state: "loading", model: FermionSession.model, profile: "Fermion Metal", context: channel.context)
+        if let safety { watchSafety(process, guardrail: safety) }
+        monitor = Task {
+            let timeout = Task {
+                try await Task.sleep(for: .seconds(120))
+                guard child === process, status.state == "loading" else { return }
+                problem = text("Fermion load timeout.", "Превышено время загрузки Fermion.")
+                stop()
+            }
+            defer { timeout.cancel() }
+            do {
+                try await channel.waitReady(backend: "metal", version: FermionSession.version, verifyContext: true)
+                guard child === process, !Task.isCancelled else { return }
+                await safety?.markResident()
+                guard child === process, process.isRunning, !Task.isCancelled else { return }
+                guard stillSelected() else { stop(); return }
+                session = Totals()
+                sessionGPUPeak = nil
+                clearChat(keepingDraft: true)
+                status.state = "ready"
+                startIdleChecks(for: process)
+            } catch {
+                guard child === process, !Task.isCancelled else { return }
+                problem = text("Incompatible Fermion helper.", "Несовместимый движок Fermion.")
+                stop()
+            }
+        }
+    }
+
+    #if ZUN_WORKSPACE_TEST
+    var fixtureAPIKey: String? { fermionAPI?.key }
+    @discardableResult func startFermionFixture(_ folder: URL, catalog: Catalog? = nil) throws -> PipeChat {
+        guard child == nil else { throw InklingSource.Failure.exists }
+        if let catalog {
+            guard let id = catalog.beginFermion(expected: catalog.selectionID) else { throw InklingSource.Failure.exists }
+            restoreFermionSelection = { [weak catalog] in catalog?.endFermion(id) }
+        }
+        let process = Self.process(Bundle.main.executableURL!, [])
+        child = process
+        try launchFermion(process, folder: folder, draft: false, window: .extended) { true }
+        return pipeSession!
+    }
+    #endif
+
     func start(_ catalog: Catalog, checkOnly: Bool = false, sendDraft: Bool = false) {
         let submittedAt = sendDraft ? ContinuousClock.now : nil
         let gguf = catalog.gguf
@@ -1140,7 +1335,7 @@ final class Runtime: ObservableObject {
             p.environment?["HF_HUB_OFFLINE"] = "1"
             p.environment?["MIRAI_FILE_LOG"] = "0"
         } else if let mlx {
-            mlxSession = mlx
+            pipeSession = mlx
             mlx.configure(p, folder: root.appendingPathComponent(model))
         } else if let gguf {
             apiSession = (alias, UUID().uuidString, gguf.museGlimmer, gguf.daily)
@@ -1301,17 +1496,7 @@ final class Runtime: ObservableObject {
                 try p.run()
                 status.state = "loading"
                 safety = guardrail
-                watchdog = Task.detached(priority: .userInitiated) { [weak self] in
-                    do {
-                        while !Task.isCancelled && p.isRunning {
-                            _ = try await guardrail.sample()
-                            try await Task.sleep(for: .milliseconds(100))
-                        }
-                    } catch {
-                        guard !Task.isCancelled else { return }
-                        await self?.protectionStopped(p, error: error)
-                    }
-                }
+                watchSafety(p, guardrail: guardrail)
                 let diagnostic = Task.detached(priority: .utility) {
                     var tail = Data()
                     while true {
@@ -1434,6 +1619,20 @@ final class Runtime: ObservableObject {
         }
     }
 
+    private func watchSafety(_ p: Process, guardrail: ServerGuard) {
+        watchdog = Task.detached(priority: .userInitiated) { [weak self] in
+            do {
+                while !Task.isCancelled && p.isRunning {
+                    _ = try await guardrail.sample()
+                    try await Task.sleep(for: .milliseconds(100))
+                }
+            } catch {
+                guard !Task.isCancelled else { return }
+                await self?.protectionStopped(p, error: error)
+            }
+        }
+    }
+
     private func protectionStopped(_ process: Process, error: Error) {
         guard child === process else { return }
         problem = protectionMessage(error)
@@ -1455,9 +1654,11 @@ final class Runtime: ObservableObject {
     }
 
     private func reset() {
+        revokeFermionAPI()
         cancelIdleChecks()
         pendingQuestion = nil
-        mlxSession = nil
+        pipeSession = nil
+        fermionEffort = "disabled"
         try? miraiPipe?.fileHandleForWriting.close()
         miraiPipe = nil
         activeMode = nil
@@ -1475,11 +1676,14 @@ final class Runtime: ObservableObject {
         monitor = nil
         child = nil
         status = RuntimeStatus(state: "stopped")
+        restoreFermionSelection?()
+        restoreFermionSelection = nil
         log(problem.isEmpty ? label : problem)
         if asking { cancelAnswer() }
     }
 
     func stop() {
+        revokeFermionAPI()
         cancelIdleChecks()
         clearSessionKey()
         guard let p = child else { return }
@@ -1497,7 +1701,7 @@ final class Runtime: ObservableObject {
         // Only signal the process started here, never a server owned by another app.
         if p.isRunning {
             p.terminate()
-            if apiSession != nil || mlxSession != nil {
+            if apiSession != nil || pipeSession != nil {
                 Task { [weak self] in
                     try? await Task.sleep(for: .seconds(2))
                     guard self?.child === p, p.isRunning else { return }
@@ -1546,7 +1750,7 @@ final class Runtime: ObservableObject {
         } else {
             // MLX streams all turns through one pipe without request IDs.
             // Never let an unfinished turn feed packets into a new conversation.
-            if pendingQuestion != nil || (mlxSession != nil && asking) { stop() }
+            if pendingQuestion != nil || (pipeSession != nil && asking) { stop() }
             clearChat(keepingDraft: keepingDraft)
         }
     }
@@ -1555,7 +1759,7 @@ final class Runtime: ObservableObject {
         if asking { turnActivity.cancel() }
         lookupQuery = ""
         if local != nil { stop(); return }
-        if mlxSession != nil && status.state != "stopping" && child != nil { stop(); return }
+        if pipeSession != nil && status.state != "stopping" && child != nil { stop(); return }
         cooling = false
         interrupted = liveReply.interruptedText
         liveReply.stop()
@@ -1708,6 +1912,9 @@ final class Runtime: ObservableObject {
             }
         }
         if let first = liveReply.firstTextSeconds { add(text("First text in ZUN", "До текста в ZUN"), first) }
+        if usingFermion, let first = pipeSession?.lastBalance?["first_token_s"] {
+            add(text("First engine token", "Первый токен ядра"), first)
+        }
         if let usage {
             rows.append(Metric(label: text("Input / output", "Вход / выход"),
                                value: "\(usage.prompt_tokens) / \(usage.completion_tokens)"))
@@ -1807,6 +2014,7 @@ final class Runtime: ObservableObject {
 
     func canSubmit(_ catalog: Catalog) -> Bool {
         guard !asking, pendingQuestion == nil else { return false }
+        if usingFermion { return ready && apiTurn == nil && photo == nil && !catalog.optimized }
         if catalog.optimized { return child == nil && local == nil && (photo == nil || photo?.selection == catalog.selectionID) }
         if let photo, photo.selection != catalog.selectionID || catalog.gguf?.daily != true { return false }
         if ready { return true }
@@ -1852,9 +2060,10 @@ final class Runtime: ObservableObject {
 
     func send(coldStart: ColdStart? = nil, workspace: WorkspaceChat? = nil, localOnly: Bool = false) {
         let prompt = draft.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !asking, !prompt.isEmpty, workspace != nil || status.model != nil else { return }
+        guard !asking, apiTurn == nil, !prompt.isEmpty, workspace != nil || status.model != nil else { return }
         let preference = WorkspaceEngine.preference
         let effortSetting = WorkspaceEngine.effort
+        let pipeEffort = usingFermion ? (fermionEffort == "disabled" ? "none" : fermionEffort) : nil
         let localModel = status.model
         if workspace == nil {
             guard ready, child?.executableURL != nil, safety != nil else { return }
@@ -1912,7 +2121,7 @@ final class Runtime: ObservableObject {
                 } else {
                 guard let url = child?.executableURL, let safety else { return }
                 cooling = true
-                if mlxSession == nil && metalSession == nil {
+                if pipeSession == nil && metalSession == nil {
                     let live = try await liveStatus(url, model: model)
                     guard token == id, ready, live.state == "ready", live.model == model, live.port == 8003
                     else { throw URLError(.cannotConnectToHost) }
@@ -1920,7 +2129,7 @@ final class Runtime: ObservableObject {
                 try await safety.awaitCold()
                 guard token == id, !Task.isCancelled else { return }
                 guard ready else { throw URLError(.cannotConnectToHost) }
-                if apiSession != nil || mlxSession != nil {
+                if apiSession != nil || pipeSession != nil {
                     try TurnAdmission.check(available: estimatedFreeRAM(), physical: Int64(ProcessInfo.processInfo.physicalMemory))
                 }
                 if metalSession != nil {
@@ -1936,8 +2145,8 @@ final class Runtime: ObservableObject {
                 let outputLimit = workspace == nil ? effectiveLimit : 4096
                 var usage: Completion.Usage?
                 var serverTimings: Completion.Timings?
-                if let mlxSession {
-                    usage = try await mlxSession.send(turns, limit: limit) { value in
+                if let pipeSession {
+                    usage = try await pipeSession.send(turns, limit: limit, effort: pipeEffort) { value in
                         if id == self.token { self.appendReply(value) }
                     }
                 } else {
@@ -1996,11 +2205,18 @@ final class Runtime: ObservableObject {
                 }
                 guard id == token, liveReply.hasAnswerText else { throw URLError(.badServerResponse) }
                 let seconds = ContinuousClock.now.seconds(since: start)
+                // A short pipe reply may finish before the first display frame.
+                if usingFermion {
+                    await liveReply.finish()
+                    guard id == token, !Task.isCancelled else { return }
+                }
                 let elapsed = liveReply.elapsedSeconds
                 let first = liveReply.firstTextSeconds
                 let measured = usage?.decodeRate ?? serverTimings?.decodeRate
                 var rate = measured
-                if rate == nil, liveReply.reasoning.isEmpty, let first, let n = usage?.completion_tokens, n > 1, elapsed - first > 0.01 {
+                let balance = usingFermion ? pipeSession?.lastBalance : nil
+                if let decode = balance?["decode_tps"], decode > 0 { rate = decode }
+                if !usingFermion, rate == nil, liveReply.reasoning.isEmpty, let first, let n = usage?.completion_tokens, n > 1, elapsed - first > 0.01 {
                     rate = Double(n - 1) / (elapsed - first)
                 }
                 let gpu = workspace == nil ? await safety?.gpu : nil
@@ -2013,9 +2229,10 @@ final class Runtime: ObservableObject {
                                       verificationPasses: passes, gpuPeak: gpu?.turnPeak,
                                       seconds: elapsed, first: first, rate: rate,
                                       rateEstimated: rate != nil && measured == nil,
-                                      engineFirst: usage?.engineFirst, prefillRate: usage?.prefillRate,
+                                      engineFirst: balance?["first_token_s"] ?? usage?.engineFirst,
+                                      prefillRate: balance?["prefill_tps"] ?? usage?.prefillRate,
                                       image: picture != nil, sources: sources)
-                await liveReply.finish()
+                if !usingFermion { await liveReply.finish() }
                 guard id == token, !Task.isCancelled else { return }
                 activeReplyAt = .now
                 messages = turns + [Message(role: "assistant", content: liveReply.received,
@@ -2052,7 +2269,7 @@ final class Runtime: ObservableObject {
                     problem = protectionMessage(error)
                     if let failure = error as? InferenceGuard.Failure, failure != .cooldown { stop() }
                     else if error is MetalProfile.Failure { stop() }
-                    else if mlxSession != nil && !(error is ModelCLI.Failure) && !(error is InferenceGuard.Failure) { stop() }
+                    else if pipeSession != nil && !(error is ModelCLI.Failure) && !(error is InferenceGuard.Failure) { stop() }
                 }
             }
         }

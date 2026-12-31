@@ -69,7 +69,7 @@ struct QuickPreference: View {
 }
 
 final class QuickPanel: NSPanel {
-    static let compactHeight: CGFloat = 110
+    static let compactHeight: CGFloat = 136
     override var canBecomeKey: Bool { true }
     override var canBecomeMain: Bool { false }
     override func cancelOperation(_ sender: Any?) { orderOut(nil) }
@@ -105,6 +105,16 @@ enum QuickAction: CaseIterable {
     }
 }
 
+extension Runtime {
+    func chatModelTitle(_ catalog: Catalog) -> String {
+        if catalog.optimized { return "Qwen4 35B · A3B" }
+        if catalog.serverMode { return catalog.serverTitle }
+        if let name = status.model, child != nil && local == nil { return name }
+        return catalog.localModel != nil
+            ? persona?.name ?? catalog.localTitle : text("Choose model", "Выбрать модель")
+    }
+}
+
 struct QuickChat: View {
     @ObservedObject var catalog: Catalog
     @ObservedObject var runtime: Runtime
@@ -134,11 +144,36 @@ struct QuickChat: View {
         runtime.submitDraft(catalog, localOnly: true)
     }
 
+    private var context: some View {
+        HStack(spacing: 12) {
+            let model = runtime.chatModelTitle(catalog)
+            Text(verbatim: model).truncationMode(.middle).help(model)
+            Spacer(minLength: 0)
+            if runtime.pendingExcerpt != nil || runtime.photo != nil {
+                let hint = text("Review attachments in chat", "Проверить вложения в чате")
+                Button(action: expand) {
+                    HStack(spacing: 8) {
+                        if runtime.pendingExcerpt != nil {
+                            Label(runtime.canvasID == nil ? text("Excerpt", "Отрывок") : "Canvas", systemImage: "paperclip")
+                        }
+                        if runtime.photo != nil {
+                            Label(text("Photo", "Фото"), systemImage: "photo")
+                        }
+                    }.fixedSize().padding(.horizontal, 7).frame(height: 24).contentShape(Rectangle())
+                }.buttonStyle(PanelButton()).help(hint).accessibilityHint(hint)
+            }
+            Text(text("Web search off", "Без веб-поиска")).fixedSize()
+        }.font(.chat(12, weight: .medium)).lineLimit(1).foregroundStyle(PanelStyle.muted)
+            .padding(.horizontal, 8).frame(height: 16)
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
+            context
             HStack(spacing: 14) {
                 PanelFox()
-                TextField(text("Ask ZUN or paste text", "Спросите ZUN или вставьте текст"), text: $runtime.draft, axis: .vertical)
+                TextField(runtime.pendingExcerpt == nil ? text("Ask ZUN or paste text", "Спросите ZUN или вставьте текст") :
+                          text("Ask about the excerpt", "Вопрос об отрывке"), text: $runtime.composerQuestion, axis: .vertical)
                     .lineLimit(1...4).textFieldStyle(.plain).font(.chat(17)).focused($focused)
                     .help(text("Current chat · Web search off", "Текущий чат · Без веб-поиска"))
                     .disabled(locked).onSubmit(send)
@@ -172,7 +207,7 @@ struct QuickChat: View {
                     ForEach(QuickAction.allCases, id: \.self) { action in
                         Button {
                             guard !locked else { return }
-                            runtime.draft = action.prepare(runtime.draft)
+                            runtime.composerQuestion = action.prepare(runtime.composerQuestion)
                             focused = true
                         } label: {
                             Text(action.label).lineLimit(1).padding(.horizontal, 8).frame(height: 30)
@@ -205,7 +240,7 @@ struct QuickChat: View {
                     }.frame(maxWidth: .infinity, alignment: .leading).textSelection(.enabled)
                 }.defaultScrollAnchor(.bottom)
             }
-        }.padding(.horizontal, 14).padding(.top, 18).padding(.bottom, 10)
+        }.padding(.horizontal, 14).padding(.top, 16).padding(.bottom, 10)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             .background(PanelStyle.surface, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
             .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).strokeBorder(.white.opacity(0.14)))

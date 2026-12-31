@@ -78,6 +78,9 @@ struct WorkspaceEngineMenu: View {
                 if state.ready && state.loadedEngine == .metal {
                     Text(text("Changing the profile unloads the model.", "Смена профиля выгрузит модель."))
                         .font(.chat(12)).fixedSize(horizontal: false, vertical: true)
+                } else if expanded && state.ready {
+                    note(text("Unload the current model to change the Metal profile.",
+                              "Чтобы сменить профиль Metal, выгрузите текущую модель."))
                 }
             }
         } else {
@@ -93,21 +96,31 @@ struct WorkspaceEngineMenu: View {
                 VStack(alignment: .leading, spacing: 10) {
                     row(text("Loaded", "В памяти"), state.loadedEngine?.title ??
                         (state.ready ? text("Unknown", "Неизвестно") : text("None", "Нет")))
-                    engines
+                    if state.ready, let ram = state.ram, ram.isFinite, ram >= 0 {
+                        row(text("Model RAM", "Память модели"),
+                            ram.formatted(.number.precision(.fractionLength(1))) + text(" GiB", " ГиБ"))
+                    }
+                    Divider()
                     if state.supports(engine) {
                         row(text("Next reply", "Следующий ответ"), engine.title)
-                        row(text("Accelerator", "Ускоритель"), engine.accelerator)
-                        Text(text("The accelerator may not be used for every reply.",
-                                  "Ускоритель используется не для каждого ответа."))
-                            .font(.chat(12)).foregroundStyle(.primary.opacity(0.72))
-                            .fixedSize(horizontal: false, vertical: true)
                     }
+                    engines
                     controls
+                    if state.supports(engine) {
+                        row(text("Accelerator", "Ускоритель"), engine.accelerator)
+                        note(text("The accelerator may not be used for every reply.",
+                                  "Ускоритель используется не для каждого ответа."))
+                    }
                 }.font(.chat(13)).pickerStyle(.menu).controlSize(.small)
             } else {
                 compact
             }
         }.disabled(state.busy || (state.waiting ?? 0) > 0)
+    }
+
+    private func note(_ value: String) -> some View {
+        Text(value).font(.chat(12)).foregroundStyle(.primary.opacity(0.72))
+            .fixedSize(horizontal: false, vertical: true)
     }
 
     private func row(_ title: String, _ value: String) -> some View {

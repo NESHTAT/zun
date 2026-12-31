@@ -69,6 +69,62 @@ struct LocalProject: Identifiable, Codable {
     }
 }
 
+struct ChatProjectChoice: Identifiable, Sendable {
+    let id: UUID
+    let title: String
+
+    static func load(_ file: URL) async throws -> [Self] {
+        try LocalProject.read(file).map { Self(id: $0.id, title: $0.title) }
+    }
+}
+
+struct ChatProjectPicker: View {
+    let file: URL
+    let selection: UUID?
+    let choose: (ChatProjectChoice?) -> Void
+    @ViewState private var choices: [ChatProjectChoice]?
+    @ViewState private var failed = false
+
+    private func option(_ project: ChatProjectChoice?) -> some View {
+        let selected = project?.id == selection
+        let title = project?.title ?? text("All chats", "Все чаты")
+        return Button { choose(project) } label: {
+            HStack(spacing: 9) {
+                Image(systemName: project == nil ? "bubble.left.and.bubble.right" : "folder")
+                    .frame(width: 17)
+                Text(verbatim: title).lineLimit(1)
+                Spacer(minLength: 4)
+                if selected { Image(systemName: "checkmark") }
+            }.font(.chat(13)).padding(.horizontal, 10).frame(height: 32).contentShape(Rectangle())
+        }.buttonStyle(ChatIconStyle(compact: true)).help(title)
+            .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 3) {
+            option(nil)
+            Divider()
+            if let choices, !choices.isEmpty {
+                ScrollView {
+                    LazyVStack(spacing: 0) {
+                        ForEach(choices) { option($0) }
+                    }
+                }.frame(height: CGFloat(min(choices.count, 8)) * 32)
+            } else if failed || choices != nil {
+                Text(failed ? text("Could not read projects", "Не удалось прочитать проекты") :
+                        text("No projects yet", "Проектов пока нет"))
+                    .font(.chat(13)).padding(10)
+            } else {
+                ProgressView().controlSize(.small).padding(10)
+            }
+        }.padding(8).frame(width: 240)
+            .task(id: file) {
+                do { choices = try await ChatProjectChoice.load(file) }
+                catch { failed = true }
+            }
+    }
+}
+
 struct ProjectLibrary: View {
     enum Destination { case back, editor, chat(ChatRecord?) }
     let file: URL
@@ -320,6 +376,14 @@ struct ProjectLibrary: View {
                         }.frame(maxWidth: .infinity, alignment: .leading).padding(.vertical, 7).padding(.horizontal, 6)
                             .contentShape(Rectangle())
                     }.buttonStyle(ChatIconStyle(compact: true)).help(text("Edit project copy", "Изменить копию в проекте"))
+                    Button {
+                        if document.openCopy(note) { finish(.editor) }
+                    } label: {
+                        Text("Canvas").font(.chat(12, weight: .medium)).fixedSize()
+                            .padding(.horizontal, 6).frame(height: 30).contentShape(Rectangle())
+                    }.buttonStyle(ChatIconStyle(compact: true))
+                        .help(text("Open a copy in Canvas", "Открыть копию в Canvas"))
+                        .accessibilityLabel(text("Open a copy in Canvas: ", "Открыть копию в Canvas: ") + note.name)
                     let short = note.content.utf8.count <= runtime.remainingExcerptBytes
                     Button {
                         if !short { reviewing = Review(notes: [note]) }
@@ -330,7 +394,7 @@ struct ProjectLibrary: View {
                         .help(short ? text("Add to draft", "В черновик") : text("Select passages", "Выбрать фрагменты"))
                         .accessibilityLabel(short ? text("Add to draft", "В черновик") : text("Select passages", "Выбрать фрагменты"))
                     Menu {
-                        Button(text("Append to editor", "Добавить в редактор"), systemImage: "square.and.pencil") {
+                        Button(text("Append to Canvas", "Добавить в конец Canvas"), systemImage: "square.and.pencil") {
                             document.append(note.content)
                             finish(.editor)
                         }
