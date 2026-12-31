@@ -35,6 +35,16 @@ const rows = [
             [source + " · BF16", hf + "Qwen/Qwen3-4B-Instruct-2507"]]
   },
   {
+    name: "Qwen3 8B", variant: "ZUN Q4 / NESHTAT", type: "MLX", size: 4.608,
+    context: 40, speed: 87.6, status: "Hugging Face",
+    note: t("NESHTAT converted Qwen3 8B to MLX-LM using 4-bit affine quantization in groups of 64. The configuration allows 40,960 tokens. We tested short prompts with thinking disabled.",
+      "NESHTAT преобразовала Qwen3 8B в формат MLX-LM: 4 бита, группы по 64. В конфигурации указано 40 960 токенов. Проверяли короткие запросы без рассуждений."),
+    result: t("M5 Max · 36 GB · 87.6 tok/s in one 64-token run. In a separate test, 8B Q4 passed 20 of 30 short instructions and peaked at 4.95 GB in MLX. Three responses reached the 64-token limit.",
+      "M5 Max · 36 ГБ · В одном прогоне на 64 токена — 87,6 ток/с. В отдельном тесте 8B Q4 выполнила 20 из 30 коротких инструкций. Пик памяти MLX — 4,95 ГБ. Три ответа достигли лимита в 64 токена."),
+    links: [[t("Download 8B ZUN Q4", "Скачать 8B ZUN Q4"), hf + "neshtat/Qwen3-8B-ZUN-MLX-Q4"],
+            [source + " · BF16", hf + "Qwen/Qwen3-8B"]]
+  },
+  {
     name: "Neutrino-2", variant: "26.4B · Fermion Research", type: "Fermion", size: 4.842,
     context: 128, speed: 88.7, status: t("External CLI", "Отдельный CLI"),
     note: t("Mac weights only. Optional Draft v4 adds 138 MB. Tested in a standalone Fermion 0.3.46 session, not in the ZUN download.",
