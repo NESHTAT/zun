@@ -1132,7 +1132,7 @@ final class Runtime: ObservableObject {
                       catalog.selectionID == selection else { throw InklingSource.Failure.integrity }
                 if WorkspaceChat.shared.ownsServer { try await WorkspaceChat.shared.yieldToLocalModel() }
                 guard child === process, !Task.isCancelled else { return }
-                let guardrail = try ServerGuard(stable: true)
+                let guardrail = try ServerGuard(stable: true, fermion: true)
                 status.state = "cooling"
                 try await guardrail.awaitCold()
                 guard child === process, !Task.isCancelled else { return }
@@ -1154,6 +1154,7 @@ final class Runtime: ObservableObject {
     private func launchFermion(_ process: Process, folder: URL, draft: Bool,
                                stillSelected: @escaping @MainActor () -> Bool) throws {
         let channel = FermionSession()
+        if let safety { channel.sample = { try await safety.balancedSample() } }
         channel.configure(process, folder: folder, draft: draft)
         pipeSession = channel
         process.terminationHandler = { [weak self] finished in

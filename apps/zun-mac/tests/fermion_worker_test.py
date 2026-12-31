@@ -25,6 +25,72 @@ class Fixture:
         self.closed = True
 
 
+class BalanceTests(unittest.TestCase):
+    def setUp(self):
+        self.now = 0
+        self.pair = dict(cpu=50, gpu=50)
+        self.control = worker["Balance"](lambda: self.pair, lambda: self.now, self.advance)
+
+    def advance(self, seconds):
+        self.now += seconds
+
+    def test_both_sensors_and_recovery(self):
+        for key, offset in (("cpu", 10), ("gpu", 0)):
+            for heat, band in [(60, 1), (63, 2), (60, 2), (59, 1), (57, 1), (56, 0)]:
+                self.pair[key] = heat + offset
+                self.control.check(force=True)
+                self.assertEqual(self.control.band, band)
+            for invalid in [None, float("nan"), 0, 125, True, 70 + offset]:
+                self.pair[key] = invalid
+                with self.assertRaises((ValueError, RuntimeError)):
+                    self.control.check(force=True)
+            self.pair[key] = 50
+
+    def test_cooling_and_deadline(self):
+        self.pair["cpu"] = 75
+        with self.assertRaises(TimeoutError):
+            self.control.check()
+        self.assertEqual(self.now, 60)
+        readings = iter([65, 62, 61])
+        self.control.sample = lambda: dict(cpu=50, gpu=next(readings))
+        self.control.check(force=True)
+        self.assertEqual(self.control.cooling, 60.5)
+
+    def test_cancel_during_cooling(self):
+        self.pair["gpu"] = 65
+        def cancel(_):
+            raise SystemExit
+        self.control.sleep = cancel
+        with self.assertRaises(SystemExit):
+            self.control.check()
+
+    def test_short_and_long_virtual_prefill(self):
+        class Fake:
+            def _apple_prefill(self, tokens, need_logits):
+                blocks.append((len(tokens), need_logits))
+                return "logits"
+
+            def generate_stream(self):
+                yield from range(10)
+
+        class Model(worker["BalancedMetal"], Fake):
+            balance = self.control
+
+        model = Model()
+        for size in (23, 20659):
+            blocks = []
+            start = self.now
+            self.assertEqual(model._apple_prefill(range(size), True), "logits")
+            self.assertEqual(blocks, [(512, False)] * (size // 512) + [(size % 512, True)])
+            self.assertAlmostEqual(self.now - start, size / 1150)
+        first = self.now
+        self.assertEqual(list(model.generate_stream()), list(range(10)))
+        report = self.control.report(first, 10)
+        self.assertAlmostEqual(report["decode_tps"], 90)
+        self.assertAlmostEqual(report["prefill_tps"], 1150)
+        self.assertAlmostEqual(report["pacing_s"], self.now)
+
+
 class WorkerTests(unittest.TestCase):
     def setUp(self):
         self.runtime = Fixture()
@@ -48,6 +114,31 @@ class WorkerTests(unittest.TestCase):
         with self.assertRaises(RuntimeError):
             self.run_frames()
         self.assertEqual(self.events, [])
+        self.assertTrue(self.runtime.closed)
+
+    def test_worker_requests_fresh_samples_and_reports_turn(self):
+        class Fake(Fixture):
+            def _apple_prefill(self, tokens, need_logits):
+                return None
+
+            def generate_stream(self, ids, **kwargs):
+                self._apple_prefill(ids, True)
+                yield from super().generate_stream(ids, **kwargs)
+
+        class Metal(worker["BalancedMetal"], Fake):
+            pass
+
+        self.runtime = Metal()
+        turn = dict(messages=[dict(role="user", content="abc")], max_tokens=4)
+        self.run_frames(turn, dict(cpu=71, gpu=51), dict(cpu=60, gpu=60))
+        self.assertEqual(self.events[1:3], [dict(sample=True)] * 2)
+        report = self.events[-1]["balance"]
+        self.assertEqual((report["cpu_peak_c"], report["gpu_peak_c"]), (71, 60))
+        self.assertGreater(report["prefill_s"], 0)
+        self.assertTrue(self.runtime.closed)
+        self.runtime = Metal()
+        with self.assertRaises(ValueError):
+            self.run_frames(turn)
         self.assertTrue(self.runtime.closed)
 
     def test_invalid_request_releases_engine(self):
