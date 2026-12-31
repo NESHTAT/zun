@@ -7,7 +7,7 @@ const {join} = require('node:path');
 const source = readFileSync(join(__dirname, '../chat.js'), 'utf8');
 
 // Keep the command response pending while the separate watch stream advances.
-function fixture() {
+function fixture(connected = false) {
   const nodes = new Map();
   function element(selector) {
     if (!nodes.has(selector)) nodes.set(selector, {
@@ -31,7 +31,8 @@ function fixture() {
     }, getComputedStyle: () => ({}), CSS: {supports: () => true},
     setInterval() {}, requestAnimationFrame() {},
     matchMedia: () => ({matches: false}), ResizeObserver: class { observe() {} },
-    location: {hash: ''}, history: {replaceState() {}}, TextEncoder,
+    location: {hash: connected ? '#fixture' : ''}, history: {replaceState() {}}, TextEncoder,
+    AbortController, TextDecoderStream, setTimeout: callback => queueMicrotask(callback),
     crypto: {randomUUID: () => `tx-${commands.length}`},
     fetch: (_, options) => new Promise((resolve, reject) =>
       commands.push({...JSON.parse(options.body), resolve, reject}))
@@ -52,6 +53,40 @@ function fixture() {
     start: key => element('#starters').onclick({target: {dataset: {start: key}}}),
     newChat: () => context.act('new'), element, fadingWords: context.fadingWords};
 }
+
+const flush = () => new Promise(resolve => setImmediate(resolve));
+for (const accepted of [true, false]) {
+  test(`reconnect reconciles a lost send without replay, accepted=${accepted}`, async () => {
+    const f = fixture(true);
+    f.watch({historyEnabled:true, chats:[{id:'one',title:'Archived'}]});
+    const pending = f.send();
+    const [watch, send] = f.commands;
+    send.reject(new Error('lost acknowledgement'));
+    watch.reject(new Error('lost stream'));
+    await pending;
+    await flush();
+    assert.equal(f.element('#chats').children.length, 0);
+    assert.deepEqual(f.commands.map(c => c.action), ['watch','send','watch']);
+    const snapshot = {messages:[], metrics:[], ready:true, transaction:accepted ? send.transaction : 'old'};
+    f.commands[2].resolve({ok:true, body:new ReadableStream({
+      start(controller) { controller.enqueue(new TextEncoder().encode(JSON.stringify(snapshot) + '\n')); }
+    })});
+    await flush();
+    assert.equal(f.input.value, accepted ? '' : 'hello');
+    assert.equal(f.input.disabled, false);
+    assert.equal(f.commands.length, 3);
+  });
+}
+
+test('revoked watch access ends reconnects and leaves the draft available', async () => {
+  const f = fixture(true);
+  f.commands[0].resolve({ok:false, status:403});
+  await flush();
+  assert.equal(f.commands.length, 1);
+  assert.equal(f.input.value, 'hello');
+  assert.equal(f.element('#send').disabled, true);
+  assert.match(f.notice.textContent, /меню ZUN/);
+});
 
 test('stream fades keep Unicode words intact and skip large unbroken runs', () => {
   const {fadingWords} = fixture();

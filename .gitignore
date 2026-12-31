@@ -15,6 +15,7 @@
 /dist/
 *.safetensors
 *.gguf
+*.weights
 *.part
 xcuserdata/
 DerivedData/

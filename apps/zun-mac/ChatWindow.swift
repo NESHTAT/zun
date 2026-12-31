@@ -282,7 +282,7 @@ struct ChatWindow: View {
             archive = nil
             smartOpen = false
             runtime.photo = nil
-            runtime.clearServerNote()
+            if !catalog.restoredFromFermion { runtime.clearServerNote() }
         }
         .onChange(of: waitEligible) { if !waitEligible { route.memoryWait = nil } }
         .onChange(of: catalog.selectionID) { route.memoryWait = nil }
@@ -414,7 +414,7 @@ struct ChatWindow: View {
         }
     }
 
-    private var conversation: some View {
+    private var conversationLayout: some View {
         GeometryReader { geo in
             let split = route.editorOpen && geo.size.width >= 1020
             let left = sidebar && (!inspector || geo.size.width >= 1050) && (!split || geo.size.width >= 1220)
@@ -459,6 +459,10 @@ struct ChatWindow: View {
         .ignoresSafeArea()
         .foregroundStyle(neutral(245, 26))
         .tint(accent)
+    }
+
+    private var conversationSheets: some View {
+        conversationLayout
         .overlay(alignment: .top) {
             if let name = catalog.completedDownload, !directChat {
                 HStack {
@@ -500,6 +504,10 @@ struct ChatWindow: View {
                 }
             }.padding(20).frame(width: 520, height: 380)
         }
+    }
+
+    private var conversation: some View {
+        conversationSheets
         .onAppear {
             applyTheme()
             focused = true
@@ -526,12 +534,12 @@ struct ChatWindow: View {
         }
         .onChange(of: choosing) { if showingChat && !choosing && canChoose && !searchingChats { focused = true } }
         .onChange(of: catalog.selection) {
-            runtime.clearServerNote()
+            if !catalog.restoredFromFermion { runtime.clearServerNote() }
             if let selected = catalog.selection, selected != InklingSource.folder, runtime.persona?.lora != nil {
                 runtime.apply(nil)
             }
         }
-        .onChange(of: catalog.serverMode) { runtime.clearServerNote() }
+        .onChange(of: catalog.serverMode) { if !catalog.restoredFromFermion { runtime.clearServerNote() } }
         .onChange(of: runtime.asking) {
             if runtime.asking { speech.stop(); voice.cancel() }
             if showingChat && !route.editorOpen && !runtime.asking && !searchingChats && archive == nil && !choosing { focused = true }
@@ -1757,7 +1765,8 @@ struct ChatWindow: View {
     }
 
     private func reasoningMenu(muse: Bool) -> some View {
-        let selection = muse ? $runtime.museEffort : catalog.mirai ? $runtime.miraiEffort : $runtime.effort
+        let selection = runtime.usingFermion ? $runtime.fermionEffort :
+            (muse ? $runtime.museEffort : catalog.mirai ? $runtime.miraiEffort : $runtime.effort)
         let title = text("Reasoning", "Рассуждения")
         let levels: [(id: String, name: String)] = [
             ("default", text("Auto", "Авто")), ("disabled", text("Off", "Выкл.")),
@@ -1766,7 +1775,7 @@ struct ChatWindow: View {
         ]
         let choices = levels.filter { level in
             if muse { return level.id != "disabled" && level.id != "default" }
-            if catalog.mirai { return WorkspaceEngine.efforts.contains(level.id) }
+            if runtime.usingFermion || catalog.mirai { return WorkspaceEngine.efforts.contains(level.id) }
             return level.id != "xhigh"
         }
         let current = choices.first { $0.id == selection.wrappedValue }?.name ?? title
@@ -1935,6 +1944,8 @@ struct ChatWindow: View {
                         WorkspaceEngineMenu(state: metal, action: metalAction)
                             .disabled(changingMetal || runtime.asking || route.memoryWait != nil)
                     }
+                } else if runtime.usingFermion {
+                    if runtime.ready { reasoningMenu(muse: false) }
                 } else if catalog.hasPowerMode {
                     PowerModeMenu(runtime: runtime, catalog: catalog)
                     if catalog.gguf?.museGlimmer == true { reasoningMenu(muse: true) }
