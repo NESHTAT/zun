@@ -800,7 +800,12 @@ enum WorkspaceSmoke {
             route.document.append("Canvas only")
             let currentRevision = route.document.revision
             let cancel = Timer(timeInterval: 0.2, repeats: false) { _ in
-                MainActor.assumeIsolated { NSApp.stopModal(withCode: .alertFirstButtonReturn) }
+                MainActor.assumeIsolated {
+                    // Finish the alert through AppKit so the parent can receive the next click.
+                    guard let button = NSApp.modalWindow?.defaultButtonCell?.controlView as? NSButton,
+                          button.title == text("Cancel", "Отмена") else { fatalError("Missing Canvas cancel button") }
+                    button.performClick(nil)
+                }
             }
             RunLoop.main.add(cancel, forMode: .modalPanel)
             precondition(!route.document.openCopy(project.notes[1]))
@@ -811,12 +816,35 @@ enum WorkspaceSmoke {
             try route.document.load(nil)
             route.editorOpen = false
             route.projectsOpen = true
-            RunLoop.main.run(until: Date().addingTimeInterval(0.35))
+            func projectSearch(in view: NSView) -> NSTextField? {
+                guard !view.isHidden, view.alphaValue > 0 else { return nil }
+                if let field = view as? NSTextField, field.isEnabled, field.isEditable,
+                   field.placeholderString == text("Search documents and chats", "Поиск по документам и чатам"),
+                   !field.visibleRect.isEmpty { return field }
+                for child in view.subviews {
+                    if let field = projectSearch(in: child) { return field }
+                }
+                return nil
+            }
+            let searchDeadline = ContinuousClock.now + .seconds(3)
+            var searchTarget: NSTextField?
+            repeat {
+                RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+                host.view.layoutSubtreeIfNeeded()
+                if window.attachedSheet == nil { searchTarget = projectSearch(in: host.view) }
+            } while searchTarget == nil && ContinuousClock.now < searchDeadline
+            guard let search = searchTarget else { fatalError("Project search field unavailable after Canvas") }
             clickChat(440, 96)
-            guard let searchField = window.firstResponder as? NSTextView, searchField.isFieldEditor else {
-                fatalError("Project search did not receive focus")
+            let focusDeadline = ContinuousClock.now + .seconds(2)
+            while search.currentEditor() == nil && ContinuousClock.now < focusDeadline {
+                RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+            }
+            guard let searchField = search.currentEditor() as? NSTextView, searchField.isFieldEditor,
+                  window.firstResponder === searchField else {
+                fatalError("Project search did not receive focus; key=\(window.isKeyWindow), sheet=\(window.attachedSheet != nil)")
             }
             searchField.insertText("контекст", replacementRange: searchField.selectedRange())
+            precondition(searchField.string == "контекст")
             try capture("project-search-light")
             clickChat(1029, 182)
             precondition(!route.projectsOpen && runtime.composerQuestion == "Сохрани мой вопрос")
