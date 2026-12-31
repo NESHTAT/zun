@@ -441,6 +441,8 @@ final class Runtime: ObservableObject {
         set { if WorkspaceEngine.efforts.contains(newValue) { effort = newValue } }
     }
     @Published var museEffort = "low"
+    @Published var fermionEffort = "disabled"
+    var usingFermion: Bool { pipeSession is FermionSession }
     @Published var limit = 256
     @Published var stableSwap = false
     @Published var localLimit = 32
@@ -1562,6 +1564,7 @@ final class Runtime: ObservableObject {
         cancelIdleChecks()
         pendingQuestion = nil
         pipeSession = nil
+        fermionEffort = "disabled"
         try? miraiPipe?.fileHandleForWriting.close()
         miraiPipe = nil
         activeMode = nil
@@ -1812,6 +1815,9 @@ final class Runtime: ObservableObject {
             }
         }
         if let first = liveReply.firstTextSeconds { add(text("First text in ZUN", "До текста в ZUN"), first) }
+        if usingFermion, let first = pipeSession?.lastBalance?["first_token_s"] {
+            add(text("First engine token", "Первый токен ядра"), first)
+        }
         if let usage {
             rows.append(Metric(label: text("Input / output", "Вход / выход"),
                                value: "\(usage.prompt_tokens) / \(usage.completion_tokens)"))
@@ -1911,6 +1917,7 @@ final class Runtime: ObservableObject {
 
     func canSubmit(_ catalog: Catalog) -> Bool {
         guard !asking, pendingQuestion == nil else { return false }
+        if usingFermion { return ready && photo == nil && !catalog.optimized }
         if catalog.optimized { return child == nil && local == nil && (photo == nil || photo?.selection == catalog.selectionID) }
         if let photo, photo.selection != catalog.selectionID || catalog.gguf?.daily != true { return false }
         if ready { return true }
@@ -1959,6 +1966,7 @@ final class Runtime: ObservableObject {
         guard !asking, !prompt.isEmpty, workspace != nil || status.model != nil else { return }
         let preference = WorkspaceEngine.preference
         let effortSetting = WorkspaceEngine.effort
+        let pipeEffort = usingFermion ? (fermionEffort == "disabled" ? "none" : fermionEffort) : nil
         let localModel = status.model
         if workspace == nil {
             guard ready, child?.executableURL != nil, safety != nil else { return }
@@ -2041,7 +2049,7 @@ final class Runtime: ObservableObject {
                 var usage: Completion.Usage?
                 var serverTimings: Completion.Timings?
                 if let pipeSession {
-                    usage = try await pipeSession.send(turns, limit: limit) { value in
+                    usage = try await pipeSession.send(turns, limit: limit, effort: pipeEffort) { value in
                         if id == self.token { self.appendReply(value) }
                     }
                 } else {
@@ -2100,11 +2108,18 @@ final class Runtime: ObservableObject {
                 }
                 guard id == token, liveReply.hasAnswerText else { throw URLError(.badServerResponse) }
                 let seconds = ContinuousClock.now.seconds(since: start)
+                // A short pipe reply may finish before the first display frame.
+                if usingFermion {
+                    await liveReply.finish()
+                    guard id == token, !Task.isCancelled else { return }
+                }
                 let elapsed = liveReply.elapsedSeconds
                 let first = liveReply.firstTextSeconds
                 let measured = usage?.decodeRate ?? serverTimings?.decodeRate
                 var rate = measured
-                if rate == nil, liveReply.reasoning.isEmpty, let first, let n = usage?.completion_tokens, n > 1, elapsed - first > 0.01 {
+                let balance = usingFermion ? pipeSession?.lastBalance : nil
+                if let decode = balance?["decode_tps"], decode > 0 { rate = decode }
+                if !usingFermion, rate == nil, liveReply.reasoning.isEmpty, let first, let n = usage?.completion_tokens, n > 1, elapsed - first > 0.01 {
                     rate = Double(n - 1) / (elapsed - first)
                 }
                 let gpu = workspace == nil ? await safety?.gpu : nil
@@ -2117,9 +2132,10 @@ final class Runtime: ObservableObject {
                                       verificationPasses: passes, gpuPeak: gpu?.turnPeak,
                                       seconds: elapsed, first: first, rate: rate,
                                       rateEstimated: rate != nil && measured == nil,
-                                      engineFirst: usage?.engineFirst, prefillRate: usage?.prefillRate,
+                                      engineFirst: balance?["first_token_s"] ?? usage?.engineFirst,
+                                      prefillRate: balance?["prefill_tps"] ?? usage?.prefillRate,
                                       image: picture != nil, sources: sources)
-                await liveReply.finish()
+                if !usingFermion { await liveReply.finish() }
                 guard id == token, !Task.isCancelled else { return }
                 activeReplyAt = .now
                 messages = turns + [Message(role: "assistant", content: liveReply.received,

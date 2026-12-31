@@ -124,11 +124,11 @@ class PipeChat {
               version == nil || reply.version == version else { throw URLError(.cannotDecodeContentData) }
     }
 
-    func send(_ messages: [Message], limit: Int, delta: (String) -> Void) async throws -> Completion.Usage {
+    func send(_ messages: [Message], limit: Int, effort: String? = nil, delta: (String) -> Void) async throws -> Completion.Usage {
         guard (1..<context).contains(limit) else { throw URLError(.dataLengthExceedsMaximum) }
-        struct Request: Encodable { let messages: [Message]; let max_tokens: Int }
+        struct Request: Encodable { let messages: [Message]; let max_tokens: Int; let reasoning_effort: String? }
         lastBalance = nil
-        try await write(Request(messages: messages, max_tokens: limit))
+        try await write(Request(messages: messages, max_tokens: limit, reasoning_effort: effort))
         return try await receive(limit: limit, delta: delta)
     }
 
