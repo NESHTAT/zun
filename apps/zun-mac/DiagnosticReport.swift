@@ -1,7 +1,7 @@
 import Darwin
 import Foundation
 
-// Only for short-lived diagnostics. Keep launch on the caller's actor so that
+// Only for short-lived helpers. Keep launch on the caller's actor so that
 // stopping an MLX check cannot race the transition from configured to running.
 enum DiagnosticReport {
     static func run(_ p: Process, limit: Int, timeout: Duration, includeErrors: Bool = false,
