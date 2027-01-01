@@ -5,6 +5,36 @@ import Darwin
 final class MLXChat: PipeChat {
     override var maxOutputTokens: Int { min(1024, super.maxOutputTokens) }
 
+    func confirmReady(until deadline: ContinuousClock.Instant,
+                      markResident: @MainActor () async -> Void,
+                      expire: @escaping @MainActor () -> Void) async throws -> Bool {
+        var expired = false
+        @MainActor func timeLeft() -> Bool {
+            if expired { return false }
+            if ContinuousClock.now < deadline { return true }
+            expired = true
+            expire()
+            return false
+        }
+        let timer = Task {
+            try await Task.sleep(until: deadline, clock: .continuous)
+            _ = timeLeft()
+        }
+        defer { timer.cancel() }
+        do { try await waitReady() }
+        catch {
+            try Task.checkCancellation()
+            guard timeLeft() else { return false }
+            throw error
+        }
+        try Task.checkCancellation()
+        guard timeLeft() else { return false }
+        await markResident()
+        try Task.checkCancellation()
+        // The timer may still be queued on the main actor after admission.
+        return timeLeft()
+    }
+
     static let museQAD = "Muse-Glimmer-1.5-30B-Uncensored-QAD-Q4-MLX"
     static func inspect(root: URL, name: String) async throws -> Inspection {
         try await Task.detached(priority: .utility) {

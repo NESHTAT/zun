@@ -1614,17 +1614,15 @@ final class Runtime: ObservableObject {
                     }
                 }
                 if let mlx {
-                    let timeout = Task { [weak self] in
-                        try await Task.sleep(for: .seconds(120))
+                    let loaded = try await mlx.confirmReady(until: runAt + .seconds(120), markResident: {
+                        guard child === p, p.isRunning else { return }
+                        await guardrail.markResident()
+                    }) { [weak self] in
                         guard let self, self.child === p, self.status.state == "loading" else { return }
                         self.problem = text("MLX load timeout.", "Превышено время загрузки MLX.")
                         self.stop()
                     }
-                    defer { timeout.cancel() }
-                    try await mlx.waitReady()
-                    guard child === p, !Task.isCancelled, p.isRunning else { return }
-                    await guardrail.markResident()
-                    guard child === p, !Task.isCancelled, p.isRunning else { return }
+                    guard loaded, child === p, !Task.isCancelled, p.isRunning else { return }
                     status = RuntimeStatus(state: "ready", model: model, profile: "MLX")
                     log(label)
                     didBecomeReady()
