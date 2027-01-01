@@ -206,7 +206,11 @@ class PipeChat {
                   ((allowsEmpty ? 0 : 1)...limit).contains(generated), (1...context-limit).contains(prompt)
             else { throw URLError(.cannotDecodeContentData) }
             lastBalance = reply.balance
-            return Completion.Usage(prompt_tokens: prompt, completion_tokens: generated, prompt_tokens_details: nil)
+            var usage = Completion.Usage(prompt_tokens: prompt, completion_tokens: generated, prompt_tokens_details: nil)
+            if self is FermionSession, let rate = reply.balance?["decode_tps"] {
+                usage.generation_tokens_per_second = .init(rate)
+            }
+            return usage
         }
     }
 }
