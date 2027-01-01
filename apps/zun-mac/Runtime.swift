@@ -918,7 +918,10 @@ final class Runtime: ObservableObject {
         let id = UUID()
         apiTurn = id
         defer { if apiTurn == id { apiTurn = nil } }
-        try await admitClientTurn()
+        // A temporary memory shortfall is a server condition, not a bad
+        // prompt. Keep worker context refusals below on the HTTP 400 path.
+        do { try await admitClientTurn() }
+        catch is ModelCLI.Failure { throw FermionAPI.Failure.unavailable }
         try Task.checkCancellation()
         guard ready, pipeSession === channel, apiTurn == id else { throw FermionAPI.Failure.unavailable }
         do {
@@ -942,7 +945,10 @@ final class Runtime: ObservableObject {
 
     private func admitClientTurn() async throws {
         #if ZUN_WORKSPACE_TEST
-        if child?.executableURL == Bundle.main.executableURL, safety == nil { return }
+        if child?.executableURL == Bundle.main.executableURL, safety == nil {
+            try TurnAdmission.check(available: fixtureClientMemory, physical: 32 * gib)
+            return
+        }
         #endif
         guard let safety else { throw FermionAPI.Failure.unavailable }
         try await safety.awaitCold()
@@ -1347,6 +1353,7 @@ final class Runtime: ObservableObject {
     }
 
     #if ZUN_WORKSPACE_TEST
+    var fixtureClientMemory = gib
     var fixtureAPIKey: String? { fermionAPI?.key }
     var fixtureColdSample: (@Sendable () async throws -> Bool)?
     @discardableResult func startFermionFixture(_ folder: URL, catalog: Catalog? = nil) throws -> PipeChat {
