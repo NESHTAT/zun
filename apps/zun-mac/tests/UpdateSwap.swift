@@ -35,29 +35,58 @@ enum UpdateSwap {
         if args.contains("--github") { try await next.confirmForInstall(current: current) }
         if args.contains("--reject-workspace") {
             do {
-                let invalid = try AppUpdate.prepare(app: app, current: current, release: next, zip: zip)
+                let invalid = try await AppUpdate.prepare(app: app, current: current, release: next, zip: zip)
                 invalid.discard()
                 fatalError("accepted incompatible workspace update")
             } catch AppUpdate.Failure.incompatibleWorkspace {
-                try AppUpdate.validate(app, tag: current)
+                try await AppUpdate.validate(app, tag: current)
                 print("Incomplete package rejected before exchange")
                 return
             }
         }
-        let update = try AppUpdate.prepare(app: app, current: current, release: next, zip: zip)
+        let before = try fs.attributesOfItem(atPath: app.path)[.systemFileNumber] as! NSNumber
+        do {
+            try await AppUpdate.validate(app, tag: current, timeout: .zero)
+            fatalError("accepted expired signature check")
+        } catch let error as URLError where error.code == .timedOut {}
+        do {
+            _ = try await AppUpdate.prepare(app: app, current: current, release: next, zip: zip,
+                                            extractionTimeout: .zero)
+            fatalError("accepted expired extraction")
+        } catch let error as URLError where error.code == .timedOut {}
+        let remaining = try fs.contentsOfDirectory(atPath: folder.path)
+        let after = try fs.attributesOfItem(atPath: app.path)[.systemFileNumber] as! NSNumber
+        precondition(remaining == ["ZUN.app"] && before == after)
+        try await AppUpdate.validate(app, tag: current)
+        print("Signature and extraction timeouts preserved original app and cleared staging")
+        let update = try await AppUpdate.prepare(app: app, current: current, release: next, zip: zip)
         try update.exchange()
-        try AppUpdate.validate(app, tag: next.tag_name)
+        try await AppUpdate.validate(app, tag: next.tag_name)
         update.discard()
-        try AppUpdate.validate(update.candidate, tag: current)
+        try await AppUpdate.validate(update.candidate, tag: current)
         try update.exchange(rollback: true)
-        try AppUpdate.validate(app, tag: current)
+        try await AppUpdate.validate(app, tag: current)
         update.discard()
         precondition(!fs.fileExists(atPath: update.stage.path))
         do {
-            _ = try AppUpdate.prepare(app: app, current: current, release: next, zip: URL(fileURLWithPath: args[1]))
+            _ = try await AppUpdate.prepare(app: app, current: current, release: next, zip: URL(fileURLWithPath: args[1]))
             fatalError("accepted wrong archive")
-        } catch { try AppUpdate.validate(app, tag: current) }
-        let retry = try AppUpdate.prepare(app: app, current: current, release: next, zip: zip)
+        } catch { try await AppUpdate.validate(app, tag: current) }
+        let damaged = folder.appendingPathComponent("damaged.zip")
+        var bytes = try Data(contentsOf: zip)
+        bytes[bytes.count / 2] ^= 1
+        try bytes.write(to: damaged)
+        do {
+            _ = try await AppUpdate.prepare(app: app, current: current, release: next, zip: damaged)
+            fatalError("accepted same-size corruption")
+        } catch let error as URLError where error.code == .cannotDecodeContentData {
+            try await AppUpdate.validate(app, tag: current)
+        }
+        let preserved = try fs.attributesOfItem(atPath: app.path)[.systemFileNumber] as! NSNumber
+        precondition(before == preserved)
+        try fs.removeItem(at: damaged)
+        print("Same-size corruption rejected, original inode and signature verified")
+        let retry = try await AppUpdate.prepare(app: app, current: current, release: next, zip: zip)
         try retry.exchange()
         if ProcessInfo.processInfo.environment["ZUN_TEST_UPDATE_LAUNCH"] == "1" {
             let config = NSWorkspace.OpenConfiguration()
@@ -74,7 +103,7 @@ enum UpdateSwap {
             print("Replacement launched and quit at the expected location")
         }
         retry.discard(afterSuccess: true)
-        try AppUpdate.validate(app, tag: next.tag_name)
+        try await AppUpdate.validate(app, tag: next.tag_name)
         let entries = try fs.contentsOfDirectory(atPath: folder.path)
         precondition(entries == ["ZUN.app"])
         print("Verified \(current) → \(next.tag_name), rollback, wrong ZIP rejection and retry")
