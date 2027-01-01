@@ -1154,6 +1154,43 @@ enum MLXBundleTests {
         print("MLX: silent, partial, delayed admission and timely handshake passed")
     }
 
+    static func checkMetalReports() async throws {
+        let fs = FileManager.default
+        let root = fs.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try fs.createDirectory(at: root, withIntermediateDirectories: false)
+        defer { try? fs.removeItem(at: root) }
+        let helper = root.appendingPathComponent("fixture")
+        let target = MetalProfile.cool
+        let script = """
+        #!/bin/sh
+        case "$*" in
+          "status 42") echo '{"state":"ready","supervisor_pid":42}' ;;
+          "status") /usr/bin/head -c 65537 /dev/zero; exec /bin/sleep 15 ;;
+          "start qwen4 --cool --context-32k --dry-run")
+            test -d "$ZUN_MODELS" || exit 3
+            echo 'ZUN cool | \(target.model) | 127.0.0.1:8003'
+            echo '{"model":"\(target.model)","status":"BLOCKED","problems":[],"memory_estimate":{"estimated_available_gib":10,"scenarios":[{"context":32768,"budget_gib":12,"margin_gib":-2}]}}'
+            exit 1 ;;
+          *) exit 2 ;;
+        esac
+        """
+        try script.write(to: helper, atomically: true, encoding: .utf8)
+        try fs.setAttributes([.posixPermissions: 0o700], ofItemAtPath: helper.path)
+        do {
+            _ = try await Runtime.readStatus(helper)
+            fatalError("Oversized status accepted")
+        } catch let error as URLError where error.code == .dataLengthExceedsMaximum {}
+        let status = try await Runtime.readStatus(helper, supervisor: 42)
+        precondition(status.state == "ready" && status.supervisor_pid == 42)
+        do {
+            _ = try await Runtime.preflight(helper, root: root, target: target)
+            fatalError("Low-memory plan accepted")
+        } catch let error as ModelCLI.Failure {
+            precondition(error.localizedDescription.contains("32K"))
+        }
+        print("Metal reports: oversized status, supervised retry and memory refusal passed")
+    }
+
     @MainActor static func checkMLXReport() async throws {
         let channel = MLXChat()
         func worker(_ body: String) -> Process {
@@ -1190,6 +1227,7 @@ enum MLXBundleTests {
     }
 
     @MainActor static func checkPipeFraming() async throws {
+        try await checkMetalReports()
         try await checkMLXReport()
         try await checkServerDeadline()
         try await checkMLXDeadline()

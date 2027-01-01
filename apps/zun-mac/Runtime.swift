@@ -1177,17 +1177,11 @@ final class Runtime: ObservableObject {
         return p
     }
 
-    private nonisolated static func readStatus(_ url: URL, supervisor: Int32? = nil) async throws -> RuntimeStatus {
-        try await Task.detached(priority: .utility) {
-            let p = process(url, ["status"] + (supervisor.map { [String($0)] } ?? []))
-            let pipe = Pipe()
-            p.standardOutput = pipe
-            try p.run()
-            let data = pipe.fileHandleForReading.readDataToEndOfFile()
-            p.waitUntilExit()
-            guard p.terminationStatus == 0 else { throw URLError(.cannotConnectToHost) }
-            return try JSONDecoder().decode(RuntimeStatus.self, from: data)
-        }.value
+    nonisolated static func readStatus(_ url: URL, supervisor: Int32? = nil) async throws -> RuntimeStatus {
+        let p = process(url, ["status"] + (supervisor.map { [String($0)] } ?? []))
+        let data = try await DiagnosticReport.run(p, limit: 64 * 1024, timeout: .seconds(5))
+        guard p.terminationStatus == 0 else { throw URLError(.cannotConnectToHost) }
+        return try JSONDecoder().decode(RuntimeStatus.self, from: data)
     }
 
     func clearServerNote() {
@@ -1195,18 +1189,12 @@ final class Runtime: ObservableObject {
         if child == nil { problem = "" }
     }
 
-    private nonisolated static func preflight(_ url: URL, root: URL, target: MetalProfile) async throws -> ServerPlan {
-        try await Task.detached(priority: .utility) {
-            let p = process(url, target.arguments(dryRun: true))
-            p.environment?["ZUN_MODELS"] = root.path
-            let pipe = Pipe()
-            p.standardOutput = pipe
-            try p.run()
-            let data = pipe.fileHandleForReading.readDataToEndOfFile()
-            p.waitUntilExit()
-            guard p.terminationReason == .exit else { throw MetalProfile.Failure.budget(target.context) }
-            return try ServerPlan.confirmed(data, exit: p.terminationStatus, target: target)
-        }.value
+    nonisolated static func preflight(_ url: URL, root: URL, target: MetalProfile) async throws -> ServerPlan {
+        let p = process(url, target.arguments(dryRun: true))
+        p.environment?["ZUN_MODELS"] = root.path
+        let data = try await DiagnosticReport.run(p, limit: 256 * 1024, timeout: .seconds(20))
+        guard p.terminationReason == .exit else { throw MetalProfile.Failure.budget(target.context) }
+        return try ServerPlan.confirmed(data, exit: p.terminationStatus, target: target)
     }
 
     private func protectionMessage(_ error: Error) -> String {

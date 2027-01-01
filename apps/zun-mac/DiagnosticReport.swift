@@ -1,0 +1,50 @@
+import Darwin
+import Foundation
+
+// Only for short-lived diagnostics. Keep launch on the caller's actor so that
+// stopping an MLX check cannot race the transition from configured to running.
+enum DiagnosticReport {
+    static func run(_ p: Process, limit: Int, timeout: Duration,
+                    isolation: isolated (any Actor)? = #isolation) async throws -> Data {
+        let pipe = Pipe()
+        p.standardOutput = pipe
+        let reader = pipe.fileHandleForReading
+        defer { try? reader.close() }
+        let fd = reader.fileDescriptor
+        let flags = fcntl(fd, F_GETFL)
+        guard flags >= 0, fcntl(fd, F_SETFL, flags | O_NONBLOCK) == 0 else {
+            throw URLError(.cannotOpenFile)
+        }
+        try Task.checkCancellation()
+        let deadline = ContinuousClock.now + timeout
+        try p.run()
+        // One extra byte detects overflow even if the worker never closes stdout.
+        var buffer = [UInt8](repeating: 0, count: limit + 1)
+        var count = 0
+        do {
+            while true {
+                try Task.checkCancellation()
+                guard ContinuousClock.now < deadline else { throw URLError(.timedOut) }
+                let n = buffer.withUnsafeMutableBytes { bytes in
+                    Darwin.read(fd, bytes.baseAddress!.advanced(by: count), bytes.count - count)
+                }
+                if n > 0 {
+                    count += n
+                    guard count < buffer.count else { throw URLError(.dataLengthExceedsMaximum) }
+                    continue
+                }
+                if n == 0 && !p.isRunning { break }
+                if n < 0 && errno != EAGAIN && errno != EINTR { throw URLError(.cannotDecodeContentData) }
+                try await Task.sleep(until: min(deadline, .now + .milliseconds(20)), clock: .continuous)
+            }
+        } catch {
+            if p.isRunning {
+                kill(p.processIdentifier, SIGKILL)
+                await Task.detached(priority: .utility) { p.waitUntilExit() }.value
+            }
+            throw error
+        }
+        try Task.checkCancellation()
+        return Data(buffer.prefix(count))
+    }
+}
