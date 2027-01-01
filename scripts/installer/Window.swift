@@ -49,6 +49,7 @@ private struct Brand: View {
     private var expected: Install.Version?
     private var window: NSWindow!
     @Published var busy = false
+    @Published var opening = false
     @Published var done = false
     @Published var blocked = false
     @Published var progress = 0.0
@@ -81,15 +82,28 @@ private struct Brand: View {
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
 
     func act() {
-        guard !busy else { return }
+        guard !busy, !opening else { return }
         if blocked { window.close(); return }
         if done {
-            do { try installer.verifyInstalled() }
-            catch { status = error.localizedDescription; return }
-            NSWorkspace.shared.openApplication(at: installer.app, configuration: .init()) { _, error in
-                DispatchQueue.main.async {
-                    if error == nil { self.window.close() }
-                    else { self.status = "Не удалось открыть ZUN. Проверьте папку «Программы»." }
+            opening = true
+            status = "Проверка подписи"
+            Task {
+                defer { opening = false }
+                do {
+                    try await Task.detached(priority: .userInitiated) { [installer] in
+                        try installer.verifyInstalled()
+                    }.value
+                } catch {
+                    status = error.localizedDescription
+                    return
+                }
+                guard window.isVisible else { return }
+                status = "Открытие ZUN"
+                do {
+                    _ = try await NSWorkspace.shared.openApplication(at: installer.app, configuration: .init())
+                    window.close()
+                } catch {
+                    status = "Не удалось открыть ZUN. Проверьте папку «Программы»."
                 }
             }
             return
@@ -152,10 +166,10 @@ private struct InstallerView: View {
         }
         .buttonStyle(.plain)
         .keyboardShortcut(.defaultAction)
-        .disabled(model.busy)
+        .disabled(model.busy || model.opening)
         .animation(reduce ? nil : .easeInOut(duration: 0.25), value: model.busy)
         .animation(reduce ? nil : .easeOut(duration: 0.18), value: model.progress)
-        .accessibilityLabel(model.busy ? model.status : model.title)
+        .accessibilityLabel(model.busy || model.opening ? model.status : model.title)
         .accessibilityValue(model.busy ? "\(Int(model.progress * 100)) %" : "")
     }
 
