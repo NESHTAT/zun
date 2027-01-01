@@ -4,10 +4,11 @@ import Foundation
 // Only for short-lived diagnostics. Keep launch on the caller's actor so that
 // stopping an MLX check cannot race the transition from configured to running.
 enum DiagnosticReport {
-    static func run(_ p: Process, limit: Int, timeout: Duration,
+    static func run(_ p: Process, limit: Int, timeout: Duration, includeErrors: Bool = false,
                     isolation: isolated (any Actor)? = #isolation) async throws -> Data {
         let pipe = Pipe()
         p.standardOutput = pipe
+        if includeErrors { p.standardError = pipe }
         let reader = pipe.fileHandleForReading
         defer { try? reader.close() }
         let fd = reader.fileDescriptor
@@ -19,18 +20,18 @@ enum DiagnosticReport {
         let deadline = ContinuousClock.now + timeout
         try p.run()
         // One extra byte detects overflow even if the worker never closes stdout.
-        var buffer = [UInt8](repeating: 0, count: limit + 1)
-        var count = 0
+        var buffer = [UInt8](repeating: 0, count: min(limit + 1, 16 * 1024))
+        var data = Data()
         do {
             while true {
                 try Task.checkCancellation()
                 guard ContinuousClock.now < deadline else { throw URLError(.timedOut) }
                 let n = buffer.withUnsafeMutableBytes { bytes in
-                    Darwin.read(fd, bytes.baseAddress!.advanced(by: count), bytes.count - count)
+                    Darwin.read(fd, bytes.baseAddress!, min(bytes.count, limit - data.count + 1))
                 }
                 if n > 0 {
-                    count += n
-                    guard count < buffer.count else { throw URLError(.dataLengthExceedsMaximum) }
+                    guard n <= limit - data.count else { throw URLError(.dataLengthExceedsMaximum) }
+                    data.append(contentsOf: buffer.prefix(n))
                     continue
                 }
                 if n == 0 && !p.isRunning { break }
@@ -45,6 +46,6 @@ enum DiagnosticReport {
             throw error
         }
         try Task.checkCancellation()
-        return Data(buffer.prefix(count))
+        return data
     }
 }

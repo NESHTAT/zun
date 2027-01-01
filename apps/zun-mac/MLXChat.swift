@@ -37,9 +37,7 @@ final class MLXChat: PipeChat {
 
     static let museQAD = "Muse-Glimmer-1.5-30B-Uncensored-QAD-Q4-MLX"
     static func inspect(root: URL, name: String) async throws -> Inspection {
-        try await Task.detached(priority: .utility) {
-            try ModelCLI(directory: root).inspect(name)
-        }.value
+        try await ModelCLI(directory: root).inspect(name)
     }
 
     static func plan(root: URL, name: String) async throws -> ServerPlan {
