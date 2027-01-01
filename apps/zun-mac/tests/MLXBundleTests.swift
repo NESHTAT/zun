@@ -1269,7 +1269,40 @@ enum MLXBundleTests {
         print("MLX report: 1025 bytes, stalled exit, cancellation and 1024-byte retry passed")
     }
 
+    @MainActor static func checkLocalFrames() async throws {
+        func read(_ script: String, receive: (LocalChat.Packet) -> Void) async throws {
+            let chat = LocalChat(root: FileManager.default.temporaryDirectory, model: "fixture",
+                                 checking: false, stableSwap: false, limit: 8, thinking: false,
+                                 instruction: "", lora: nil, paired: false)
+            chat.process.executableURL = URL(fileURLWithPath: "/usr/bin/env")
+            chat.process.arguments = ["python3", "-I", "-u", "-c", script]
+            try chat.process.run()
+            defer { chat.stop() }
+            try await chat.read { receive($0) }
+        }
+        var deltas = [String]()
+        try await read(#"""
+            print('{"delta":"А\u0085Б\u2028В\u2029Г🚀"}')
+            print('{"delta":"повтор"}')
+            print('{"delta":"' + 'x' * (262144 - len('{"delta":""}') - 1) + '"}')
+            """#) { deltas.append($0.delta!) }
+        precondition(deltas.count == 3 && deltas[0] == "А\u{85}Б\u{2028}В\u{2029}Г🚀" && deltas[1] == "повтор")
+        precondition(deltas[2].utf8.count == 262144 - #"{"delta":""}"#.utf8.count - 1)
+        do {
+            try await read(#"print('{"answer":"partial"}', end='')"#) { _ in fatalError("Partial packet") }
+            fatalError("Accepted EOF without LF")
+        } catch let error as URLError where error.code == .networkConnectionLost {}
+        do {
+            try await read(#"print('{"delta":"' + 'x' * (262144 - len('{"delta":""}')) + '"}')"#) { _ in
+                fatalError("Oversized packet")
+            }
+            fatalError("Accepted oversized local frame")
+        } catch let error as URLError where error.code == .cannotDecodeContentData {}
+        print("Local CLI: Unicode, follow-up, clean EOF, missing LF and byte limit passed")
+    }
+
     @MainActor static func checkPipeFraming() async throws {
+        try await checkLocalFrames()
         try await checkCatalogReports()
         try await checkMetalReports()
         try await checkMLXReport()

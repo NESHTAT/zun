@@ -112,7 +112,6 @@ class PipeChat {
     private let input = Pipe()
     private let output = Pipe()
     private var bytes: FileHandle.AsyncBytes.Iterator?
-    private nonisolated static let frameLimit = 256 * 1024
     private struct Reply: Decodable {
         let ready: Bool?
         let context: Int?
@@ -141,29 +140,13 @@ class PipeChat {
         bytes = output.fileHandleForReading.bytes.makeAsyncIterator()
     }
 
-    // JSON lines end only at LF. Foundation's .lines also splits valid string
-    // content at NEL, LS and PS, and returns a partial final line at EOF.
-    private nonisolated static func readFrame(_ source: FileHandle.AsyncBytes.Iterator) async throws
-        -> (Reply, FileHandle.AsyncBytes.Iterator) {
-        var iterator = source
-        var frame = Data()
-        while let byte = try await iterator.next() {
-            if byte == 10 {
-                let reply = try JSONDecoder().decode(Reply.self, from: frame)
-                guard reply.singleEvent else { throw URLError(.cannotDecodeContentData) }
-                return (reply, iterator)
-            }
-            // A receive-side overflow loses synchronization, unlike a pre-write refusal.
-            guard frame.count < frameLimit - 1 else { throw URLError(.cannotDecodeContentData) }
-            frame.append(byte)
-        }
-        throw URLError(.networkConnectionLost)
-    }
-
     private func next() async throws -> Reply {
         guard let source = bytes else { throw URLError(.cannotDecodeContentData) }
         bytes = nil
-        let (reply, remainder) = try await Self.readFrame(source)
+        guard let (reply, remainder) = try await ChatFrame.read(Reply.self, from: source) else {
+            throw URLError(.networkConnectionLost)
+        }
+        guard reply.singleEvent else { throw URLError(.cannotDecodeContentData) }
         bytes = remainder
         return reply
     }
@@ -189,7 +172,7 @@ class PipeChat {
         encoder.outputFormatting = .withoutEscapingSlashes
         var data = try encoder.encode(frame)
         data.append(10)
-        guard data.count <= Self.frameLimit else { throw URLError(.dataLengthExceedsMaximum) }
+        guard data.count <= ChatFrame.limit else { throw URLError(.dataLengthExceedsMaximum) }
         let writer = input.fileHandleForWriting
         // The detached writer does not inherit cancellation. A late sensor
         // result must not release the worker to compute the next token.

@@ -71,8 +71,9 @@ final class LocalChat {
     }
 
     func read(_ receive: (Packet) async throws -> Void) async throws {
-        for try await line in output.fileHandleForReading.bytes.lines {
-            let packet = try JSONDecoder().decode(Packet.self, from: Data(line.utf8))
+        var source = output.fileHandleForReading.bytes.makeAsyncIterator()
+        while let (packet, remainder) = try await ChatFrame.read(Packet.self, from: source) {
+            source = remainder
             if let error = packet.error { throw ModelCLI.Failure(error: error) }
             try await receive(packet)
         }
