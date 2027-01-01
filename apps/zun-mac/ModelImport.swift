@@ -9,7 +9,7 @@ struct ModelImport: Identifiable {
     let size: Int64
     var neutrino: NeutrinoBundle.Draft?
 
-    static func inspect(_ input: URL) throws -> Self {
+    static func inspect(_ input: URL) async throws -> Self {
         let invalid = InklingSource.Failure.integrity
         guard input.isFileURL, input.host == nil || input.host == "" || input.host == "localhost" else { throw invalid }
         let url = input.standardizedFileURL
@@ -25,7 +25,7 @@ struct ModelImport: Identifiable {
                 return Self(url: url, gguf: nil, inspection: nil, format: "Neutrino-2 · Mac", size: size, neutrino: draft)
             }
             let cli = ModelCLI(directory: url.deletingLastPathComponent())
-            let info = try cli.inspect(name)
+            let info = try await cli.inspect(name)
             guard info.weights.fileBytes > 0, info.weights.tensors > 0 else { throw invalid }
             let format: String
             if Mirai.names.contains(name) {

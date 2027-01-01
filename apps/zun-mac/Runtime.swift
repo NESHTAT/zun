@@ -1300,7 +1300,7 @@ final class Runtime: ObservableObject {
                     let files = try NeutrinoBundle.LaunchFiles(bundle: .mac, folder: item.url,
                                                               draft: item.neutrino == .verified, helper: helper.url)
                     try helper.asset.verify(helper.url)
-                    return (try ModelImport.inspect(item.url), files)
+                    return (try await ModelImport.inspect(item.url), files)
                 }
                 let (current, files) = try await withTaskCancellationHandler {
                     try await check.value

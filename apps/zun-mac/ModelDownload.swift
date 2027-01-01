@@ -226,7 +226,7 @@ enum InklingSource {
         }
         try Task.checkCancellation()
         if bundle != nil {
-            let inspection = try ModelCLI(directory: stagingRoot).inspect(folder)
+            let inspection = try await ModelCLI(directory: stagingRoot).inspect(folder)
             guard inspection.weights.shards != nil, inspection.estimate != nil else { throw Failure.integrity }
             try Task.checkCancellation()
         }

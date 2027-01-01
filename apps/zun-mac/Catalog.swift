@@ -50,7 +50,7 @@ struct ModelCLI {
 
     let directory: URL?
 
-    private func run<T: Decodable>(_ args: [String]) throws -> T {
+    private func run<T: Decodable>(_ args: [String], limit: Int, timeout: Duration) async throws -> T {
         let process = Process()
         process.executableURL = Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers/zun")
         process.arguments = args
@@ -59,13 +59,14 @@ struct ModelCLI {
             environment["ZUN_MODELS"] = directory.path
             process.environment = environment
         }
-        let pipe = Pipe()
-        process.standardOutput = pipe
-        process.standardError = pipe
+        process.standardInput = FileHandle.nullDevice
         process.qualityOfService = .utility
-        try process.run()
-        let data = pipe.fileHandleForReading.readDataToEndOfFile()
-        process.waitUntilExit()
+        return try await Self.report(process, limit: limit, timeout: timeout)
+    }
+
+    static func report<T: Decodable>(_ process: Process, limit: Int, timeout: Duration) async throws -> T {
+        // The bundled CLI writes successful JSON to stdout and errors to stderr.
+        let data = try await DiagnosticReport.run(process, limit: limit, timeout: timeout, includeErrors: true)
         let decoder = JSONDecoder()
         decoder.keyDecodingStrategy = .convertFromSnakeCase
         if process.terminationStatus != 0 {
@@ -75,16 +76,18 @@ struct ModelCLI {
         return try decoder.decode(T.self, from: data)
     }
 
-    func root() throws -> URL {
+    func root() async throws -> URL {
         struct Paths: Decodable { let models: String }
-        let paths: Paths = try run(["paths"])
+        let paths: Paths = try await run(["paths"], limit: 64 * 1024, timeout: .seconds(5))
         return URL(fileURLWithPath: paths.models, isDirectory: true)
     }
 
-    func list() throws -> [ModelFolder] { try run(["ls"]) }
+    func list() async throws -> [ModelFolder] {
+        try await run(["ls"], limit: 4 * 1024 * 1024, timeout: .seconds(30))
+    }
 
-    func inspect(_ name: String) throws -> Inspection {
-        try run(["inspect", name, "--with-plan"])
+    func inspect(_ name: String) async throws -> Inspection {
+        try await run(["inspect", name, "--with-plan"], limit: 1024 * 1024, timeout: .seconds(60))
     }
 }
 
@@ -588,7 +591,7 @@ final class Catalog: ObservableObject {
         }
         Task {
             do {
-                let path = try await Task.detached(priority: .utility) { try cli.root() }.value
+                let path = try await cli.root()
                 guard id == revision else { return }
                 if opening == nil { root = path }
                 let (entries, adapter, files, bundles) = try await Task.detached(priority: .utility) {
@@ -601,14 +604,14 @@ final class Catalog: ObservableObject {
                     let entries: [ModelFolder]
                     do {
                         _ = try path.resourceValues(forKeys: [.isDirectoryKey])
-                        entries = try cli.list()
+                        entries = try await cli.list()
                     } catch let error as CocoaError where error.code == .fileReadNoSuchFile || error.code == .fileNoSuchFile {
                         entries = []
                     }
                     let bundles = entries.filter { $0.missing.isEmpty && $0.mlx == true }.map(\.name)
                     let files = GGUFModel.scan(path)
                     if let requested {
-                        let current = try ModelImport.inspect(requested.url)
+                        let current = try await ModelImport.inspect(requested.url)
                         guard current.size == requested.size, current.format == requested.format,
                               current.gguf?.layout == requested.gguf?.layout,
                               current.gguf?.museGlimmer == requested.gguf?.museGlimmer else {
@@ -719,7 +722,7 @@ final class Catalog: ObservableObject {
         let cli = ModelCLI(directory: root)
         Task {
             do {
-                let result = try await Task.detached(priority: .utility) { try cli.inspect(name) }.value
+                let result = try await cli.inspect(name)
                 guard revision == id else { return }
                 inspection = result
             } catch {

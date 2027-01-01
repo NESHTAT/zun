@@ -200,7 +200,7 @@ struct ModelLibrary: View {
         importError = ""
         let selection = catalog.selectionID
         checking = Task {
-            let inspection = Task.detached(priority: .userInitiated) { try? ModelImport.inspect(url) }
+            let inspection = Task.detached(priority: .userInitiated) { try? await ModelImport.inspect(url) }
             let result = await withTaskCancellationHandler {
                 await inspection.value
             } onCancel: { inspection.cancel() }

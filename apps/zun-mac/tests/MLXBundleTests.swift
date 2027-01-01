@@ -521,11 +521,11 @@ enum MLXBundleTests {
         catch InklingSource.Failure.integrity {}
         let retained = try Data(contentsOf: file)
         precondition(retained == data)
-        try checkModelImport(in: dir)
+        try await checkModelImport(in: dir)
         print("Local selection: manual, managed, disk full, conflict, symlink and changed checksum passed")
     }
 
-    private static func checkModelImport(in folder: URL) throws {
+    private static func checkModelImport(in folder: URL) async throws {
         let url = folder.appendingPathComponent("example.gguf")
         var fixture = Data("GGUF".utf8)
         func number(_ value: UInt64, _ count: Int = 8) {
@@ -556,21 +556,25 @@ enum MLXBundleTests {
         number(0)
         fixture.append(Data(repeating: 0, count: (32 - fixture.count % 32) % 32 + 288))
         try fixture.write(to: url)
-        let item = try ModelImport.inspect(url)
+        let item = try await ModelImport.inspect(url)
         precondition(item.gguf?.id == url.path && item.size == fixture.count)
         let link = folder.appendingPathComponent("alias.gguf")
         try FileManager.default.createSymbolicLink(at: link, withDestinationURL: url)
-        precondition((try? ModelImport.inspect(link)) == nil)
+        let linked = try? await ModelImport.inspect(link)
+        precondition(linked == nil)
         for name in ["mmproj-fake.gguf", "model-00001-of-00002.gguf", "model.gguf.part"] {
             let invalid = folder.appendingPathComponent(name)
             try fixture.write(to: invalid)
-            precondition((try? ModelImport.inspect(invalid)) == nil)
+            let rejected = try? await ModelImport.inspect(invalid)
+            precondition(rejected == nil)
         }
         try fixture.dropLast().write(to: url)
-        precondition((try? ModelImport.inspect(url)) == nil)
+        let first = try? await ModelImport.inspect(url)
+        precondition(first == nil)
         fixture[rows + 7] = 255
         try fixture.write(to: url)
-        precondition((try? ModelImport.inspect(url)) == nil)
+        let second = try? await ModelImport.inspect(url)
+        precondition(second == nil)
     }
 
     static func checkSmartSelect() throws {
@@ -1154,6 +1158,37 @@ enum MLXBundleTests {
         print("MLX: silent, partial, delayed admission and timely handshake passed")
     }
 
+    static func checkCatalogReports() async throws {
+        func command(_ script: String) -> Process {
+            let p = Process()
+            p.executableURL = URL(fileURLWithPath: "/bin/sh")
+            p.arguments = ["-c", script]
+            return p
+        }
+        func list(_ p: Process) async throws -> [ModelFolder] {
+            try await ModelCLI.report(p, limit: 32768, timeout: .seconds(5))
+        }
+        let error = command(#"echo '{"error":"invalid index"}' >&2; exit 1"#)
+        do { _ = try await list(error); fatalError("Lost catalog error") }
+        catch let failure as ModelCLI.Failure { precondition(failure.error == "invalid index") }
+        let large = command("printf '%32768s' ''; printf x >&2; exec /bin/sleep 15")
+        do { _ = try await list(large); fatalError("Accepted excess stderr") }
+        catch let error as URLError where error.code == .dataLengthExceedsMaximum {}
+        precondition(!large.isRunning)
+        let stalled = command("exec /bin/sleep 15")
+        let task = Task { try await list(stalled) }
+        let deadline = ContinuousClock.now + .seconds(3)
+        while !stalled.isRunning && ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(10)) }
+        precondition(stalled.isRunning)
+        task.cancel()
+        do { _ = try await task.value; fatalError("Ignored catalog cancellation") }
+        catch is CancellationError {}
+        precondition(!stalled.isRunning)
+        let rows = try await list(command(#"printf '%-32768s' '[{"name":"fixture","missing":[],"mlx":true}]'"#))
+        precondition(rows.count == 1 && rows[0].name == "fixture" && rows[0].mlx == true)
+        print("Catalog reports: stderr, combined overflow, cancellation and multi-chunk retry passed")
+    }
+
     static func checkMetalReports() async throws {
         let fs = FileManager.default
         let root = fs.temporaryDirectory.appendingPathComponent(UUID().uuidString)
@@ -1227,6 +1262,7 @@ enum MLXBundleTests {
     }
 
     @MainActor static func checkPipeFraming() async throws {
+        try await checkCatalogReports()
         try await checkMetalReports()
         try await checkMLXReport()
         try await checkServerDeadline()
@@ -2038,7 +2074,7 @@ enum MLXBundleTests {
         let neutrino = tmp.appendingPathComponent("neutrino")
         try fs.createDirectory(at: neutrino, withIntermediateDirectories: false)
         try await checkResume(neutrino, name: NeutrinoBundle.weights.name)
-        try checkNeutrino(neutrino.resolvingSymlinksInPath())
+        try await checkNeutrino(neutrino.resolvingSymlinksInPath())
     }
 
     static func checkPortReuse() {
@@ -2417,7 +2453,7 @@ enum MLXBundleTests {
         precondition(visionArgs.contains("--mmproj") && visionArgs[visionArgs.firstIndex(of: "--ctx-size")! + 1] == "8192")
     }
 
-    static func checkNeutrino(_ folder: URL) throws {
+    static func checkNeutrino(_ folder: URL) async throws {
         let base = NeutrinoBundle.weights
         let draft = NeutrinoBundle.accelerator
         precondition(base.resumable && draft.resumable && base.hash != draft.hash)
@@ -2462,7 +2498,8 @@ enum MLXBundleTests {
         precondition((try? fixture.inspect(folder)) == .invalid)
         try Data("wrong\n".utf8).write(to: main)
         precondition((try? fixture.inspect(folder)) == nil)
-        precondition((try? ModelImport.inspect(folder)) == nil)
+        let rejected = try? await ModelImport.inspect(folder)
+        precondition(rejected == nil)
         print("Neutrino: base, optional Draft, corruption, symlink and disk reserve passed")
     }
 
