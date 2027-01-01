@@ -169,6 +169,7 @@ class PipeChat {
     }
 
     private func write(_ frame: some Encodable) async throws {
+        try Task.checkCancellation()
         // This is newline-delimited JSON, not HTML. Keep slash-heavy input within the wire budget.
         let encoder = JSONEncoder()
         encoder.outputFormatting = .withoutEscapingSlashes
@@ -176,6 +177,9 @@ class PipeChat {
         data.append(10)
         guard data.count <= Self.frameLimit else { throw URLError(.dataLengthExceedsMaximum) }
         let writer = input.fileHandleForWriting
+        // The detached writer does not inherit cancellation. A late sensor
+        // result must not release the worker to compute the next token.
+        try Task.checkCancellation()
         try await Task.detached(priority: .utility) { [data] in
             guard fcntl(writer.fileDescriptor, F_SETNOSIGPIPE, 1) == 0 else { throw CocoaError(.fileWriteUnknown) }
             try writer.write(contentsOf: data)

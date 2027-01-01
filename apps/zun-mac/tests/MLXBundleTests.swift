@@ -1165,7 +1165,53 @@ enum MLXBundleTests {
         print("Pipe: mixed frames and late context refusals rejected")
     }
 
+    @MainActor static func checkPipeCancellation() async throws {
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/usr/bin/env")
+        process.arguments = ["python3", "-I", "-u", "-c", #"""
+            import json, select, sys
+            assert json.loads(input())["messages"][0]["content"] == "retry"
+            print('{"sample":true}')
+            if not select.select([sys.stdin], [], [], 3)[0]:
+                sys.exit(2)
+            if sys.stdin.readline():
+                print('{"prompt_tokens":1,"completion_tokens":1}')
+                sys.exit(3)
+            """#]
+        let channel = FermionSession(context: 4096)
+        channel.attach(process)
+        try process.run()
+        defer { if process.isRunning { process.terminate() } }
+        let cancelled = Task { @MainActor in
+            withUnsafeCurrentTask { $0?.cancel() }
+            return try await channel.send([Message(role: "user", content: "cancelled")], limit: 8) { _ in
+                fatalError("Output before retry")
+            }
+        }
+        do { _ = try await cancelled.value; fatalError("Sent cancelled question") }
+        catch is CancellationError {}
+
+        var sampled = false
+        channel.sample = {
+            sampled = true
+            // Return a valid reading despite cancellation, as a late sensor callback can.
+            withUnsafeCurrentTask { $0?.cancel() }
+            return ["cpu": 55, "gpu": 50]
+        }
+        let retry = Task { @MainActor in
+            try await channel.send([Message(role: "user", content: "retry")], limit: 8) { _ in
+                fatalError("Output after cancellation")
+            }
+        }
+        do { _ = try await retry.value; fatalError("Used cancelled sensor result") }
+        catch is CancellationError {}
+        for _ in 0..<500 where process.isRunning { try await Task.sleep(for: .milliseconds(10)) }
+        precondition(sampled && !process.isRunning && process.terminationStatus == 0)
+        print("Fermion: cancelled question skipped, retry reached sensor, late sample replaced by EOF")
+    }
+
     @MainActor static func checkFermionPipe() async throws {
+        try await checkPipeCancellation()
         try await checkPipeFraming()
         try await checkInvalidPipeReplies()
         let process = Process()
