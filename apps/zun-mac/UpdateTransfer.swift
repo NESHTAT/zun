@@ -166,10 +166,9 @@ final class UpdateTransfer: ObservableObject {
             defer { installing = false }
             do {
                 try await item.confirmForInstall(current: current)
-                let update = try await Task.detached(priority: .utility) {
-                    try AppUpdate.prepare(app: app, current: current, release: item, zip: archive)
-                }.value
+                let update = try await AppUpdate.prepare(app: app, current: current, release: item, zip: archive)
                 defer { update.discard() }
+                try Task.checkCancellation()
                 if let reason = beforeRestart() { message = reason; return }
                 try update.exchange()
                 let config = NSWorkspace.OpenConfiguration()

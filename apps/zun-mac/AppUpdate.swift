@@ -21,45 +21,49 @@ struct AppUpdate {
         return Identity(device: metadata.st_dev, inode: metadata.st_ino)
     }
 
-    private static func run(_ tool: String, _ arguments: [String]) throws {
+    private static func run(_ tool: String, _ arguments: [String], timeout: Duration) async throws {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: tool)
         process.arguments = arguments
         process.environment = ["PATH": "/usr/bin:/bin"]
-        process.standardOutput = FileHandle.nullDevice
+        process.standardInput = FileHandle.nullDevice
         process.standardError = FileHandle.nullDevice
-        try process.run()
-        process.waitUntilExit()
-        guard process.terminationStatus == 0 else { throw CocoaError(.fileReadCorruptFile) }
+        _ = try await DiagnosticReport.run(process, limit: 64 * 1024, timeout: timeout)
+        guard process.terminationReason == .exit, process.terminationStatus == 0 else {
+            throw CocoaError(.fileReadCorruptFile)
+        }
     }
 
-    static func validate(_ app: URL, tag: String) throws {
+    static func validate(_ app: URL, tag: String, timeout: Duration = .seconds(30)) async throws {
         let data = try Data(contentsOf: app.appendingPathComponent("Contents/Info.plist"))
         guard let info = try PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any],
               info["CFBundleIdentifier"] as? String == "ru.neshtat.zun.studio",
               info["CFBundleExecutable"] as? String == "ZunStudio",
               let version = info["CFBundleGetInfoString"] as? String,
               StudioUpdate.currentTag(version) == tag else { throw CocoaError(.fileReadCorruptFile) }
-        try run("/usr/bin/codesign", ["--verify", "--deep", "--strict", app.path])
+        try await run("/usr/bin/codesign", ["--verify", "--deep", "--strict", app.path], timeout: timeout)
     }
 
-    static func prepare(app: URL, current: String, release: StudioUpdate, zip: URL) throws -> Self {
+    static func prepare(app: URL, current: String, release: StudioUpdate, zip: URL,
+                        extractionTimeout: Duration = .seconds(60)) async throws -> Self {
+        try Task.checkCancellation()
         let fs = FileManager.default
         guard app.lastPathComponent == "ZUN.app", app.resolvingSymlinksInPath().path == app.path,
               let selected = try StudioUpdate.newest(JSONEncoder().encode([release]), current: current, skipped: nil),
               selected.package != nil else { throw CocoaError(.fileReadCorruptFile) }
         let original = try inode(app)
-        try validate(app, tag: current)
+        try await validate(app, tag: current)
         let stage = app.deletingLastPathComponent().appendingPathComponent(".zun-\(UUID().uuidString).noindex")
         try fs.createDirectory(at: stage, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
         do {
             let copy = stage.appendingPathComponent("release.zip")
             try fs.copyItem(at: zip, to: copy)
+            try Task.checkCancellation()
             try selected.verifyArchive(copy)
-            try run("/usr/bin/ditto", ["-x", "-k", copy.path, stage.path])
+            try await run("/usr/bin/ditto", ["-x", "-k", copy.path, stage.path], timeout: extractionTimeout)
             let next = stage.appendingPathComponent("ZUN.app")
             let replacement = try inode(next)
-            try validate(next, tag: selected.tag_name)
+            try await validate(next, tag: selected.tag_name)
             do {
                 let data = try Data(contentsOf: next.appendingPathComponent("Contents/Info.plist"))
                 let worker = next.appendingPathComponent("Contents/Helpers/zun-qwen4")
