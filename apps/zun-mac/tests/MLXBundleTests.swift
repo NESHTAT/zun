@@ -1071,9 +1071,11 @@ enum MLXBundleTests {
             import json, runpy, sys
             emit = runpy.run_path("apps/zun-mac/mlx_worker.py")["emit"]
             emit(ready=True)
-            for _ in range(2):
-                emit(delta=json.loads(input())["messages"][0]["content"])
-                emit(prompt_tokens=5, completion_tokens=1)
+            for limit in (1024, 8):
+                request = json.loads(input())
+                assert request["max_tokens"] == limit
+                emit(delta=request["messages"][0]["content"])
+                emit(prompt_tokens=4096-limit, completion_tokens=1)
             input()
             sys.stdout.write('{"prompt_tokens":5,"completion_tokens":1}')
             """#]
@@ -1082,9 +1084,15 @@ enum MLXBundleTests {
         try process.run()
         defer { if process.isRunning { process.terminate() } }
         try await channel.waitReady()
-        for text in ["А\u{85}Б\u{2028}В\u{2029}Г\r\n🚀", "повтор"] {
+        do {
+            _ = try await channel.send([Message(role: "user", content: "too long")], limit: 1025) { _ in
+                fatalError("MLX received invalid limit")
+            }
+            fatalError("Accepted invalid MLX limit")
+        } catch let error as URLError where error.code == .dataLengthExceedsMaximum {}
+        for (text, limit) in [("А\u{85}Б\u{2028}В\u{2029}Г\r\n🚀", 1024), ("повтор", 8)] {
             var answer = ""
-            let usage = try await channel.send([Message(role: "user", content: text)], limit: 8) { answer += $0 }
+            let usage = try await channel.send([Message(role: "user", content: text)], limit: limit) { answer += $0 }
             precondition(answer.utf8.elementsEqual(text.utf8) && usage.completion_tokens == 1)
         }
         do {
@@ -1119,6 +1127,7 @@ enum MLXBundleTests {
 
     @MainActor static func checkInvalidPipeReplies() async throws {
         let cases: [(String, String, Int)] = [
+            (#"{"prompt_tokens":32760,"completion_tokens":1}"#, "", 0),
             (#"{"delta":"text"}"# + "\n" + #"{"prompt_tokens":3,"completion_tokens":0}"#, "text", 0),
             (#"{"prompt_tokens":3,"completion_tokens":0,"balance":{"first_token_s":0.2}}"#, "", 0),
             (#"{"prompt_tokens":3,"completion_tokens":-1}"#, "", 0),
@@ -1174,7 +1183,13 @@ enum MLXBundleTests {
             _ = try await channel.send([oversized], limit: 8) { _ in fatalError("Oversized frame sent") }
             fatalError("Missing wire limit")
         } catch let error as URLError where error.code == .dataLengthExceedsMaximum {}
-        for size in [20659, 30720, 23] {
+        do {
+            _ = try await channel.send([Message(role: "user", content: "x")], limit: 32767) { _ in
+                fatalError("Fermion received impossible limit")
+            }
+            fatalError("Missing Fermion reserve")
+        } catch let error as URLError where error.code == .dataLengthExceedsMaximum {}
+        for size in [20659, 30720, 30719, 23] {
             var answer = ""
             let question = Message(role: "user", content: String(repeating: "x", count: size))
             do {
@@ -1264,6 +1279,7 @@ enum MLXBundleTests {
         _ = try await query(key: "invalid", expected: 401)
         _ = try await query(origin: true, expected: 401)
         let body = #"{"model":"neutrino-2","messages":[{"role":"user","content":"hello"}],"stream":false}"#
+        _ = try await query(body.replacingOccurrences(of: "\"stream\":false", with: "\"max_tokens\":32767"), expected: 400)
         _ = try await query(body.replacingOccurrences(of: "user", with: "system"), expected: 400)
         precondition(calls == 0)
         let json = try await query(body)

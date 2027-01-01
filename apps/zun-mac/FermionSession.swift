@@ -4,6 +4,10 @@ import Metal
 // Only an app-packaged helper is eligible. No PATH, external Python or model-folder executables.
 @MainActor
 final class FermionSession: PipeChat {
+    // fermion_worker.py requires prompt + requested output strictly below max_seq.
+    nonisolated static func usableContext(_ context: Int) -> Int { context - 1 }
+    override var usableContext: Int { Self.usableContext(context) }
+
     static let version = "0.3.46"
     static let model = "Neutrino-2"
 

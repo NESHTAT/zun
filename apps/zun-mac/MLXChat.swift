@@ -3,6 +3,8 @@ import Darwin
 
 @MainActor
 final class MLXChat: PipeChat {
+    override var maxOutputTokens: Int { min(1024, super.maxOutputTokens) }
+
     static let museQAD = "Muse-Glimmer-1.5-30B-Uncensored-QAD-Q4-MLX"
     static func inspect(root: URL, name: String) async throws -> Inspection {
         try await Task.detached(priority: .utility) {
@@ -88,6 +90,8 @@ final class MLXChat: PipeChat {
 @MainActor
 class PipeChat {
     let context: Int
+    var usableContext: Int { context }
+    var maxOutputTokens: Int { usableContext - 1 } // At least one prompt token.
     init(context: Int = 4096) { self.context = context }
     var sample: (() async throws -> [String: Float])?
     private(set) var lastBalance: [String: Double]?
@@ -157,9 +161,9 @@ class PipeChat {
     }
 
     func send(_ messages: [Message], limit: Int, effort: String? = nil, delta: (String) -> Void) async throws -> Completion.Usage {
-        guard (1..<context).contains(limit) else { throw URLError(.dataLengthExceedsMaximum) }
-        struct Request: Encodable { let messages: [Message]; let max_tokens: Int; let reasoning_effort: String? }
         lastBalance = nil
+        guard limit > 0, limit <= maxOutputTokens else { throw URLError(.dataLengthExceedsMaximum) }
+        struct Request: Encodable { let messages: [Message]; let max_tokens: Int; let reasoning_effort: String? }
         try await write(Request(messages: messages, max_tokens: limit, reasoning_effort: effort))
         return try await receive(limit: limit, delta: delta)
     }
@@ -203,7 +207,7 @@ class PipeChat {
             // final frame then carries no timings and leaves the pipe aligned.
             let allowsEmpty = self is FermionSession && progress != .output && reply.balance == nil
             guard let prompt = reply.prompt_tokens, let generated = reply.completion_tokens,
-                  ((allowsEmpty ? 0 : 1)...limit).contains(generated), (1...context-limit).contains(prompt)
+                  ((allowsEmpty ? 0 : 1)...limit).contains(generated), (1...usableContext-limit).contains(prompt)
             else { throw URLError(.cannotDecodeContentData) }
             lastBalance = reply.balance
             var usage = Completion.Usage(prompt_tokens: prompt, completion_tokens: generated, prompt_tokens_details: nil)
