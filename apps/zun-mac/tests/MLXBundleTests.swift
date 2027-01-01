@@ -1182,6 +1182,7 @@ enum MLXBundleTests {
                                           Message(role: "assistant", content: "Привет!"), question] : [question]
                 let usage = try await channel.send(turns, limit: 2048, effort: size == 23 ? "high" : "none") { answer += $0 }
                 precondition(usage.completion_tokens == (size == 23 ? 4 : 2))
+                precondition(usage.decodeRate != nil && usage.decodeRate == channel.lastBalance?["decode_tps"])
                 guard let first = channel.lastBalance?["first_token_s"],
                       let visible = channel.lastBalance?["first_visible_s"] else { fatalError("Missing worker timings") }
                 // The virtual clock advances for two hidden tokens on the follow-up.
@@ -1351,7 +1352,7 @@ enum MLXBundleTests {
             fatalError("Fermion fixture timed out")
         }
         var revoked: String?
-        for mode in ["pending", "wrong", "mismatch", "stream", "api", "api-disconnect", "api", "blank", "zero", "ready"] {
+        for mode in ["pending", "wrong", "mismatch", "stream", "api", "api-disconnect", "api", "blank", "zero", "ready", "rate"] {
             let folder = FileManager.default.temporaryDirectory.appendingPathComponent(mode)
             selection.optimized = true
             let channel = try runtime.startFermionFixture(folder, catalog: selection)
@@ -1422,6 +1423,19 @@ enum MLXBundleTests {
                 precondition(answer == "Привет" && runtime.child === process)
                 print("Fermion: \(mode) reply preserved draft and allowed same-process retry")
                 runtime.stop()
+            } else if mode == "rate" {
+                try await wait { runtime.ready }
+                runtime.limit = 8
+                runtime.draft = "fixture"
+                channel.sample = { ["cpu": 71, "gpu": 58] }
+                runtime.send(localOnly: true)
+                try await wait { !runtime.asking }
+                guard let info = runtime.messages.last?.info else { fatalError("Missing reply statistics") }
+                precondition(info.rate == 73.5 && info.rateEstimated == false && !info.summary.contains("≈"))
+                precondition(runtime.turnMetrics.filter { $0.value == info.rateText(73.5) }.count == 1)
+                precondition(runtime.draft.isEmpty)
+                runtime.stop()
+                print("Fermion: measured decode rate in reply and turn statistics passed")
             } else if mode == "ready" || mode == "stream" {
                 try await wait { runtime.ready }
                 precondition(runtime.status.context == 32768)
@@ -1463,6 +1477,7 @@ enum MLXBundleTests {
                         if mode == "stream" { runtime.stop() }
                     }
                     precondition(mode == "ready" && usage.completion_tokens == 1 && usage.prompt_tokens == 20659)
+                    precondition(usage.decodeRate == nil)
                     precondition(channel.lastBalance?["cpu_peak_c"] == 71 && channel.lastBalance?["gpu_peak_c"] == 58)
                 } catch {
                     guard mode == "stream" else { throw error }
@@ -1478,7 +1493,7 @@ enum MLXBundleTests {
             if mode == "pending" { runtime.stop() }
             try await wait { runtime.child == nil }
             precondition(selection.optimized && selection.restoredFromFermion && selection.selection == original)
-            precondition(!process.isRunning && !runtime.ready && runtime.draft == "keep this draft")
+            precondition(!process.isRunning && !runtime.ready && runtime.draft == (mode == "rate" ? "" : "keep this draft"))
             if mode == "wrong" || mode == "mismatch" { precondition(!runtime.problem.isEmpty) }
         }
         print("Fermion: offline process, cancellation, incompatible version, exclusive ownership and restart passed")
@@ -1521,7 +1536,11 @@ enum MLXBundleTests {
                 let pair = try JSONDecoder().decode([String: Float].self, from: Data(readLine()!.utf8))
                 precondition(pair == ["cpu": 71, "gpu": 58])
                 print(#"{"delta":"Привет"}"#)
-                if ["ready", "api", "blank", "zero"].contains(mode) { print(#"{"prompt_tokens":20659,"completion_tokens":1,"balance":{"cpu_peak_c":71,"gpu_peak_c":58}}"#) }
+                if mode == "rate" {
+                    print(#"{"prompt_tokens":3,"completion_tokens":4,"balance":{"decode_tps":73.5}}"#)
+                } else if ["ready", "api", "blank", "zero"].contains(mode) {
+                    print(#"{"prompt_tokens":20659,"completion_tokens":1,"balance":{"cpu_peak_c":71,"gpu_peak_c":58,"decode_tps":99}}"#)
+                }
                 fflush(stdout)
                 _ = readLine()
             }

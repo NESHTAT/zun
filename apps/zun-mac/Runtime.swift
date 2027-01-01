@@ -261,7 +261,9 @@ struct Completion: Decodable {
         struct Measurement: Decodable {
             let value: Double?
             init(from decoder: Decoder) throws {
-                let raw = try? decoder.singleValueContainer().decode(Double.self)
+                self.init(try? decoder.singleValueContainer().decode(Double.self))
+            }
+            init(_ raw: Double?) {
                 value = raw.flatMap { $0.isFinite && $0 > 0 && $0 < 1e9 ? $0 : nil }
             }
         }
@@ -2283,7 +2285,6 @@ final class Runtime: ObservableObject {
                 let measured = usage?.decodeRate ?? serverTimings?.decodeRate
                 var rate = measured
                 let balance = usingFermion ? pipeSession?.lastBalance : nil
-                if let decode = balance?["decode_tps"], decode > 0 { rate = decode }
                 if !usingFermion, rate == nil, liveReply.reasoning.isEmpty, let first, let n = usage?.completion_tokens, n > 1, elapsed - first > 0.01 {
                     rate = Double(n - 1) / (elapsed - first)
                 }
