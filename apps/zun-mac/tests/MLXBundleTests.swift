@@ -1423,10 +1423,16 @@ enum MLXBundleTests {
             fatalError("Fermion fixture timed out")
         }
         var revoked: String?
-        for mode in ["pending", "wrong", "mismatch", "stream", "api", "api-disconnect", "api", "blank", "zero", "ready", "admission", "rate"] {
+        let timeouts = ["silent", "partial", "late"]
+        for mode in ["pending"] + timeouts + ["wrong", "mismatch", "stream", "api", "api-disconnect", "api", "blank", "zero", "ready", "admission", "rate"] {
             let folder = FileManager.default.temporaryDirectory.appendingPathComponent(mode)
             selection.optimized = true
-            let channel = try runtime.startFermionFixture(folder, catalog: selection)
+            let channel = try runtime.startFermionFixture(folder, catalog: selection,
+                loadTimeout: timeouts.contains(mode) ? .milliseconds(500) : .seconds(120)) {
+                // Hold the main actor during the final check so the timer cannot run first.
+                if mode == "late" { Thread.sleep(forTimeInterval: 0.55) }
+                return true
+            }
             precondition(!selection.optimized && selection.fermionSelected && runtime.chatModelTitle(selection) == "Neutrino-2")
             let process = runtime.child!
             precondition(!runtime.ready && runtime.status.port == nil)
@@ -1618,6 +1624,11 @@ enum MLXBundleTests {
                 }
             }
             if mode == "pending" { runtime.stop() }
+            if timeouts.contains(mode) {
+                try await wait { runtime.child == nil || runtime.ready }
+                precondition(!runtime.ready && runtime.problem == text("Fermion load timeout.", "Превышено время загрузки Fermion."))
+                print("Fermion: load deadline rejected \(mode) helper")
+            }
             try await wait { runtime.child == nil }
             precondition(selection.optimized && selection.restoredFromFermion && selection.selection == original)
             precondition(!process.isRunning && !runtime.ready && runtime.draft == (mode == "rate" ? "" : "keep this draft"))
@@ -1633,7 +1644,10 @@ enum MLXBundleTests {
             precondition(env["FERMION_BACKEND"] == "metal" && env["HF_HUB_OFFLINE"] == "1")
             precondition(env["COLLIDER_NO_PREFIX_CACHE"] == "1" && env["PYTHONPATH"] == nil)
             precondition(env["FERMION_CONV_SPILL_GB"] == "0")
-            if mode != "pending" {
+            if mode == "partial" {
+                print(#"{"ready":true"#, terminator: "")
+                fflush(stdout)
+            } else if mode != "pending" && mode != "silent" {
                 let version = mode == "wrong" ? "0.0" : "0.3.46"
                 precondition(Array(CommandLine.arguments.suffix(2)) == ["--context", "32768"])
                 let context = mode == "mismatch" ? 4096 : 32768

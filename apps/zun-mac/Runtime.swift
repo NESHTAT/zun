@@ -1311,6 +1311,7 @@ final class Runtime: ObservableObject {
     }
 
     private func launchFermion(_ process: Process, folder: URL, draft: Bool, window: FermionSession.Window,
+                               loadTimeout: Duration = .seconds(120),
                                stillSelected: @escaping @MainActor () -> Bool) throws {
         let channel = FermionSession(context: window.rawValue)
         if let safety { channel.sample = { try await safety.balancedSample() } }
@@ -1325,15 +1326,19 @@ final class Runtime: ObservableObject {
                 self.reset()
             }
         }
+        let deadline = ContinuousClock.now + loadTimeout
         try process.run()
         status = RuntimeStatus(state: "loading", model: FermionSession.model, profile: "Fermion Metal", context: channel.context)
         if let safety { watchSafety(process, guardrail: safety) }
         monitor = Task {
-            let timeout = Task {
-                try await Task.sleep(for: .seconds(120))
+            @MainActor func expireLoad() {
                 guard child === process, status.state == "loading" else { return }
                 problem = text("Fermion load timeout.", "Превышено время загрузки Fermion.")
                 stop()
+            }
+            let timeout = Task {
+                try await Task.sleep(until: deadline, clock: .continuous)
+                expireLoad()
             }
             defer { timeout.cancel() }
             do {
@@ -1342,6 +1347,8 @@ final class Runtime: ObservableObject {
                 await safety?.markResident()
                 guard child === process, process.isRunning, !Task.isCancelled else { return }
                 guard stillSelected() else { stop(); return }
+                // A delayed main actor can resume the handshake before the timer.
+                guard ContinuousClock.now < deadline else { expireLoad(); return }
                 session = Totals()
                 sessionGPUPeak = nil
                 clearChat(keepingDraft: true)
@@ -1349,6 +1356,7 @@ final class Runtime: ObservableObject {
                 startIdleChecks(for: process)
             } catch {
                 guard child === process, !Task.isCancelled else { return }
+                guard ContinuousClock.now < deadline else { expireLoad(); return }
                 problem = text("Incompatible Fermion helper.", "Несовместимый движок Fermion.")
                 stop()
             }
@@ -1359,7 +1367,9 @@ final class Runtime: ObservableObject {
     var fixtureClientMemory = gib
     var fixtureAPIKey: String? { fermionAPI?.key }
     var fixtureColdSample: (@Sendable () async throws -> Bool)?
-    @discardableResult func startFermionFixture(_ folder: URL, catalog: Catalog? = nil) throws -> PipeChat {
+    @discardableResult func startFermionFixture(_ folder: URL, catalog: Catalog? = nil,
+                                               loadTimeout: Duration = .seconds(120),
+                                               stillSelected: @escaping @MainActor () -> Bool = { true }) throws -> PipeChat {
         guard child == nil else { throw InklingSource.Failure.exists }
         if let catalog {
             guard let id = catalog.beginFermion(expected: catalog.selectionID) else { throw InklingSource.Failure.exists }
@@ -1367,7 +1377,8 @@ final class Runtime: ObservableObject {
         }
         let process = Self.process(Bundle.main.executableURL!, [])
         child = process
-        try launchFermion(process, folder: folder, draft: false, window: .extended) { true }
+        try launchFermion(process, folder: folder, draft: false, window: .extended,
+                          loadTimeout: loadTimeout, stillSelected: stillSelected)
         return pipeSession!
     }
     #endif
