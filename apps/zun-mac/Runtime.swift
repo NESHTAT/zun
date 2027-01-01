@@ -1348,6 +1348,7 @@ final class Runtime: ObservableObject {
 
     #if ZUN_WORKSPACE_TEST
     var fixtureAPIKey: String? { fermionAPI?.key }
+    var fixtureColdSample: (@Sendable () async throws -> Bool)?
     @discardableResult func startFermionFixture(_ folder: URL, catalog: Catalog? = nil) throws -> PipeChat {
         guard child == nil else { throw InklingSource.Failure.exists }
         if let catalog {
@@ -1815,10 +1816,13 @@ final class Runtime: ObservableObject {
     }
 
     func cancelAnswer() {
+        // Admission runs before the first pipe write. Once waiting for the
+        // worker, stopping the process is required to discard an in-flight reply.
+        let beforeSend = asking && usingFermion && turnActivity.phase == .checking
         if asking { turnActivity.cancel() }
         lookupQuery = ""
         if local != nil { stop(); return }
-        if pipeSession != nil && status.state != "stopping" && child != nil { stop(); return }
+        if !beforeSend && pipeSession != nil && status.state != "stopping" && child != nil { stop(); return }
         cooling = false
         interrupted = liveReply.interruptedText
         liveReply.stop()
@@ -2202,6 +2206,14 @@ final class Runtime: ObservableObject {
                 }
                 cooling = false
                 }
+                #if ZUN_WORKSPACE_TEST
+                if fixture, let fixtureColdSample {
+                    cooling = true
+                    try await ServerGuard.awaitFermionCold(sample: fixtureColdSample)
+                    guard token == id, !Task.isCancelled else { return }
+                    cooling = false
+                }
+                #endif
                 if workspace == nil { await safety?.beginTurn() }
                 guard token == id, !Task.isCancelled else { return }
                 let start = ContinuousClock.now

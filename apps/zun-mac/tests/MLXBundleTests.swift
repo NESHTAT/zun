@@ -1414,7 +1414,7 @@ enum MLXBundleTests {
             fatalError("Fermion fixture timed out")
         }
         var revoked: String?
-        for mode in ["pending", "wrong", "mismatch", "stream", "api", "api-disconnect", "api", "blank", "zero", "ready", "rate"] {
+        for mode in ["pending", "wrong", "mismatch", "stream", "api", "api-disconnect", "api", "blank", "zero", "ready", "admission", "rate"] {
             let folder = FileManager.default.temporaryDirectory.appendingPathComponent(mode)
             selection.optimized = true
             let channel = try runtime.startFermionFixture(folder, catalog: selection)
@@ -1485,6 +1485,30 @@ enum MLXBundleTests {
                 precondition(answer == "Привет" && runtime.child === process)
                 print("Fermion: \(mode) reply preserved draft and allowed same-process retry")
                 runtime.stop()
+            } else if mode == "admission" {
+                try await wait { runtime.ready }
+                runtime.limit = 8
+                runtime.fixtureColdSample = { false }
+                runtime.send(localOnly: true)
+                try await wait { runtime.cooling }
+                runtime.cancelAnswer()
+                precondition(runtime.ready && runtime.child === process && process.isRunning)
+                precondition(!runtime.asking && !runtime.cooling && runtime.turnActivity.phase == .stopped)
+                precondition(runtime.draft == "keep this draft" && runtime.messages.isEmpty)
+                runtime.fixtureColdSample = nil
+                var sampled = false
+                channel.sample = {
+                    sampled = true
+                    try await Task.sleep(for: .seconds(5))
+                    return ["cpu": 55, "gpu": 50]
+                }
+                runtime.send(localOnly: true)
+                try await wait { sampled }
+                precondition(runtime.child === process && runtime.asking)
+                runtime.cancelAnswer()
+                try await wait { runtime.child == nil }
+                precondition(runtime.messages.isEmpty && !runtime.asking)
+                print("Fermion: cancelled cooldown kept process; cancellation after retry stopped it")
             } else if mode == "rate" {
                 try await wait { runtime.ready }
                 runtime.limit = 8
@@ -1574,6 +1598,14 @@ enum MLXBundleTests {
                 let context = mode == "mismatch" ? 4096 : 32768
                 print(#"{"ready":true,"backend":"metal","version":"\#(version)","context":\#(context)}"#)
                 fflush(stdout)
+            }
+            if mode == "admission" {
+                let request = try JSONSerialization.jsonObject(with: Data(readLine()!.utf8)) as! [String: Any]
+                precondition(request["messages"] as? [[String: String]] == [["role":"user", "content":"keep this draft"]])
+                print(#"{"sample":true}"#)
+                fflush(stdout)
+                _ = readLine()
+                return
             }
             if mode == "blank" || mode == "zero" {
                 let request = try JSONSerialization.jsonObject(with: Data(readLine()!.utf8)) as! [String: Any]
