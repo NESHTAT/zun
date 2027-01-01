@@ -94,7 +94,7 @@ final class Studio: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDel
         button.toolTip = state.label + "\n" + text("Right-click for all commands", "Все команды по правому клику")
         button.setAccessibilityLabel(state.label)
     }
-    private var window: NSWindow!
+    private var window: NSWindow?
     private var quick: QuickPanel?
     private var updateWindow: NSPanel?
     private var updates: Task<Void, Never>?
@@ -110,13 +110,6 @@ final class Studio: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDel
     func applicationDidFinishLaunching(_ notification: Notification) {
         catalog.chatRuntime = runtime
         web.navigate = { [weak self] page in self?.show(page) }
-        let view = ChatWindow(catalog: catalog, runtime: runtime, route: route) { [weak self] page in self?.show(page) }
-        window = workspaceWindow(NSHostingController(rootView: view))
-        window.isRestorable = false
-        window.delegate = self
-        window.setContentSize(NSSize(width: 1160, height: 760))
-        window.center()
-        window.setFrameAutosaveName("StudioChat")
         item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
         item.button?.image = MenuFox.offline
         item.button?.toolTip = text("ZUN · Right-click for all commands",
@@ -189,7 +182,7 @@ final class Studio: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDel
                 return text("Save your work, then choose New in Canvas to clear temporary versions before restarting.",
                             "Сохраните работу и выберите «Новый» в Canvas, чтобы убрать временные версии перед перезапуском.")
             }
-            guard !runtime.hasUnfinishedChat, window.attachedSheet == nil else {
+            guard !runtime.hasUnfinishedChat, window?.attachedSheet == nil else {
                 return text("Save your chats and finish editing before restarting.",
                             "Сохраните чаты и завершите редактирование перед перезапуском.")
             }
@@ -348,7 +341,7 @@ final class Studio: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDel
 
     @objc private func toggleQuick() {
         if let quick, quick.isVisible { quick.orderOut(nil); return }
-        guard window.attachedSheet == nil, !UpdateTransfer.shared.installing else { return }
+        guard window?.attachedSheet == nil, !UpdateTransfer.shared.installing else { return }
         panel.close()
         let popup = quick ?? QuickPanel(contentRect: NSRect(x: 0, y: 0, width: 580, height: QuickPanel.compactHeight),
                                         styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
@@ -399,7 +392,7 @@ final class Studio: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDel
     }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
-        if window.isVisible || window.isMiniaturized { presentWorkspace() }
+        if let window, window.isVisible || window.isMiniaturized { presentWorkspace() }
         return false
     }
 
@@ -456,7 +449,7 @@ final class Studio: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDel
         return route.document.confirmDiscard() ? .terminateNow : .terminateCancel
     }
     func windowDidChangeOcclusionState(_ notification: Notification) {
-        guard notification.object as? NSWindow === window else { return }
+        guard let window, notification.object as? NSWindow === window else { return }
         route.visible = window.occlusionState.contains(.visible)
     }
     func windowWillClose(_ notification: Notification) {
@@ -464,7 +457,7 @@ final class Studio: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDel
             UpdateTransfer.shared.postponeRestart()
             return
         }
-        guard notification.object as? NSWindow === window else { return }
+        guard let window, notification.object as? NSWindow === window else { return }
         route.memoryWait = nil
         route.visible = false
         if runtime.local != nil { runtime.stop() }
@@ -484,7 +477,22 @@ final class Studio: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDel
         presentWorkspace()
     }
 
+    // Building the SwiftUI hierarchy lays it out synchronously, even while hidden.
+    private func workspaceForPresentation() -> NSWindow {
+        if let window { return window }
+        let view = ChatWindow(catalog: catalog, runtime: runtime, route: route) { [weak self] page in self?.show(page) }
+        let window = workspaceWindow(NSHostingController(rootView: view))
+        window.isRestorable = false
+        window.delegate = self
+        window.setContentSize(NSSize(width: 1160, height: 760))
+        window.center()
+        window.setFrameAutosaveName("StudioChat")
+        self.window = window
+        return window
+    }
+
     private func presentWorkspace() {
+        let window = workspaceForPresentation()
         if window.isMiniaturized { window.deminiaturize(nil) }
         window.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)

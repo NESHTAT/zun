@@ -204,6 +204,24 @@ enum WorkspaceSmoke {
         precondition(wire["model"] as? String == mlxID)
         app.setActivationPolicy(.accessory)
         app.finishLaunching()
+        do {
+            let studio = Studio()
+            func workspaces() -> [NSWindow] {
+                app.windows.filter { $0.delegate === studio && $0.title == "ZUN" }
+            }
+            precondition(!studio.applicationShouldHandleReopen(app, hasVisibleWindows: false))
+            precondition(workspaces().isEmpty)
+            precondition(app.sendAction(NSSelectorFromString("settings"), to: studio, from: nil))
+            guard let first = workspaces().first else { fatalError("Missing workspace") }
+            precondition(first.isVisible && !first.isRestorable && !first.isReleasedWhenClosed)
+            first.close()
+            precondition(!studio.applicationShouldHandleReopen(app, hasVisibleWindows: false))
+            precondition(!first.isVisible)
+            precondition(app.sendAction(NSSelectorFromString("library"), to: studio, from: nil))
+            precondition(workspaces().count == 1 && workspaces().first === first && first.isVisible)
+            first.close()
+            print("Quiet reopen, first explicit presentation and workspace reuse passed")
+        }
         let runtime = Runtime()
         let catalog = Catalog()
         #if ZUN_WORKSPACE_TEST
