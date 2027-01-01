@@ -93,7 +93,8 @@ class PipeChat {
     private(set) var lastBalance: [String: Double]?
     private let input = Pipe()
     private let output = Pipe()
-    private var lines: AsyncLineSequence<FileHandle.AsyncBytes>.AsyncIterator?
+    private var bytes: FileHandle.AsyncBytes.Iterator?
+    private nonisolated static let frameLimit = 256 * 1024
     private struct Reply: Decodable {
         let ready: Bool?
         let context: Int?
@@ -119,16 +120,33 @@ class PipeChat {
         p.standardInput = input
         p.standardOutput = output
         p.qualityOfService = .utility
-        lines = output.fileHandleForReading.bytes.lines.makeAsyncIterator()
+        bytes = output.fileHandleForReading.bytes.makeAsyncIterator()
+    }
+
+    // JSON lines end only at LF. Foundation's .lines also splits valid string
+    // content at NEL, LS and PS, and returns a partial final line at EOF.
+    private nonisolated static func readFrame(_ source: FileHandle.AsyncBytes.Iterator) async throws
+        -> (Reply, FileHandle.AsyncBytes.Iterator) {
+        var iterator = source
+        var frame = Data()
+        while let byte = try await iterator.next() {
+            if byte == 10 {
+                let reply = try JSONDecoder().decode(Reply.self, from: frame)
+                guard reply.singleEvent else { throw URLError(.cannotDecodeContentData) }
+                return (reply, iterator)
+            }
+            // A receive-side overflow loses synchronization, unlike a pre-write refusal.
+            guard frame.count < frameLimit - 1 else { throw URLError(.cannotDecodeContentData) }
+            frame.append(byte)
+        }
+        throw URLError(.networkConnectionLost)
     }
 
     private func next() async throws -> Reply {
-        guard var iterator = lines else { throw URLError(.cannotDecodeContentData) }
-        lines = nil
-        guard let line = try await iterator.next() else { throw URLError(.networkConnectionLost) }
-        lines = iterator
-        let reply = try JSONDecoder().decode(Reply.self, from: Data(line.utf8))
-        guard reply.singleEvent else { throw URLError(.cannotDecodeContentData) }
+        guard let source = bytes else { throw URLError(.cannotDecodeContentData) }
+        bytes = nil
+        let (reply, remainder) = try await Self.readFrame(source)
+        bytes = remainder
         return reply
     }
 
@@ -152,7 +170,7 @@ class PipeChat {
         encoder.outputFormatting = .withoutEscapingSlashes
         var data = try encoder.encode(frame)
         data.append(10)
-        guard data.count <= 256 * 1024 else { throw URLError(.dataLengthExceedsMaximum) }
+        guard data.count <= Self.frameLimit else { throw URLError(.dataLengthExceedsMaximum) }
         let writer = input.fileHandleForWriting
         try await Task.detached(priority: .utility) { [data] in
             guard fcntl(writer.fileDescriptor, F_SETNOSIGPIPE, 1) == 0 else { throw CocoaError(.fileWriteUnknown) }
