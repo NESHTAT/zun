@@ -1412,6 +1412,18 @@ final class Runtime: ObservableObject {
     }
     #endif
 
+    func checkMLXCompatibility(package: URL = MLXCompatibility.package,
+                               system: OperatingSystemVersion = ProcessInfo.processInfo.operatingSystemVersion) -> Bool {
+        do {
+            try MLXCompatibility.validate(package: package, system: system)
+            return true
+        } catch {
+            serverNote = ""
+            problem = error.localizedDescription
+            return false
+        }
+    }
+
     func start(_ catalog: Catalog, checkOnly: Bool = false, sendDraft: Bool = false) {
         let submittedAt = sendDraft ? ContinuousClock.now : nil
         let gguf = catalog.gguf
@@ -1421,6 +1433,7 @@ final class Runtime: ObservableObject {
         guard canStart(catalog), let model = catalog.selection, let root = catalog.root,
               let url = mirai ? Mirai.worker : (mlx != nil ? MLXChat.executable : (gguf == nil ? metalHelper(catalog) : StarterRuntime.location)),
               Self.profiles.contains(profile) else { return }
+        if mlx != nil && !checkMLXCompatibility() { return }
         if sendDraft {
             guard !checkOnly, catalog.serverMode,
                   !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }

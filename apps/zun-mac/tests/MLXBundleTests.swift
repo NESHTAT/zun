@@ -1,6 +1,7 @@
 import AppKit
 import CryptoKit
 import CoreText
+import MachO
 
 // The app build compiles the window and menu views separately.
 @main
@@ -1234,7 +1235,48 @@ enum MLXBundleTests {
         print("Metal reports: oversized status, supervised retry and memory refusal passed")
     }
 
+    @MainActor static func checkMLXCompatibility() throws {
+        let version = UInt32(26 << 16 | 2 << 8 | 1)
+        let commands: [UInt32] = [UInt32(LC_UUID), 24, 0, 0, 0, 0,
+                                  UInt32(LC_BUILD_VERSION), 24, UInt32(PLATFORM_MACOS), version, 0, 0]
+        func read(_ words: [UInt32]) -> UInt32? {
+            words.withUnsafeBytes { MLXCompatibility.minimumVersion($0, count: 2) }
+        }
+        precondition(read(commands) == version)
+        precondition(read(Array(commands.dropLast())) == nil)
+        var damaged = commands
+        damaged[1] = UInt32.max
+        precondition(read(damaged) == nil)
+        damaged = commands
+        damaged[8] = UInt32(PLATFORM_IOS)
+        precondition(read(damaged) == nil)
+        do {
+            try MLXCompatibility.require(version, system: .init(majorVersion: 26, minorVersion: 2, patchVersion: 0))
+            fatalError("MLX patch requirement ignored")
+        } catch { precondition(error.localizedDescription.contains("26.2.1")) }
+        try MLXCompatibility.require(version, system: .init(majorVersion: 26, minorVersion: 2, patchVersion: 1))
+        try MLXCompatibility.require(14 << 16, system: .init(majorVersion: 15, minorVersion: 0, patchVersion: 0))
+
+        // Use the test executable's own Mach-O commands; no oMLX or model is required.
+        let fs = FileManager.default
+        let root = fs.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try fs.createDirectory(at: root.appendingPathComponent("lib"), withIntermediateDirectories: true)
+        defer { try? fs.removeItem(at: root) }
+        for path in ["core.so", "lib/libmlx.dylib"] {
+            try fs.createSymbolicLink(at: root.appendingPathComponent(path), withDestinationURL: Bundle.main.executableURL!)
+        }
+        let chat = Runtime()
+        chat.draft = "Сохранить вопрос"
+        precondition(!chat.checkMLXCompatibility(package: root, system: .init(majorVersion: 13, minorVersion: 9, patchVersion: 9)))
+        precondition(chat.problem.contains("macOS") && chat.draft == "Сохранить вопрос" && chat.child == nil)
+        precondition(chat.checkMLXCompatibility(package: root))
+        try Data("broken".utf8).write(to: root.appendingPathComponent("lib/libjaccl.dylib"))
+        precondition(!chat.checkMLXCompatibility(package: root) && chat.draft == "Сохранить вопрос")
+        print("MLX macOS minimum: version boundary, alternate package, damaged commands and draft passed")
+    }
+
     @MainActor static func checkMLXReport() async throws {
+        try checkMLXCompatibility()
         let channel = MLXChat()
         func worker(_ body: String) -> Process {
             let p = Process()

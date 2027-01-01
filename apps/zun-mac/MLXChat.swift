@@ -65,7 +65,7 @@ final class MLXChat: PipeChat {
     }
 
     static var executable: URL? {
-        let url = URL(fileURLWithPath: "/Applications/oMLX.app/Contents/Resources/Python/cpython-3.11/bin/python3")
+        let url = MLXCompatibility.python.appendingPathComponent("cpython-3.11/bin/python3")
         return FileManager.default.isExecutableFile(atPath: url.path) ? url : nil
     }
 
