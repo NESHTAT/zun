@@ -1099,6 +1099,9 @@ enum MLXBundleTests {
 
     @MainActor static func checkInvalidPipeReplies() async throws {
         let cases: [(String, String, Int)] = [
+            (#"{"delta":"text"}"# + "\n" + #"{"prompt_tokens":3,"completion_tokens":0}"#, "text", 0),
+            (#"{"prompt_tokens":3,"completion_tokens":0,"balance":{"first_token_s":0.2}}"#, "", 0),
+            (#"{"prompt_tokens":3,"completion_tokens":-1}"#, "", 0),
             (#"{"error":"context","delta":"bad"}"#, "", 0),
             (#"{"sample":true,"delta":"bad"}"#, "", 0),
             (#"{"error":"unexpected","prompt_tokens":1,"completion_tokens":1}"#, "", 0),
@@ -1262,6 +1265,14 @@ enum MLXBundleTests {
         precondition(usage?["prompt_tokens"] == (padding + 15) / 16)
         let followUp = try await query(body)
         precondition(followUp.contains("Привет!") && calls == 6)
+        for streaming in [false, true] {
+            let request = body.replacingOccurrences(of: "false", with: String(streaming))
+            let empty = try await query(request.replacingOccurrences(of: "hello", with: "zero-output"), expected: 502)
+            precondition(empty.contains("Bad Gateway") && !empty.contains("data:") && channel.lastBalance == nil)
+            let retry = try await query(request)
+            precondition(retry.contains("Привет") && (!streaming || retry.hasSuffix("data: [DONE]\n\n")))
+        }
+        print("Fermion API: zero-token JSON and SSE returned 502 before content and allowed retry")
         print("Fermion API: authenticated loopback, JSON, SSE, busy, disconnect and reconnect passed")
     }
 
@@ -1316,7 +1327,7 @@ enum MLXBundleTests {
             fatalError("Fermion fixture timed out")
         }
         var revoked: String?
-        for mode in ["pending", "wrong", "mismatch", "stream", "api", "api-disconnect", "api", "blank", "ready"] {
+        for mode in ["pending", "wrong", "mismatch", "stream", "api", "api-disconnect", "api", "blank", "zero", "ready"] {
             let folder = FileManager.default.temporaryDirectory.appendingPathComponent(mode)
             selection.optimized = true
             let channel = try runtime.startFermionFixture(folder, catalog: selection)
@@ -1373,19 +1384,19 @@ enum MLXBundleTests {
                 precondition(runtime.messages.isEmpty && runtime.draft == "keep this draft")
                 revoked = key
                 precondition(runtime.fixtureAPIKey == nil && !runtime.servingClients && runtime.terminalExample == nil)
-            } else if mode == "blank" {
+            } else if mode == "blank" || mode == "zero" {
                 try await wait { runtime.ready }
                 runtime.limit = 8
+                channel.sample = { ["cpu": 71, "gpu": 58] }
                 runtime.send(localOnly: true)
                 precondition(runtime.asking)
                 try await wait { !runtime.asking }
                 precondition(runtime.ready && runtime.child === process && !runtime.problem.isEmpty)
                 precondition(runtime.draft == "keep this draft" && runtime.messages.isEmpty)
-                channel.sample = { ["cpu": 71, "gpu": 58] }
                 var answer = ""
                 _ = try await channel.send([Message(role: "user", content: "fixture")], limit: 8) { answer += $0 }
                 precondition(answer == "Привет" && runtime.child === process)
-                print("Fermion: completed blank reply preserved draft and allowed same-process retry")
+                print("Fermion: \(mode) reply preserved draft and allowed same-process retry")
                 runtime.stop()
             } else if mode == "ready" || mode == "stream" {
                 try await wait { runtime.ready }
@@ -1463,11 +1474,18 @@ enum MLXBundleTests {
                 print(#"{"ready":true,"backend":"metal","version":"\#(version)","context":\#(context)}"#)
                 fflush(stdout)
             }
-            if mode == "blank" {
+            if mode == "blank" || mode == "zero" {
                 let request = try JSONSerialization.jsonObject(with: Data(readLine()!.utf8)) as! [String: Any]
                 precondition(request["messages"] as? [[String: String]] == [["role":"user", "content":"keep this draft"]])
-                print(#"{"delta":" \n\t"}"#)
-                print(#"{"prompt_tokens":3,"completion_tokens":8}"#)
+                if mode == "zero" {
+                    print(#"{"sample":true}"#)
+                    fflush(stdout)
+                    precondition(readLine() != nil)
+                    print(#"{"prompt_tokens":3,"completion_tokens":0}"#)
+                } else {
+                    print(#"{"delta":" \n\t"}"#)
+                    print(#"{"prompt_tokens":3,"completion_tokens":8}"#)
+                }
                 fflush(stdout)
             }
             if let line = readLine() {
@@ -1479,7 +1497,7 @@ enum MLXBundleTests {
                 let pair = try JSONDecoder().decode([String: Float].self, from: Data(readLine()!.utf8))
                 precondition(pair == ["cpu": 71, "gpu": 58])
                 print(#"{"delta":"Привет"}"#)
-                if ["ready", "api", "blank"].contains(mode) { print(#"{"prompt_tokens":20659,"completion_tokens":1,"balance":{"cpu_peak_c":71,"gpu_peak_c":58}}"#) }
+                if ["ready", "api", "blank", "zero"].contains(mode) { print(#"{"prompt_tokens":20659,"completion_tokens":1,"balance":{"cpu_peak_c":71,"gpu_peak_c":58}}"#) }
                 fflush(stdout)
                 _ = readLine()
             }

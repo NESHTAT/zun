@@ -375,6 +375,8 @@ def pipe_fixture():
 
         def generate_stream(self, ids, **kwargs):
             self._apple_prefill(ids, True)
+            if ids == list("zero-output"):
+                return
             if self.effort == "high":
                 assert kwargs["thinking_budget"] == 256
                 yield 3, "<|content_think", {}
