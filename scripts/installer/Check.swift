@@ -16,7 +16,17 @@ enum Payload {
     ]
     // Keep the original two-archive invocation pinned to build 22.
     static let build = CommandLine.arguments.count == 3 ? 22 : Int(CommandLine.arguments[3]) ?? 0
-    static var sha: String { pins[build]! }
+    // Test harness only. An explicit digest cannot replace an archived pin
+    // or relabel an older ZIP as a new candidate.
+    static var targetDigest: String? {
+        guard CommandLine.arguments.count == 5 else { return pins[build] }
+        let value = CommandLine.arguments[4]
+        guard build > (pins.keys.max() ?? 0), build < Int.max,
+              value.utf8.count == 64, value.utf8.allSatisfy({ (48...57).contains($0) || (97...102).contains($0) }),
+              !pins.values.contains(value) else { return nil }
+        return value
+    }
+    static var sha: String { targetDigest ?? "" }
 
     static func digest(_ data: Data) -> String {
         SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
@@ -25,18 +35,18 @@ enum Payload {
 
 @main enum Check {
     static func main() throws {
-        guard (3...4).contains(CommandLine.arguments.count), Payload.build >= 22,
-              Payload.pins[Payload.build] != nil else {
-            FileHandle.standardError.write(Data("Usage: check NEW.zip OLD.zip [pinned target build]\n".utf8))
+        guard (3...5).contains(CommandLine.arguments.count), Payload.build >= 22,
+              let digestForTarget = Payload.targetDigest else {
+            FileHandle.standardError.write(Data("Usage: check NEW.zip OLD.zip [TARGET_BUILD [CANDIDATE_SHA256]]\n".utf8))
             exit(2)
         }
         let zip = URL(fileURLWithPath: CommandLine.arguments[1])
         let bytes = try Data(contentsOf: URL(fileURLWithPath: CommandLine.arguments[2]))
         let digest = Payload.digest(bytes)
-        guard try Payload.digest(Data(contentsOf: zip)) == Payload.sha,
+        guard try Payload.digest(Data(contentsOf: zip)) == digestForTarget,
               let build = Payload.pins.first(where: { $0.value == digest })?.key,
               build < Payload.build else {
-            FileHandle.standardError.write(Data("Expected pinned target ZIP and an older pinned archive\n".utf8))
+            FileHandle.standardError.write(Data("Expected verified target ZIP and an older pinned archive\n".utf8))
             exit(2)
         }
         let fs = FileManager.default

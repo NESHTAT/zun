@@ -1,6 +1,7 @@
 #!/bin/sh
-# sh scripts/check-installer.sh NEW.zip OLD.zip TARGET_BUILD
-# Register each verified release digest in Check.swift before testing a new build.
+# sh scripts/check-installer.sh NEW.zip OLD.zip TARGET_BUILD [CANDIDATE_SHA256]
+# For a build newer than all pins, supply its independently verified release
+# digest. Never derive this argument from the archive being tested.
 set -eu
 root=$(CDPATH= cd -- "$(dirname "$0")/.." && pwd)
 stage=$(mktemp -d "${TMPDIR:-/tmp}/zun-installer.XXXXXXXX")
