@@ -846,7 +846,11 @@ enum WorkspaceSmoke {
             searchField.insertText("контекст", replacementRange: searchField.selectedRange())
             precondition(searchField.string == "контекст")
             try capture("project-search-light")
-            clickChat(1029, 182)
+            // The window can resize after Canvas closes. ProjectLibrary centers
+            // its 780 pt column beside a 218 pt sidebar with 25 pt margins.
+            let width = host.view.bounds.width
+            let columnRight = width - 25 - max(0, width - 218 - 50 - 780) / 2
+            clickChat(columnRight - 50, 182)
             precondition(!route.projectsOpen && runtime.composerQuestion == "Сохрани мой вопрос")
             precondition(runtime.pendingExcerpt == project.notes[0].content && !runtime.asking)
             try capture("project-draft-light")
