@@ -257,8 +257,15 @@ runpy.run_path(sys.argv[0], run_name='__main__')
         self.events = []
 
     def run_frames(self, *frames):
+        # A fixed sequence of samples must not depend on host scheduling delays.
+        now = 0.0
+        def advance(seconds):
+            nonlocal now
+            now += seconds
+
         data = b"".join(json.dumps(frame).encode() + b"\n" for frame in frames)
         worker["serve"](self.runtime, io.BytesIO(data), self.events.append,
+                        controller=lambda sample: worker["Balance"](sample, lambda: now, advance),
                         read_sample=lambda source, deadline: source.readline(257))
 
     def test_context_then_reply_and_eof(self):
@@ -342,10 +349,10 @@ runpy.run_path(sys.argv[0], run_name='__main__')
         self.runtime = Metal()
         turn = dict(messages=[dict(role="user", content="abc")], max_tokens=4)
         self.run_frames(turn, dict(cpu=71, gpu=51), dict(cpu=60, gpu=60))
-        self.assertEqual(self.events[1:3], [dict(sample=True)] * 2)
+        self.assertEqual([e for e in self.events if "sample" in e], [dict(sample=True)] * 2)
         report = self.events[-1]["balance"]
         self.assertEqual((report["cpu_peak_c"], report["gpu_peak_c"]), (71, 60))
-        self.assertGreater(report["prefill_s"], 0)
+        self.assertAlmostEqual(report["prefill_s"], 3 / 800)
         self.assertTrue(self.runtime.closed)
         self.runtime = Metal()
         with self.assertRaises(ValueError):
