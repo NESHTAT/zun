@@ -721,12 +721,11 @@ final class Runtime: ObservableObject {
         if again && answer?.info?.image == true { problem = "Прикрепите изображение заново через «+»."; return }
         editing = message.id
         draft = message.content
-        if again {
-            let previousMode = lookupMode
-            lookupMode = .off
-            submitDraft(catalog)
-            lookupMode = previousMode
-        }
+        // A saved question may contain a flattened document excerpt. Keep
+        // the draft local even after a failed submission clears `editing`.
+        importedText = true
+        lookupMode = .off
+        if again { submitDraft(catalog) }
     }
     @Published private(set) var startedAt = Date()
     private var resetAfterStop = false

@@ -1359,8 +1359,101 @@ enum MLXBundleTests {
         print("Local CLI: Unicode, follow-up, clean EOF, missing LF and byte limit passed")
     }
 
+    @MainActor static func checkSearchPrivacy() async throws {
+        let fs = FileManager.default
+        let root = fs.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try fs.createDirectory(at: root, withIntermediateDirectories: false)
+        defer { try? fs.removeItem(at: root) }
+        let server = Process()
+        server.executableURL = URL(fileURLWithPath: "/usr/bin/env")
+        server.currentDirectoryURL = root
+        server.arguments = ["python3", "-I", "-u", "-c", #"""
+            import http.server, json, os, pathlib, sys, time
+            class Handler(http.server.BaseHTTPRequestHandler):
+                def log_message(self, *args): pass
+                def do_GET(self):
+                    if self.path == '/health':
+                        data = dict(service='zun-workspace', online=True, busy=False, ready=True)
+                    else:
+                        assert self.path == '/v1/models'
+                        data = dict(data=[dict(id=model) for model in sys.argv[1:]])
+                    self.send_response(200)
+                    self.end_headers()
+                    self.wfile.write(json.dumps(data).encode())
+                def do_POST(self):
+                    body = self.rfile.read(int(self.headers['Content-Length']))
+                    with open('requests', 'a') as log:
+                        print(json.dumps([self.path, json.loads(body)]), file=log)
+                    self.send_response(502)
+                    self.end_headers()
+            server = http.server.HTTPServer(('127.0.0.1', 0), Handler)
+            pathlib.Path('port').write_text(str(server.server_port))
+            server.timeout = 0.5
+            deadline = time.monotonic() + 30
+            while os.getppid() != 1 and time.monotonic() < deadline:
+                server.handle_request()
+            """#] + WorkspaceEngine.allCases.map(\.modelID)
+        try server.run()
+        defer { if server.isRunning { server.terminate() } }
+        let workspace = WorkspaceChat.shared
+        let original = workspace.endpoint
+        defer { workspace.endpoint = original }
+        let deadline = ContinuousClock.now + .seconds(15)
+        func wait(_ ready: () -> Bool) async throws {
+            while !ready() {
+                precondition(server.isRunning && ContinuousClock.now < deadline, "Search fixture timed out")
+                try await Task.sleep(for: .milliseconds(10))
+            }
+        }
+        let portFile = root.appendingPathComponent("port")
+        try await wait { (try? String(contentsOf: portFile, encoding: .utf8)).flatMap(UInt16.init) != nil }
+        let port = try String(contentsOf: portFile, encoding: .utf8)
+        workspace.endpoint = URL(string: "http://127.0.0.1:\(port)")!
+        let catalog = Catalog()
+        catalog.optimized = true
+        let chat = Runtime()
+        chat.messages = [Message(role: "user", content: "private history today"),
+                         Message(role: "assistant", content: "private answer")]
+        chat.history = [ChatRecord(messages: [Message(role: "user", content: "private archive")])]
+        func submit(_ expected: String, localOnly: Bool = false, line: UInt = #line) async throws {
+            let draft = chat.draft
+            chat.submitDraft(catalog, localOnly: localOnly)
+            precondition(chat.asking && chat.lookupQuery == expected, "Unexpected search at \(line)")
+            try await wait { !chat.asking }
+            precondition(chat.draft == draft && !chat.problem.isEmpty && chat.lookupQuery.isEmpty)
+        }
+        chat.draft = "  погода сегодня  "
+        try await submit("")
+        chat.lookupMode = .once
+        try await submit("погода сегодня")
+        precondition(chat.lookupMode == .off)
+        try await submit("")
+        chat.lookupMode = .auto
+        try await submit("", localOnly: true)
+        precondition(chat.insertExcerpt("private document", canvas: UUID()))
+        chat.lookupMode = .auto
+        try await submit("")
+        chat.removeExcerpt()
+        chat.draft = ""
+        chat.lookupMode = .once
+        chat.revise(chat.messages[0], again: false, catalog: catalog)
+        try await submit("")
+        precondition(chat.importedText && chat.lookupMode == .off && chat.editing == nil)
+        chat.lookupMode = .auto
+        try await submit("")
+        chat.draft = ""
+        precondition(!chat.importedText)
+        let log = try String(contentsOf: root.appendingPathComponent("requests"), encoding: .utf8)
+        let rows = try log.split(separator: "\n").map { try JSONSerialization.jsonObject(with: Data($0.utf8)) as! [Any] }
+        precondition(rows.map { $0[0] as! String } == ["/ui/budget", "/ui/search", "/ui/budget",
+                                                      "/ui/budget", "/ui/budget", "/ui/budget", "/ui/budget"])
+        precondition(rows[1][1] as? [String: String] == ["query": "погода сегодня"])
+        print("Search privacy: off, once, failure, retry, Quick, excerpt and history passed")
+    }
+
     @MainActor static func checkPipeFraming() async throws {
         try await checkLocalStop()
+        try await checkSearchPrivacy()
         try await checkLocalFrames()
         try await checkCatalogReports()
         try await checkMetalReports()
