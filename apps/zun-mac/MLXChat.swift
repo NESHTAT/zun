@@ -82,47 +82,9 @@ final class MLXChat: PipeChat {
         p.arguments = args + ["--check"]
         p.standardError = FileHandle.nullDevice
         p.standardInput = FileHandle.nullDevice
-        let pipe = Pipe()
-        p.standardOutput = pipe
-        let reader = pipe.fileHandleForReading
-        defer { try? reader.close() }
-        let fd = reader.fileDescriptor
-        let flags = fcntl(fd, F_GETFL)
-        guard flags >= 0, fcntl(fd, F_SETFL, flags | O_NONBLOCK) == 0 else {
-            throw URLError(.cannotOpenFile)
-        }
-        try Task.checkCancellation()
-        let deadline = ContinuousClock.now + timeout
-        try p.run()
-        // One extra byte detects overflow even if the worker never closes stdout.
-        var buffer = [UInt8](repeating: 0, count: 1025)
-        var count = 0
-        do {
-            while true {
-                try Task.checkCancellation()
-                guard ContinuousClock.now < deadline else { throw URLError(.timedOut) }
-                let n = buffer.withUnsafeMutableBytes { bytes in
-                    Darwin.read(fd, bytes.baseAddress!.advanced(by: count), bytes.count - count)
-                }
-                if n > 0 {
-                    count += n
-                    guard count < buffer.count else { throw URLError(.dataLengthExceedsMaximum) }
-                    continue
-                }
-                if n == 0 && !p.isRunning { break }
-                if n < 0 && errno != EAGAIN && errno != EINTR { throw URLError(.cannotDecodeContentData) }
-                try await Task.sleep(until: min(deadline, .now + .milliseconds(20)), clock: .continuous)
-            }
-        } catch {
-            if p.isRunning {
-                kill(p.processIdentifier, SIGKILL)
-                await Task.detached(priority: .utility) { p.waitUntilExit() }.value
-            }
-            throw error
-        }
-        try Task.checkCancellation()
+        let data = try await DiagnosticReport.run(p, limit: 1024, timeout: timeout)
         guard p.terminationStatus == 0,
-              let report = try? JSONDecoder().decode(Check.self, from: Data(buffer.prefix(count))),
+              let report = try? JSONDecoder().decode(Check.self, from: data),
               report.checked, !report.inference, ["qwen-text", "runtime"].contains(report.template)
         else {
             throw ModelCLI.Failure(error: text(
