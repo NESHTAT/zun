@@ -1073,7 +1073,44 @@ enum MLXBundleTests {
         print("Fermion sensor: sample, pressure, timeout and cancellation passed")
     }
 
+    @MainActor static func checkMLXDeadline() async throws {
+        func delayAdmission() { Thread.sleep(forTimeInterval: 0.55) }
+        for mode in ["silent", "partial", "late", "ready"] {
+            let process = Process()
+            process.executableURL = URL(fileURLWithPath: "/usr/bin/env")
+            process.arguments = ["python3", "-I", "-u", "-c", #"""
+                import sys, time
+                mode = sys.argv[1]
+                print('{"ready":true}')  # Test harness is running.
+                if mode == "partial":
+                    sys.stdout.write('{"ready":true')
+                elif mode != "silent":
+                    print('{"ready":true}')
+                time.sleep(5)
+                """#, mode]
+            let channel = MLXChat()
+            channel.attach(process)
+            try process.run()
+            defer { if process.isRunning { process.terminate() } }
+            // Exclude Python startup from the deliberately short test deadline.
+            try await channel.waitReady()
+            let deadline = ContinuousClock.now + (mode == "ready" ? .seconds(4) : .milliseconds(500))
+            var expirations = 0, admitted = false
+            let loaded = try await channel.confirmReady(until: deadline, markResident: {
+                admitted = true
+                if mode == "late" { delayAdmission() }
+            }) {
+                expirations += 1
+                if process.isRunning { process.terminate() }
+            }
+            precondition(loaded == (mode == "ready") && expirations == (loaded ? 0 : 1))
+            precondition(admitted == (mode == "ready" || mode == "late"))
+        }
+        print("MLX: silent, partial, delayed admission and timely handshake passed")
+    }
+
     @MainActor static func checkPipeFraming() async throws {
+        try await checkMLXDeadline()
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/usr/bin/env")
         process.arguments = ["python3", "-I", "-u", "-c", #"""
