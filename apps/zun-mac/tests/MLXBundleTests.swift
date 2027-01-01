@@ -72,7 +72,8 @@ enum MLXBundleTests {
         for invalid in [-2, 1, 4, Int.max] {
             precondition((try? WorkspaceChat.contextSuffix(history, dropping: invalid)) == nil)
         }
-        let metrics = AnswerInfo(input: 42, output: 9, omittedPairs: 1, cached: 18, verificationPasses: 3, gpuPeak: 49.5)
+        let metrics = AnswerInfo(input: 42, output: 9, omittedPairs: 1, cached: 18, verificationPasses: 3,
+                                 gpuPeak: 49.5, engineFirst: 0.30, engineVisible: 0.55)
         let suite = "zun-tests-" + UUID().uuidString
         let defaults = UserDefaults(suiteName: suite)!
         defer { defaults.removePersistentDomain(forName: suite) }
@@ -92,8 +93,10 @@ enum MLXBundleTests {
         precondition(daily.replies == 3 && daily.firstMean == 1.5 && daily.reuse == 0.18)
         counters.setEnabled(false)
         precondition(LocalInsights(defaults: defaults).days.isEmpty)
+        var savedMetrics = metrics
+        savedMetrics.first = 0.67
         let record = ChatRecord(messages: [Message(role: "user", content: "пример"),
-                                            Message(role: "assistant", content: "ok", reasoning: "not stored", info: metrics)])
+                                            Message(role: "assistant", content: "ok", reasoning: "not stored", info: savedMetrics)])
         try checkHistoryRecovery(in: folder.appendingPathComponent("Recovery"), record: record)
         let projectFile = folder.appendingPathComponent("Projects/library.json")
         let searchable = [
@@ -149,7 +152,15 @@ enum MLXBundleTests {
         let measured = restored.first?.messages.last?.info
         precondition(measured?.omittedPairs == 1 && measured?.contextNote != nil)
         precondition(measured?.cached == 18 && measured?.verificationPasses == 3 && measured?.gpuPeak == 49.5)
+        precondition(measured?.first == 0.67 && measured?.engineFirst == 0.30 && measured?.engineVisible == 0.55)
+        let visible = text("First text from engine", "Первый текст от ядра")
+        precondition(measured?.rows(includingSummary: false).first { $0.label == visible }?.value == metrics.duration(0.55))
+        precondition(measured?.description.contains(visible) == true)
+        precondition(AnswerInfo(engineFirst: 0, engineVisible: 0).engineTimings.count == 2)
+        precondition(AnswerInfo(engineFirst: 0.5, engineVisible: 0.4).engineTimings.count == 1)
+        precondition(AnswerInfo(engineVisible: 0.3).engineTimings.isEmpty)
         let request = String(decoding: try JSONEncoder().encode(record.messages), as: UTF8.self)
+        precondition(!request.contains("engineVisible") && !request.contains("engineFirst"))
         precondition(!request.contains("omittedPairs"))
         precondition(!request.contains("verificationPasses") && !request.contains("gpuPeak") && !request.contains("cached"))
         let oldInfo = try JSONDecoder().decode(AnswerInfo.self, from: Data(#"{"input":5,"image":false}"#.utf8))

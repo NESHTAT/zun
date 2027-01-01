@@ -100,7 +100,7 @@ struct AnswerInfo: Codable {
     var gpuPeak: Float?
     var seconds, first, rate: Double?
     var rateEstimated: Bool?
-    var engineFirst, prefillRate: Double?
+    var engineFirst, engineVisible, prefillRate: Double?
     var image = false
     var sources: [LookupSource]?
 
@@ -117,6 +117,15 @@ struct AnswerInfo: Codable {
     func rateText(_ value: Double) -> String {
         (rateEstimated == true ? "≈ " : "") + value.formatted(.number.precision(.fractionLength(1))) + text(" tok/s", " ток/с")
     }
+    // Both worker timestamps start at request processing, unlike the app's first text.
+    var engineTimings: [(label: String, value: String)] {
+        guard let engineFirst, engineFirst.isFinite, engineFirst >= 0 else { return [] }
+        var result = [(text("First engine token", "Первый токен ядра"), duration(engineFirst))]
+        if let engineVisible, engineVisible.isFinite, engineVisible >= engineFirst {
+            result.append((text("First text from engine", "Первый текст от ядра"), duration(engineVisible)))
+        }
+        return result
+    }
     var rows: [(label: String, value: String)] {
         rows(includingSummary: true)
     }
@@ -125,8 +134,12 @@ struct AnswerInfo: Codable {
         if let input { result.append((text("Input tokens", "Входные токены"), "\(input)")) }
         if let cached { result.append((text("Reused tokens", "Из кеша"), "\(cached)")) }
         if includingSummary, let output { result.append((text("Output tokens", "Токенов в ответе"), "\(output)")) }
-        if includingSummary, let first { result.append((text("First text", "До первого текста"), duration(first))) }
-        if let engineFirst { result.append((text("First engine token", "Первый токен ядра"), duration(engineFirst))) }
+        let timings = engineTimings
+        if includingSummary, let first {
+            let label = timings.count > 1 ? text("First text in ZUN", "До текста в ZUN") : text("First text", "До первого текста")
+            result.append((label, duration(first)))
+        }
+        result += timings
         if let prefillRate { result.append((text("Prompt processing", "Обработка ввода"), prefillRate.formatted(.number.precision(.fractionLength(1))) + text(" tok/s", " ток/с"))) }
         if includingSummary, let seconds { result.append((text("Total time", "Всего"), duration(seconds))) }
         if includingSummary, let rate { result.append((text("Generation", "Генерация"), rateText(rate))) }
@@ -1904,7 +1917,7 @@ final class Runtime: ObservableObject {
 
     private func updateMetrics(timing: LocalChat.Packet.Timing? = nil, waits: Int? = nil,
                                server: Completion.Timings? = nil, usage: Completion.Usage? = nil,
-                               coldStart: ColdStart? = nil,
+                               coldStart: ColdStart? = nil, fermionInfo: AnswerInfo? = nil,
                                scratch: LocalChat.Packet.Scratch? = nil, thermal: LocalChat.Packet.Thermal? = nil) {
         var rows: [Metric] = []
         func add(_ label: String, _ seconds: Double) {
@@ -1920,8 +1933,8 @@ final class Runtime: ObservableObject {
             }
         }
         if let first = liveReply.firstTextSeconds { add(text("First text in ZUN", "До текста в ZUN"), first) }
-        if usingFermion, let first = pipeSession?.lastBalance?["first_token_s"] {
-            add(text("First engine token", "Первый токен ядра"), first)
+        if let fermionInfo {
+            rows += fermionInfo.engineTimings.map { Metric(label: $0.label, value: $0.value) }
         }
         if let usage {
             rows.append(Metric(label: text("Input / output", "Вход / выход"),
@@ -2249,6 +2262,7 @@ final class Runtime: ObservableObject {
                                       seconds: elapsed, first: first, rate: rate,
                                       rateEstimated: rate != nil && measured == nil,
                                       engineFirst: balance?["first_token_s"] ?? usage?.engineFirst,
+                                      engineVisible: balance?["first_visible_s"],
                                       prefillRate: balance?["prefill_tps"] ?? usage?.prefillRate,
                                       image: picture != nil, sources: sources)
                 if !usingFermion { await liveReply.finish() }
@@ -2259,7 +2273,8 @@ final class Runtime: ObservableObject {
                 turnActivity = TurnActivity()
                 insights.record(info)
                 photo = nil
-                updateMetrics(server: serverTimings, usage: usage, coldStart: coldStart)
+                updateMetrics(server: serverTimings, usage: usage, coldStart: coldStart,
+                              fermionInfo: usingFermion ? info : nil)
                 sessionGPUPeak = gpu?.sessionPeak
                 if let cached = info.cached {
                     turnMetrics.append(Metric(label: text("Reused tokens", "Из кеша"), value: "\(cached)"))
