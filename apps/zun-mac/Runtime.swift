@@ -98,11 +98,47 @@ struct AnswerInfo: Codable {
     }
     var cached, verificationPasses: Int?
     var gpuPeak: Float?
+    var cpuPeak, coolingSeconds, pacingSeconds: Double?
     var seconds, first, rate: Double?
     var rateEstimated: Bool?
     var engineFirst, engineVisible, prefillRate: Double?
     var image = false
     var sources: [LookupSource]?
+
+    mutating func applyBalance(_ report: [String: Double]) {
+        func peak(_ name: String) -> Double? {
+            guard let value = report[name], value > 0, value < 125 else { return nil }
+            return value
+        }
+        func delay(_ name: String) -> Double? {
+            guard let value = report[name], value.isFinite, value >= 0 else { return nil }
+            return value
+        }
+        cpuPeak = peak("cpu_peak_c")
+        // The independent watchdog can observe a higher peak between worker samples.
+        if let workerGPU = peak("gpu_peak_c") {
+            gpuPeak = max(gpuPeak ?? 0, Float(workerGPU))
+        }
+        coolingSeconds = delay("cooling_s")
+        pacingSeconds = delay("pacing_s")
+    }
+
+    var balanceRows: [(label: String, value: String)] {
+        var result: [(String, String)] = []
+        if let cpuPeak, cpuPeak > 0, cpuPeak < 125 {
+            result.append((text("CPU peak", "Пик CPU"), cpuPeak.formatted(.number.precision(.fractionLength(1))) + " °C"))
+        }
+        if let gpuPeak, gpuPeak > 0, gpuPeak < 125 {
+            result.append((text("GPU peak", "Пик GPU"), gpuPeak.formatted(.number.precision(.fractionLength(1))) + " °C"))
+        }
+        if let coolingSeconds, coolingSeconds.isFinite, coolingSeconds >= 0 {
+            result.append((text("Cooling pauses", "Охлаждение"), duration(coolingSeconds)))
+        }
+        if let pacingSeconds, pacingSeconds.isFinite, pacingSeconds >= 0 {
+            result.append((text("Rate limiting", "Ограничение скорости"), duration(pacingSeconds)))
+        }
+        return result
+    }
 
     var summary: String {
         var fields: [String] = []
@@ -144,7 +180,7 @@ struct AnswerInfo: Codable {
         if includingSummary, let seconds { result.append((text("Total time", "Всего"), duration(seconds))) }
         if includingSummary, let rate { result.append((text("Generation", "Генерация"), rateText(rate))) }
         if let verificationPasses { result.append((text("DFlash checks", "Проверок DFlash"), "\(verificationPasses)")) }
-        if let gpuPeak { result.append((text("GPU peak", "Пик GPU"), gpuPeak.formatted(.number.precision(.fractionLength(1))) + " °C")) }
+        result += balanceRows
         return result
     }
     var photoNote: String {
@@ -2255,7 +2291,7 @@ final class Runtime: ObservableObject {
                 guard token == id, !Task.isCancelled else { return }
                 let passes = usage?.spec_verify_ct.map(Int.init)
                 let omitted = (turns.count - input.count) / 2
-                let info = AnswerInfo(input: usage?.prompt_tokens, output: usage?.completion_tokens,
+                var info = AnswerInfo(input: usage?.prompt_tokens, output: usage?.completion_tokens,
                                       omittedPairs: omitted > 0 ? omitted : nil,
                                       cached: usage?.prompt_tokens_details?.cached_tokens,
                                       verificationPasses: passes, gpuPeak: gpu?.turnPeak,
@@ -2265,6 +2301,7 @@ final class Runtime: ObservableObject {
                                       engineVisible: balance?["first_visible_s"],
                                       prefillRate: balance?["prefill_tps"] ?? usage?.prefillRate,
                                       image: picture != nil, sources: sources)
+                if let balance { info.applyBalance(balance) }
                 if !usingFermion { await liveReply.finish() }
                 guard id == token, !Task.isCancelled else { return }
                 activeReplyAt = .now
@@ -2282,9 +2319,7 @@ final class Runtime: ObservableObject {
                 if let passes {
                     turnMetrics.append(Metric(label: text("DFlash checks", "Проверок DFlash"), value: "\(passes)"))
                 }
-                if let peak = info.gpuPeak {
-                    turnMetrics.append(Metric(label: text("GPU peak", "Пик GPU"), value: peak.formatted(.number.precision(.fractionLength(1))) + " °C"))
-                }
+                turnMetrics += info.balanceRows.map { Metric(label: $0.label, value: $0.value) }
                 if let count = info.omittedPairs {
                     turnMetrics.append(Metric(label: text("Earlier pairs omitted", "Пропущено старых пар"), value: "\(count)"))
                 }
