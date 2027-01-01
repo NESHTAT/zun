@@ -21,7 +21,7 @@ final class FermionAPI {
                   let turns = object["messages"] as? [[String: String]],
                   turns.allSatisfy({ Set($0.keys) == ["role", "content"] }),
                   let request = try? JSONDecoder().decode(Self.self, from: body),
-                  request.model == FermionAPI.model, (1..<context).contains(request.limit),
+                  request.model == FermionAPI.model, request.limit > 0, request.limit < FermionSession.usableContext(context),
                   ["none", "low", "high", "xhigh"].contains(request.effort),
                   request.messages.last?.role == "user",
                   request.messages.allSatisfy({ ["user", "assistant"].contains($0.role) && !$0.content.isEmpty })
