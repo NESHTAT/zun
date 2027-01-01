@@ -577,7 +577,7 @@ enum MLXBundleTests {
         precondition(second == nil)
     }
 
-    static func checkSmartSelect() throws {
+    static func checkSmartSelect() async throws {
         checkMacLaunchPlans()
         let small = SmartSelect.rank(ram: 8*gib, available: 7*gib, disk: 8*gib, cores: 8)
         let large = SmartSelect.rank(ram: 36*gib, available: 21*gib, disk: 30*gib, cores: 32)
@@ -635,19 +635,27 @@ enum MLXBundleTests {
         print("Smart Select:", snapshot.chip, "GPU cores:", snapshot.gpuCores ?? 0, "options:", snapshot.options.map(\.title))
         let bad = dir.appendingPathComponent("invalid.tgz")
         try Data([0]).write(to: bad)
-        do { try StarterRuntime.install(bad, in: dir); fatalError("accepted wrong archive") }
+        do { try await StarterRuntime.install(bad, in: dir); fatalError("accepted wrong archive") }
         catch InklingSource.Failure.integrity {}
         if let source = ProcessInfo.processInfo.environment["ZUN_TEST_LLAMA_ARCHIVE"] {
-            try StarterRuntime.install(URL(fileURLWithPath: source), in: dir)
+            let archive = URL(fileURLWithPath: source)
+            let before = try fs.contentsOfDirectory(atPath: dir.path).sorted()
+            do {
+                try await StarterRuntime.install(archive, in: dir, extractionTimeout: .zero)
+                fatalError("Accepted expired extraction")
+            } catch let error as URLError where error.code == .timedOut {}
+            let after = try fs.contentsOfDirectory(atPath: dir.path).sorted()
+            precondition(after == before, "Incomplete runtime or staging directory left behind")
+            try await StarterRuntime.install(archive, in: dir)
             let installed = dir.appendingPathComponent("llama-b13521")
             try StarterRuntime.verify(installed)
-            do { try StarterRuntime.install(URL(fileURLWithPath: source), in: dir); fatalError("overwrote runtime") }
+            do { try await StarterRuntime.install(archive, in: dir); fatalError("overwrote runtime") }
             catch InklingSource.Failure.exists {}
             try fs.moveItem(at: installed.appendingPathComponent("libllama.dylib"),
                             to: dir.appendingPathComponent("moved-link"))
             do { try StarterRuntime.verify(installed); fatalError("accepted missing library") }
             catch InklingSource.Failure.integrity {}
-            print("Pinned runtime staging, integrity, missing library and no overwrite passed")
+            print("Pinned runtime timeout, cleanup, retry, integrity, missing library and no overwrite passed")
         }
     }
 
@@ -1901,7 +1909,7 @@ enum MLXBundleTests {
         try await checkStream()
         try checkExperience()
         try await checkUpdates()
-        try checkSmartSelect()
+        try await checkSmartSelect()
         try await checkLocalCandidates()
         try checkChatTimingAndHistory()
         let reply = LiveReply()

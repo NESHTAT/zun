@@ -85,7 +85,7 @@ enum StarterRuntime {
         let binary = directory.appendingPathComponent("llama-b13521").appendingPathComponent(server.name)
         if let file = resources?.appendingPathComponent(archive.name),
            FileManager.default.fileExists(atPath: file.path) {
-            try install(file, in: directory)
+            try await install(file, in: directory)
             return binary
         }
         #if ZUN_WORKSPACE_TEST
@@ -113,11 +113,11 @@ enum StarterRuntime {
                 task.resume()
             }
         } onCancel: { task.cancel() }
-        try install(file, in: directory)
+        try await install(file, in: directory)
         return binary
     }
 
-    static func install(_ file: URL, in directory: URL) throws {
+    static func install(_ file: URL, in directory: URL, extractionTimeout: Duration = .seconds(60)) async throws {
         try archive.verify(file)
         let fs = FileManager.default
         try fs.createDirectory(at: directory, withIntermediateDirectories: true)
@@ -132,8 +132,9 @@ enum StarterRuntime {
         tar.arguments = ["-xzf", file.path, "-C", temp.path, "llama-b13521/llama-server",
                          "llama-b13521/LICENSE", "llama-b13521/*.dylib"]
         tar.environment = ["PATH": "/usr/bin:/bin"]
-        try tar.run()
-        tar.waitUntilExit()
+        tar.standardInput = FileHandle.nullDevice
+        // On cancellation the child must exit before the staging directory is removed.
+        _ = try await DiagnosticReport.run(tar, limit: 64 * 1024, timeout: extractionTimeout, includeErrors: true)
         let stage = temp.appendingPathComponent("llama-b13521")
         let binary = stage.appendingPathComponent(server.name)
         guard tar.terminationStatus == 0, fs.isExecutableFile(atPath: binary.path),
