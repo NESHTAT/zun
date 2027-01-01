@@ -179,27 +179,31 @@ class PipeChat {
     }
 
     private func receive(limit: Int, delta: (String) -> Void) async throws -> Completion.Usage {
-        var started = false
+        enum Progress { case waiting, sampling, output }
+        var progress = Progress.waiting
         while true {
             let reply = try await next()
             try Task.checkCancellation()
             if reply.sample == true {
                 guard let sample else { throw URLError(.cannotDecodeContentData) }
-                started = true
+                if progress == .waiting { progress = .sampling }
                 do { try await write(try await sample()) }
                 catch { try? input.fileHandleForWriting.close(); throw error }
                 continue
             }
-            if !started && reply.error == "context" {
+            if progress == .waiting && reply.error == "context" {
                 throw ModelCLI.Failure(error: text("Context exceeds \(context) tokens.", "Контекст превышает \(context) токенов."))
             }
             if let value = reply.delta {
-                started = true
+                progress = .output
                 delta(value)
                 continue
             }
+            // Fermion can finish after sampling without yielding a token. Its
+            // final frame then carries no timings and leaves the pipe aligned.
+            let allowsEmpty = self is FermionSession && progress != .output && reply.balance == nil
             guard let prompt = reply.prompt_tokens, let generated = reply.completion_tokens,
-                  (1...limit).contains(generated), (1...context-limit).contains(prompt)
+                  ((allowsEmpty ? 0 : 1)...limit).contains(generated), (1...context-limit).contains(prompt)
             else { throw URLError(.cannotDecodeContentData) }
             lastBalance = reply.balance
             return Completion.Usage(prompt_tokens: prompt, completion_tokens: generated, prompt_tokens_details: nil)
