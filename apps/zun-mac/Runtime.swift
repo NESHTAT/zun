@@ -1220,6 +1220,48 @@ final class Runtime: ObservableObject {
         }
     }
 
+    @MainActor final class ServerStartup {
+        private let deadline: ContinuousClock.Instant
+        private var timer: Task<Void, Never>?
+        private var expire: (() -> Void)?
+        private var admitted = false
+
+        init(until deadline: ContinuousClock.Instant, expire: @escaping () -> Void) {
+            self.deadline = deadline
+            self.expire = expire
+            timer = Task { [weak self] in
+                do { try await Task.sleep(until: deadline, clock: .continuous) }
+                catch { return }
+                _ = self?.canContinue()
+            }
+        }
+
+        func cancel() {
+            timer?.cancel()
+            expire = nil
+        }
+
+        func canContinue() -> Bool {
+            if admitted { return true }
+            guard let expire else { return false }
+            guard ContinuousClock.now < deadline else {
+                cancel()
+                expire()
+                return false
+            }
+            return true
+        }
+
+        func admit(_ markResident: () async -> Void) async -> Bool {
+            guard !admitted, !Task.isCancelled, canContinue() else { return false }
+            await markResident()
+            guard !Task.isCancelled, canContinue() else { return false }
+            admitted = true
+            cancel()
+            return true
+        }
+    }
+
     private func liveStatus(_ url: URL, model: String) async throws -> RuntimeStatus {
         guard let session = apiSession else {
             guard let target = metalSession, let process = child else { throw MetalProfile.Failure.catalog }
@@ -1639,13 +1681,21 @@ final class Runtime: ObservableObject {
                     didBecomeReady()
                     return
                 }
-                let deadline = ContinuousClock.now + .seconds(120)
+                let deadline = runAt + .seconds(120)
+                let startup = ServerStartup(until: deadline) { [weak self] in
+                    guard let self, self.child === p, self.status.state != "stopping" else { return }
+                    self.problem = text("Model server load timeout.", "Превышено время загрузки сервера модели.")
+                    self.stop()
+                }
+                defer { startup.cancel() }
                 var health = GGUFHealth()
                 while !Task.isCancelled && p.isRunning {
                     try await Task.sleep(for: .seconds(ready ? 4 : 1))
+                    guard startup.canContinue() else { return }
                     let next: RuntimeStatus
                     if let target {
                         let live = try await liveStatus(url, model: model)
+                        guard startup.canContinue() else { return }
                         if live.state != "ready" {
                             if ContinuousClock.now < deadline { continue }
                             throw MetalProfile.Failure.status(target.context)
@@ -1655,11 +1705,11 @@ final class Runtime: ObservableObject {
                         do {
                             next = try await liveStatus(url, model: model)
                         } catch {
-                            guard self.child === p, !Task.isCancelled, status.state != "stopping" else { return }
+                            guard self.child === p, !Task.isCancelled, status.state != "stopping",
+                                  startup.canContinue() else { return }
                             if mirai || gguf != nil {
-                                if status.state == "loading" {
-                                    if ContinuousClock.now < deadline { continue }
-                                } else if health.shouldRetry(error) {
+                                if status.state == "loading" { continue }
+                                if health.shouldRetry(error) {
                                     status.state = "unknown"
                                     continue
                                 }
@@ -1671,11 +1721,12 @@ final class Runtime: ObservableObject {
                             continue
                         }
                     }
-                    guard self.child === p, !Task.isCancelled, status.state != "stopping" else { return }
+                    guard self.child === p, !Task.isCancelled, status.state != "stopping",
+                          startup.canContinue() else { return }
                     if next.model == model, next.port == 8003 {
                         if firstReady && next.state == "ready" {
-                            await guardrail.markResident()
-                            guard self.child === p, !Task.isCancelled, status.state != "stopping" else { return }
+                            guard await startup.admit({ await guardrail.markResident() }),
+                                  self.child === p, p.isRunning, !Task.isCancelled, status.state != "stopping" else { return }
                         }
                         health.recovered()
                         let changed = status.state != next.state

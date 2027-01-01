@@ -1073,6 +1073,31 @@ enum MLXBundleTests {
         print("Fermion sensor: sample, pressure, timeout and cancellation passed")
     }
 
+    @MainActor static func checkServerDeadline() async throws {
+        var expired = 0, admissions = 0
+        let late = Runtime.ServerStartup(until: .now) { expired += 1 }
+        let accepted = await late.admit { admissions += 1 }
+        precondition(!accepted && !late.canContinue() && expired == 1 && admissions == 0)
+
+        // Hold the main actor past the deadline so the timer cannot win the race.
+        func blockAdmission() { Thread.sleep(forTimeInterval: 0.15) }
+        let delayed = Runtime.ServerStartup(until: .now + .milliseconds(100)) { expired += 1 }
+        let loaded = await delayed.admit { admissions += 1; blockAdmission() }
+        precondition(!loaded && expired == 2 && admissions == 1)
+
+        let deadline = ContinuousClock.now + .milliseconds(250)
+        let silent = Runtime.ServerStartup(until: deadline) { expired += 1 }
+        let stopped = Runtime.ServerStartup(until: deadline) { preconditionFailure("Stopped server expired") }
+        stopped.cancel()
+        let ready = Runtime.ServerStartup(until: deadline) { preconditionFailure("Ready server expired") }
+        let timely = await ready.admit { admissions += 1 }
+        precondition(timely && admissions == 2)
+        let limit = deadline + .seconds(3)
+        while expired < 3 && ContinuousClock.now < limit { try await Task.sleep(for: .milliseconds(10)) }
+        precondition(expired == 3 && !silent.canContinue() && !stopped.canContinue() && ready.canContinue())
+        print("Server: silent, late, delayed admission, cancellation and continued monitoring passed")
+    }
+
     @MainActor static func checkMLXDeadline() async throws {
         func delayAdmission() { Thread.sleep(forTimeInterval: 0.55) }
         for mode in ["silent", "partial", "late", "ready"] {
@@ -1110,6 +1135,7 @@ enum MLXBundleTests {
     }
 
     @MainActor static func checkPipeFraming() async throws {
+        try await checkServerDeadline()
         try await checkMLXDeadline()
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/usr/bin/env")
