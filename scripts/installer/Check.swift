@@ -116,10 +116,29 @@ enum Payload {
         let backupFolder = home.appendingPathComponent("Library/Application Support/ZUN/Retired-interfaces.noindex")
         let beforeRetry = try fs.contentsOfDirectory(atPath: backupFolder.path)
         precondition(beforeRetry.count == 1 && beforeRetry[0].hasSuffix(".zip"))
+        for step in [Install.Step.extract, .signature, .backup, .checkBackup, .finalSignature] {
+            var limited = installer
+            limited.timeout = { $0 == step ? .seconds(0) : installer.timeout($0) }
+            do {
+                try limited.install(expected: previous, report: skip)
+                fatalError("Accepted expired step \(step)")
+            } catch let failure as Install.Failure {
+                precondition(failure.localizedDescription.contains("Время ожидания"))
+            }
+            let current = try installer.inspect()
+            let files = try fs.contentsOfDirectory(atPath: installer.folder.path)
+            let saved = try fs.contentsOfDirectory(atPath: backupFolder.path)
+            // Only the last step runs after a verified backup and atomic swap.
+            precondition(current == previous && files == ["ZUN.app"])
+            precondition(saved.contains(beforeRetry[0]) && saved.allSatisfy { $0.hasSuffix(".zip") })
+            precondition(saved.count == (step == .finalSignature ? 2 : 1))
+            try run("/usr/bin/diff", ["-qr", reference.path, installer.app.path])
+            print("Timeout preserved previous app and verified backups:", step)
+        }
         try installer.install(expected: previous, report: skip)
         try installer.verifyInstalled()
         let backups = try fs.contentsOfDirectory(atPath: backupFolder.path)
-        precondition(backups.count == 2 && backups.contains(beforeRetry[0]))
+        precondition(backups.count == 3 && backups.contains(beforeRetry[0]))
         for name in backups {
             let backup = backupFolder.appendingPathComponent(name)
             let restore = home.appendingPathComponent(UUID().uuidString)

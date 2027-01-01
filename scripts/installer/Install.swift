@@ -18,6 +18,13 @@ struct Install: Sendable {
     let systemApp: URL
     let archive: URL
     let running: @Sendable () -> Bool
+    enum Step: Sendable { case extract, signature, backup, checkBackup, finalSignature }
+    var timeout: @Sendable (Step) -> DispatchTimeInterval = { step in
+        switch step {
+        case .signature, .finalSignature: .seconds(30)
+        case .extract, .backup, .checkBackup: .seconds(60)
+        }
+    }
     var folder: URL { home.appendingPathComponent("Applications") }
     var app: URL { folder.appendingPathComponent("ZUN.app") }
     private var fs: FileManager { .default }
@@ -29,16 +36,26 @@ struct Install: Sendable {
                 running: { !NSRunningApplication.runningApplications(withBundleIdentifier: "ru.neshtat.zun.studio").isEmpty })
     }
 
-    private func tool(_ executable: String, _ arguments: [String]) throws {
+    private func tool(_ step: Step, _ executable: String, _ arguments: [String]) throws {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: executable)
         process.arguments = arguments
         process.environment = ["PATH": "/usr/bin:/bin"]
+        process.standardInput = FileHandle.nullDevice
         process.standardOutput = FileHandle.nullDevice
         process.standardError = FileHandle.nullDevice
+        let exited = DispatchSemaphore(value: 0)
+        process.terminationHandler = { _ in exited.signal() }
+        let deadline = DispatchTime.now() + timeout(step)
         try process.run()
-        process.waitUntilExit()
-        guard process.terminationStatus == 0 else {
+        guard exited.wait(timeout: deadline) == .success, DispatchTime.now() < deadline else {
+            if process.isRunning {
+                kill(process.processIdentifier, SIGKILL)
+                _ = exited.wait(timeout: .now() + .seconds(2))
+            }
+            throw Failure("Время ожидания истекло. Повторите попытку.")
+        }
+        guard process.terminationReason == .exit, process.terminationStatus == 0 else {
             throw Failure("Не удалось проверить или скопировать приложение. Проверьте свободное место и образ.")
         }
     }
@@ -81,7 +98,7 @@ struct Install: Sendable {
         guard let installed = try inspect(), installed.tag == Payload.tag, installed.build == Payload.build else {
             throw Failure("Не удалось найти установленную сборку ZUN.")
         }
-        try tool("/usr/bin/codesign", ["--verify", "--deep", "--strict", app.path])
+        try tool(.signature, "/usr/bin/codesign", ["--verify", "--deep", "--strict", app.path])
     }
 
     func install(expected: Version?, report: (Double, String) -> Void) throws {
@@ -106,21 +123,24 @@ struct Install: Sendable {
         let zip = stage.appendingPathComponent("payload.zip")
         try data.write(to: zip, options: .withoutOverwriting)
         report(0.25, "Распаковка ZUN")
-        try tool("/usr/bin/ditto", ["-x", "-k", zip.path, stage.path])
+        try tool(.extract, "/usr/bin/ditto", ["-x", "-k", zip.path, stage.path])
         let next = stage.appendingPathComponent("ZUN.app")
         report(0.52, "Проверка подписи")
         guard let candidate = try version(next), candidate.tag == Payload.tag, candidate.build == Payload.build else {
             throw Failure("Версия приложения не соответствует образу.")
         }
-        try tool("/usr/bin/codesign", ["--verify", "--deep", "--strict", next.path])
+        try tool(.signature, "/usr/bin/codesign", ["--verify", "--deep", "--strict", next.path])
         if let expected {
             report(0.66, "Сохранение предыдущей версии")
-            try tool("/usr/bin/codesign", ["--verify", "--deep", "--strict", app.path])
+            try tool(.signature, "/usr/bin/codesign", ["--verify", "--deep", "--strict", app.path])
             let backups = home.appendingPathComponent("Library/Application Support/ZUN/Retired-interfaces.noindex")
             try fs.createDirectory(at: backups, withIntermediateDirectories: true)
             let backup = backups.appendingPathComponent("ZUN-\(expected.tag)-\(expected.build)-\(UUID()).zip")
-            try tool("/usr/bin/ditto", ["-c", "-k", "--keepParent", app.path, backup.path])
-            try tool("/usr/bin/unzip", ["-tq", backup.path])
+            let partial = backups.appendingPathComponent(".\(UUID()).partial")
+            defer { try? fs.removeItem(at: partial) }
+            try tool(.backup, "/usr/bin/ditto", ["-c", "-k", "--keepParent", app.path, partial.path])
+            try tool(.checkBackup, "/usr/bin/unzip", ["-tq", partial.path])
+            try fs.moveItem(at: partial, to: backup)
         }
         report(0.9, "Установка ZUN")
         try check()
@@ -133,7 +153,7 @@ struct Install: Sendable {
             guard try version(app) == candidate, try version(next) == expected else {
                 throw Failure("Папка изменилась во время установки.")
             }
-            try tool("/usr/bin/codesign", ["--verify", "--deep", "--strict", app.path])
+            try tool(.finalSignature, "/usr/bin/codesign", ["--verify", "--deep", "--strict", app.path])
         } catch {
             if (try? version(app)) == candidate, (try? version(next)) == expected,
                renamex_np(app.path, next.path, UInt32(expected == nil ? RENAME_EXCL : RENAME_SWAP)) == 0 {
