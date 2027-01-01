@@ -54,6 +54,18 @@ final class AdaptiveMemory {
 }
 
 actor ServerGuard {
+    struct TurnCPU {
+        private(set) var peak: Float?
+
+        mutating func beginTurn() { peak = nil }
+
+        mutating func record(_ value: Float?) {
+            guard let value, value > 0, value < 125 else { return }
+            peak = max(peak ?? value, value)
+        }
+    }
+
+    private var turnCPU = TurnCPU()
     private let guardrail: InferenceGuard
     private let policy: AdaptiveMemory?
     private nonisolated let fermion: Bool
@@ -99,7 +111,9 @@ actor ServerGuard {
 
     private func readSample() throws -> Bool {
         try Task.checkCancellation()
-        return try guardrail.idleSample()
+        let cold = try guardrail.idleSample()
+        if fermion { turnCPU.record(guardrail.temperatures?.cpu) }
+        return cold
     }
 
     nonisolated func sample() async throws -> Bool {
@@ -116,7 +130,13 @@ actor ServerGuard {
         guard let pair = guardrail.temperatures else { throw InferenceGuard.Failure.sensors }
         return ["cpu": pair.cpu, "gpu": pair.gpu]
     }
-    func beginTurn() { guardrail.beginTurn() }
+    func beginTurn() {
+        turnCPU.beginTurn()
+        guardrail.beginTurn()
+    }
+    var turnReadings: (cpuPeak: Float?, gpu: InferenceGuard.GPUReadings) {
+        (turnCPU.peak, guardrail.gpu)
+    }
     var gpu: InferenceGuard.GPUReadings { guardrail.gpu }
 
     nonisolated func awaitCold() async throws {

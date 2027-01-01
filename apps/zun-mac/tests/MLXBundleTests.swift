@@ -95,7 +95,16 @@ enum MLXBundleTests {
         precondition(LocalInsights(defaults: defaults).days.isEmpty)
         var savedMetrics = metrics
         savedMetrics.first = 0.67
-        savedMetrics.applyBalance(["cpu_peak_c": 75, "gpu_peak_c": 49, "cooling_s": 0.25, "pacing_s": 1.5])
+        var cpu = ServerGuard.TurnCPU()
+        for value: Float? in [60, 75, 62, nil, .nan, .infinity, -1, 0, 125] { cpu.record(value) }
+        savedMetrics.cpuPeak = cpu.peak.map(Double.init)
+        savedMetrics.applyBalance(["cpu_peak_c": 62, "gpu_peak_c": 49, "cooling_s": 0.25, "pacing_s": 1.5])
+        cpu.beginTurn()
+        precondition(cpu.peak == nil)
+        cpu.record(57)
+        var nextTurn = AnswerInfo(cpuPeak: cpu.peak.map(Double.init))
+        nextTurn.applyBalance(["cpu_peak_c": 64])
+        precondition(nextTurn.cpuPeak == 64)
         precondition(savedMetrics.summary == metrics.summary)
         var invalid = AnswerInfo()
         invalid.applyBalance(["cpu_peak_c": 125, "gpu_peak_c": 0, "cooling_s": -1, "pacing_s": .infinity])

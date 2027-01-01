@@ -114,8 +114,10 @@ struct AnswerInfo: Codable {
             guard let value = report[name], value.isFinite, value >= 0 else { return nil }
             return value
         }
-        cpuPeak = peak("cpu_peak_c")
-        // The independent watchdog can observe a higher peak between worker samples.
+        // The independent watchdog can observe higher peaks between worker samples.
+        if let workerCPU = peak("cpu_peak_c") {
+            cpuPeak = max(cpuPeak ?? 0, workerCPU)
+        }
         if let workerGPU = peak("gpu_peak_c") {
             gpuPeak = max(gpuPeak ?? 0, Float(workerGPU))
         }
@@ -2308,14 +2310,15 @@ final class Runtime: ObservableObject {
                 if !usingFermion, rate == nil, liveReply.reasoning.isEmpty, let first, let n = usage?.completion_tokens, n > 1, elapsed - first > 0.01 {
                     rate = Double(n - 1) / (elapsed - first)
                 }
-                let gpu = workspace == nil ? await safety?.gpu : nil
+                let readings = workspace == nil ? await safety?.turnReadings : nil
                 guard token == id, !Task.isCancelled else { return }
                 let passes = usage?.spec_verify_ct.map(Int.init)
                 let omitted = (turns.count - input.count) / 2
                 var info = AnswerInfo(input: usage?.prompt_tokens, output: usage?.completion_tokens,
                                       omittedPairs: omitted > 0 ? omitted : nil,
                                       cached: usage?.prompt_tokens_details?.cached_tokens,
-                                      verificationPasses: passes, gpuPeak: gpu?.turnPeak,
+                                      verificationPasses: passes, gpuPeak: readings?.gpu.turnPeak,
+                                      cpuPeak: readings?.cpuPeak.map(Double.init),
                                       seconds: elapsed, first: first, rate: rate,
                                       rateEstimated: rate != nil && measured == nil,
                                       engineFirst: balance?["first_token_s"] ?? usage?.engineFirst,
@@ -2333,7 +2336,7 @@ final class Runtime: ObservableObject {
                 photo = nil
                 updateMetrics(server: serverTimings, usage: usage, coldStart: coldStart,
                               fermionInfo: usingFermion ? info : nil)
-                sessionGPUPeak = gpu?.sessionPeak
+                sessionGPUPeak = readings?.gpu.sessionPeak
                 if let cached = info.cached {
                     turnMetrics.append(Metric(label: text("Reused tokens", "Из кеша"), value: "\(cached)"))
                 }
