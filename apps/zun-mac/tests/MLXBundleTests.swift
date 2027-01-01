@@ -1462,10 +1462,25 @@ enum MLXBundleTests {
                     precondition(!process.isRunning && !runtime.ready)
                     print("Fermion API: SSE disconnect after first content stopped the worker")
                 } else {
+                    // The two API sessions exercise JSON and SSE with the same
+                    // request before and after the simulated memory recovery.
+                    let streaming = revoked != nil
+                    if streaming {
+                        request.httpBody = Data(#"{"model":"neutrino-2","stream":true,"max_tokens":8,"messages":[{"role":"user","content":"fixture"}]}"#.utf8)
+                    }
+                    runtime.fixtureClientMemory = gib - 1
+                    let (failure, unavailable) = try await session.data(for: request)
+                    precondition((unavailable as! HTTPURLResponse).statusCode == 503)
+                    precondition(unavailable.mimeType == "application/json")
+                    precondition(String(decoding: failure, as: UTF8.self).contains("Service Unavailable"))
+                    precondition(runtime.ready && runtime.child === process && runtime.fixtureAPIKey == key)
+                    runtime.fixtureClientMemory = gib
                     let (data, response) = try await session.data(for: request)
                     precondition((response as! HTTPURLResponse).statusCode == 200)
                     precondition(String(decoding: data, as: UTF8.self).contains("Привет"))
-                    precondition(runtime.ready)
+                    if streaming { precondition(String(decoding: data, as: UTF8.self).hasSuffix("data: [DONE]\n\n")) }
+                    precondition(runtime.ready && runtime.child === process && runtime.fixtureAPIKey == key)
+                    print("Fermion API: memory refusal and same-process retry passed, stream=\(streaming)")
                     runtime.stop()
                 }
                 precondition(runtime.messages.isEmpty && runtime.draft == "keep this draft")
