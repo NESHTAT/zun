@@ -1269,6 +1269,64 @@ enum MLXBundleTests {
         print("MLX report: 1025 bytes, stalled exit, cancellation and 1024-byte retry passed")
     }
 
+    @MainActor static func checkLocalStop() async throws {
+        let fs = FileManager.default
+        let root = fs.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try fs.createDirectory(at: root, withIntermediateDirectories: false)
+        defer { try? fs.removeItem(at: root) }
+        let other = Process()
+        other.executableURL = URL(fileURLWithPath: "/bin/sleep")
+        other.arguments = ["30"]
+        try other.run()
+        defer { if other.isRunning { other.terminate() } }
+        let runtime = Runtime()
+        runtime.draft = "Черновик"
+        func wait(_ condition: () -> Bool) async throws {
+            let deadline = ContinuousClock.now + .seconds(8)
+            while !condition() {
+                precondition(ContinuousClock.now < deadline, "Local stop timed out")
+                try await Task.sleep(for: .milliseconds(10))
+            }
+        }
+        for mode in ["ignore", "invalid", "normal"] {
+            let marker = root.appendingPathComponent(mode)
+            let chat = LocalChat(root: root, model: "fixture", checking: false, stableSwap: false,
+                                 limit: 8, thinking: false, instruction: "", lora: nil, paired: false)
+            let p = chat.process
+            p.executableURL = URL(fileURLWithPath: "/usr/bin/env")
+            p.arguments = ["python3", "-I", "-u", "-c", #"""
+                import signal, sys, time
+                mode, path = sys.argv[1:]
+                signal.signal(signal.SIGTERM, signal.SIG_DFL if mode == "normal" else signal.SIG_IGN)
+                open(path, "w").close()
+                if mode == "invalid":
+                    print('{"error":"fixture failure"}')
+                time.sleep(20)
+                """#, mode, marker.path]
+            defer { if p.isRunning { kill(p.processIdentifier, SIGKILL) } }
+            runtime.problem = ""
+            try runtime.startLocalFixture(chat)
+            try await wait { fs.fileExists(atPath: marker.path) }
+            if mode == "invalid" {
+                try await wait { runtime.status.state == "stopping" }
+            } else {
+                runtime.stop()
+            }
+            if mode != "normal" {
+                runtime.stop()
+                try await Task.sleep(for: .milliseconds(100))
+                precondition(p.isRunning && runtime.child === p && runtime.local === chat)
+                precondition(runtime.status.state == "stopping" && !runtime.canChatLocally(Catalog()))
+            }
+            try await wait { runtime.child == nil }
+            precondition(!p.isRunning && runtime.local == nil && !runtime.asking && other.isRunning)
+            precondition(p.terminationStatus == (mode == "normal" ? SIGTERM : SIGKILL))
+            precondition(runtime.problem == (mode == "invalid" ? "fixture failure" : ""))
+            precondition(runtime.draft == "Черновик" && runtime.status.state == "stopped")
+        }
+        print("Local CLI: stop, ignored termination, read failure, draft and retry passed")
+    }
+
     @MainActor static func checkLocalFrames() async throws {
         func read(_ script: String, receive: (LocalChat.Packet) -> Void) async throws {
             let chat = LocalChat(root: FileManager.default.temporaryDirectory, model: "fixture",
@@ -1302,6 +1360,7 @@ enum MLXBundleTests {
     }
 
     @MainActor static func checkPipeFraming() async throws {
+        try await checkLocalStop()
         try await checkLocalFrames()
         try await checkCatalogReports()
         try await checkMetalReports()

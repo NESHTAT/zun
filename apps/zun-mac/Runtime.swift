@@ -1808,8 +1808,7 @@ final class Runtime: ObservableObject {
         pendingQuestion = nil
         if let local {
             liveReply.stop()
-            local.stop()
-            status.state = "stopping"
+            endLocal(local, error: nil)
             return
         }
         status.state = "stopping"
@@ -1933,11 +1932,26 @@ final class Runtime: ObservableObject {
         do {
             try chat.submit(prompt)
         } catch {
-            chat.stop()
-            finishLocal(chat, error: error)
+            endLocal(chat, error: error)
             return
         }
         guard first else { return }
+        readLocal(chat)
+    }
+
+    #if ZUN_WORKSPACE_TEST
+    func startLocalFixture(_ chat: LocalChat) throws {
+        guard child == nil else { throw InklingSource.Failure.exists }
+        try chat.process.run()
+        local = chat
+        child = chat.process
+        asking = true
+        status.state = "generating"
+        readLocal(chat)
+    }
+    #endif
+
+    private func readLocal(_ chat: LocalChat) {
         request = Task {
             do {
                 try await chat.read { packet in
@@ -1962,10 +1976,9 @@ final class Runtime: ObservableObject {
                     }
                     try self.received(packet, chat: chat)
                 }
-                finishLocal(chat, error: asking ? CocoaError(.fileReadUnknown) : nil)
+                endLocal(chat, error: asking ? CocoaError(.fileReadUnknown) : nil)
             } catch {
-                chat.stop()
-                finishLocal(chat, error: error)
+                endLocal(chat, error: error)
             }
         }
     }
@@ -2082,14 +2095,30 @@ final class Runtime: ObservableObject {
         }
     }
 
+    private func endLocal(_ chat: LocalChat, error: Error?) {
+        // Stop, a failed write and the reader's EOF can all race. Only the
+        // first one owns teardown; keep admission closed until the CLI exits.
+        guard local === chat, status.state != "stopping" else { return }
+        guard chat.process.isRunning else {
+            finishLocal(chat, error: error)
+            return
+        }
+        status.state = "stopping"
+        chat.stop()
+        Task {
+            await chat.waitForStop()
+            finishLocal(chat, error: error)
+        }
+    }
+
     private func finishLocal(_ chat: LocalChat, error: Error?) {
         guard local === chat else { return }
         if asking {
-            turnActivity.cancel(failed: status.state != "stopping" && error != nil)
+            turnActivity.cancel(failed: error != nil)
             interrupted = liveReply.interruptedText
         }
         liveReply.stop()
-        if status.state != "stopping", let error {
+        if let error {
             let detail = error.localizedDescription
             if detail.hasPrefix("chat stopped: swap") { problem = memoryProblem(detail) }
             else if detail.hasPrefix("chat stopped: memory pressure") { problem = memoryProblem("pressure") }

@@ -84,10 +84,27 @@ final class LocalChat {
 
     func stop() {
         try? input.fileHandleForWriting.close()
+        signalChild(SIGTERM)
+    }
+
+    func waitForStop() async {
+        let child = process
+        let deadline = ContinuousClock.now + .seconds(2)
+        while child.isRunning && ContinuousClock.now < deadline {
+            try? await Task.sleep(for: .milliseconds(25))
+        }
+        if child.isRunning {
+            signalChild(SIGKILL)
+            await Task.detached(priority: .utility) { child.waitUntilExit() }.value
+        }
+    }
+
+    private func signalChild(_ signal: Int32) {
         guard process.isRunning else { return }
         // Only signal a private process group led by our own child.
         let pid = process.processIdentifier
-        if pid > 1, getpgid(pid) == pid { killpg(pid, SIGTERM) }
-        else { process.terminate() }
+        guard pid > 1 else { return }
+        if getpgid(pid) == pid { killpg(pid, signal) }
+        else { kill(pid, signal) }
     }
 }
