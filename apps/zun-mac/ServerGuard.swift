@@ -72,14 +72,18 @@ actor ServerGuard {
     // Race outside the actor: a blocked sensor call can also prevent entry to it.
     // A task group would wait for that call even after cancelling its child.
     nonisolated static func boundedRead<T: Sendable>(
-        timeout: Duration = .seconds(2), read: @escaping @Sendable () async throws -> T
+        timeout: Duration = .seconds(2), coldDeadline: ContinuousClock.Instant? = nil,
+        read: @escaping @Sendable () async throws -> T
     ) async throws -> T {
         try Task.checkCancellation()
-        let deadline = ContinuousClock.now + timeout
+        let sensorDeadline = ContinuousClock.now + timeout
+        let deadline = min(sensorDeadline, coldDeadline ?? sensorDeadline)
+        let failure: InferenceGuard.Failure = deadline == sensorDeadline ? .sensors : .cooldown
+        guard ContinuousClock.now < deadline else { throw failure }
         let (values, result) = AsyncThrowingStream<T, Error>.makeStream()
         let timer = Task {
             try await Task.sleep(until: deadline, clock: .continuous)
-            result.finish(throwing: InferenceGuard.Failure.sensors)
+            result.finish(throwing: failure)
         }
         let reader = Task {
             do { result.yield(try await read()); result.finish() }
@@ -89,7 +93,7 @@ actor ServerGuard {
         var iterator = values.makeAsyncIterator()
         let value = try await iterator.next()
         try Task.checkCancellation()
-        guard let value, ContinuousClock.now < deadline else { throw InferenceGuard.Failure.sensors }
+        guard let value, ContinuousClock.now < deadline else { throw failure }
         return value
     }
 
@@ -116,10 +120,29 @@ actor ServerGuard {
     var gpu: InferenceGuard.GPUReadings { guardrail.gpu }
 
     nonisolated func awaitCold() async throws {
+        if fermion {
+            return try await Self.awaitFermionCold { try await self.readSample() }
+        }
         for _ in 0..<300 {
             try Task.checkCancellation()
             if try await sample() { return }
             try await Task.sleep(for: .milliseconds(200))
+        }
+        throw InferenceGuard.Failure.cooldown
+    }
+
+    nonisolated static func awaitFermionCold(
+        until deadline: ContinuousClock.Instant = .now + .seconds(60),
+        sample: @escaping @Sendable () async throws -> Bool
+    ) async throws {
+        // Sensor latency and time queued behind the watchdog count towards the same budget.
+        while ContinuousClock.now < deadline {
+            let cold = try await boundedRead(coldDeadline: deadline, read: sample)
+            try Task.checkCancellation()
+            let now = ContinuousClock.now
+            guard now < deadline else { break }
+            if cold { return }
+            try await Task.sleep(until: min(deadline, now + .milliseconds(200)), clock: .continuous)
         }
         throw InferenceGuard.Failure.cooldown
     }
