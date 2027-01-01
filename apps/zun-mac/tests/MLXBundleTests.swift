@@ -1019,27 +1019,47 @@ enum MLXBundleTests {
     }
 
     static func checkSensorDeadline() async throws {
-        try await ServerGuard.awaitFermionCold { true }
+        actor Cooling {
+            var reads = 0
+            func sample() -> Bool {
+                reads += 1
+                return reads == 2
+            }
+        }
+        let coolingDown = Cooling()
+        try await ServerGuard.waitForCooling { await coolingDown.sample() }
+        let reads = await coolingDown.reads
+        precondition(reads == 2)
+        let stillHot = Cooling()
         do {
-            try await ServerGuard.awaitFermionCold(until: .now) { fatalError("Read after cooldown deadline") }
+            try await ServerGuard.waitForCooling(until: .now + .milliseconds(100)) {
+                await stillHot.sample()
+            }
+            fatalError("Retried after cooldown deadline")
+        } catch InferenceGuard.Failure.cooldown {}
+        let attempts = await stillHot.reads
+        precondition(attempts == 1)
+        try await ServerGuard.waitForCooling { true }
+        do {
+            try await ServerGuard.waitForCooling(until: .now) { fatalError("Read after cooldown deadline") }
             fatalError("Expired cooldown accepted")
         } catch InferenceGuard.Failure.cooldown {}
         do {
-            try await ServerGuard.awaitFermionCold(until: .now + .milliseconds(100)) {
+            try await ServerGuard.waitForCooling(until: .now + .milliseconds(100)) {
                 try await Task.sleep(for: .seconds(3))
                 return true
             }
             fatalError("Late cold sample accepted")
         } catch InferenceGuard.Failure.cooldown {}
         do {
-            try await ServerGuard.awaitFermionCold { throw InferenceGuard.Failure.sensors }
+            try await ServerGuard.waitForCooling { throw InferenceGuard.Failure.sensors }
             fatalError("Lost sensor failure")
         } catch InferenceGuard.Failure.sensors {}
-        let cooling = Task { try await ServerGuard.awaitFermionCold { false } }
+        let cooling = Task { try await ServerGuard.waitForCooling { false } }
         cooling.cancel()
         do { try await cooling.value; fatalError("Ignored cooldown cancellation") }
         catch is CancellationError {}
-        print("Fermion cooldown: timely, expired, slow, unavailable and cancelled samples passed")
+        print("Server cooldown: retry, budget, timely, expired, slow, unavailable and cancelled samples passed")
         let value = try await ServerGuard.boundedRead { 47 }
         precondition(value == 47)
         do {
@@ -1070,7 +1090,7 @@ enum MLXBundleTests {
             catch is CancellationError where cancel {}
             catch InferenceGuard.Failure.sensors where !cancel {}
         }
-        print("Fermion sensor: sample, pressure, timeout and cancellation passed")
+        print("Server sensor: sample, pressure, timeout and cancellation passed")
     }
 
     @MainActor static func checkServerDeadline() async throws {

@@ -117,8 +117,7 @@ actor ServerGuard {
     }
 
     nonisolated func sample() async throws -> Bool {
-        guard fermion else { return try await readSample() }
-        return try await Self.boundedRead { try await self.readSample() }
+        try await Self.boundedRead { try await self.readSample() }
     }
 
     nonisolated func balancedSample() async throws -> [String: Float] {
@@ -140,18 +139,10 @@ actor ServerGuard {
     var gpu: InferenceGuard.GPUReadings { guardrail.gpu }
 
     nonisolated func awaitCold() async throws {
-        if fermion {
-            return try await Self.awaitFermionCold { try await self.readSample() }
-        }
-        for _ in 0..<300 {
-            try Task.checkCancellation()
-            if try await sample() { return }
-            try await Task.sleep(for: .milliseconds(200))
-        }
-        throw InferenceGuard.Failure.cooldown
+        try await Self.waitForCooling { try await self.readSample() }
     }
 
-    nonisolated static func awaitFermionCold(
+    nonisolated static func waitForCooling(
         until deadline: ContinuousClock.Instant = .now + .seconds(60),
         sample: @escaping @Sendable () async throws -> Bool
     ) async throws {
