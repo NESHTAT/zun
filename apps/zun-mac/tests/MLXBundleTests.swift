@@ -1044,6 +1044,59 @@ enum MLXBundleTests {
         print("Fermion sensor: sample, pressure, timeout and cancellation passed")
     }
 
+    @MainActor static func checkPipeFraming() async throws {
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/usr/bin/env")
+        process.arguments = ["python3", "-I", "-u", "-c", #"""
+            import json, runpy, sys
+            emit = runpy.run_path("apps/zun-mac/mlx_worker.py")["emit"]
+            emit(ready=True)
+            for _ in range(2):
+                emit(delta=json.loads(input())["messages"][0]["content"])
+                emit(prompt_tokens=5, completion_tokens=1)
+            input()
+            sys.stdout.write('{"prompt_tokens":5,"completion_tokens":1}')
+            """#]
+        let channel = MLXChat()
+        channel.attach(process)
+        try process.run()
+        defer { if process.isRunning { process.terminate() } }
+        try await channel.waitReady()
+        for text in ["А\u{85}Б\u{2028}В\u{2029}Г\r\n🚀", "повтор"] {
+            var answer = ""
+            let usage = try await channel.send([Message(role: "user", content: text)], limit: 8) { answer += $0 }
+            precondition(answer.utf8.elementsEqual(text.utf8) && usage.completion_tokens == 1)
+        }
+        do {
+            _ = try await channel.send([Message(role: "user", content: "EOF")], limit: 8) { _ in
+                fatalError("Unexpected content")
+            }
+            fatalError("Accepted unterminated final frame")
+        } catch let error as URLError where error.code == .networkConnectionLost {}
+        let large = Process()
+        large.executableURL = process.executableURL
+        large.arguments = ["python3", "-I", "-u", "-c", #"""
+            for size in (262144, 262145):
+                input()
+                frame = '{"delta":""}'
+                print('{"delta":"' + 'x' * (size - len(frame) - 1) + '"}')
+                print('{"prompt_tokens":5,"completion_tokens":1}')
+            """#]
+        let bounded = MLXChat()
+        bounded.attach(large)
+        try large.run()
+        defer { if large.isRunning { large.terminate() } }
+        let request = [Message(role: "user", content: "boundary")]
+        var received = 0
+        _ = try await bounded.send(request, limit: 8) { received += $0.utf8.count }
+        precondition(received == 256 * 1024 - #"{"delta":""}"#.utf8.count - 1)
+        do {
+            _ = try await bounded.send(request, limit: 8) { _ in fatalError("Oversized delta") }
+            fatalError("Accepted oversized response")
+        } catch let error as URLError where error.code == .cannotDecodeContentData {}
+        print("MLX pipe: Unicode separators, follow-up, truncated final frame and size boundary passed")
+    }
+
     @MainActor static func checkInvalidPipeReplies() async throws {
         let cases: [(String, String, Int)] = [
             (#"{"error":"context","delta":"bad"}"#, "", 0),
@@ -1081,6 +1134,7 @@ enum MLXBundleTests {
     }
 
     @MainActor static func checkFermionPipe() async throws {
+        try await checkPipeFraming()
         try await checkInvalidPipeReplies()
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/usr/bin/env")
