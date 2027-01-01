@@ -1318,6 +1318,21 @@ enum MLXBundleTests {
                 precondition(runtime.apiModel == "neutrino-2" && !runtime.servingClients && runtime.status.model == "Neutrino-2")
                 var output = ""
                 channel.sample = { ["cpu": 71, "gpu": 58] }
+                if mode == "ready" {
+                    let oversized = String(repeating: "x", count: 256 * 1024)
+                    runtime.draft = oversized
+                    do {
+                        _ = try await channel.send([Message(role: "user", content: runtime.draft)], limit: 8) { _ in
+                            fatalError("Rejected request reached the worker")
+                        }
+                        fatalError("Oversized request accepted")
+                    } catch let error as URLError where error.code == .dataLengthExceedsMaximum {
+                        runtime.handleTurnFailure(error)
+                    }
+                    precondition(runtime.ready && runtime.child === process && process.isRunning)
+                    precondition(runtime.draft == oversized && runtime.messages.isEmpty && !runtime.problem.isEmpty)
+                    runtime.draft = "keep this draft"
+                }
                 do {
                     let usage = try await channel.send([Message(role: "user", content: "fixture")], limit: 8) { delta in
                         output += delta
@@ -1329,8 +1344,14 @@ enum MLXBundleTests {
                     guard mode == "stream" else { throw error }
                 }
                 precondition(output == "Привет")
+                if mode == "ready" {
+                    precondition(runtime.child === process && process.isRunning)
+                    runtime.handleTurnFailure(URLError(.networkConnectionLost))
+                    precondition(!runtime.ready)
+                    print("Fermion: oversized draft preserved, same-process retry and transport failure passed")
+                }
             }
-            if mode == "ready" || mode == "pending" { runtime.stop() }
+            if mode == "pending" { runtime.stop() }
             try await wait { runtime.child == nil }
             precondition(selection.optimized && selection.restoredFromFermion && selection.selection == original)
             precondition(!process.isRunning && !runtime.ready && runtime.draft == "keep this draft")
