@@ -22,6 +22,7 @@ class Balance:
         self.cpu = self.gpu = self.cooling = self.pacing = 0
         self.prefill = self.tokens = 0
         self.start = clock()
+        self.first_token = None
         self.first_visible = None
 
     def check(self, force=False):
@@ -80,7 +81,8 @@ class Balance:
             self.first_visible = self.clock()
         emit(dict(delta=text))
 
-    def report(self, first, count):
+    def report(self, count):
+        first = self.first_token
         decode = self.clock() - first
         report = dict(cpu_peak_c=self.cpu, gpu_peak_c=self.gpu, cooling_s=self.cooling,
                       pacing_s=self.pacing, prefill_s=self.prefill, first_token_s=first-self.start,
@@ -114,7 +116,11 @@ class BalancedMetal:
         previous = None
         try:
             for item in stream:
-                if previous is not None:
+                if previous is None:
+                    # Preserve engine timing even if a stale reading now requires cooling.
+                    controller.first_token = controller.clock()
+                    controller.check()
+                else:
                     controller.pace(previous, 1, 1)
                 previous = controller.clock()
                 yield item
@@ -221,11 +227,8 @@ def serve(runtime, source, emit, controller=Balance, budget=None, read_sample=th
             stream = runtime.generate_stream(ids, max_tokens=limit, temperature=0.0, top_p=1.0,
                                              thinking_budget=thinking, sys_prefix_len=prefix)
             count = 0
-            first = None
             try:
                 for _, delta, _ in stream:
-                    if first is None:
-                        first = runtime.balance.clock()
                     count += 1
                     if count > limit:
                         raise ValueError("Worker exceeded output limit")
@@ -236,8 +239,8 @@ def serve(runtime, source, emit, controller=Balance, budget=None, read_sample=th
             finally:
                 stream.close()
             result = dict(prompt_tokens=len(ids), completion_tokens=count)
-            if first is not None and isinstance(runtime, BalancedMetal):
-                result["balance"] = runtime.balance.report(first, count)
+            if count and isinstance(runtime, BalancedMetal):
+                result["balance"] = runtime.balance.report(count)
             emit(result)
     finally:
         runtime.close()

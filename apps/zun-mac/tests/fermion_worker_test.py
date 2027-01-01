@@ -144,15 +144,56 @@ class BalanceTests(unittest.TestCase):
             self.assertEqual(model._apple_prefill(range(size), True), "logits")
             self.assertEqual(blocks, [(512, False)] * (size // 512) + [(size % 512, True)])
             self.assertAlmostEqual(self.now - start, size / 1150)
-        first = self.now
         self.assertEqual(list(model.generate_stream()), list(range(10)))
-        report = self.control.report(first, 10)
+        report = self.control.report(10)
         self.assertAlmostEqual(report["decode_tps"], 90)
         self.assertAlmostEqual(report["prefill_tps"], 1150)
         self.assertAlmostEqual(report["pacing_s"], self.now)
 
 
 class WorkerTests(unittest.TestCase):
+    def test_first_token_thermal_gate(self):
+        class Fake(Fixture):
+            def generate_stream(self, ids, **kwargs):
+                try:
+                    advance(delay)
+                    yield 1, "first", {}
+                finally:
+                    self.stream_closed = True
+
+        class Metal(worker["BalancedMetal"], Fake):
+            pass
+
+        def advance(seconds):
+            nonlocal now
+            now += seconds
+
+        turn = dict(messages=[dict(role="user", content="abc")], max_tokens=4)
+        for delay, readings, error in [
+                (.249, [50], None), (.25, [50, 70], RuntimeError),
+                (.3, [50, 65, 61], None), (.3, [50], ValueError)]:
+            with self.subTest(delay=delay, readings=readings):
+                now = 0.0
+                model, events = Metal(), []
+                frames = [turn, *(dict(cpu=50, gpu=gpu) for gpu in readings)]
+                data = b"".join(json.dumps(frame).encode() + b"\n" for frame in frames)
+                def run():
+                    worker["serve"](model, io.BytesIO(data), events.append,
+                                    controller=lambda sample: worker["Balance"](sample, lambda: now, advance),
+                                    read_sample=lambda source, deadline: source.readline(257))
+                if error:
+                    with self.assertRaises(error):
+                        run()
+                    self.assertFalse(any("delta" in e or "completion_tokens" in e for e in events))
+                else:
+                    run()
+                    self.assertEqual(events[1:-2], [dict(sample=True)] * len(readings))
+                    self.assertEqual(events[-2], dict(delta="first"))
+                    report = events[-1]["balance"]
+                    self.assertAlmostEqual(report["first_token_s"], delay)
+                    self.assertAlmostEqual(report["first_visible_s"], delay + (.25 if 65 in readings else 0))
+                self.assertTrue(model.stream_closed and model.closed)
+
     def test_stalled_sensor_releases_worker(self):
         turn = dict(messages=[dict(role="user", content="abc")], max_tokens=4)
         for partial in (b"", b'{"cpu":50,"gpu":50}'):
