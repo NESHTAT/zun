@@ -95,6 +95,11 @@ enum MLXBundleTests {
         precondition(LocalInsights(defaults: defaults).days.isEmpty)
         var savedMetrics = metrics
         savedMetrics.first = 0.67
+        savedMetrics.applyBalance(["cpu_peak_c": 75, "gpu_peak_c": 49, "cooling_s": 0.25, "pacing_s": 1.5])
+        precondition(savedMetrics.summary == metrics.summary)
+        var invalid = AnswerInfo()
+        invalid.applyBalance(["cpu_peak_c": 125, "gpu_peak_c": 0, "cooling_s": -1, "pacing_s": .infinity])
+        precondition(invalid.balanceRows.isEmpty)
         let record = ChatRecord(messages: [Message(role: "user", content: "пример"),
                                             Message(role: "assistant", content: "ok", reasoning: "not stored", info: savedMetrics)])
         try checkHistoryRecovery(in: folder.appendingPathComponent("Recovery"), record: record)
@@ -153,6 +158,9 @@ enum MLXBundleTests {
         precondition(measured?.omittedPairs == 1 && measured?.contextNote != nil)
         precondition(measured?.cached == 18 && measured?.verificationPasses == 3 && measured?.gpuPeak == 49.5)
         precondition(measured?.first == 0.67 && measured?.engineFirst == 0.30 && measured?.engineVisible == 0.55)
+        precondition(measured?.cpuPeak == 75 && measured?.coolingSeconds == 0.25 && measured?.pacingSeconds == 1.5)
+        precondition(measured?.balanceRows.count == 4)
+        precondition(measured?.description.contains(metrics.duration(0.25)) == true)
         let visible = text("First text from engine", "Первый текст от ядра")
         precondition(measured?.rows(includingSummary: false).first { $0.label == visible }?.value == metrics.duration(0.55))
         precondition(measured?.description.contains(visible) == true)
@@ -161,6 +169,7 @@ enum MLXBundleTests {
         precondition(AnswerInfo(engineVisible: 0.3).engineTimings.isEmpty)
         let request = String(decoding: try JSONEncoder().encode(record.messages), as: UTF8.self)
         precondition(!request.contains("engineVisible") && !request.contains("engineFirst"))
+        precondition(!request.contains("cpuPeak") && !request.contains("coolingSeconds") && !request.contains("pacingSeconds"))
         precondition(!request.contains("omittedPairs"))
         precondition(!request.contains("verificationPasses") && !request.contains("gpuPeak") && !request.contains("cached"))
         let oldInfo = try JSONDecoder().decode(AnswerInfo.self, from: Data(#"{"input":5,"image":false}"#.utf8))
@@ -1179,6 +1188,10 @@ enum MLXBundleTests {
                 precondition(size == 23 ? visible > first : visible == first)
                 precondition(size != 30720 && usage.prompt_tokens == size && answer == "Привет!")
                 precondition(samples >= (size + 511) / 512 && channel.lastBalance?["gpu_peak_c"] == 50)
+                var info = AnswerInfo(gpuPeak: 48)
+                info.applyBalance(channel.lastBalance!)
+                precondition(info.cpuPeak == 55 && info.gpuPeak == 50)
+                precondition(info.coolingSeconds == 0 && (info.pacingSeconds ?? 0) > 0)
             } catch is ModelCLI.Failure {
                 precondition(size == 30720 && answer.isEmpty && channel.lastBalance == nil && samples == 0)
             }
