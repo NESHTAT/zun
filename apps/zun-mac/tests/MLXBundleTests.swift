@@ -1154,7 +1154,43 @@ enum MLXBundleTests {
         print("MLX: silent, partial, delayed admission and timely handshake passed")
     }
 
+    @MainActor static func checkMLXReport() async throws {
+        let channel = MLXChat()
+        func worker(_ body: String) -> Process {
+            let p = Process()
+            p.executableURL = URL(fileURLWithPath: "/bin/sh")
+            p.arguments = ["-c", body]
+            return p
+        }
+        let exact = #"printf '%-1024s' '{"checked":true,"inference":false,"template":"runtime"}'"#
+        let overflow = worker(exact + "; printf ' '; exec /bin/sleep 15")
+        do {
+            _ = try await channel.check(overflow, timeout: .seconds(5))
+            fatalError("Oversized MLX report accepted")
+        } catch let error as URLError where error.code == .dataLengthExceedsMaximum {}
+        precondition(!overflow.isRunning)
+        let stalled = worker(exact + "; exec 1>&-; exec /bin/sleep 15")
+        do {
+            _ = try await channel.check(stalled, timeout: .milliseconds(300))
+            fatalError("Accepted report before worker exit")
+        } catch let error as URLError where error.code == .timedOut {}
+        precondition(!stalled.isRunning)
+        let silent = worker("exec /bin/sleep 15")
+        let request = Task { try await channel.check(silent, timeout: .seconds(5)) }
+        let limit = ContinuousClock.now + .seconds(3)
+        while !silent.isRunning && ContinuousClock.now < limit { await Task.yield() }
+        precondition(silent.isRunning)
+        request.cancel()
+        do { _ = try await request.value; fatalError("Ignored MLX check cancellation") }
+        catch is CancellationError {}
+        precondition(!silent.isRunning)
+        let report = try await channel.check(worker(exact))
+        precondition(!report.isEmpty)
+        print("MLX report: 1025 bytes, stalled exit, cancellation and 1024-byte retry passed")
+    }
+
     @MainActor static func checkPipeFraming() async throws {
+        try await checkMLXReport()
         try await checkServerDeadline()
         try await checkMLXDeadline()
         let process = Process()

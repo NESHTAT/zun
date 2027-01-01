@@ -77,28 +77,52 @@ final class MLXChat: PipeChat {
     }
 
     /// Use the configured child so Studio's Stop action also owns this check.
-    func check(_ p: Process) async throws -> String {
+    func check(_ p: Process, timeout: Duration = .seconds(20)) async throws -> String {
         guard let args = p.arguments, !p.isRunning else { throw URLError(.badURL) }
         p.arguments = args + ["--check"]
         p.standardError = FileHandle.nullDevice
         p.standardInput = FileHandle.nullDevice
         let pipe = Pipe()
         p.standardOutput = pipe
-        try Task.checkCancellation()
-        try p.run()
-        let timeout = Task {
-            try await Task.sleep(for: .seconds(20))
-            if p.isRunning { kill(p.processIdentifier, SIGKILL) }
+        let reader = pipe.fileHandleForReading
+        defer { try? reader.close() }
+        let fd = reader.fileDescriptor
+        let flags = fcntl(fd, F_GETFL)
+        guard flags >= 0, fcntl(fd, F_SETFL, flags | O_NONBLOCK) == 0 else {
+            throw URLError(.cannotOpenFile)
         }
-        defer { timeout.cancel() }
-        let data = await Task.detached(priority: .utility) {
-            let result = pipe.fileHandleForReading.readDataToEndOfFile()
-            p.waitUntilExit()
-            return result
-        }.value
         try Task.checkCancellation()
-        guard p.terminationStatus == 0, data.count <= 1024,
-              let report = try? JSONDecoder().decode(Check.self, from: data),
+        let deadline = ContinuousClock.now + timeout
+        try p.run()
+        // One extra byte detects overflow even if the worker never closes stdout.
+        var buffer = [UInt8](repeating: 0, count: 1025)
+        var count = 0
+        do {
+            while true {
+                try Task.checkCancellation()
+                guard ContinuousClock.now < deadline else { throw URLError(.timedOut) }
+                let n = buffer.withUnsafeMutableBytes { bytes in
+                    Darwin.read(fd, bytes.baseAddress!.advanced(by: count), bytes.count - count)
+                }
+                if n > 0 {
+                    count += n
+                    guard count < buffer.count else { throw URLError(.dataLengthExceedsMaximum) }
+                    continue
+                }
+                if n == 0 && !p.isRunning { break }
+                if n < 0 && errno != EAGAIN && errno != EINTR { throw URLError(.cannotDecodeContentData) }
+                try await Task.sleep(until: min(deadline, .now + .milliseconds(20)), clock: .continuous)
+            }
+        } catch {
+            if p.isRunning {
+                kill(p.processIdentifier, SIGKILL)
+                await Task.detached(priority: .utility) { p.waitUntilExit() }.value
+            }
+            throw error
+        }
+        try Task.checkCancellation()
+        guard p.terminationStatus == 0,
+              let report = try? JSONDecoder().decode(Check.self, from: Data(buffer.prefix(count))),
               report.checked, !report.inference, ["qwen-text", "runtime"].contains(report.template)
         else {
             throw ModelCLI.Failure(error: text(
