@@ -946,6 +946,7 @@ final class Runtime: ObservableObject {
     private func admitClientTurn() async throws {
         #if ZUN_WORKSPACE_TEST
         if child?.executableURL == Bundle.main.executableURL, safety == nil {
+            if let fixtureColdSample { try await ServerGuard.awaitFermionCold(sample: fixtureColdSample) }
             try TurnAdmission.check(available: fixtureClientMemory, physical: 32 * gib)
             return
         }

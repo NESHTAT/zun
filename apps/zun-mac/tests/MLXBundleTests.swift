@@ -1468,6 +1468,23 @@ enum MLXBundleTests {
                     if streaming {
                         request.httpBody = Data(#"{"model":"neutrino-2","stream":true,"max_tokens":8,"messages":[{"role":"user","content":"fixture"}]}"#.utf8)
                     }
+                    // Disconnect before the worker sees a question. Unlike an
+                    // active SSE disconnect, this must only release admission.
+                    precondition(runtime.canSubmit(selection))
+                    runtime.fixtureColdSample = { false }
+                    let pending = Task { try await session.data(for: request) }
+                    try await wait { !runtime.canSubmit(selection) }
+                    runtime.send(localOnly: true)
+                    precondition(!runtime.asking && runtime.draft == "keep this draft" && runtime.messages.isEmpty)
+                    let (_, busy) = try await session.data(for: request)
+                    precondition((busy as! HTTPURLResponse).statusCode == 409)
+                    pending.cancel()
+                    do { _ = try await pending.value; fatalError("Cooling request completed") }
+                    catch let error as URLError where error.code == .cancelled {}
+                    try await wait { runtime.canSubmit(selection) }
+                    runtime.fixtureColdSample = nil
+                    precondition(runtime.child === process && process.isRunning && runtime.fixtureAPIKey == key)
+                    print("Fermion API: cooldown disconnect released admission and preserved draft, stream=\(streaming)")
                     runtime.fixtureClientMemory = gib - 1
                     let (failure, unavailable) = try await session.data(for: request)
                     precondition((unavailable as! HTTPURLResponse).statusCode == 503)
