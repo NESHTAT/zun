@@ -243,9 +243,9 @@ enum InklingSource {
             let destination = stage.appendingPathComponent(asset.name)
             if asset.resumable {
                 let partial = WeightTransfer.path(root, asset)
-                let previous = saved[partial] ?? 0
+                guard let previous = saved[partial] else { throw Failure.integrity }
                 try await WeightTransfer.fetch(session: session, url: url, asset: asset, partial: partial,
-                                               destination: destination) { bytes in
+                                               budgetedOffset: previous, destination: destination) { bytes in
                     progress(budget.progress(base + bytes - previous))
                 }
                 completed.append((destination, partial))

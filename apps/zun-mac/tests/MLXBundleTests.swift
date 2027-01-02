@@ -3269,8 +3269,9 @@ enum MLXBundleTests {
             hash: "5891b5b522d5df086d0ff0b110fbd9d21bb4fc7163af34d08286a2e846f6be03")
         let partial = WeightTransfer.path(tmp, asset)
         func fetch(_ route: String, retries: Int = 0) async throws {
+            let saved = try WeightTransfer.saved(partial, size: asset.size)
             try await WeightTransfer.fetch(session: session, url: URL(string: "https://example.invalid/" + route)!,
-                                           asset: asset, partial: partial, retries: retries) { _ in }
+                                           asset: asset, partial: partial, budgetedOffset: saved, retries: retries) { _ in }
         }
         do { try await fetch("interrupted"); preconditionFailure("accepted interrupted transfer") }
         catch let error as URLError { precondition(error.code == .networkConnectionLost) }
@@ -3280,6 +3281,20 @@ enum MLXBundleTests {
         catch let error as URLError { precondition(error.code == .networkConnectionLost) }
         let prefix = try Data(contentsOf: partial)
         precondition(prefix == Data("hel".utf8))
+        let offline = URL(string: "https://example.invalid/must-not-fetch")!
+        let budgeted = try WeightTransfer.saved(partial, size: asset.size)
+        for replacement in [Data("h".utf8), Data("hell".utf8), nil] {
+            if let replacement { try replacement.write(to: partial) }
+            else { try FileManager.default.removeItem(at: partial) }
+            do {
+                try await WeightTransfer.fetch(session: session, url: offline, asset: asset, partial: partial,
+                                               budgetedOffset: budgeted) { _ in fatalError("Reported stale progress") }
+                fatalError("Accepted stale download budget")
+            } catch InklingSource.Failure.integrity {}
+            precondition((try? Data(contentsOf: partial)) == replacement)
+        }
+        try prefix.write(to: partial, options: .withoutOverwriting)
+        print("Weights: stale budget rejected before progress or network after shrink, growth and removal")
         for route in ["wrong-range", "ignored-range", "too-long"] {
             do { try await fetch(route); preconditionFailure("accepted invalid response") }
             catch is InklingSource.Failure {}
@@ -3312,11 +3327,10 @@ enum MLXBundleTests {
         precondition(preserved == data)
         let staged = tmp.appendingPathComponent("staged")
         let original = tmp.appendingPathComponent("original")
-        let offline = URL(string: "https://example.invalid/must-not-fetch")!
         for hardLink in [false, true] {
             do {
                 try await WeightTransfer.fetch(session: session, url: offline, asset: asset, partial: partial,
-                                               destination: staged) { _ in
+                                               budgetedOffset: asset.size, destination: staged) { _ in
                     if hardLink {
                         try! FileManager.default.linkItem(at: partial, to: original)
                     } else {
@@ -3331,7 +3345,7 @@ enum MLXBundleTests {
             try FileManager.default.removeItem(at: original)
         }
         try await WeightTransfer.fetch(session: session, url: offline, asset: asset, partial: partial,
-                                       destination: staged) { _ in }
+                                       budgetedOffset: asset.size, destination: staged) { _ in }
         precondition((try? Data(contentsOf: staged)) == data && !FileManager.default.fileExists(atPath: partial.path))
         try FileManager.default.moveItem(at: staged, to: partial)
         print("Weights: replacement and hard link rejected, locked staging retry passed")

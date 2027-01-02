@@ -62,9 +62,11 @@ final class WeightTransfer: NSObject, URLSessionDataDelegate, @unchecked Sendabl
     }
 
     static func fetch(session: URLSession, url: URL, asset: InklingSource.Asset, partial: URL,
-                      destination: URL? = nil, retries: Int = 3,
+                      budgetedOffset: Int64, destination: URL? = nil, retries: Int = 3,
                       report: @escaping @Sendable (Int64) -> Void) async throws {
-        let fd = open(partial.path, O_RDWR | O_CREAT | O_NOFOLLOW | O_NONBLOCK | O_EXLOCK, 0o600)
+        // A missing prefix invalidates the disk budget. Do not recreate it as an empty file.
+        let create = budgetedOffset == 0 ? O_CREAT : 0
+        let fd = open(partial.path, O_RDWR | create | O_NOFOLLOW | O_NONBLOCK | O_EXLOCK, 0o600)
         guard fd >= 0 else { throw Failure.integrity }
         let file = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
         defer { try? file.close() }
@@ -76,6 +78,8 @@ final class WeightTransfer: NSObject, URLSessionDataDelegate, @unchecked Sendabl
             try Task.checkCancellation()
             guard fstat(fd, &st) == 0, valid(st, asset.size) else { throw Failure.integrity }
             let start = st.st_size
+            // Only the first request uses the preflight offset. Retries include our own writes.
+            guard attempt > 0 || start == budgetedOffset else { throw Failure.integrity }
             report(start)
             if start == asset.size { break }
             try file.seek(toOffset: UInt64(start))
