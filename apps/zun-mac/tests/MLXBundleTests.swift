@@ -1193,6 +1193,25 @@ enum MLXBundleTests {
         do { _ = try await task.value; fatalError("Ignored catalog cancellation") }
         catch is CancellationError {}
         precondition(!stalled.isRunning)
+        // Simulate Foundation retaining stale running state after the child exited.
+        let start = ContinuousClock.now
+        let cleanup = Task {
+            await DiagnosticReport.awaitStop(until: start + .milliseconds(50)) { true }
+        }
+        cleanup.cancel()
+        await cleanup.value
+        precondition(ContinuousClock.now >= start + .milliseconds(50) && ContinuousClock.now < start + .seconds(3))
+        for script in ["printf xx", "printf xx; exec /bin/sleep 15"] {
+            for _ in 0..<8 {
+                let short = command(script)
+                do {
+                    _ = try await DiagnosticReport.run(short, limit: 1, timeout: .seconds(3))
+                    fatalError("Oversized short report accepted")
+                } catch let error as URLError where error.code == .dataLengthExceedsMaximum {}
+                precondition(!short.isRunning)
+            }
+        }
+        print("Diagnostic cleanup: stale state, cancellation and 16 short reports passed")
         let rows = try await list(command(#"printf '%-32768s' '[{"name":"fixture","missing":[],"mlx":true}]'"#))
         precondition(rows.count == 1 && rows[0].name == "fixture" && rows[0].mlx == true)
         print("Catalog reports: stderr, combined overflow, cancellation and multi-chunk retry passed")
