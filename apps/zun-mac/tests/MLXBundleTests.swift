@@ -578,7 +578,42 @@ enum MLXBundleTests {
         precondition(second == nil)
     }
 
+    static func checkDownloadConflicts() throws {
+        let fs = FileManager.default
+        let root = fs.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let variant = SmartSelect.candidates[0]
+        let asset = variant.asset
+        let folder = root.appendingPathComponent(variant.folder)
+        let partial = WeightTransfer.path(root, asset)
+        let other = root.appendingPathComponent("other")
+        func choice(_ disk: Int64 = 8*gib, installed: [GGUFModel] = []) -> SmartSelect.Option {
+            SmartSelect.rank(ram: 8*gib, available: 7*gib, disk: disk, cores: 8, root: root,
+                             installed: installed, keeping: asset.hash).first { $0.id == asset.hash }!
+        }
+        precondition(choice().fits && !fs.fileExists(atPath: root.path))
+        try fs.createDirectory(at: root, withIntermediateDirectories: false)
+        defer { try? fs.removeItem(at: root) }
+        try fs.createSymbolicLink(at: folder, withDestinationURL: other)
+        precondition(choice().local == .conflict && !choice().fits)
+        try fs.removeItem(at: folder)
+        try fs.createDirectory(at: folder, withIntermediateDirectories: false)
+        precondition(!choice().fits)
+        let model = GGUFModel(file: folder.appendingPathComponent(asset.name), size: asset.size, museGlimmer: false)
+        precondition(choice(0, installed: [model]).local.fileID == model.id && choice(0, installed: [model]).fits)
+        try fs.removeItem(at: folder)
+        let prefix = Data("saved".utf8)
+        try prefix.write(to: partial)
+        try fs.linkItem(at: partial, to: other)
+        precondition(choice().local == .conflict && !choice().fits)
+        try fs.removeItem(at: other)
+        let boundary = asset.size - Int64(prefix.count) + 2*gib
+        precondition(!choice(boundary).fits && choice(boundary + 1).fits)
+        precondition((try? Data(contentsOf: partial)) == prefix)
+        print("GGUF ranking: missing root, occupied folder, dangling link, hard link, reuse and resume passed")
+    }
+
     static func checkSmartSelect() async throws {
+        try checkDownloadConflicts()
         checkMacLaunchPlans()
         let small = SmartSelect.rank(ram: 8*gib, available: 7*gib, disk: 8*gib, cores: 8)
         let large = SmartSelect.rank(ram: 36*gib, available: 21*gib, disk: 30*gib, cores: 32)

@@ -117,6 +117,19 @@ struct SmartSelect {
         return .candidate(matches[0].id)
     }
 
+    // A verified local candidate needs neither a staging path nor a partial.
+    // Recheck at selection time: the directory may change after ranking.
+    static func downloadMatch(_ variant: GGUFVariant, root: URL?, installed: [GGUFModel])
+        -> (local: LocalMatch, saved: Int64) {
+        let local = localMatch(variant, in: installed)
+        guard local == .absent, let root else { return (local, 0) }
+        var info = stat()
+        guard lstat(root.appendingPathComponent(variant.folder).path, &info) != 0, errno == ENOENT,
+              let saved = try? WeightTransfer.saved(WeightTransfer.path(root, variant.asset), size: variant.asset.size)
+        else { return (.conflict, 0) }
+        return (.absent, saved)
+    }
+
     let chip: String
     let ram: Int64
     let available, disk: Int64?
@@ -183,8 +196,7 @@ struct SmartSelect {
                       text("Code and analysis", "Код и анализ"), text("Complex tasks", "Сложные задачи")]
         let all = candidates.enumerated().map { i, variant -> Option in
             let asset = variant.asset
-            let local = localMatch(variant, in: installed)
-            let saved = root.flatMap { try? WeightTransfer.saved(WeightTransfer.path($0, asset), size: asset.size) } ?? 0
+            let (local, saved) = downloadMatch(variant, root: root, installed: installed)
             let need = GGUFModel.budget(asset.size)
             let reason: String?
             let free = available.map { max(0, min($0, ram)) }
