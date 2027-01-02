@@ -2487,10 +2487,14 @@ enum MLXBundleTests {
         precondition(variant.installed(in: [duplicate]) == nil)
         let weights = "model.safetensors"
         let index = "model.safetensors.index.json"
-        func manifest(_ name: String, hash: String, extra: [String] = []) throws -> MLXBundle {
+        func manifest(_ name: String, hash: String, extra: [String] = [],
+                      second: (name: String, hash: String)? = nil) throws -> MLXBundle {
             var files: [[String: Any]] = [
                 ["rfilename": name, "size": 42, "lfs": ["size": 42, "sha256": hash]]
             ]
+            if let second {
+                files.append(["rfilename": second.name, "size": 42, "lfs": ["size": 42, "sha256": second.hash]])
+            }
             for path in ["config.json", "tokenizer.json", "tokenizer_config.json", "custom.py", "../config.json"] + extra {
                 files.append(["rfilename": path, "size": 6, "blobId": revision])
             }
@@ -2508,6 +2512,18 @@ enum MLXBundleTests {
         let part = "model-00001-of-00001.safetensors"
         precondition((try? manifest(part, hash: digest)) == nil)
         let split = try manifest(part, hash: digest, extra: [index])
+        let one = "model-00001-of-00002.safetensors"
+        let two = "model-00002-of-00002.safetensors"
+        let otherHash = String(repeating: "b", count: 64)
+        let reversed = try manifest(two, hash: otherHash, extra: [index], second: (one, digest))
+        precondition(reversed.total == 108 && reversed.assets.count == 6)
+        precondition((try? manifest(one, hash: digest, extra: [index])) == nil)
+        for (name, hash) in [("model-00000-of-00002.safetensors", otherHash),
+                             ("model-00003-of-00002.safetensors", otherHash),
+                             ("model-00002-of-00003.safetensors", otherHash),
+                             (weights, otherHash), (two, digest.uppercased())] {
+            precondition((try? manifest(one, hash: digest, extra: [index], second: (name, hash))) == nil)
+        }
         let fs = FileManager.default
         let tmp = fs.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try fs.createDirectory(at: tmp, withIntermediateDirectories: false)
@@ -2523,6 +2539,10 @@ enum MLXBundleTests {
         precondition((try? split.validateMetadata(tmp)) == nil)
         try write(index, "{\"weight_map\":{\"x\":\"\(part)\"}}")
         try split.validateMetadata(tmp)
+        precondition((try? reversed.validateMetadata(tmp)) == nil)
+        try write(index, "{\"weight_map\":{\"x\":\"\(one)\",\"y\":\"\(two)\"}}")
+        try reversed.validateMetadata(tmp)
+        print("MLX shards: complete unordered pair, numbering, digest conflicts, index and GGUF fallback passed")
         try write("tokenizer_config.json", #"{"auto_map":{"x":"custom"},"chat_template":"test"}"#)
         precondition((try? bundle.validateMetadata(tmp)) == nil)
         let blob = InklingSource.Asset(name: "merges.txt", size: 6, hash: "ce013625030ba8dba906f756967f9e9ca394464a")
