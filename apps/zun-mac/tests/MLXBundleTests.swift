@@ -1638,7 +1638,63 @@ enum MLXBundleTests {
         print("Search privacy: off, once, failure, retry, Quick, excerpt and history passed")
     }
 
+    @MainActor static func checkServerDiagnostics() async throws {
+        let missing = Process()
+        missing.executableURL = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        do {
+            try ServerDiagnostics.launch(missing, errors: Pipe()) { _, _ in fatalError("Exit for failed launch") }
+            fatalError("Launched missing executable")
+        } catch { precondition(missing.terminationHandler == nil) }
+
+        for mode in ["held", "early", "normal"] {
+            let process = Process()
+            let errors = Pipe(), input = Pipe()
+            let extra = mode == "held" ? dup(errors.fileHandleForWriting.fileDescriptor) : -1
+            if mode == "held" { precondition(extra >= 0) }
+            defer {
+                if extra >= 0 { close(extra) }
+                if process.isRunning { process.terminate() }
+            }
+            let marker = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+            defer { try? FileManager.default.removeItem(at: marker) }
+            process.executableURL = URL(fileURLWithPath: "/bin/sh")
+            process.standardInput = input
+            process.arguments = ["-c", #"""
+                printf '%1048576s' '' >&2
+                printf 'Address already in use' >&2
+                if [ "$1" = early ]; then
+                    exec 2>&-
+                    : > "$2"
+                    read line
+                fi
+                exit 7
+                """#, "fixture", mode, marker.path]
+            var result: String?
+            try ServerDiagnostics.launch(process, errors: errors) { finished, detail in
+                precondition(finished === process && !finished.isRunning && finished.terminationStatus == 7)
+                precondition(result == nil)
+                result = detail
+            }
+            let deadline = ContinuousClock.now + .seconds(8)
+            if mode == "early" {
+                while !FileManager.default.fileExists(atPath: marker.path) {
+                    precondition(ContinuousClock.now < deadline, "Server stderr blocked")
+                    try await Task.sleep(for: .milliseconds(10))
+                }
+                precondition(result == nil && process.isRunning)
+                try input.fileHandleForWriting.close()
+            }
+            while result == nil {
+                precondition(ContinuousClock.now < deadline, "Server exit delayed: \(mode)")
+                try await Task.sleep(for: .milliseconds(10))
+            }
+            precondition(result?.utf8.count == 8192 && result?.hasSuffix("Address already in use") == true)
+        }
+        print("Server diagnostics: launch failure, held writer, early EOF, 8 KiB tail and retry passed")
+    }
+
     @MainActor static func checkPipeFraming() async throws {
+        try await checkServerDiagnostics()
         try await checkLocalStop()
         try await checkSearchPrivacy()
         try await checkLocalFrames()

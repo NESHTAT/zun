@@ -1464,8 +1464,6 @@ final class Runtime: ObservableObject {
             apiSession = (alias, UUID().uuidString, gguf.museGlimmer, gguf.daily)
             p.qualityOfService = .utility
         } else { p.environment?["ZUN_MODELS"] = root.path }
-        let errors = Pipe()
-        p.standardError = errors
         problem = ""
         serverNote = ""
         child = p
@@ -1616,23 +1614,7 @@ final class Runtime: ObservableObject {
                     p.standardInput = input.fileHandleForReading
                 }
                 let runAt = ContinuousClock.now
-                try p.run()
-                status.state = "loading"
-                safety = guardrail
-                watchSafety(p, guardrail: guardrail)
-                let diagnostic = Task.detached(priority: .utility) {
-                    var tail = Data()
-                    while true {
-                        let chunk = errors.fileHandleForReading.availableData
-                        if chunk.isEmpty { break }
-                        tail.append(chunk)
-                        tail = tail.suffix(8192)
-                    }
-                    p.waitUntilExit()
-                    return String(decoding: tail, as: UTF8.self)
-                }
-                Task { @MainActor [weak self] in
-                    let detail = await diagnostic.value
+                try ServerDiagnostics.launch(p, errors: Pipe()) { [weak self] p, detail in
                     guard let self, self.child === p else { return }
                     if p.terminationStatus != 0 && self.status.state != "stopping" {
                         self.problem = Self.serverProblem(detail, code: p.terminationStatus)
@@ -1646,6 +1628,9 @@ final class Runtime: ObservableObject {
                     }
                     self.reset()
                 }
+                status.state = "loading"
+                safety = guardrail
+                watchSafety(p, guardrail: guardrail)
                 session = Totals()
                 sessionGPUPeak = nil
                 var firstReady = true

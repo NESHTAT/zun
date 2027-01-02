@@ -1,6 +1,64 @@
 import Darwin
 import Foundation
 
+// The server may close stderr early, or another writer may outlive it.
+// Only process termination ends the session. All tail access is on queue.
+final class ServerDiagnostics: @unchecked Sendable {
+    private let queue = DispatchQueue(label: "zun.server.stderr", qos: .utility)
+    private let source: DispatchSourceRead
+    private var tail = Data()
+
+    private init(_ reader: FileHandle) throws {
+        let fd = reader.fileDescriptor
+        let flags = fcntl(fd, F_GETFL)
+        guard flags >= 0, fcntl(fd, F_SETFL, flags | O_NONBLOCK) == 0 else {
+            throw URLError(.cannotOpenFile)
+        }
+        source = DispatchSource.makeReadSource(fileDescriptor: fd, queue: queue)
+        source.setEventHandler { [weak self] in self?.drain() }
+        source.setCancelHandler { try? reader.close() }
+        source.activate()
+    }
+
+    private func drain() {
+        guard !source.isCancelled else { return }
+        var buffer = [UInt8](repeating: 0, count: 16 << 10)
+        // Bound each pass even if a surviving writer continuously emits data.
+        for _ in 0..<16 {
+            let count = buffer.withUnsafeMutableBytes { Darwin.read(Int32(source.handle), $0.baseAddress!, $0.count) }
+            if count > 0 {
+                tail.append(contentsOf: buffer.prefix(count))
+                tail = tail.suffix(8192)
+            } else if count < 0 && errno == EINTR {
+                continue
+            } else {
+                if count == 0 || errno != EAGAIN { source.cancel() }
+                return
+            }
+        }
+    }
+
+    static func launch(_ process: Process, errors: Pipe,
+                       exited: @escaping @MainActor @Sendable (Process, String) -> Void) throws {
+        let log = try ServerDiagnostics(errors.fileHandleForReading)
+        process.standardError = errors
+        process.terminationHandler = { finished in
+            log.queue.async {
+                log.drain()
+                log.source.cancel()
+                let detail = String(decoding: log.tail, as: UTF8.self)
+                Task { @MainActor in exited(finished, detail) }
+            }
+        }
+        do { try process.run() }
+        catch {
+            process.terminationHandler = nil
+            log.source.cancel()
+            throw error
+        }
+    }
+}
+
 // Only for short-lived helpers. Keep launch on the caller's actor so that
 // stopping an MLX check cannot race the transition from configured to running.
 enum DiagnosticReport {
