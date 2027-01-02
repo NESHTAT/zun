@@ -2675,6 +2675,25 @@ enum MLXBundleTests {
         try write("tokenizer_config.json", #"{"chat_template":"test","trust_remote_code":false}"#)
         try bundle.validateMetadata(tmp)
         print("MLX config: integer quantization, duplicate keys, explicit false and retry passed")
+        let templateName = "chat_template.jinja"
+        let standalone = try manifest(weights, hash: digest, extra: [templateName])
+        let templateURL = tmp.appendingPathComponent(templateName)
+        // A valid inline template must not mask a broken standalone file.
+        precondition((try? standalone.validateMetadata(tmp)) == nil)
+        for data in [Data(), Data([0xff]), Data("\u{FEFF} \n\t".utf8), Data("x\0y".utf8)] {
+            try data.write(to: templateURL)
+            precondition((try? standalone.validateMetadata(tmp)) == nil)
+        }
+        try write(templateName, "Привет, {{ messages[0].content }}")
+        for body in ["{}", #"{"chat_template":" \t\n"}"#, #"{"chat_template":"x\u0000y"}"#] {
+            try write("tokenizer_config.json", body)
+            precondition((try? bundle.validateMetadata(tmp)) == nil)
+            try standalone.validateMetadata(tmp)
+        }
+        try fs.removeItem(at: templateURL)
+        try write("tokenizer_config.json", #"{"chat_template":"{{ messages[0].content }}"}"#)
+        try bundle.validateMetadata(tmp)
+        print("MLX template: standalone priority, UTF-8, blank, NUL and inline retry passed")
         try write(index, #"{"weight_map":{"x":"absent.safetensors"}}"#)
         precondition((try? split.validateMetadata(tmp)) == nil)
         try write(index, "{\"weight_map\":{\"x\":\"\(part)\"}}")

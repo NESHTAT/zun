@@ -115,8 +115,18 @@ struct MLXBundle {
               let q = config["quantization"] as? [String: Any],
               let bits = integer(q["bits"]), [2, 3, 4, 5, 6, 8].contains(bits),
               let group = integer(q["group_size"]), [32, 64, 128].contains(group),
-              q["mode"] == nil || q["mode"] as? String == "affine",
-              names.contains("chat_template.jinja") || !(tokenizer["chat_template"] as? String ?? "").isEmpty
+              q["mode"] == nil || q["mode"] as? String == "affine"
+        else { throw InklingSource.Failure.integrity }
+        // Transformers prefers the standalone template, even if an inline one exists.
+        let template: String?
+        if names.contains("chat_template.jinja") {
+            let data = try Data(contentsOf: stage.appendingPathComponent("chat_template.jinja"))
+            template = String(data: data, encoding: .utf8)
+        } else {
+            template = tokenizer["chat_template"] as? String
+        }
+        guard let template, !template.utf8.contains(0),
+              template.unicodeScalars.contains(where: { !$0.properties.isWhitespace && $0.value != 0xFEFF })
         else { throw InklingSource.Failure.integrity }
         if names.contains(index) {
             guard let map = try object(index)["weight_map"] as? [String: String],
