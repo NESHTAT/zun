@@ -22,7 +22,7 @@ struct ModelFileStamp: Equatable, Sendable {
         try self.init(info)
     }
 
-    private init(_ info: stat) throws {
+    init(_ info: stat) throws {
         guard info.st_mode & S_IFMT == S_IFREG else { throw InklingSource.Failure.integrity }
         device = info.st_dev
         inode = info.st_ino
@@ -195,12 +195,12 @@ enum InklingSource {
         let weights = assets.filter(\.resumable)
         let partials = weights.map { WeightTransfer.path(root, $0) }
         guard Set(partials).count == weights.count else { throw Failure.integrity }
-        var saved: [URL: Int64] = [:]
+        var saved: [URL: ModelFileStamp] = [:]
         for (asset, partial) in zip(weights, partials) {
-            saved[partial] = try WeightTransfer.saved(partial, size: asset.size)
+            saved[partial] = try WeightTransfer.snapshot(partial, size: asset.size)
         }
         let free = try root.resourceValues(forKeys: [.volumeAvailableCapacityKey]).volumeAvailableCapacity ?? 0
-        let budget = try DownloadBudget(assets: assets, saved: saved.values.reduce(0, +), free: Int64(free))
+        let budget = try DownloadBudget(assets: assets, saved: saved.values.reduce(0) { $0 + $1.size }, free: Int64(free))
         let stagingRoot = root.appendingPathComponent(".zun-\(UUID().uuidString)")
         try fs.createDirectory(at: stagingRoot, withIntermediateDirectories: false)
         defer { try? fs.removeItem(at: stagingRoot) }
@@ -213,7 +213,12 @@ enum InklingSource {
         var installed = false
         defer {
             if Task.isCancelled && !pause.requested && !installed {
-                for asset in weights { try? WeightTransfer.discard(root, asset: asset) }
+                // Only discard untouched prefixes from this installation's preflight.
+                for (asset, partial) in zip(weights, partials) {
+                    if let stamp = saved[partial] {
+                        try? WeightTransfer.discard(root, asset: asset, expected: stamp)
+                    }
+                }
             } else if !installed {
                 // Preserve verified earlier shards when a later download fails.
                 for (file, partial) in completed { try? fs.moveItem(at: file, to: partial) }
@@ -243,9 +248,10 @@ enum InklingSource {
             let destination = stage.appendingPathComponent(asset.name)
             if asset.resumable {
                 let partial = WeightTransfer.path(root, asset)
-                guard let previous = saved[partial] else { throw Failure.integrity }
+                let stamp = saved[partial]
+                let previous = stamp?.size ?? 0
                 try await WeightTransfer.fetch(session: session, url: url, asset: asset, partial: partial,
-                                               budgetedOffset: previous, destination: destination) { bytes in
+                                               snapshot: stamp, destination: destination, pause: pause) { bytes in
                     progress(budget.progress(base + bytes - previous))
                 }
                 completed.append((destination, partial))

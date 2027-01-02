@@ -673,6 +673,35 @@ enum MLXBundleTests {
                                   path: asset.name, asset: asset)
         let target = root.appendingPathComponent(variant.folder)
         let partial = WeightTransfer.path(root, asset)
+        let replacement = Data(repeating: 42, count: bytes.count)
+        for mode in ["cancel", "pause", "replace", "appear", "active", "active-replace"] {
+            if mode != "appear" { try bytes.write(to: partial) }
+            let pause = InklingSource.Pause()
+            let task = Task {
+                try await InklingSource.install(at: root, variant: variant, pause: pause) { _ in
+                    // First progress follows preflight; the next holds the file lock.
+                    if mode.hasPrefix("active") {
+                        let fd = open(partial.path, O_RDONLY | O_NONBLOCK | O_EXLOCK)
+                        if fd >= 0 { close(fd); return }
+                        precondition(errno == EWOULDBLOCK)
+                    }
+                    if mode.hasSuffix("replace") || mode == "appear" {
+                        try! replacement.write(to: partial, options: .atomic)
+                    }
+                    if mode == "pause" { pause.request() }
+                    withUnsafeCurrentTask { $0!.cancel() }
+                }
+            }
+            do { try await task.value; fatalError("Installed cancelled transfer") }
+            catch is CancellationError {}
+            let saved = try? Data(contentsOf: partial)
+            if mode == "cancel" || mode == "active" { precondition(saved == nil) }
+            else {
+                precondition(saved == (mode == "pause" ? bytes : replacement), "Lost partial: \(mode)")
+                try fs.removeItem(at: partial)
+            }
+        }
+        print("Offline cancellation: cancel, pause, replacement, late file and locked transfer passed")
         try bytes.write(to: partial)
         let missing = root.appendingPathComponent("missing")
         try fs.createSymbolicLink(at: target, withDestinationURL: missing)
@@ -3269,9 +3298,9 @@ enum MLXBundleTests {
             hash: "5891b5b522d5df086d0ff0b110fbd9d21bb4fc7163af34d08286a2e846f6be03")
         let partial = WeightTransfer.path(tmp, asset)
         func fetch(_ route: String, retries: Int = 0) async throws {
-            let saved = try WeightTransfer.saved(partial, size: asset.size)
+            let saved = try WeightTransfer.snapshot(partial, size: asset.size)
             try await WeightTransfer.fetch(session: session, url: URL(string: "https://example.invalid/" + route)!,
-                                           asset: asset, partial: partial, budgetedOffset: saved, retries: retries) { _ in }
+                                           asset: asset, partial: partial, snapshot: saved, retries: retries) { _ in }
         }
         do { try await fetch("interrupted"); preconditionFailure("accepted interrupted transfer") }
         catch let error as URLError { precondition(error.code == .networkConnectionLost) }
@@ -3282,13 +3311,13 @@ enum MLXBundleTests {
         let prefix = try Data(contentsOf: partial)
         precondition(prefix == Data("hel".utf8))
         let offline = URL(string: "https://example.invalid/must-not-fetch")!
-        let budgeted = try WeightTransfer.saved(partial, size: asset.size)
+        let budgeted = try WeightTransfer.snapshot(partial, size: asset.size)
         for replacement in [Data("h".utf8), Data("hell".utf8), nil] {
             if let replacement { try replacement.write(to: partial) }
             else { try FileManager.default.removeItem(at: partial) }
             do {
                 try await WeightTransfer.fetch(session: session, url: offline, asset: asset, partial: partial,
-                                               budgetedOffset: budgeted) { _ in fatalError("Reported stale progress") }
+                                               snapshot: budgeted) { _ in fatalError("Reported stale progress") }
                 fatalError("Accepted stale download budget")
             } catch InklingSource.Failure.integrity {}
             precondition((try? Data(contentsOf: partial)) == replacement)
@@ -3300,8 +3329,8 @@ enum MLXBundleTests {
             let displaced = tmp.appendingPathComponent("displaced")
             do {
                 try await WeightTransfer.fetch(session: session, url: interrupted, asset: asset, partial: partial,
-                                               budgetedOffset: budgeted, retries: 1) { offset in
-                    precondition(offset == budgeted && !FileManager.default.fileExists(atPath: displaced.path))
+                                               snapshot: WeightTransfer.snapshot(partial, size: asset.size), retries: 1) { offset in
+                    precondition(offset == budgeted?.size && !FileManager.default.fileExists(atPath: displaced.path))
                     if length == 3 {
                         try! FileManager.default.moveItem(at: partial, to: displaced)
                         try! prefix.write(to: partial, options: .withoutOverwriting)
@@ -3355,7 +3384,7 @@ enum MLXBundleTests {
         for hardLink in [false, true] {
             do {
                 try await WeightTransfer.fetch(session: session, url: offline, asset: asset, partial: partial,
-                                               budgetedOffset: asset.size, destination: staged) { _ in
+                                               snapshot: WeightTransfer.snapshot(partial, size: asset.size), destination: staged) { _ in
                     if hardLink {
                         try! FileManager.default.linkItem(at: partial, to: original)
                     } else {
@@ -3370,7 +3399,7 @@ enum MLXBundleTests {
             try FileManager.default.removeItem(at: original)
         }
         try await WeightTransfer.fetch(session: session, url: offline, asset: asset, partial: partial,
-                                       budgetedOffset: asset.size, destination: staged) { _ in }
+                                       snapshot: WeightTransfer.snapshot(partial, size: asset.size), destination: staged) { _ in }
         precondition((try? Data(contentsOf: staged)) == data && !FileManager.default.fileExists(atPath: partial.path))
         try FileManager.default.moveItem(at: staged, to: partial)
         print("Weights: replacement and hard link rejected, locked staging retry passed")
