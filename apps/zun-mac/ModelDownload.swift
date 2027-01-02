@@ -176,6 +176,12 @@ enum InklingSource {
         func progress(_ bytes: Int64) -> Double { Double(bytes) / Double(total) }
     }
 
+    // A dangling symlink occupies the name even though fileExists follows it.
+    static func targetAvailable(_ target: URL) -> Bool {
+        var info = stat()
+        return lstat(target.path, &info) != 0 && errno == ENOENT
+    }
+
     static func install(at root: URL, variant: GGUFVariant? = nil, bundle: MLXBundle? = nil, mirai: Bool = false, pause: Pause,
                         progress: @escaping @Sendable (Double) -> Void) async throws {
         guard variant == nil || bundle == nil else { throw Failure.integrity }
@@ -185,7 +191,7 @@ enum InklingSource {
         let fs = FileManager.default
         try fs.createDirectory(at: root, withIntermediateDirectories: true)
         let target = root.appendingPathComponent(folder)
-        guard !fs.fileExists(atPath: target.path) else { throw Failure.exists }
+        guard targetAvailable(target) else { throw Failure.exists }
         let weights = assets.filter(\.resumable)
         let partials = weights.map { WeightTransfer.path(root, $0) }
         guard Set(partials).count == weights.count else { throw Failure.integrity }
@@ -282,7 +288,12 @@ enum InklingSource {
                 .write(to: stage.appendingPathComponent("encoding.json"), options: .withoutOverwriting)
         }
         try Task.checkCancellation()
-        try fs.moveItem(at: stage, to: target)
+        // The target may have appeared while downloading. Never replace it.
+        guard renamex_np(stage.path, target.path, UInt32(RENAME_EXCL)) == 0 else {
+            let code = errno
+            if code == EEXIST { throw Failure.exists }
+            throw POSIXError(POSIXErrorCode(rawValue: code) ?? .EIO)
+        }
         installed = true
     }
 }

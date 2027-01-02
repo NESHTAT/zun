@@ -661,8 +661,49 @@ enum MLXBundleTests {
         print("GGUF ranking: missing root, occupied folder, dangling link, hard link, reuse and resume passed")
     }
 
+    static func checkInstallConflicts() async throws {
+        let fs = FileManager.default
+        let root = fs.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try fs.createDirectory(at: root, withIntermediateDirectories: false)
+        defer { try? fs.removeItem(at: root) }
+        let bytes = Data("GGUF".utf8) + Data([3,0,0,0,1]) + Data(repeating: 0, count: 15)
+        let asset = InklingSource.Asset(name: "tiny.gguf", size: Int64(bytes.count),
+            hash: SHA256.hash(data: bytes).map { String(format: "%02x", $0) }.joined())
+        let variant = GGUFVariant(repo: "example/tiny", revision: String(repeating: "a", count: 40),
+                                  path: asset.name, asset: asset)
+        let target = root.appendingPathComponent(variant.folder)
+        let partial = WeightTransfer.path(root, asset)
+        try bytes.write(to: partial)
+        let missing = root.appendingPathComponent("missing")
+        try fs.createSymbolicLink(at: target, withDestinationURL: missing)
+        do {
+            try await InklingSource.install(at: root, variant: variant, pause: .init()) { _ in
+                fatalError("Started transfer with occupied target")
+            }
+            fatalError("Accepted dangling symlink")
+        } catch InklingSource.Failure.exists {}
+        let link = try fs.destinationOfSymbolicLink(atPath: target.path)
+        precondition(link == missing.path && (try? Data(contentsOf: partial)) == bytes)
+        try fs.removeItem(at: target)
+        do {
+            try await InklingSource.install(at: root, variant: variant, pause: .init()) { _ in
+                // Progress starts after preflight, before the verified partial moves.
+                precondition(mkdir(target.path, 0o700) == 0 || errno == EEXIST)
+            }
+            fatalError("Replaced a late directory")
+        } catch InklingSource.Failure.exists {}
+        let files = try fs.contentsOfDirectory(atPath: target.path)
+        precondition(files.isEmpty && (try? Data(contentsOf: partial)) == bytes)
+        try fs.removeItem(at: target)
+        try await InklingSource.install(at: root, variant: variant, pause: .init()) { _ in }
+        let installed = try Data(contentsOf: target.appendingPathComponent(asset.name))
+        precondition(installed == bytes && !fs.fileExists(atPath: partial.path))
+        print("Offline install: dangling link, late directory, restored partial and retry passed")
+    }
+
     static func checkSmartSelect() async throws {
         try checkDownloadConflicts()
+        try await checkInstallConflicts()
         checkMacLaunchPlans()
         let small = SmartSelect.rank(ram: 8*gib, available: 7*gib, disk: 8*gib, cores: 8)
         let large = SmartSelect.rank(ram: 36*gib, available: 21*gib, disk: 30*gib, cores: 32)
