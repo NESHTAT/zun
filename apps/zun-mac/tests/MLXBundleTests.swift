@@ -2654,6 +2654,19 @@ enum MLXBundleTests {
         precondition((try? split.validateMetadata(tmp)) == nil)
         try write(index, "{\"weight_map\":{\"x\":\"\(part)\"}}")
         try split.validateMetadata(tmp)
+        for invalid in [
+            #"{"weight_map":{"":"\#(part)"}}"#,
+            #"{"weight_map":{"x":"\#(part)","x":"\#(part)"}}"#,
+            #"{"weight_map":{"x":"\#(part)","\u0078":"\#(part)"}}"#,
+            #"{"weight_map":{"x":"\#(part)"},"weight_map":{"y":"\#(part)"}}"#,
+            #"{"metadata":[{"a":1,"a":2}],"weight_map":{"x":"\#(part)"}}"#
+        ] {
+            try write(index, invalid)
+            precondition((try? split.validateMetadata(tmp)) == nil)
+        }
+        try write(index, #"{"metadata":[{"note":"a\":b\\"}],"weight_map":{"слой:1":"\#(part)","x":"\#(part)"}}"#)
+        try split.validateMetadata(tmp)
+        print("MLX index: empty, duplicate, escaped and nested keys, shared shard and quoted colons passed")
         precondition((try? reversed.validateMetadata(tmp)) == nil)
         try write(index, "{\"weight_map\":{\"x\":\"\(one)\",\"y\":\"\(two)\"}}")
         try reversed.validateMetadata(tmp)
