@@ -84,9 +84,20 @@ final class WorkspaceChat {
     var presentBrowser: (() -> Void)?
     var presentDashboard: (() -> Void)?
     private var connecting = false
+    private var draining = false
+    private weak var drainAccepted: Process?
     private let owner = UUID().uuidString
     var ownsServer: Bool { child?.isRunning == true }
-    var blocksRestart: Bool { connecting || ownsServer }
+    var blocksRestart: Bool { connecting || draining || ownsServer }
+    private var canRecover: Bool { recoverChild && !blocksRestart && child != nil }
+    #if ZUN_WORKSPACE_TEST
+    func attachServerFixture(_ process: Process) {
+        precondition(child == nil && process.isRunning)
+        child = process
+        recoverChild = true
+    }
+    var fixtureCanRecover: Bool { canRecover }
+    #endif
     func acceptsBrowserRequest(_ request: String) -> Bool {
         if ownsServer { return true }
         let marker = FileManager.default.homeDirectoryForCurrentUser
@@ -114,8 +125,27 @@ final class WorkspaceChat {
         return info
     }
     func stopServer() async throws {
-        guard ownsServer else { throw URLError(.cannotConnectToHost) }
-        _ = try await control("drain", parameters:["owner":owner])
+        try await drainServer {
+            _ = try await control("drain", parameters:["owner":owner])
+        }
+    }
+
+    func drainServer(_ request: () async throws -> Void) async throws {
+        guard !connecting, !draining, let managed = child, managed.isRunning, drainAccepted !== managed else {
+            throw URLError(.cannotConnectToHost)
+        }
+        // Health can go offline and the child can exit before the HTTP reply arrives.
+        draining = true
+        defer { draining = false }
+        do { try await request() }
+        catch {
+            // Only a confirmed refusal means the server will keep serving.
+            // A lost reply can precede the scheduled exit of an accepted drain.
+            if child === managed && !(error is DrainRefused) { recoverChild = false }
+            throw error
+        }
+        guard child === managed else { throw URLError(.cancelled) }
+        drainAccepted = managed
         recoverChild = false
     }
 
@@ -134,7 +164,7 @@ final class WorkspaceChat {
     }
 
     func recoverExitedServer() {
-        guard recoverChild, !connecting, let child, !child.isRunning else { return }
+        guard canRecover else { return }
         recoverChild = false
         // Never loop on a broken installation or restart a slow but live server.
         let now = ContinuousClock.now
@@ -231,11 +261,13 @@ final class WorkspaceChat {
 
     func open(browser: Bool = false, section: String? = nil, serverOnly: Bool = false, warmup: Bool = false,
               completion: (() -> Void)? = nil) {
-        guard let install = WorkspaceInstallation.current, !connecting else { completion?(); return }
+        guard let install = WorkspaceInstallation.current, !connecting, !draining else { completion?(); return }
         connecting = true
         Task {
             defer { connecting = false; completion?() }
             if await health() == nil {
+                // A failed health probe does not transfer ownership to a new process.
+                guard !ownsServer else { return }
                 guard GGUFModel.portAvailable(8001) else {
                     let alert = NSAlert()
                     alert.messageText = text("Local port 8001 is in use.", "Порт 8001 занят другим сервером.")
@@ -326,6 +358,8 @@ final class WorkspaceChat {
         _ = try await postControl("warmup-if-idle", parameters: plan.parameters)
     }
 
+    struct DrainRefused: Error {}
+
     private func postControl(_ op: String, parameters: [String:Any]) async throws -> Data {
         let loading = op == "warmup" || op == "warmup-if-idle"
         var request = URLRequest(url: endpoint.appendingPathComponent("ui/" + op), timeoutInterval: loading ? 270 : op == "search" ? 25 : 12)
@@ -333,6 +367,9 @@ final class WorkspaceChat {
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.httpBody = try JSONSerialization.data(withJSONObject: parameters)
         let (data, response) = try await http.data(for: request)
+        if op == "drain", response.url == request.url, (response as? HTTPURLResponse)?.statusCode == 409 {
+            throw DrainRefused()
+        }
         guard response.url == request.url, (response as? HTTPURLResponse)?.statusCode == 200 else {
             throw URLError(.badServerResponse)
         }

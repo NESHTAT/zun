@@ -1598,6 +1598,15 @@ enum MLXBundleTests {
                     self.wfile.write(json.dumps(data).encode())
                 def do_POST(self):
                     body = self.rfile.read(int(self.headers['Content-Length']))
+                    if self.path == '/ui/drain':
+                        owner = json.loads(body)['owner']
+                        assert owner
+                        previous = getattr(self.server, 'owner', None)
+                        assert previous is None or previous == owner
+                        self.server.owner = owner
+                        self.send_response(409 if previous is None else 200)
+                        self.end_headers()
+                        return
                     with open('requests', 'a') as log:
                         print(json.dumps([self.path, json.loads(body)]), file=log)
                     self.send_response(502)
@@ -1625,6 +1634,20 @@ enum MLXBundleTests {
         try await wait { (try? String(contentsOf: portFile, encoding: .utf8)).flatMap(UInt16.init) != nil }
         let port = try String(contentsOf: portFile, encoding: .utf8)
         workspace.endpoint = URL(string: "http://127.0.0.1:\(port)")!
+        let managed = WorkspaceChat()
+        managed.endpoint = workspace.endpoint
+        managed.attachServerFixture(server)
+        do {
+            try await managed.stopServer()
+            fatalError("Accepted HTTP 409")
+        } catch is WorkspaceChat.DrainRefused {}
+        try await managed.stopServer()
+        do {
+            try await managed.stopServer()
+            fatalError("Repeated acknowledged drain")
+        } catch let error as URLError where error.code == .cannotConnectToHost {}
+        precondition(managed.blocksRestart && server.isRunning)
+        print("Workspace HTTP drain: 409, owner-preserving retry and duplicate rejection passed")
         let catalog = Catalog()
         catalog.optimized = true
         let chat = Runtime()
@@ -1665,6 +1688,75 @@ enum MLXBundleTests {
                                                       "/ui/budget", "/ui/budget", "/ui/budget", "/ui/budget"])
         precondition(rows[1][1] as? [String: String] == ["query": "погода сегодня"])
         print("Search privacy: off, once, failure, retry, Quick, excerpt and history passed")
+    }
+
+    @MainActor static func checkWorkspaceDrain() async throws {
+        let external = WorkspaceChat()
+        do {
+            try await external.drainServer { fatalError("Sent drain without owning a server") }
+            fatalError("Accepted external server")
+        } catch let error as URLError where error.code == .cannotConnectToHost {}
+
+        for mode in ["success", "lost-reply", "busy", "late-exit", "acknowledged"] {
+            let chat = WorkspaceChat()
+            let process = Process()
+            process.executableURL = URL(fileURLWithPath: "/bin/sleep")
+            process.arguments = ["30"]
+            try process.run()
+            defer { if process.isRunning { process.terminate() } }
+            chat.attachServerFixture(process)
+            precondition(chat.ownsServer && chat.blocksRestart && !chat.fixtureCanRecover)
+            do {
+                try await chat.drainServer { throw WorkspaceChat.DrainRefused() }
+                fatalError("Ignored busy server")
+            } catch is WorkspaceChat.DrainRefused {}
+            precondition(chat.ownsServer && process.isRunning)
+
+            @MainActor func exitFixture() async throws {
+                process.terminate()
+                let deadline = ContinuousClock.now + .seconds(5)
+                while process.isRunning {
+                    precondition(ContinuousClock.now < deadline, "Drain fixture failed to exit")
+                    try await Task.sleep(for: .milliseconds(10))
+                }
+            }
+            if mode == "busy" {
+                try await exitFixture()
+                precondition(chat.fixtureCanRecover && !chat.blocksRestart)
+                continue
+            }
+            if mode == "late-exit" || mode == "acknowledged" {
+                do {
+                    try await chat.drainServer {
+                        if mode == "late-exit" { throw URLError(.networkConnectionLost) }
+                    }
+                    precondition(mode == "acknowledged")
+                } catch let error as URLError where error.code == .networkConnectionLost {
+                    precondition(mode == "late-exit")
+                }
+                precondition(chat.blocksRestart && chat.ownsServer)
+                try await exitFixture()
+                precondition(!chat.blocksRestart && !chat.fixtureCanRecover)
+                continue
+            }
+            do {
+                try await chat.drainServer {
+                    do {
+                        try await chat.drainServer { fatalError("Sent duplicate drain") }
+                        fatalError("Accepted duplicate drain")
+                    } catch let error as URLError where error.code == .cannotConnectToHost {}
+                    try await exitFixture()
+                    precondition(!chat.ownsServer && chat.blocksRestart && !chat.fixtureCanRecover)
+                    chat.recoverExitedServer()
+                    if mode == "lost-reply" { throw URLError(.networkConnectionLost) }
+                }
+                precondition(mode == "success")
+            } catch let error as URLError where error.code == .networkConnectionLost {
+                precondition(mode == "lost-reply")
+            }
+            precondition(!chat.blocksRestart && !chat.fixtureCanRecover)
+        }
+        print("Workspace drain: ownership, busy retry, duplicate, early exit and lost reply passed")
     }
 
     @MainActor static func checkServerDiagnostics() async throws {
@@ -1723,6 +1815,7 @@ enum MLXBundleTests {
     }
 
     @MainActor static func checkPipeFraming() async throws {
+        try await checkWorkspaceDrain()
         try await checkServerDiagnostics()
         try await checkLocalStop()
         try await checkSearchPrivacy()
