@@ -41,8 +41,13 @@ struct Inspection: Decodable {
     let estimate: Estimate?
 }
 
+protocol ModelListing: Sendable {
+    func root() async throws -> URL
+    func list() async throws -> [ModelFolder]
+}
+
 // Keep all model parsing in the bundled Rust executable. Never invoke a shell.
-struct ModelCLI {
+struct ModelCLI: ModelListing {
     struct Failure: Decodable, LocalizedError {
         let error: String
         var errorDescription: String? { error }
@@ -561,13 +566,14 @@ final class Catalog: ObservableObject {
     }
 
     func refresh(directory: URL? = nil, opening: (item: ModelImport, runtime: Runtime)? = nil) {
-        guard !fermionSelected, opening?.item.neutrino == nil else { return }
-        if opening == nil, let directory, directory != root {
-            installed = nil
-            suspended = nil
-            downloadError = ""
-        }
-        let cli = ModelCLI(directory: directory ?? root)
+        refresh(using: ModelCLI(directory: directory ?? root), explicit: directory != nil, opening: opening)
+    }
+
+    @discardableResult
+    func refresh(using cli: some ModelListing, explicit: Bool,
+                 opening: (item: ModelImport, runtime: Runtime)? = nil) -> Task<Void, Never>? {
+        guard !fermionSelected, opening?.item.neutrino == nil else { return nil }
+        guard !explicit || transfer == nil else { return nil }
         let previousRoot = root?.standardizedFileURL.path
         let previous = selection
         let previousFile = gguf?.id
@@ -578,7 +584,7 @@ final class Catalog: ObservableObject {
         let id = revision
         busy = true
         message = nil
-        if opening == nil {
+        func clearSelection() {
             inspection = nil
             models = []
             gguf = nil
@@ -589,11 +595,14 @@ final class Catalog: ObservableObject {
             selection = nil
             serverMode = false
         }
-        Task {
+        // A directory chosen in the picker can disappear before the scan
+        // completes. Commit the new root and its selection together.
+        if !explicit && opening == nil { clearSelection() }
+        return Task {
             do {
                 let path = try await cli.root()
                 guard id == revision else { return }
-                if opening == nil { root = path }
+                if !explicit && opening == nil { root = path }
                 let (entries, adapter, files, bundles) = try await Task.detached(priority: .utility) {
                     let dir = path.appendingPathComponent("Inkling-2-Mini-Uncensored-LoRA")
                     let found = ["adapter_model.safetensors", "adapter_config.json"].allSatisfy {
@@ -603,13 +612,22 @@ final class Catalog: ObservableObject {
                     // only after an explicit download, not while showing the picker.
                     let entries: [ModelFolder]
                     do {
-                        _ = try path.resourceValues(forKeys: [.isDirectoryKey])
+                        guard try path.resourceValues(forKeys: [.isDirectoryKey]).isDirectory == true else {
+                            throw POSIXError(.ENOTDIR)
+                        }
                         entries = try await cli.list()
-                    } catch let error as CocoaError where error.code == .fileReadNoSuchFile || error.code == .fileNoSuchFile {
+                    } catch let error as CocoaError where !explicit &&
+                        (error.code == .fileReadNoSuchFile || error.code == .fileNoSuchFile) {
                         entries = []
                     }
                     let bundles = entries.filter { $0.missing.isEmpty && $0.mlx == true }.map(\.name)
                     let files = GGUFModel.scan(path)
+                    if explicit {
+                        // The CLI and GGUF scan can outlive a removable volume.
+                        var directory: ObjCBool = false
+                        guard FileManager.default.fileExists(atPath: path.path, isDirectory: &directory),
+                              directory.boolValue else { throw CocoaError(.fileReadNoSuchFile) }
+                    }
                     if let requested {
                         let current = try await ModelImport.inspect(requested.url)
                         guard current.size == requested.size, current.format == requested.format,
@@ -637,7 +655,15 @@ final class Catalog: ObservableObject {
                         message = text("Selection changed or session busy. Try again.", "Выбор изменился или сессия занята. Повторите попытку.")
                         return
                     }
-                    if root != path { installed = nil; downloadError = "" }
+                }
+                if explicit || opening != nil {
+                    if root != path {
+                        installed = nil
+                        suspended = nil
+                        completedDownload = nil
+                        downloadError = ""
+                    }
+                    if opening == nil { clearSelection() }
                     root = path
                 }
                 hasAdapter = adapter
