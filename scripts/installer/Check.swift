@@ -13,7 +13,8 @@ enum Payload {
         25: "69ccce458aa71d56615e6a5e32a6fdd322f579b3323baea2810b285ede876f49",
         26: "47491d040751d58590363421cba6f3dd7112fed64abec4cb1a7f2641bd2a40c1",
         27: "cf3230c1bcad01811ce4d4ba2857e5971c75451034285d93e6d691b5ea8a5715",
-        28: "ff93fc52e4a31c229414bb4c2fa729692002078a4d4684a9b1c75b15adfaaf35"
+        28: "ff93fc52e4a31c229414bb4c2fa729692002078a4d4684a9b1c75b15adfaaf35",
+        29: "8a50f00ccef0d08add6f8035f53df604134b050338016d881626f6392c7f8aab"
     ]
     // Keep the original two-archive invocation pinned to build 22.
     static let build = CommandLine.arguments.count == 3 ? 22 : Int(CommandLine.arguments[3]) ?? 0
