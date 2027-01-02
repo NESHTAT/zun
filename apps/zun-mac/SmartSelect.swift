@@ -123,8 +123,7 @@ struct SmartSelect {
         -> (local: LocalMatch, saved: Int64) {
         let local = localMatch(variant, in: installed)
         guard local == .absent, let root else { return (local, 0) }
-        var info = stat()
-        guard lstat(root.appendingPathComponent(variant.folder).path, &info) != 0, errno == ENOENT,
+        guard InklingSource.targetAvailable(root.appendingPathComponent(variant.folder)),
               let saved = try? WeightTransfer.saved(WeightTransfer.path(root, variant.asset), size: variant.asset.size)
         else { return (.conflict, 0) }
         return (.absent, saved)
