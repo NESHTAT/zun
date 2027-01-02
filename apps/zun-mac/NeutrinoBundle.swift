@@ -30,26 +30,7 @@ struct NeutrinoBundle {
 
     // Detect changes across checksum verification and cooldown without hashing weights twice.
     struct LaunchFiles: Sendable {
-        private struct Stamp: Equatable, Sendable {
-            let device: dev_t
-            let inode: ino_t
-            let size: off_t
-            let changedSeconds, changedNanos, modifiedSeconds, modifiedNanos: Int
-
-            init(_ url: URL) throws {
-                var info = stat()
-                guard url.resolvingSymlinksInPath().path == url.path,
-                      lstat(url.path, &info) == 0, info.st_mode & S_IFMT == S_IFREG
-                else { throw InklingSource.Failure.integrity }
-                device = info.st_dev
-                inode = info.st_ino
-                size = info.st_size
-                changedSeconds = info.st_ctimespec.tv_sec
-                changedNanos = info.st_ctimespec.tv_nsec
-                modifiedSeconds = info.st_mtimespec.tv_sec
-                modifiedNanos = info.st_mtimespec.tv_nsec
-            }
-        }
+        private typealias Stamp = ModelFileStamp
 
         private let files: [URL: Stamp]
 

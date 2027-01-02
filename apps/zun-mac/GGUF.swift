@@ -22,6 +22,7 @@ struct GGUFModel: Identifiable {
     }()
     let museGlimmer: Bool
     static let dailyName = "Qwen3.5-9B-Uncensored-HauhauCS-Aggressive"
+    private static let projectorSize: Int64 = 921_704_448
     var daily: Bool { file.lastPathComponent == Self.dailyName + "-Q4_K_M.gguf" && size == 5_627_044_224 }
     var projector: URL { file.deletingLastPathComponent().appendingPathComponent("mmproj-" + Self.dailyName + "-BF16.gguf") }
     var context: Int { daily ? 8192 : 4096 }
@@ -32,6 +33,11 @@ struct GGUFModel: Identifiable {
         let q8Compatible: Bool
     }
     let layout: ContextLayout?
+    struct SelectionStamp: Equatable {
+        let weights: ModelFileStamp
+        let projector: ModelFileStamp?
+    }
+    private(set) var stamp: SelectionStamp?
     init(file: URL, size: Int64, museGlimmer: Bool, layout: ContextLayout? = nil) {
         self.file = file
         self.size = size
@@ -96,7 +102,7 @@ struct GGUFModel: Identifiable {
     }
     func budget(context: Int) -> Int64 {
         // The baseline already budgets for 4K. Charge only extra FP16 K/V rows.
-        Self.budget(size) + (daily ? 921_704_448 : 0) + Int64(context - 4096) * (layout?.bytesPerToken ?? 0)
+        Self.budget(size) + (daily ? Self.projectorSize : 0) + Int64(context - 4096) * (layout?.bytesPerToken ?? 0)
     }
     // Probe only the small leading metadata. Do not scan tokenizer strings or
     // allocate using file-supplied lengths. Unknown layouts keep generic GGUF defaults.
@@ -209,17 +215,27 @@ struct GGUFModel: Identifiable {
     }
 
     static func inspect(_ file: URL) throws -> Self {
-        let meta = try file.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey])
-        guard candidate(file.lastPathComponent), meta.isRegularFile == true, meta.isSymbolicLink != true,
-              let size = meta.fileSize, size >= 24, size <= 1 << 40 else { throw InklingSource.Failure.integrity }
-        let handle = try FileHandle(forReadingFrom: file)
+        var named = stat()
+        guard candidate(file.lastPathComponent), lstat(file.path, &named) == 0,
+              named.st_mode & S_IFMT == S_IFREG, named.st_size >= 24, named.st_size <= 1 << 40
+        else { throw InklingSource.Failure.integrity }
+        let fd = open(file.path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
+        guard fd >= 0 else { throw InklingSource.Failure.integrity }
+        let handle = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
         defer { try? handle.close() }
-        guard let header = try handle.read(upToCount: 16 << 10), header.count >= 24,
+        let stamp = try ModelFileStamp(descriptor: fd)
+        guard stamp.device == named.st_dev, stamp.inode == named.st_ino, stamp.size == named.st_size,
+              let header = try handle.read(upToCount: 16 << 10), header.count >= 24,
               header.starts(with: [71, 71, 85, 70]), [2, 3].contains(header[4]),
               header[5..<8].allSatisfy({ $0 == 0 }), header[8..<16].contains(where: { $0 != 0 })
         else { throw InklingSource.Failure.integrity }
         let info = metadata(header)
-        return Self(file: file, size: Int64(size), museGlimmer: info.muse, layout: info.layout)
+        guard try ModelFileStamp(descriptor: fd) == stamp else { throw InklingSource.Failure.integrity }
+        var model = Self(file: file, size: stamp.size, museGlimmer: info.muse, layout: info.layout)
+        // Keep incomplete pairs visible in the catalog, but never admit them to launch.
+        let companion = model.daily ? try? ModelFileStamp(model.projector.standardizedFileURL) : nil
+        model.stamp = SelectionStamp(weights: stamp, projector: companion)
+        return model
     }
 
     static func scan(_ root: URL) -> [Self] {
@@ -238,13 +254,12 @@ struct GGUFModel: Identifiable {
     }
 
     func validate() throws {
-        guard file.resolvingSymlinksInPath().standardizedFileURL == file.standardizedFileURL,
+        guard let stamp, file.resolvingSymlinksInPath().standardizedFileURL == file.standardizedFileURL,
               case let current = try Self.inspect(file), current.size == size,
-              current.museGlimmer == museGlimmer, current.layout == layout
+              current.stamp == stamp, current.museGlimmer == museGlimmer, current.layout == layout
         else { throw InklingSource.Failure.integrity }
         if daily {
-            let meta = try projector.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey])
-            guard meta.isRegularFile == true, meta.isSymbolicLink != true, meta.fileSize == 921_704_448,
+            guard stamp.projector?.size == Self.projectorSize,
                   projector.resolvingSymlinksInPath().standardizedFileURL == projector.standardizedFileURL
             else { throw InklingSource.Failure.integrity }
         }
