@@ -1297,6 +1297,24 @@ enum MLXBundleTests {
         precondition(catalog.message != nil && !catalog.busy)
         try fs.createDirectory(at: next, withIntermediateDirectories: false)
 
+        let moved = root.appendingPathComponent("moved")
+        await catalog.refresh(using: Listing(folder: next) {
+            try FileManager.default.moveItem(at: next, to: moved)
+            try FileManager.default.createDirectory(at: next, withIntermediateDirectories: false)
+            return [ModelFolder(name: "stale", missing: [], mlx: false)]
+        }, explicit: true)?.value
+        preserved()
+        precondition(catalog.message != nil && !catalog.busy)
+        let link = root.appendingPathComponent("link")
+        try fs.createSymbolicLink(at: link, withDestinationURL: moved)
+        await catalog.refresh(using: Listing(folder: link) {
+            try FileManager.default.removeItem(at: link)
+            try FileManager.default.createSymbolicLink(at: link, withDestinationURL: next)
+            return []
+        }, explicit: true)?.value
+        preserved()
+        precondition(catalog.message != nil && !catalog.busy)
+
         let gate = AsyncStream<Void>.makeStream()
         let started = AsyncStream<Void>.makeStream()
         let stale = catalog.refresh(using: Listing(folder: old) {
@@ -1314,7 +1332,7 @@ enum MLXBundleTests {
         precondition(catalog.root == next && catalog.selectionID != selection && catalog.selection == nil)
         precondition(catalog.models.map(\.name) == [name] && !catalog.serverMode)
         precondition(runtime.draft == "Сохранить вопрос" && runtime.child == nil)
-        print("Catalog directory: missing default, failed switch, stale scan and same-name retry passed")
+        print("Catalog directory: missing default, failed switch, replacement, redirected link, stale scan and same-name retry passed")
     }
 
     static func checkCatalogReports() async throws {

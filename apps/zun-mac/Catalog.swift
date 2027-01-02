@@ -1,5 +1,6 @@
 import AppKit
 import CryptoKit
+import Darwin
 import SwiftUI
 
 private let russian = Locale.preferredLanguages.first?.hasPrefix("ru") == true
@@ -604,6 +605,13 @@ final class Catalog: ObservableObject {
                 guard id == revision else { return }
                 if !explicit && opening == nil { root = path }
                 let (entries, adapter, files, bundles) = try await Task.detached(priority: .utility) {
+                    // Keep the original directory alive so its inode cannot be reused
+                    // while the CLI and the GGUF scanner resolve the selected path.
+                    let directory = explicit ? Darwin.open(path.path, O_RDONLY | O_DIRECTORY | O_CLOEXEC) : -1
+                    guard !explicit || directory >= 0 else {
+                        throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+                    }
+                    defer { if directory >= 0 { close(directory) } }
                     let dir = path.appendingPathComponent("Inkling-2-Mini-Uncensored-LoRA")
                     let found = ["adapter_model.safetensors", "adapter_config.json"].allSatisfy {
                         FileManager.default.isReadableFile(atPath: dir.appendingPathComponent($0).path)
@@ -622,12 +630,6 @@ final class Catalog: ObservableObject {
                     }
                     let bundles = entries.filter { $0.missing.isEmpty && $0.mlx == true }.map(\.name)
                     let files = GGUFModel.scan(path)
-                    if explicit {
-                        // The CLI and GGUF scan can outlive a removable volume.
-                        var directory: ObjCBool = false
-                        guard FileManager.default.fileExists(atPath: path.path, isDirectory: &directory),
-                              directory.boolValue else { throw CocoaError(.fileReadNoSuchFile) }
-                    }
                     if let requested {
                         let current = try await ModelImport.inspect(requested.url)
                         guard current.size == requested.size, current.format == requested.format,
@@ -643,6 +645,14 @@ final class Catalog: ObservableObject {
                             guard path.standardizedFileURL.path == current.url.deletingLastPathComponent().path,
                                   entries.contains(where: { $0.name == current.url.lastPathComponent && $0.missing.isEmpty })
                             else { throw InklingSource.Failure.integrity }
+                        }
+                    }
+                    if explicit {
+                        var original = stat(), current = stat()
+                        guard fstat(directory, &original) == 0,
+                              fstatat(AT_FDCWD, path.path, &current, 0) == 0,
+                              original.st_dev == current.st_dev, original.st_ino == current.st_ino else {
+                            throw CocoaError(.fileReadNoSuchFile)
                         }
                     }
                     return (entries, found, files, bundles)
