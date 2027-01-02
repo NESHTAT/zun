@@ -2896,6 +2896,31 @@ enum MLXBundleTests {
         close(writer)
         let preserved = try Data(contentsOf: partial)
         precondition(preserved == data)
+        let staged = tmp.appendingPathComponent("staged")
+        let original = tmp.appendingPathComponent("original")
+        let offline = URL(string: "https://example.invalid/must-not-fetch")!
+        for hardLink in [false, true] {
+            do {
+                try await WeightTransfer.fetch(session: session, url: offline, asset: asset, partial: partial,
+                                               destination: staged) { _ in
+                    if hardLink {
+                        try! FileManager.default.linkItem(at: partial, to: original)
+                    } else {
+                        try! FileManager.default.moveItem(at: partial, to: original)
+                        try! data.write(to: partial, options: .withoutOverwriting)
+                    }
+                }
+                fatalError("Accepted replaced or shared weight")
+            } catch InklingSource.Failure.integrity {}
+            precondition(!FileManager.default.fileExists(atPath: staged.path))
+            for url in [partial, original] { precondition((try? Data(contentsOf: url)) == data) }
+            try FileManager.default.removeItem(at: original)
+        }
+        try await WeightTransfer.fetch(session: session, url: offline, asset: asset, partial: partial,
+                                       destination: staged) { _ in }
+        precondition((try? Data(contentsOf: staged)) == data && !FileManager.default.fileExists(atPath: partial.path))
+        try FileManager.default.moveItem(at: staged, to: partial)
+        print("Weights: replacement and hard link rejected, locked staging retry passed")
         try WeightTransfer.discard(tmp, asset: asset)
         precondition(!FileManager.default.fileExists(atPath: partial.path))
         let unrelated = tmp.appendingPathComponent("unrelated")

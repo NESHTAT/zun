@@ -41,10 +41,15 @@ final class WeightTransfer: NSObject, URLSessionDataDelegate, @unchecked Sendabl
             throw Failure.integrity
         }
         defer { close(fd) }
+        try checkIdentity(fd, url, asset.size)
+        guard unlink(url.path) == 0 else { throw Failure.integrity }
+    }
+
+    private static func checkIdentity(_ fd: Int32, _ url: URL, _ size: Int64) throws {
         var held = stat(), named = stat()
-        guard fstat(fd, &held) == 0, valid(held, asset.size),
+        guard fstat(fd, &held) == 0, valid(held, size),
               lstat(url.path, &named) == 0, held.st_dev == named.st_dev,
-              held.st_ino == named.st_ino, unlink(url.path) == 0 else { throw Failure.integrity }
+              held.st_ino == named.st_ino else { throw Failure.integrity }
     }
 
     private init(asset: InklingSource.Asset, file: FileHandle, offset: Int64,
@@ -57,9 +62,9 @@ final class WeightTransfer: NSObject, URLSessionDataDelegate, @unchecked Sendabl
     }
 
     static func fetch(session: URLSession, url: URL, asset: InklingSource.Asset, partial: URL,
-                      retries: Int = 3,
+                      destination: URL? = nil, retries: Int = 3,
                       report: @escaping @Sendable (Int64) -> Void) async throws {
-        let fd = open(partial.path, O_WRONLY | O_CREAT | O_NOFOLLOW | O_NONBLOCK | O_EXLOCK, 0o600)
+        let fd = open(partial.path, O_RDWR | O_CREAT | O_NOFOLLOW | O_NONBLOCK | O_EXLOCK, 0o600)
         guard fd >= 0 else { throw Failure.integrity }
         let file = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
         defer { try? file.close() }
@@ -95,10 +100,19 @@ final class WeightTransfer: NSObject, URLSessionDataDelegate, @unchecked Sendabl
             }
         }
         try Task.checkCancellation()
-        do { try asset.verify(partial) }
+        // A lock follows the inode, not its name. Hash the locked file itself.
+        try checkIdentity(fd, partial, asset.size)
+        do { try asset.verify(file) }
         catch Failure.integrity {
+            try checkIdentity(fd, partial, asset.size)
             try file.truncate(atOffset: 0)
             throw Failure.integrity
+        }
+        try Task.checkCancellation()
+        try checkIdentity(fd, partial, asset.size)
+        if let destination {
+            try FileManager.default.moveItem(at: partial, to: destination)
+            try checkIdentity(fd, destination, asset.size)
         }
     }
 

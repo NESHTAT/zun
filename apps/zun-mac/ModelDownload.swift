@@ -29,6 +29,10 @@ enum InklingSource {
         func verify(_ url: URL) throws {
             let file = try FileHandle(forReadingFrom: url)
             defer { try? file.close() }
+            try verify(file)
+        }
+
+        func verify(_ file: FileHandle) throws {
             guard try file.seekToEnd() == UInt64(size) else { throw Failure.integrity }
             try file.seek(toOffset: 0)
             // A one-pass checksum should not fill the file cache just before launch.
@@ -202,10 +206,10 @@ enum InklingSource {
             if asset.resumable {
                 let partial = WeightTransfer.path(root, asset)
                 let previous = saved[partial] ?? 0
-                try await WeightTransfer.fetch(session: session, url: url, asset: asset, partial: partial) { bytes in
+                try await WeightTransfer.fetch(session: session, url: url, asset: asset, partial: partial,
+                                               destination: destination) { bytes in
                     progress(budget.progress(base + bytes - previous))
                 }
-                try fs.moveItem(at: partial, to: destination)
                 completed.append((destination, partial))
                 if variant != nil { _ = try GGUFModel.inspect(destination) }
                 done += asset.size - previous
