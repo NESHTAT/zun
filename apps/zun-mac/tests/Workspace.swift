@@ -528,20 +528,30 @@ enum WorkspaceSmoke {
         check()
         catalog.useWorkspaceFixture(server: true, miraiFree: 24 * gib)
         let before = PreviewProbe.reads
-        check()
-        precondition(PreviewProbe.reads == before)
+        func checkPreview(_ phase: String, expected: Int, waitForRead: Bool = false, line: Int = #line) {
+            step("memory preview: \(phase)", line: line)
+            // SwiftUI schedules .task asynchronously. Wait for its first sample,
+            // staying below the five-second refresh interval, then check for duplicates.
+            if waitForRead {
+                let deadline = ContinuousClock.now + .seconds(2)
+                while PreviewProbe.reads - before < expected && ContinuousClock.now < deadline {
+                    RunLoop.main.run(until: Date().addingTimeInterval(0.01))
+                }
+            }
+            check(line: line)
+            let actual = PreviewProbe.reads - before
+            precondition(actual == expected, "Memory preview \(phase): expected \(expected) reads, got \(actual)")
+        }
+        checkPreview("hidden", expected: 0)
         route.visible = true
-        check()
-        precondition(PreviewProbe.reads == before + 1)
+        checkPreview("visible", expected: 1, waitForRead: true)
         route.visible = false
-        check()
+        checkPreview("hidden again", expected: 1)
         route.page = .about
         route.visible = true
-        check()
-        precondition(PreviewProbe.reads == before + 1)
+        checkPreview("covered", expected: 1)
         route.page = .chat
-        check()
-        precondition(PreviewProbe.reads == before + 2)
+        checkPreview("restored", expected: 2, waitForRead: true)
         route.visible = false
         catalog.useWorkspaceFixture()
         check()
