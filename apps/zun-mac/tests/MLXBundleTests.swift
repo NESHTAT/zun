@@ -538,7 +538,12 @@ enum MLXBundleTests {
         }
         number(3, 4)
         number(1)
-        number(2)
+        number(4)
+        for key in ["custom.a", "custom.b"] {
+            string(key)
+            number(4, 4)
+            number(1, 4)
+        }
         string("general.architecture")
         number(8, 4)
         string("qwen3")
@@ -559,6 +564,25 @@ enum MLXBundleTests {
         try fixture.write(to: url)
         let item = try await ModelImport.inspect(url)
         precondition(item.gguf?.id == url.path && item.size == fixture.count)
+        for (field, byte) in [("custom.b", UInt8(97)), ("custom.b", 0), ("custom.b", 255),
+                              ("qwen3", 0), ("qwen3", 255), ("weight", 0), ("weight", 255)] {
+            var changed = fixture
+            let range = changed.range(of: Data(field.utf8))!
+            changed[range.upperBound - 1] = byte
+            try changed.write(to: url)
+            do { _ = try await ModelImport.inspect(url); fatalError("Accepted ambiguous GGUF field: \(field)") }
+            catch InklingSource.Failure.integrity {}
+        }
+        // Tokenizer values are opaque, not directory identifiers.
+        var valid = fixture
+        let token = valid.range(of: Data("α".utf8))!
+        valid.replaceSubrange(token, with: [0xff, 0])
+        let tensor = valid.range(of: Data("weight".utf8))!
+        valid.replaceSubrange(tensor, with: "вес".utf8)
+        try valid.write(to: url)
+        _ = try await ModelImport.inspect(url)
+        print("GGUF import: duplicate key, NUL, invalid UTF-8, Unicode tensor and opaque token passed")
+        try fixture.write(to: url)
         let link = folder.appendingPathComponent("alias.gguf")
         try FileManager.default.createSymbolicLink(at: link, withDestinationURL: url)
         let linked = try? await ModelImport.inspect(link)

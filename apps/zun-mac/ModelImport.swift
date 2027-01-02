@@ -80,7 +80,10 @@ private struct GGUFDirectory {
         guard n > 0 else { throw Self.invalid }
         let start = cursor
         try skip(n)
-        return String(decoding: bytes[start..<cursor], as: UTF8.self)
+        let raw = bytes[start..<cursor]
+        guard !raw.contains(0), let value = String(bytes: raw, encoding: .utf8)
+        else { throw Self.invalid }
+        return value
     }
 
     mutating func skipValues(_ type: Int, count: Int) throws {
@@ -107,9 +110,10 @@ private struct GGUFDirectory {
         let tensors = try number(8, limit: 100_000)
         let fields = try number(8, limit: 100_000)
         var alignment = 32
-        var architecture = false
+        var keys = Set<String>()
         for _ in 0..<fields {
             let key = try name()
+            guard keys.insert(key).inserted else { throw Self.invalid }
             let type = try number(4)
             if key == "general.alignment" {
                 guard type == 4 else { throw Self.invalid }
@@ -120,16 +124,15 @@ private struct GGUFDirectory {
                 try skip(2)
                 guard bytes[cursor - 2] == 1, bytes[cursor - 1] == 0 else { throw Self.invalid }
             } else if key == "general.architecture" {
-                guard type == 8, !architecture else { throw Self.invalid }
+                guard type == 8 else { throw Self.invalid }
                 _ = try name()
-                architecture = true
             } else if type == 9 {
                 let element = try number(4)
                 let count = try number(8, limit: 4_000_000)
                 try skipValues(element, count: count)
             } else { try skipValues(type, count: 1) }
         }
-        guard architecture, tensors > 0 else { throw Self.invalid }
+        guard keys.contains("general.architecture"), tensors > 0 else { throw Self.invalid }
         var ranges: [Range<Int>] = []
         var names = Set<String>()
         for _ in 0..<tensors {
