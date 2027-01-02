@@ -84,6 +84,42 @@ struct MLXBundle {
         return members == count(object)
     }
 
+    // Swift's `as? Int` also accepts 4.0 and 4e0, unlike serde_json::Value::as_u64.
+    private static func integer(_ value: Any?) -> Int? {
+        guard let number = value as? NSNumber, CFGetTypeID(number) != CFBooleanGetTypeID(),
+              !CFNumberIsFloatType(number) else { return nil }
+        return number as? Int
+    }
+
+    private static func validateVocabulary(_ url: URL) throws {
+        let data = try Data(contentsOf: url, options: .mappedIfSafe)
+        guard data.count <= 64 << 20, !data.contains(0),
+              let root = try JSONSerialization.jsonObject(with: data) as? NSDictionary,
+              let model = root["model"] as? NSDictionary else { throw InklingSource.Failure.integrity }
+        let type = model["type"] as? String
+        // Keep the original NSString keys: Swift dictionaries merge canonically
+        // equivalent spellings that can represent different token IDs.
+        if let vocab = model["vocab"] as? NSDictionary {
+            guard model["type"] == nil || ["BPE", "WordPiece", "WordLevel"].contains(type ?? ""),
+                  vocab.count > 0 else { throw InklingSource.Failure.integrity }
+            var ids = Set<UInt32>()
+            for value in vocab.objectEnumerator() {
+                guard let raw = integer(value), let id = UInt32(exactly: raw), ids.insert(id).inserted
+                else { throw InklingSource.Failure.integrity }
+            }
+        } else {
+            guard model["type"] == nil || type == "Unigram",
+                  let vocab = model["vocab"] as? NSArray, vocab.count > 0 else {
+                throw InklingSource.Failure.integrity
+            }
+            for row in vocab {
+                guard let pair = row as? NSArray, pair.count == 2, pair[0] is String,
+                      let score = pair[1] as? NSNumber, CFGetTypeID(score) != CFBooleanGetTypeID(),
+                      score.doubleValue.isFinite else { throw InklingSource.Failure.integrity }
+            }
+        }
+    }
+
     // Called after verifying the small files and before requesting any weights.
     func validateMetadata(_ stage: URL) throws {
         let index = "model.safetensors.index.json"
@@ -94,12 +130,6 @@ struct MLXBundle {
                 throw InklingSource.Failure.integrity
             }
             return obj
-        }
-        // Swift's `as? Int` also accepts 4.0 and 4e0, unlike serde_json::Value::as_u64.
-        func integer(_ value: Any?) -> Int? {
-            guard let number = value as? NSNumber, CFGetTypeID(number) != CFBooleanGetTypeID(),
-                  !CFNumberIsFloatType(number) else { return nil }
-            return number as? Int
         }
         let config = try object("config.json"), tokenizer = try object("tokenizer_config.json")
         for item in [config, tokenizer] {
@@ -113,8 +143,8 @@ struct MLXBundle {
         let names = Set(assets.map(\.name))
         guard config["model_type"] as? String == architecture,
               let q = config["quantization"] as? [String: Any],
-              let bits = integer(q["bits"]), [2, 3, 4, 5, 6, 8].contains(bits),
-              let group = integer(q["group_size"]), [32, 64, 128].contains(group),
+              let bits = Self.integer(q["bits"]), [2, 3, 4, 5, 6, 8].contains(bits),
+              let group = Self.integer(q["group_size"]), [32, 64, 128].contains(group),
               q["mode"] == nil || q["mode"] as? String == "affine"
         else { throw InklingSource.Failure.integrity }
         // Transformers prefers the standalone template, even if an inline one exists.
@@ -134,5 +164,6 @@ struct MLXBundle {
                   Set(map.values) == Set(names.filter { $0.hasSuffix(".safetensors") })
             else { throw InklingSource.Failure.integrity }
         }
+        try Self.validateVocabulary(stage.appendingPathComponent("tokenizer.json"))
     }
 }

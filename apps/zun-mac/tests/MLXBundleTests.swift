@@ -2695,7 +2695,22 @@ enum MLXBundleTests {
         }
         try write("config.json", #"{"model_type":"qwen2","quantization":{"bits":4,"group_size":64}}"#)
         try write("tokenizer_config.json", #"{"chat_template":"test"}"#)
+        precondition((try? bundle.validateMetadata(tmp)) == nil)
+        for invalid in ["", "{", "{}", #"{"model":{"vocab":{}}}"#,
+                        #"{"model":{"vocab":{"a":-1}}}"#, #"{"model":{"vocab":{"a":4294967296}}}"#,
+                        #"{"model":{"vocab":{"a":true}}}"#, #"{"model":{"vocab":{"a":1.0}}}"#,
+                        #"{"model":{"vocab":{"é":0,"e\u0301":0}}}"#, #"{"model":{"type":42,"vocab":{"x":0}}}"#,
+                        #"{"model":{"vocab":{"a":1,"b":1}}}"#, #"{"model":{"type":"BPE","vocab":[["x",0]]}}"#,
+                        #"{"model":{"type":"Unigram","vocab":{"x":0}}}"#, #"{"model":{"vocab":[]}}"#,
+                        #"{"model":{"vocab":[["a"]]}}"#, #"{"model":{"vocab":[["a",false]]}}"#] {
+            try write("tokenizer.json", invalid)
+            precondition((try? bundle.validateMetadata(tmp)) == nil)
+        }
+        try write("tokenizer.json", #"{"model":{"type":"Unigram","vocab":[["<unk>",0],["слово",-1.2]]}}"#)
         try bundle.validateMetadata(tmp)
+        try write("tokenizer.json", #"{"model":{"type":"BPE","vocab":{"é":0,"e\u0301":1,"я":2},"merges":[]}}"#)
+        try bundle.validateMetadata(tmp)
+        print("MLX vocabulary: missing, malformed, ID range, duplicate IDs, Unigram, BPE and Unicode passed")
         for bits in ["4.0", "4e0", "4.0000000000000001", #""4""#, #"4,"b\u0069ts":4"#] {
             try config(bits: bits)
             precondition((try? bundle.validateMetadata(tmp)) == nil)
