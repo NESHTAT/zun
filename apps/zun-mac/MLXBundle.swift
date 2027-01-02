@@ -61,11 +61,36 @@ struct MLXBundle {
         return Self(repo: model.id, revision: info.sha, architecture: architecture, assets: metadata + weights, total: total)
     }
 
+    // Foundation collapses duplicate JSON keys, including escaped spellings.
+    // In valid UTF-8 JSON each colon outside a string represents one member.
+    private static func indexHasUniqueKeys(_ data: Data, object: [String: Any]) -> Bool {
+        var quoted = false, escaped = false, members = 0
+        for byte in data {
+            if byte == 0 { return false } // Exclude UTF-16/32 auto-detection.
+            if escaped { escaped = false }
+            else if quoted && byte == 92 { escaped = true }
+            else if byte == 34 { quoted.toggle() }
+            else if !quoted && byte == 58 { members += 1 }
+        }
+        func count(_ value: Any) -> Int {
+            if let dict = value as? [String: Any] {
+                return dict.values.reduce(dict.count) { $0 + count($1) }
+            }
+            if let array = value as? [Any] {
+                return array.reduce(0) { $0 + count($1) }
+            }
+            return 0
+        }
+        return members == count(object)
+    }
+
     // Called after verifying the small files and before requesting any weights.
     func validateMetadata(_ stage: URL) throws {
+        let index = "model.safetensors.index.json"
         func object(_ name: String) throws -> [String: Any] {
             let data = try Data(contentsOf: stage.appendingPathComponent(name))
-            guard let obj = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+            guard let obj = try JSONSerialization.jsonObject(with: data) as? [String: Any],
+                  name != index || Self.indexHasUniqueKeys(data, object: obj) else {
                 throw InklingSource.Failure.integrity
             }
             return obj
@@ -83,9 +108,9 @@ struct MLXBundle {
               q["mode"] == nil || q["mode"] as? String == "affine",
               names.contains("chat_template.jinja") || !(tokenizer["chat_template"] as? String ?? "").isEmpty
         else { throw InklingSource.Failure.integrity }
-        let index = "model.safetensors.index.json"
         if names.contains(index) {
             guard let map = try object(index)["weight_map"] as? [String: String],
+                  map[""] == nil,
                   Set(map.values) == Set(names.filter { $0.hasSuffix(".safetensors") })
             else { throw InklingSource.Failure.integrity }
         }
