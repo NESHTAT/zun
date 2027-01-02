@@ -36,9 +36,7 @@ struct MLXBundle {
             }
             let asset = InklingSource.Asset(name: name, size: size, hash: hash)
             if weight {
-                guard name == "model.safetensors" ||
-                        name.range(of: #"^model-[0-9]{5}-of-[0-9]{5}\.safetensors\z"#, options: .regularExpression) != nil,
-                      (16...(1 << 40)).contains(size), weights.count < 256 else { throw InklingSource.Failure.integrity }
+                guard (16...(1 << 40)).contains(size), weights.count < 256 else { throw InklingSource.Failure.integrity }
                 weights.append(asset)
             } else {
                 let limit = name == "tokenizer.json" ? 64 : name == "chat_template.jinja" ? 1 : 16
@@ -47,9 +45,19 @@ struct MLXBundle {
             }
             total += size
         }
-        guard required.isSubset(of: names), !weights.isEmpty,
-              names.contains("model.safetensors") ? weights.count == 1 : names.contains(index)
+        // Partial downloads are addressed by digest. Two shards cannot share a path.
+        guard required.isSubset(of: names), !weights.isEmpty, Set(weights.map(\.hash)).count == weights.count
         else { throw InklingSource.Failure.integrity }
+        if names.contains("model.safetensors") {
+            guard weights.count == 1 else { throw InklingSource.Failure.integrity }
+        } else {
+            // Derive the expected names from the bounded file count, not a remote suffix.
+            guard names.contains(index) else { throw InklingSource.Failure.integrity }
+            for part in 1...weights.count {
+                let expected = String(format: "model-%05d-of-%05d.safetensors", part, weights.count)
+                guard names.contains(expected) else { throw InklingSource.Failure.integrity }
+            }
+        }
         return Self(repo: model.id, revision: info.sha, architecture: architecture, assets: metadata + weights, total: total)
     }
 
