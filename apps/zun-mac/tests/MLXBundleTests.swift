@@ -2647,9 +2647,34 @@ enum MLXBundleTests {
         func write(_ file: String, _ body: String) throws {
             try Data(body.utf8).write(to: tmp.appendingPathComponent(file))
         }
+        func config(bits: String = "4", group: String = "64", trust: String = "false") throws {
+            try write("config.json", """
+                {"model_type":"qwen2","trust_remote_code":\(trust),"quantization":{"bits":\(bits),"group_size":\(group)}}
+                """)
+        }
         try write("config.json", #"{"model_type":"qwen2","quantization":{"bits":4,"group_size":64}}"#)
         try write("tokenizer_config.json", #"{"chat_template":"test"}"#)
         try bundle.validateMetadata(tmp)
+        for bits in ["4.0", "4e0", "4.0000000000000001", #""4""#, #"4,"b\u0069ts":4"#] {
+            try config(bits: bits)
+            precondition((try? bundle.validateMetadata(tmp)) == nil)
+        }
+        try config(group: "64.0")
+        precondition((try? bundle.validateMetadata(tmp)) == nil)
+        for trust in ["true", "0", #""false""#] {
+            try config(trust: trust)
+            precondition((try? bundle.validateMetadata(tmp)) == nil)
+            try config()
+            try write("tokenizer_config.json", #"{"chat_template":"test","trust_remote_code":\#(trust)}"#)
+            precondition((try? bundle.validateMetadata(tmp)) == nil)
+            try write("tokenizer_config.json", #"{"chat_template":"test"}"#)
+        }
+        try config()
+        try write("tokenizer_config.json", #"{"chat_template":"a","chat_template":"b"}"#)
+        precondition((try? bundle.validateMetadata(tmp)) == nil)
+        try write("tokenizer_config.json", #"{"chat_template":"test","trust_remote_code":false}"#)
+        try bundle.validateMetadata(tmp)
+        print("MLX config: integer quantization, duplicate keys, explicit false and retry passed")
         try write(index, #"{"weight_map":{"x":"absent.safetensors"}}"#)
         precondition((try? split.validateMetadata(tmp)) == nil)
         try write(index, "{\"weight_map\":{\"x\":\"\(part)\"}}")

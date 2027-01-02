@@ -63,7 +63,7 @@ struct MLXBundle {
 
     // Foundation collapses duplicate JSON keys, including escaped spellings.
     // In valid UTF-8 JSON each colon outside a string represents one member.
-    private static func indexHasUniqueKeys(_ data: Data, object: [String: Any]) -> Bool {
+    private static func hasUniqueKeys(_ data: Data, object: [String: Any]) -> Bool {
         var quoted = false, escaped = false, members = 0
         for byte in data {
             if byte == 0 { return false } // Exclude UTF-16/32 auto-detection.
@@ -90,21 +90,31 @@ struct MLXBundle {
         func object(_ name: String) throws -> [String: Any] {
             let data = try Data(contentsOf: stage.appendingPathComponent(name))
             guard let obj = try JSONSerialization.jsonObject(with: data) as? [String: Any],
-                  name != index || Self.indexHasUniqueKeys(data, object: obj) else {
+                  Self.hasUniqueKeys(data, object: obj) else {
                 throw InklingSource.Failure.integrity
             }
             return obj
         }
+        // Swift's `as? Int` also accepts 4.0 and 4e0, unlike serde_json::Value::as_u64.
+        func integer(_ value: Any?) -> Int? {
+            guard let number = value as? NSNumber, CFGetTypeID(number) != CFBooleanGetTypeID(),
+                  !CFNumberIsFloatType(number) else { return nil }
+            return number as? Int
+        }
         let config = try object("config.json"), tokenizer = try object("tokenizer_config.json")
         for item in [config, tokenizer] {
-            guard item["auto_map"] == nil, item["model_file"] == nil, item["custom_pipelines"] == nil,
-                  item["trust_remote_code"] as? Bool != true else { throw InklingSource.Failure.integrity }
+            guard item["auto_map"] == nil, item["model_file"] == nil, item["custom_pipelines"] == nil
+            else { throw InklingSource.Failure.integrity }
+            if let trust = item["trust_remote_code"] {
+                guard let flag = trust as? NSNumber, CFGetTypeID(flag) == CFBooleanGetTypeID(),
+                      !flag.boolValue else { throw InklingSource.Failure.integrity }
+            }
         }
         let names = Set(assets.map(\.name))
         guard config["model_type"] as? String == architecture,
               let q = config["quantization"] as? [String: Any],
-              [2, 3, 4, 5, 6, 8].contains(q["bits"] as? Int ?? 0),
-              [32, 64, 128].contains(q["group_size"] as? Int ?? 0),
+              let bits = integer(q["bits"]), [2, 3, 4, 5, 6, 8].contains(bits),
+              let group = integer(q["group_size"]), [32, 64, 128].contains(group),
               q["mode"] == nil || q["mode"] as? String == "affine",
               names.contains("chat_template.jinja") || !(tokenizer["chat_template"] as? String ?? "").isEmpty
         else { throw InklingSource.Failure.integrity }
