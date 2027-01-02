@@ -45,11 +45,13 @@ final class WeightTransfer: NSObject, URLSessionDataDelegate, @unchecked Sendabl
         guard unlink(url.path) == 0 else { throw Failure.integrity }
     }
 
-    private static func checkIdentity(_ fd: Int32, _ url: URL, _ size: Int64) throws {
+    @discardableResult
+    private static func checkIdentity(_ fd: Int32, _ url: URL, _ size: Int64) throws -> Int64 {
         var held = stat(), named = stat()
         guard fstat(fd, &held) == 0, valid(held, size),
               lstat(url.path, &named) == 0, held.st_dev == named.st_dev,
               held.st_ino == named.st_ino else { throw Failure.integrity }
+        return held.st_size
     }
 
     private init(asset: InklingSource.Asset, file: FileHandle, offset: Int64,
@@ -70,16 +72,15 @@ final class WeightTransfer: NSObject, URLSessionDataDelegate, @unchecked Sendabl
         guard fd >= 0 else { throw Failure.integrity }
         let file = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
         defer { try? file.close() }
-        var st = stat()
         // Keep the exclusive lock across retries. Resume from the bytes actually
         // written, not the last (throttled) progress update or a signed CDN URL.
         var attempt = 0
         while true {
             try Task.checkCancellation()
-            guard fstat(fd, &st) == 0, valid(st, asset.size) else { throw Failure.integrity }
-            let start = st.st_size
-            // Only the first request uses the preflight offset. Retries include our own writes.
-            guard attempt > 0 || start == budgetedOffset else { throw Failure.integrity }
+            let start = try checkIdentity(fd, partial, asset.size)
+            // External writes can change the length without moving our file offset.
+            let expected = attempt == 0 ? budgetedOffset : try Int64(file.offset())
+            guard start == expected else { throw Failure.integrity }
             report(start)
             if start == asset.size { break }
             try file.seek(toOffset: UInt64(start))

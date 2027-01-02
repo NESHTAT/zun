@@ -3295,6 +3295,31 @@ enum MLXBundleTests {
         }
         try prefix.write(to: partial, options: .withoutOverwriting)
         print("Weights: stale budget rejected before progress or network after shrink, growth and removal")
+        let interrupted = URL(string: "https://example.invalid/interrupted-range")!
+        for length in [1, 4, 3] {
+            let displaced = tmp.appendingPathComponent("displaced")
+            do {
+                try await WeightTransfer.fetch(session: session, url: interrupted, asset: asset, partial: partial,
+                                               budgetedOffset: budgeted, retries: 1) { offset in
+                    precondition(offset == budgeted && !FileManager.default.fileExists(atPath: displaced.path))
+                    if length == 3 {
+                        try! FileManager.default.moveItem(at: partial, to: displaced)
+                        try! prefix.write(to: partial, options: .withoutOverwriting)
+                    } else {
+                        precondition(truncate(partial.path, off_t(length)) == 0)
+                    }
+                }
+                fatalError("Retried a changed partial")
+            } catch InklingSource.Failure.integrity {}
+            let expected = (prefix + Data([0])).prefix(length)
+            precondition((try? Data(contentsOf: partial)) == expected)
+            if length == 3 {
+                precondition((try? Data(contentsOf: displaced)) == prefix)
+                try FileManager.default.removeItem(at: displaced)
+            }
+            try prefix.write(to: partial)
+        }
+        print("Weights: automatic retry refused after shrink, growth and same-size replacement")
         for route in ["wrong-range", "ignored-range", "too-long"] {
             do { try await fetch(route); preconditionFailure("accepted invalid response") }
             catch is InklingSource.Failure {}
@@ -3373,7 +3398,7 @@ private final class WeightProtocol: URLProtocol {
         let range = request.value(forHTTPHeaderField: "Range")
         let initial = route == "auto-resume" && range == nil
         precondition(initial || ["full", "interrupted", "truncated"].contains(route) ? range == nil : range == "bytes=3-")
-        if route == "interrupted" {
+        if route == "interrupted" || route == "interrupted-range" {
             client?.urlProtocol(self, didFailWithError: URLError(.networkConnectionLost))
             return
         }
