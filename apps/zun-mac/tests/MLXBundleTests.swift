@@ -522,6 +522,31 @@ enum MLXBundleTests {
         catch InklingSource.Failure.integrity {}
         let retained = try Data(contentsOf: file)
         precondition(retained == data)
+        // Keep the entire inspected header unchanged; edit only the final byte.
+        data.append(Data(repeating: 0, count: 16 << 10))
+        try data.write(to: file)
+        let selected = try GGUFModel.inspect(file)
+        try selected.validate()
+        print("GGUF identity: initial selection validated")
+        try data.write(to: file, options: .atomic)
+        do { try selected.validate(); fatalError("accepted replacement GGUF") }
+        catch InklingSource.Failure.integrity {}
+        let replacement = try GGUFModel.inspect(file)
+        try replacement.validate()
+        print("GGUF identity: replacement validated after refresh")
+        let writer = try FileHandle(forWritingTo: file)
+        try writer.seek(toOffset: UInt64(data.count - 1))
+        try writer.write(contentsOf: Data([1]))
+        try writer.close()
+        try fs.setAttributes([.modificationDate: Date(timeIntervalSince1970: 123456789)], ofItemAtPath: file.path)
+        do { try replacement.validate(); fatalError("accepted edited GGUF") }
+        catch InklingSource.Failure.integrity {}
+        guard let refreshed = GGUFModel.scan(dir).first(where: {
+            $0.file.standardizedFileURL == file.standardizedFileURL
+        }) else { fatalError("Missing GGUF after rescan") }
+        precondition(refreshed.stamp?.inode == replacement.stamp?.inode && refreshed.size == replacement.size)
+        try refreshed.validate()
+        print("GGUF identity: unchanged, atomic replacement, same-size edit and rescan passed")
         try await checkModelImport(in: dir)
         print("Local selection: manual, managed, disk full, conflict, symlink and changed checksum passed")
     }

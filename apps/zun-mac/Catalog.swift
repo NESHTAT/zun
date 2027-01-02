@@ -631,12 +631,13 @@ final class Catalog: ObservableObject {
                     if let requested {
                         let current = try await ModelImport.inspect(requested.url)
                         guard current.size == requested.size, current.format == requested.format,
+                              current.gguf?.stamp == requested.gguf?.stamp,
                               current.gguf?.layout == requested.gguf?.layout,
                               current.gguf?.museGlimmer == requested.gguf?.museGlimmer else {
                             throw InklingSource.Failure.integrity
                         }
                         if let file = current.gguf {
-                            guard files.contains(where: { $0.id == file.id && $0.size == file.size && $0.layout == file.layout })
+                            guard files.contains(where: { $0.id == file.id && $0.stamp == file.stamp && $0.layout == file.layout })
                             else { throw InklingSource.Failure.integrity }
                         } else {
                             guard path.standardizedFileURL.path == current.url.deletingLastPathComponent().path,
