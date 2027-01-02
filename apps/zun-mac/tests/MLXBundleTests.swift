@@ -544,7 +544,7 @@ enum MLXBundleTests {
         guard let refreshed = GGUFModel.scan(dir).first(where: {
             $0.file.standardizedFileURL == file.standardizedFileURL
         }) else { fatalError("Missing GGUF after rescan") }
-        precondition(refreshed.stamp?.inode == replacement.stamp?.inode && refreshed.size == replacement.size)
+        precondition(refreshed.stamp?.weights.inode == replacement.stamp?.weights.inode && refreshed.size == replacement.size)
         try refreshed.validate()
         print("GGUF identity: unchanged, atomic replacement, same-size edit and rescan passed")
         try await checkModelImport(in: dir)
@@ -2833,6 +2833,47 @@ enum MLXBundleTests {
         precondition(vision.estimate(available: visionBudget, cache: .small).status == "PREFLIGHT_OK")
         let visionArgs = vision.arguments(alias: "vision", cache: .small)
         precondition(visionArgs.contains("--mmproj") && visionArgs[visionArgs.firstIndex(of: "--ctx-size")! + 1] == "8192")
+        try checkProjector(vision)
+    }
+
+    private static func checkProjector(_ vision: GGUFModel) throws {
+        let fs = FileManager.default
+        let other = vision.file.deletingLastPathComponent().appendingPathComponent("other.bin")
+        // Sparse fixtures: only the header is written, no model data.
+        func sparse(_ url: URL, size: UInt64) throws {
+            var bytes = Data("GGUF".utf8) + Data(repeating: 0, count: 20)
+            bytes[4] = 3
+            bytes[8] = 1
+            try bytes.write(to: url, options: .withoutOverwriting)
+            let handle = try FileHandle(forWritingTo: url)
+            defer { try? handle.close() }
+            try handle.truncate(atOffset: size)
+        }
+        func reject(_ model: GGUFModel) throws {
+            do { try model.validate(); fatalError("Accepted invalid projector") }
+            catch InklingSource.Failure.integrity {}
+        }
+        try sparse(vision.file, size: UInt64(vision.size))
+        defer { try? fs.removeItem(at: vision.file) }
+        let incomplete = try GGUFModel.inspect(vision.file)
+        try reject(incomplete)
+        try sparse(vision.projector, size: 921_704_448)
+        defer { try? fs.removeItem(at: vision.projector) }
+        try reject(incomplete)
+        let selected = try GGUFModel.inspect(vision.file)
+        try selected.validate()
+        try fs.moveItem(at: vision.projector, to: other)
+        defer { try? fs.removeItem(at: other) }
+        try sparse(vision.projector, size: 921_704_448)
+        try reject(selected)
+        let refreshed = try GGUFModel.inspect(vision.file)
+        precondition(refreshed.stamp?.weights == selected.stamp?.weights && refreshed.stamp != selected.stamp)
+        try refreshed.validate()
+        try fs.removeItem(at: vision.projector)
+        try reject(refreshed)
+        try fs.createSymbolicLink(at: vision.projector, withDestinationURL: other)
+        try reject(GGUFModel.inspect(vision.file))
+        print("GGUF projector: missing, late arrival, same-size replacement, rescan, removal and symlink passed")
     }
 
     static func checkNeutrino(_ folder: URL) async throws {
