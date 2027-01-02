@@ -4,6 +4,17 @@ import Foundation
 // Only for short-lived helpers. Keep launch on the caller's actor so that
 // stopping an MLX check cannot race the transition from configured to running.
 enum DiagnosticReport {
+    // Foundation can miss the exit notification while a short-lived helper
+    // is exiting. An already cancelled caller must still allow cleanup time.
+    static func awaitStop(until deadline: ContinuousClock.Instant,
+                          running: @escaping @Sendable () -> Bool) async {
+        await Task.detached(priority: .utility) {
+            while ContinuousClock.now < deadline && running() {
+                try? await Task.sleep(until: min(deadline, .now + .milliseconds(10)), clock: .continuous)
+            }
+        }.value
+    }
+
     static func run(_ p: Process, limit: Int, timeout: Duration, includeErrors: Bool = false,
                     isolation: isolated (any Actor)? = #isolation) async throws -> Data {
         let pipe = Pipe()
@@ -41,7 +52,7 @@ enum DiagnosticReport {
         } catch {
             if p.isRunning {
                 kill(p.processIdentifier, SIGKILL)
-                await Task.detached(priority: .utility) { p.waitUntilExit() }.value
+                await awaitStop(until: .now + .seconds(2)) { p.isRunning }
             }
             throw error
         }
