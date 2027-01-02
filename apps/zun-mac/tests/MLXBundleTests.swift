@@ -1564,23 +1564,23 @@ enum MLXBundleTests {
             let chat = LocalChat(root: root, model: "fixture", checking: false, stableSwap: false,
                                  limit: 8, thinking: false, instruction: "", lora: nil, paired: false)
             let p = chat.process
-            p.executableURL = URL(fileURLWithPath: "/usr/bin/env")
-            p.arguments = ["python3", "-I", "-u", "-c", #"""
-                import os, signal, sys, time
-                mode, path = sys.argv[1:]
-                signal.signal(signal.SIGTERM, signal.SIG_DFL if mode == "normal" else signal.SIG_IGN)
-                open(path, "w").close()
-                if mode == "invalid":
-                    print('{"error":"fixture failure"}')
-                if mode == "eof":
-                    os.close(1)
-                    os.close(2)
-                time.sleep(20)
-                """#, mode, marker.path]
+            // Signal readiness after installing the disposition. exec preserves
+            // ignored signals and keeps the fixture in the same process.
+            p.executableURL = URL(fileURLWithPath: "/bin/sh")
+            p.arguments = ["-c", #"""
+                if [ "$1" != normal ]; then trap '' TERM; fi
+                : > "$2"
+                case "$1" in
+                    invalid) printf '%s\n' '{"error":"fixture failure"}' ;;
+                    eof) exec 1>&- 2>&- ;;
+                esac
+                exec /bin/sleep 20
+                """#, "fixture", mode, marker.path]
             defer { if p.isRunning { kill(p.processIdentifier, SIGKILL) } }
             runtime.problem = ""
             try runtime.startLocalFixture(chat)
-            try await wait("\(mode) startup") { fs.fileExists(atPath: marker.path) }
+            try await wait("\(mode) startup") { !p.isRunning || fs.fileExists(atPath: marker.path) }
+            precondition(p.isRunning, "Local fixture exited during \(mode) startup: \(p.terminationStatus)")
             if mode == "invalid" || mode == "eof" {
                 try await wait("\(mode) reader") { runtime.status.state == "stopping" }
             } else {
