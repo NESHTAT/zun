@@ -1493,34 +1493,37 @@ enum MLXBundleTests {
         defer { if other.isRunning { other.terminate() } }
         let runtime = Runtime()
         runtime.draft = "Черновик"
-        func wait(_ condition: () -> Bool) async throws {
+        func wait(_ phase: String, _ condition: () -> Bool) async throws {
             let deadline = ContinuousClock.now + .seconds(8)
             while !condition() {
-                precondition(ContinuousClock.now < deadline, "Local stop timed out")
+                precondition(ContinuousClock.now < deadline, "Local stop timed out: \(phase), state=\(runtime.status.state)")
                 try await Task.sleep(for: .milliseconds(10))
             }
         }
-        for mode in ["ignore", "invalid", "normal"] {
+        for mode in ["ignore", "invalid", "eof", "normal"] {
             let marker = root.appendingPathComponent(mode)
             let chat = LocalChat(root: root, model: "fixture", checking: false, stableSwap: false,
                                  limit: 8, thinking: false, instruction: "", lora: nil, paired: false)
             let p = chat.process
             p.executableURL = URL(fileURLWithPath: "/usr/bin/env")
             p.arguments = ["python3", "-I", "-u", "-c", #"""
-                import signal, sys, time
+                import os, signal, sys, time
                 mode, path = sys.argv[1:]
                 signal.signal(signal.SIGTERM, signal.SIG_DFL if mode == "normal" else signal.SIG_IGN)
                 open(path, "w").close()
                 if mode == "invalid":
                     print('{"error":"fixture failure"}')
+                if mode == "eof":
+                    os.close(1)
+                    os.close(2)
                 time.sleep(20)
                 """#, mode, marker.path]
             defer { if p.isRunning { kill(p.processIdentifier, SIGKILL) } }
             runtime.problem = ""
             try runtime.startLocalFixture(chat)
-            try await wait { fs.fileExists(atPath: marker.path) }
-            if mode == "invalid" {
-                try await wait { runtime.status.state == "stopping" }
+            try await wait("\(mode) startup") { fs.fileExists(atPath: marker.path) }
+            if mode == "invalid" || mode == "eof" {
+                try await wait("\(mode) reader") { runtime.status.state == "stopping" }
             } else {
                 runtime.stop()
             }
@@ -1530,13 +1533,14 @@ enum MLXBundleTests {
                 precondition(p.isRunning && runtime.child === p && runtime.local === chat)
                 precondition(runtime.status.state == "stopping" && !runtime.canChatLocally(Catalog()))
             }
-            try await wait { runtime.child == nil }
+            try await wait("\(mode) exit") { runtime.child == nil }
             precondition(!p.isRunning && runtime.local == nil && !runtime.asking && other.isRunning)
             precondition(p.terminationStatus == (mode == "normal" ? SIGTERM : SIGKILL))
-            precondition(runtime.problem == (mode == "invalid" ? "fixture failure" : ""))
+            let expected = mode == "eof" ? URLError(.timedOut).localizedDescription : (mode == "invalid" ? "fixture failure" : "")
+            precondition(runtime.problem == expected)
             precondition(runtime.draft == "Черновик" && runtime.status.state == "stopped")
         }
-        print("Local CLI: stop, ignored termination, read failure, draft and retry passed")
+        print("Local CLI: stop, ignored termination, read failure, stalled EOF, draft and retry passed")
     }
 
     @MainActor static func checkLocalFrames() async throws {
