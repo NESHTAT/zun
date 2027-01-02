@@ -2305,6 +2305,7 @@ enum MLXBundleTests {
         try write(blob.name, "hEllo\n")
         precondition((try? blob.verify(tmp.appendingPathComponent(blob.name))) == nil)
         print("Shared GGUF/MLX manifest, pinned selection, metadata gate and Git blob checks passed")
+        try checkQwenDownloadBudget()
         try await checkResume(tmp)
         let neutrino = tmp.appendingPathComponent("neutrino")
         try fs.createDirectory(at: neutrino, withIntermediateDirectories: false)
@@ -2736,6 +2737,27 @@ enum MLXBundleTests {
         let rejected = try? await ModelImport.inspect(folder)
         precondition(rejected == nil)
         print("Neutrino: base, optional Draft, corruption, symlink and disk reserve passed")
+    }
+
+    static func checkQwenDownloadBudget() throws {
+        let reserve: Int64 = 2 << 30
+        let prefix: Int64 = 16 << 30
+        let partial = Mirai.assets.first { $0.name == "speculator/model.safetensors" }!.size
+        for saved in [0, prefix + partial, Mirai.assets.filter(\.resumable).reduce(0, { $0 + $1.size })] {
+            let threshold = Mirai.total - saved + reserve
+            do {
+                _ = try InklingSource.DownloadBudget(assets: Mirai.assets, saved: saved, free: threshold)
+                preconditionFailure("Accepted Qwen4 without disk headroom")
+            } catch InklingSource.Failure.space {}
+            let plan = try InklingSource.DownloadBudget(assets: Mirai.assets, saved: saved, free: threshold + 1)
+            precondition(plan.progress(plan.saved) == Double(saved) / Double(Mirai.total))
+            precondition(plan.progress(Mirai.total - 1) < 1 && plan.progress(Mirai.total) == 1)
+        }
+        do {
+            _ = try InklingSource.DownloadBudget(assets: Mirai.assets, saved: 0, free: InklingSource.total + reserve + 1)
+            preconditionFailure("Accepted the smaller legacy budget for Qwen4")
+        } catch InklingSource.Failure.space {}
+        print("Qwen4 download: fresh, resumed, metadata only, disk reserve and progress passed")
     }
 
     static func checkResume(_ tmp: URL, name: String = "tiny.gguf") async throws {

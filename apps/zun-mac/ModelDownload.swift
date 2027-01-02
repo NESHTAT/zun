@@ -125,13 +125,27 @@ enum InklingSource {
         guard remaining >= 0, free > remaining, free - remaining > 2 << 30 else { throw Failure.space }
     }
 
+    struct DownloadBudget {
+        let total: Int64
+        let saved: Int64
+
+        init(assets: [Asset], saved: Int64, free: Int64) throws {
+            // Use the selected manifest for both disk admission and progress.
+            total = assets.reduce(Int64(0)) { $0 + $1.size }
+            guard total > 0, saved >= 0, saved <= total else { throw Failure.integrity }
+            try checkSpace(free: free, remaining: total - saved)
+            self.saved = saved
+        }
+
+        func progress(_ bytes: Int64) -> Double { Double(bytes) / Double(total) }
+    }
+
     static func install(at root: URL, variant: GGUFVariant? = nil, bundle: MLXBundle? = nil, mirai: Bool = false, pause: Pause,
                         progress: @escaping @Sendable (Double) -> Void) async throws {
         guard variant == nil || bundle == nil else { throw Failure.integrity }
         guard !mirai || (variant == nil && bundle == nil) else { throw Failure.integrity }
         let folder = mirai ? Mirai.standard : (bundle?.folder ?? variant?.folder ?? Self.folder)
         let assets = mirai ? Mirai.assets : (bundle?.assets ?? variant.map { [$0.asset] } ?? Self.assets)
-        let total = bundle?.total ?? variant?.asset.size ?? Self.total
         let fs = FileManager.default
         try fs.createDirectory(at: root, withIntermediateDirectories: true)
         let target = root.appendingPathComponent(folder)
@@ -139,15 +153,12 @@ enum InklingSource {
         let weights = assets.filter(\.resumable)
         let partials = weights.map { WeightTransfer.path(root, $0) }
         guard Set(partials).count == weights.count else { throw Failure.integrity }
-        var remaining = total
         var saved: [URL: Int64] = [:]
         for (asset, partial) in zip(weights, partials) {
-            let count = try WeightTransfer.saved(partial, size: asset.size)
-            saved[partial] = count
-            remaining -= count
+            saved[partial] = try WeightTransfer.saved(partial, size: asset.size)
         }
         let free = try root.resourceValues(forKeys: [.volumeAvailableCapacityKey]).volumeAvailableCapacity ?? 0
-        try checkSpace(free: Int64(free), remaining: remaining)
+        let budget = try DownloadBudget(assets: assets, saved: saved.values.reduce(0, +), free: Int64(free))
         let stagingRoot = root.appendingPathComponent(".zun-\(UUID().uuidString)")
         try fs.createDirectory(at: stagingRoot, withIntermediateDirectories: false)
         defer { try? fs.removeItem(at: stagingRoot) }
@@ -172,8 +183,8 @@ enum InklingSource {
         config.urlCredentialStorage = nil
         let session = URLSession(configuration: config)
         defer { session.invalidateAndCancel() }
-        var done = total - remaining
-        progress(Double(done) / Double(total))
+        var done = budget.saved
+        progress(budget.progress(done))
         var checked = false
         for asset in assets {
             try Task.checkCancellation()
@@ -192,7 +203,7 @@ enum InklingSource {
                 let partial = WeightTransfer.path(root, asset)
                 let previous = saved[partial] ?? 0
                 try await WeightTransfer.fetch(session: session, url: url, asset: asset, partial: partial) { bytes in
-                    progress(Double(base + bytes - previous) / Double(total))
+                    progress(budget.progress(base + bytes - previous))
                 }
                 try fs.moveItem(at: partial, to: destination)
                 completed.append((destination, partial))
@@ -208,7 +219,7 @@ enum InklingSource {
                         try await withCheckedThrowingContinuation { (completion: CheckedContinuation<Void, Error>) in
                             guard !Task.isCancelled else { completion.resume(throwing: CancellationError()); return }
                             task.delegate = Transfer(asset.size, destination: destination, completion: completion) { bytes in
-                                progress(Double(base + bytes) / Double(total))
+                                progress(budget.progress(base + bytes))
                             }
                             task.resume()
                         }
@@ -222,7 +233,7 @@ enum InklingSource {
             try asset.verify(destination)
             if variant != nil { _ = try GGUFModel.inspect(destination) }
             done += asset.size
-            progress(Double(done) / Double(total))
+            progress(budget.progress(done))
         }
         try Task.checkCancellation()
         if bundle != nil {
