@@ -452,7 +452,7 @@ final class Catalog: ObservableObject {
                 if let variant {
                     // A library download targets the exact Hub revision, even if a
                     // different repository uses the same filename.
-                    let match = recommended ? SmartSelect.localMatch(variant, in: ggufs) : .absent
+                    let match = recommended ? SmartSelect.downloadMatch(variant, root: root, installed: ggufs).local : .absent
                     if match == .conflict {
                         downloadError = text("File conflict. Choose manually.", "Конфликт файлов. Выберите вручную.")
                         return
