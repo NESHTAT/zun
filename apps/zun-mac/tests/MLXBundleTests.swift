@@ -1167,7 +1167,74 @@ enum MLXBundleTests {
         print("MLX: silent, partial, delayed admission and timely handshake passed")
     }
 
+    @MainActor static func checkDirectorySwitch() async throws {
+        struct Listing: ModelListing {
+            let folder: URL
+            let scan: @Sendable () async throws -> [ModelFolder]
+            func root() async throws -> URL { folder }
+            func list() async throws -> [ModelFolder] { try await scan() }
+        }
+        let fs = FileManager.default
+        let root = fs.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let old = root.appendingPathComponent("old")
+        let next = root.appendingPathComponent("next")
+        try fs.createDirectory(at: old, withIntermediateDirectories: true)
+        defer { try? fs.removeItem(at: root) }
+        let runtime = Runtime()
+        runtime.draft = "Сохранить вопрос"
+        let catalog = Catalog()
+        catalog.chatRuntime = runtime
+        catalog.useWorkspaceFixture(server: true, fixtureRoot: old)
+        let selection = catalog.selectionID
+        let name = catalog.selection!
+        @MainActor func preserved() {
+            precondition(catalog.root == old && catalog.selectionID == selection && catalog.serverMode)
+            precondition(catalog.selection == name && catalog.current?.name == name)
+            precondition(runtime.draft == "Сохранить вопрос" && runtime.child == nil)
+        }
+        let missing = Listing(folder: next) { fatalError("Tried listing a missing folder") }
+        let clean = Catalog()
+        await clean.refresh(using: missing, explicit: false)?.value
+        precondition(clean.message == nil && clean.root == next && !fs.fileExists(atPath: next.path))
+        let failed = catalog.refresh(using: missing, explicit: true)
+        preserved()
+        await failed?.value
+        preserved()
+        precondition(catalog.message != nil)
+        try fs.createDirectory(at: next, withIntermediateDirectories: false)
+        await catalog.refresh(using: Listing(folder: next) { throw POSIXError(.EACCES) }, explicit: true)?.value
+        preserved()
+        precondition(catalog.message != nil && !catalog.busy)
+        await catalog.refresh(using: Listing(folder: next) {
+            try FileManager.default.removeItem(at: next)
+            return []
+        }, explicit: true)?.value
+        preserved()
+        precondition(catalog.message != nil && !catalog.busy)
+        try fs.createDirectory(at: next, withIntermediateDirectories: false)
+
+        let gate = AsyncStream<Void>.makeStream()
+        let started = AsyncStream<Void>.makeStream()
+        let stale = catalog.refresh(using: Listing(folder: old) {
+            started.continuation.finish()
+            for await _ in gate.stream {}
+            return []
+        }, explicit: true)
+        for await _ in started.stream {}
+        preserved()
+        await catalog.refresh(using: Listing(folder: next) {
+            [ModelFolder(name: name, missing: [], mlx: false)]
+        }, explicit: true)?.value
+        gate.continuation.finish()
+        await stale?.value
+        precondition(catalog.root == next && catalog.selectionID != selection && catalog.selection == nil)
+        precondition(catalog.models.map(\.name) == [name] && !catalog.serverMode)
+        precondition(runtime.draft == "Сохранить вопрос" && runtime.child == nil)
+        print("Catalog directory: missing default, failed switch, stale scan and same-name retry passed")
+    }
+
     static func checkCatalogReports() async throws {
+        try await checkDirectorySwitch()
         func command(_ script: String) -> Process {
             let p = Process()
             p.executableURL = URL(fileURLWithPath: "/bin/sh")
