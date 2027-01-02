@@ -2116,10 +2116,9 @@ final class Runtime: ObservableObject {
             return
         }
         status.state = "stopping"
-        chat.stop()
-        Task {
-            await chat.waitForStop()
-            finishLocal(chat, error: error)
+        chat.stop { [weak self, weak chat] in
+            guard let chat else { return }
+            self?.finishLocal(chat, error: error)
         }
     }
 

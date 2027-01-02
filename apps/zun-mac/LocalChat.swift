@@ -28,6 +28,7 @@ final class LocalChat {
     let instruction: String
     private let input = Pipe()
     private let output = Pipe()
+    private var onExit: (@MainActor () -> Void)?
     private(set) var submitted = 0
 
     init(root: URL, model: String, checking: Bool, stableSwap: Bool, limit: Int, thinking: Bool,
@@ -52,6 +53,9 @@ final class LocalChat {
         process.standardInput = input
         process.standardOutput = output
         process.standardError = output
+        process.terminationHandler = { [weak self] _ in
+            Task { @MainActor in self?.completeStop() }
+        }
     }
 
     func submit(_ text: String) throws {
@@ -78,7 +82,9 @@ final class LocalChat {
             try await receive(packet)
         }
         let child = process
-        await Task.detached(priority: .utility) { child.waitUntilExit() }.value
+        // EOF can precede exit or come from a worker that closed both pipes and stalled.
+        await DiagnosticReport.awaitStop(until: .now + .seconds(2)) { child.isRunning }
+        guard !child.isRunning else { throw URLError(.timedOut) }
         if child.terminationStatus != 0 { throw CocoaError(.fileReadUnknown) }
     }
 
@@ -87,16 +93,26 @@ final class LocalChat {
         signalChild(SIGTERM)
     }
 
-    func waitForStop() async {
+    func stop(then completion: @escaping @MainActor () -> Void) {
+        onExit = completion
+        stop()
+        guard process.isRunning else { completeStop(); return }
         let child = process
-        let deadline = ContinuousClock.now + .seconds(2)
-        while child.isRunning && ContinuousClock.now < deadline {
-            try? await Task.sleep(for: .milliseconds(25))
+        Task { [weak self] in
+            await DiagnosticReport.awaitStop(until: .now + .seconds(2)) { child.isRunning }
+            if child.isRunning {
+                self?.signalChild(SIGKILL)
+                await DiagnosticReport.awaitStop(until: .now + .seconds(2)) { child.isRunning }
+            }
+            // If exit is still pending, the handler keeps admission closed until it arrives.
+            if !child.isRunning { self?.completeStop() }
         }
-        if child.isRunning {
-            signalChild(SIGKILL)
-            await Task.detached(priority: .utility) { child.waitUntilExit() }.value
-        }
+    }
+
+    private func completeStop() {
+        let completion = onExit
+        onExit = nil
+        completion?()
     }
 
     private func signalChild(_ signal: Int32) {
